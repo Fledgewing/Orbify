@@ -1,0 +1,24 @@
+{
+  "signed_out": true,
+  "unindexed_path": "/storage/emulated/0/Documents/NITS-Unindexed.epub",
+  "library_key": null,
+  "first_read": "2026-11-23",
+  "reading_seconds": 3900,
+  "description": "A notebook found beside the orchard. A reader follows its handwritten clues & discovers why each ordinary day deserves to be remembered.",
+  "zero_session_keeps_saved_total": true,
+  "actual": "23 Nov 2026 / 1 h 05 m / A notebook found beside the orchard. A reader follows its handwritten clues & discovers why each ordinary day deserves to be remembered.",
+  "captures": [
+    {
+      "capture": "signed-out",
+      "sha256": "92bb662a227e13e2a2e34ed63317808458e42f4f8d86347dd0031d5bdc835887"
+    },
+    {
+      "capture": "book-info-signed-out-unindexed",
+      "sha256": "1dfd053e0aca255864e466e03c1db242d3fdb5db76acf1be0fa1e309ad465fb7"
+    },
+    {
+      "capture": "book-info-zero-session-counter",
+      "sha256": "1dfd053e0aca255864e466e03c1db242d3fdb5db76acf1be0fa1e309ad465fb7"
+    }
+  ]
+}
