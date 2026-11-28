@@ -9,6 +9,7 @@ if result and result.ok=="1" and type(result.body)=="string" and #result.body<=1
     if type(plan)=="table" and type(plan.plugins)=="table" and #plan.plugins<=4 and type(plan.modules)=="table" and #plan.modules<=8 then
         NativeRetirement.plan=plan
         HomePlan.SERVER_HOME=plan.home_key or HomePlan.SERVER_HOME
+        HomePlan.retiredHomeKeys=plan.retired_home_keys
         local function retired() return nil,"companion_owned" end
         local function disable(target)
             if type(target)~="table" then return end

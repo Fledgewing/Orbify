@@ -130,6 +130,7 @@ function StorageUI.create(mode,onCollection,onReturn,caps)
     end
     function Page:draw()
         if self.mode=="storage" then return CatalogUI.storage(self) end
+        if self.mode=="folder" then return StorageUI.folderPage(self) end
         local finish=Budgets.span("storage."..self.mode..".render",now_s,log)
         local s=function(n) return Device.screen:scaleBySize(n) end
         local w,h=self.dimen.w,self.dimen.h; local c=HomeWidgets.canvas(w,h)
@@ -280,20 +281,46 @@ function StorageUI.show(mode,onCollection,onReturn,caps)
     Library.readingVisibilityChanged("storage")
     return page
 end
-function StorageUI.cacheLimit()
-    local finish=Budgets.span("storage.cache-limit.paint",now_s,log)
-    local budget=Budgets.get("screens","settings-library")
+function StorageUI.cacheValue()
     local row=OrbitAndroid:settingRow("storage_limit_mb")
-    local dialog
-    local buttons={}
     for _,choice in ipairs(row.sub_item_table or {}) do
-        buttons[#buttons+1]={{text=choice.text,height=Device.screen:scaleBySize(50),callback=function()
-            UIManager:close(dialog); choice.callback()
-        end}}
+        if choice.checked_func() then return choice.text end
     end
-    buttons[#buttons+1]={{text="Back",height=Device.screen:scaleBySize(50),callback=function() UIManager:close(dialog) end}}
-    assert(#buttons<=budget.rows,"Cache limit row budget exceeded")
-    dialog=require("ui/widget/buttondialog"):new{title="Catalog cache limit",buttons=buttons}
+    return "—"
+end
+function StorageUI.folderPage(page)
+    local rows={}
+    for _,folder in ipairs(page.data.folders or {}) do
+        rows[#rows+1]={id=folder.id,text=folder.label,radio=page.data.folder==folder.id,
+            enabled=not page.busy,callback=function()
+                if not page.busy and page.data.folder~=folder.id then page:run("storage.folder",{folder=folder.id},true) end
+            end}
+    end
+    local surface=SettingsPage.new{title="Download folder",subtitle=page.busy and "Applying folder…" or "Save new downloads here",
+        rows=rows,onBack=function() page:onClose() end}
+    page.controls={}
+    for _,folder in ipairs(page.data.folders or {}) do page.controls[#page.controls+1]=surface:getButtonById(folder.id) end
+    page.controls[#page.controls+1]=surface:getButtonById("back")
+    local old=page[1];page[1]=surface[1]
+    if old then old:free() end
+end
+function StorageUI.cacheLimit()
+    local setting=OrbitAndroid:settingRow("storage_limit_mb")
+    local parent=StorageUI.active
+    local dialog
+    local function close()
+        UIManager:close(dialog)
+        if parent and not parent.closed and parent:visible() then parent:draw();UIManager:setDirty(parent,"ui") end
+    end
+    local rows,buttons={},{}
+    for i,choice in ipairs(setting.sub_item_table or {}) do
+        local function choose() choice.callback();close() end
+        rows[#rows+1]={id=tostring(i),text=choice.text,radio=choice.checked_func(),callback=choose}
+        buttons[#buttons+1]={{text=choice.text,height=Device.screen:scaleBySize(50),callback=choose}}
+    end
+    buttons[#buttons+1]={{text="Back",height=Device.screen:scaleBySize(50),callback=close}}
+    dialog=SettingsPage.new{title="Catalog cache limit",subtitle="Covers and details for browsing offline",rows=rows,onBack=close}
+    dialog.buttons=buttons;dialog.storage_choices=setting.sub_item_table
     UIManager:show(dialog) -- gate: user action (Storage cache limit)
-    finish()
+    return dialog
 end

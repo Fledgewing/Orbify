@@ -59,6 +59,42 @@ class ReadingCardTest {
         assertEquals("fallback",PersonalReading(listOf(source,fallback)).card(row-"local_path",now,600)["time_left"])
         assertTrue(LuaValue.encode(card).size<LibraryReadModel.MAX_BYTES)
     }
+    @Test fun groupedPreviewsResolveTheSameCoverCacheAsGridWithinTheirBudget() = fixture { dir, _ ->
+        val root=File(dir,"koreader/settings/orbit-cache").apply { mkdirs() }
+        net.fledgewing.orbitcompanion.server.bookorbit.CacheStore(root, {}, { JdbcSql(it) }).use { store ->
+            store.setMeta("owner","fixture")
+            val lookedUp=mutableListOf<String>()
+            val books=listOf(mapOf("key" to "embedded", "title" to "Embedded cover"),
+                mapOf("key" to "remote", "title" to "Cached remote cover", "cover_path" to "stale.jpg"))
+            val adapter=object: ServerAdapter {
+                override val id="fixture"
+                override fun project(owner:String,request:Map<*,*>):Map<String,Any?> = when(request["op"]) {
+                    "cover" -> { val key=request["key"] as String;lookedUp+=key;mapOf("local_path" to "$key-cache.jpg") }
+                    "window" -> mapOf("items" to books)
+                    "groups" -> mapOf("items" to listOf(mapOf("title" to "Author or series","books" to books)),"row_count" to 3,"total" to 10000)
+                    else -> emptyMap()
+                }
+            }
+            val model=LibraryReadModel(store,{now},{},readingStats={emptyMap()},adapter=adapter,changedEvent={})
+            fun publish(op:String, group:String="none",limit:Int=3):Map<*,*> {
+                val request=String(LuaValue.encode(mapOf("op" to op,"query" to mapOf("group" to group),"limit" to limit,"bytes" to 16384)),Charsets.ISO_8859_1)
+                model.publish("fixture",listOf(request))
+                val bytes=store.db().query("SELECT body FROM library_views WHERE owner=? AND request=?","fixture",request) { it.bytes(0)!! }.single()
+                assertTrue(bytes.size<=16384)
+                return LuaValue.parse(bytes) as Map<*,*>
+            }
+            val grid=(publish("window")["items"] as List<*>).map { (it as Map<*,*>)["cover_path"] }
+            for(group in listOf("author","series")) {
+                val result=publish("groups",group)
+                val row=(result["items"] as List<*>).single() as Map<*,*>
+                assertEquals(grid,(row["books"] as List<*>).map { (it as Map<*,*>)["cover_path"] })
+                assertEquals(3L,result["row_count"])
+                assertEquals(10000L,result["total"])
+            }
+            assertEquals(List(3) { listOf("embedded","remote") }.flatten(),lookedUp)
+            assertEquals("budget",publish("groups","author",2)["error"])
+        }
+    }
     @Test fun accountRemovalRepublishesBothOwnersWithPaceAndForecast() = removalLifecycle("fixture")
     @Test fun deviceRemovalRepublishesBothOwnersWithPaceAndForecast() = removalLifecycle(DeviceLibrary.OWNER)
 
