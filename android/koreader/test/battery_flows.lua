@@ -7,7 +7,7 @@ return function(test,eq,ok,E,W,withHost)
     end
     local function model()
         local daily={}
-        for i=1,14 do daily[i]={day='Day '..i,used='4%',screen='1 h',fraction=.04,graph_fraction=.5} end
+        for i=1,14 do daily[i]={day='Day '..i,used='4%',screen='1 h',pages='212',refreshes='17 full',fraction=.04,graph_fraction=.5} end
         return {level=78,display={level='78%',estimate='≈ 2 d 6 h at your usual use',
             narrow_estimate='≈ 2 d 6 h · usual use',page_estimate='≈ 2 d 6 h left at your usual use',
             reading='19 h reading non-stop',standby='5 d standby only',
@@ -40,8 +40,11 @@ return function(test,eq,ok,E,W,withHost)
                 end end
                 ok(click(page,'Rates'));eq(page.tab,2)
                 ok(click(page,'Daily')); eq(page.tab,3)
-                ok(click(page,'›')); eq(page.page,2)
+                ok(click(page,'Next')); eq(page.page,2)
+                ok(click(page,'Previous'));eq(page.page,1)
                 ok(click(page,'Charges')); eq(page.tab,4)
+                ok(click(page,'Next'));eq(page.page,1)
+                local caption=false;local function find(w) if type(w)~='table' then return end;if w.text=='Page 1 of 1' then caption=true end;for _,v in ipairs(w) do find(v) end end;find(page);ok(caption)
                 page:onClose(); eq(E.BatteryUI.active,nil); h:onCloseWidget()
             end
         end)

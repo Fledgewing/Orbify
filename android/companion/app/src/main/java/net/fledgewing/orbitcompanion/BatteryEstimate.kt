@@ -149,9 +149,20 @@ object BatteryEstimate {
             "hours_usual_use" to usual, "hours_reading_nonstop" to BatteryStats.hoursLeftAt(level ?: -1, screenOn),
             "hours_standby_only" to BatteryStats.hoursLeftAt(level ?: -1, asleep),
             "pct_used_per_day" to days.filter { it.day in (today-13)..today }.sortedBy { it.day }.map {
-                mapOf("day" to it.day, "used_pct" to it.usedPct, "screen_on_minutes" to it.screenMin, "charges" to it.charges)
+                mapOf("day" to it.day, "used_pct" to it.usedPct, "screen_on_minutes" to it.screenMin, "charges" to it.charges, "full_refreshes" to it.full)
             }, "recent_charges" to (recentCharges ?: charges(segments,last)).take(5), "modes" to modes,
             "freshness" to mapOf("saved" to (last != null), "origin" to "local-device", "at" to last?.t)), zone, now)
+    }
+    /** Join only the bounded local-day window; KOReader owns page meaning and
+     * refresh counts remain the companion's recorded full-refresh events. */
+    fun withDailyPages(data: Map<String, Any?>, pages: Map<Long,Long>?, zone: ZoneId, now: Long): Map<String,Any?> {
+        val days=(data["pct_used_per_day"] as? List<*>).orEmpty().takeLast(14).mapNotNull { it as? Map<*,*> }
+        val enriched=days.map { day ->
+            val values=day.entries.associate { it.key.toString() to it.value }
+            val epoch=(day["day"] as? Number)?.toLong()
+            if (pages != null && epoch != null && pages.containsKey(epoch)) values + ("pages" to pages[epoch]) else values
+        }
+        return display(data + ("pct_used_per_day" to enriched),zone,now)
     }
     /** Bounded presentation snapshot: UI selects rows, never aggregates or formats measurements. */
     internal fun display(data: Map<String, Any?>, zone: ZoneId, now: Long): Map<String, Any?> {
@@ -198,6 +209,8 @@ object BatteryEstimate {
                 } ?: "Date unavailable"),
                 "used" to LuaValue.str("${decimal(d["used_pct"]) ?: "—"}%"),
                 "screen" to LuaValue.str(duration(number(d["screen_on_minutes"])?.div(60)) ?: "—"),
+                "pages" to number(d["pages"])?.toLong()?.let { LuaValue.str(it.toString()) },
+                "refreshes" to number(d["full_refreshes"])?.toLong()?.let { LuaValue.str("$it full") },
                 "charged" to ((number(d["charges"]) ?: 0.0) > 0),
                 "graph_fraction" to ((number(d["used_pct"]) ?: 0.0)/(days.maxOfOrNull { number(it["used_pct"]) ?: 0.0 } ?: 0.0).coerceAtLeast(1.0)).coerceIn(0.0,1.0),
                 "fraction" to ((number(d["used_pct"]) ?: 0.0)/100).coerceIn(0.0,1.0))

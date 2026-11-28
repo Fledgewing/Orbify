@@ -70,9 +70,24 @@ class BatteryEstimateTest {
             recentCharges=List(5) { mapOf("start" to t,"from_pct" to 12,"to_pct" to 100,"hours" to 2.0) })
         val details=(full["display"] as Map<*,*>)["rate_details"] as List<*>
         assertEquals(12,details.size)
-        assertTrue(LuaValue.encode(full).size<=16384)
+        assertTrue(LuaValue.encode(BatteryEstimate.withDailyPages(full,(0L..13L).associate { (BatteryStats.day(t,zone)-it) to 212L },zone,t)).size<=16384)
         val low=BatteryEstimate.snapshot(mapOf("reading|light=on" to measured.copy(hours=0.5)),emptyList(),row(0,78),emptyList(),t,zone)
         assertTrue(((low["display"] as Map<*,*>)["rate_details"] as List<*>).isEmpty())
+    }
+    @Test fun dailyPagesJoinByEpochDayAndRefreshesComeFromRecordedBatteryTotals() {
+        val today=BatteryStats.day(t,zone)
+        val base=BatteryEstimate.snapshot(emptyMap(),listOf(DayTotals(today,usedPct=8,full=17),DayTotals(today-1,usedPct=4)),
+            row(0,78),emptyList(),t,zone)
+        val enriched=BatteryEstimate.withDailyPages(base,mapOf(today to 212L,today-1 to 0L),zone,t)
+        val days=(enriched["display"] as Map<*,*>)["daily"] as List<*>
+        assertEquals("212",LuaValue.utf8((days[0] as Map<*,*>)["pages"] as String))
+        assertEquals("17 full",LuaValue.utf8((days[0] as Map<*,*>)["refreshes"] as String))
+        assertEquals("0",LuaValue.utf8((days[1] as Map<*,*>)["pages"] as String))
+        assertEquals("0 full",LuaValue.utf8((days[1] as Map<*,*>)["refreshes"] as String))
+        val missing=BatteryEstimate.withDailyPages(base,null,zone,t)
+        assertNull((((missing["display"] as Map<*,*>)["daily"] as List<*>)[0] as Map<*,*>)["pages"])
+        assertNull((((base["display"] as Map<*,*>)["daily"] as List<*>)[0] as Map<*,*>)["pages"])
+        assertTrue(LuaValue.encode(enriched).size<=16384)
     }
     @Test fun usualUseClipsExactlySevenDaysAndIgnoresChargingAndGaps() {
         val rows=listOf(row(0,100,true),row(100,90),row(200,80),row(201,90,charging=true),row(202,100),row(210,80).copy(kind=Snap.START))
