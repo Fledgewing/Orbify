@@ -2219,7 +2219,7 @@
       "platforms": {
         "android": {
           "status": "supported",
-          "note": "Eight sections with search. LOOK (0.12.1, unreleased): owned KOReader lists use denser 9.48 mm M8C action rows and subtle full-width dividers; height-based paging reduces Sync from three pages to two.",
+          "note": "Eight sections with search. LOOK (0.12.1, unreleased): owned KOReader lists use denser 9.48 mm M8C action rows and subtle full-width dividers; height-based paging reduces Sync from three pages to two. LOOK012 (0.12.1, design review): native companion restores 0.11 Android SP sizes, regular setting labels, font padding, row heights and margins; explicit 0.12 launcher and form roles stay separate.",
           "reason": null,
           "evidence": [
             {
@@ -2235,8 +2235,8 @@
         },
         "x4_pro": {
           "status": "partial",
-          "note": "Native categories and web settings; no shared-schema search UI. LOOK changes the Android kit and native bitmap lifecycle; existing firmware presentation is retained.",
-          "reason": "deliberately deferred: Native firmware categories do not implement the shared-schema search UI. Maintainer Android-first ruling: firmware UI has its own renderer; LOOK density, line weights and native cover lifecycle await firmware acceptance.",
+          "note": "Native categories and web settings; no shared-schema search UI. LOOK changes the Android kit and native bitmap lifecycle; existing firmware presentation is retained. LOOK012 restores Android companion styling only.",
+          "reason": "deliberately deferred: Native firmware categories do not implement the shared-schema search UI. Maintainer Android-first ruling: firmware UI has its own renderer; LOOK density, line weights and native cover lifecycle await firmware acceptance. This firmware has no Android companion, Android SP density or native View style kit to restore.",
           "evidence": [
             {
               "path": "xteink/orbify/Settings.cpp",
@@ -2251,8 +2251,8 @@
         },
         "x4": {
           "status": "partial",
-          "note": "Native categories and web settings; no shared-schema search UI. LOOK changes the Android kit and native bitmap lifecycle; existing firmware presentation is retained.",
-          "reason": "deliberately deferred: Native firmware categories do not implement the shared-schema search UI. Maintainer Android-first ruling: firmware UI has its own renderer; LOOK density, line weights and native cover lifecycle await firmware acceptance.",
+          "note": "Native categories and web settings; no shared-schema search UI. LOOK changes the Android kit and native bitmap lifecycle; existing firmware presentation is retained. LOOK012 restores Android companion styling only.",
+          "reason": "deliberately deferred: Native firmware categories do not implement the shared-schema search UI. Maintainer Android-first ruling: firmware UI has its own renderer; LOOK density, line weights and native cover lifecycle await firmware acceptance. This firmware has no Android companion, Android SP density or native View style kit to restore.",
           "evidence": [
             {
               "path": "xteink/orbify/Settings.cpp",
@@ -2267,8 +2267,8 @@
         },
         "x3": {
           "status": "partial",
-          "note": "Native categories and web settings; no shared-schema search UI. LOOK changes the Android kit and native bitmap lifecycle; existing firmware presentation is retained.",
-          "reason": "deliberately deferred: Native firmware categories do not implement the shared-schema search UI. Maintainer Android-first ruling: firmware UI has its own renderer; LOOK density, line weights and native cover lifecycle await firmware acceptance.",
+          "note": "Native categories and web settings; no shared-schema search UI. LOOK changes the Android kit and native bitmap lifecycle; existing firmware presentation is retained. LOOK012 restores Android companion styling only.",
+          "reason": "deliberately deferred: Native firmware categories do not implement the shared-schema search UI. Maintainer Android-first ruling: firmware UI has its own renderer; LOOK density, line weights and native cover lifecycle await firmware acceptance. This firmware has no Android companion, Android SP density or native View style kit to restore.",
           "evidence": [
             {
               "path": "xteink/orbify/Settings.cpp",

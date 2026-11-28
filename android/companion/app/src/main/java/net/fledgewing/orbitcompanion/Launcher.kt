@@ -373,7 +373,7 @@ class AppsActivity : EinkActivity() {
         val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         root.addView(list, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
 
-        val pager = Ui.text(this, "", CompanionStyle.CAPTION)
+        val pager = Ui.text(this, "", 18f)
         val prev = Ui.button(this, "‹ prev", heightDp = 72) { turn(-1) }
         val next = Ui.button(this, "next ›", heightDp = 72) { turn(+1) }
         pager.gravity = Gravity.CENTER

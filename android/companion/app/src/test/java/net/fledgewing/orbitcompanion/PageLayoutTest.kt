@@ -86,7 +86,7 @@ class PageLayoutTest {
     }
 
     @Test
-    @Config(qualifiers = "w749dp-h998dp-port-xhdpi")
+    @Config(qualifiers = "w360dp-h640dp-port-xxhdpi")
     fun wrappedHomeChoiceKeepsEveryLineInsideItsSegment() {
         val a = open<SettingsSectionActivity>(SettingsPage.section(app, "reading"))
         layout(a)

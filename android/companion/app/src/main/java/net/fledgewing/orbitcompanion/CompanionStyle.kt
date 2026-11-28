@@ -12,14 +12,16 @@ import android.widget.LinearLayout
 /** Shared native surface tokens. Companion checklist uses the approved system sans family;
  * serif is reserved for the diagnostic heading, as in crash-summary-mockups.html. */
 object CompanionStyle {
-    const val TITLE = 34f
-    const val LABEL = 36f
-    const val BODY = 30f
-    const val CAPTION = 24f
-    const val ACTION = 28f
-    const val CONTROL = 28f
-    const val MIN_BODY = 24f
-    // Shared readable roles: never reduce a screen's type to make it fit.
+    const val TITLE = 30f
+    const val LABEL = 21f
+    const val BODY = 16f
+    const val CAPTION = 21f
+    const val ACTION = 20f
+    const val CONTROL = 18f
+    const val APPROVED_TITLE = 34f
+    const val APPROVED_ACTION = 28f
+    // Explicitly approved 0.12 goal and crash forms.
+    const val FORM_PAGE_INSET = 25
     const val FORM_BODY = 36f
     const val FORM_CAPTION = 30f
     const val FORM_ACTION = 37f
@@ -41,22 +43,21 @@ object CompanionStyle {
     const val TILE_HEIGHT = 170
     const val TILE_TYPE = 24f
     const val TILE_ICON = 64
-    const val STATUS_TYPE = 28f
-    const val STATUS_CAPTION = 24f
-    const val SUMMARY_TYPE = 31f
-    /** One floor for every Activity; smaller readers scroll rather than get a special scale. */
-    fun textSize(ctx: Context, sp: Float): Float {
-        val width = ctx.resources.displayMetrics.widthPixels / ctx.resources.displayMetrics.density
-        return maxOf(sp, MIN_BODY) * (width / 749f).coerceIn(0.75f, 1.5f)
-    }
-    fun subtitleScale(parentSp: Float): Float = maxOf(0.65f, MIN_BODY / parentSp)
+    const val STATUS_TYPE = 19f
+    const val STATUS_CAPTION = 15f
+    const val SUMMARY_TYPE = 22f
+    /** SP already follows Android density and the reader's font preference (0.11).
+     * Do not add viewport scaling or clamp distinct caption/body roles together.
+     * Explicit FORM_* and LAUNCHER_* roles retain their approved 0.12 sizes. */
+    @Suppress("UNUSED_PARAMETER")
+    fun textSize(ctx: Context, sp: Float): Float = sp
 
-    const val PAGE_INSET = 25
-    const val CARD_RADIUS = 10
+    const val PAGE_INSET = 20
+    const val CARD_RADIUS = 8
     const val FORM_RADIUS = 0
-    const val CARD_INSET = 20
-    val sans: Typeface = Typeface.create("sans-serif", Typeface.NORMAL)
-    val strong: Typeface = Typeface.create("sans-serif", Typeface.BOLD)
+    const val CARD_INSET = 12
+    val sans: Typeface = Typeface.DEFAULT
+    val strong: Typeface = Typeface.DEFAULT_BOLD
     val serif: Typeface = Typeface.create("serif", Typeface.BOLD)
 
     /** Drawn paths rather than font-dependent emoji; the same line icons on every Android. */

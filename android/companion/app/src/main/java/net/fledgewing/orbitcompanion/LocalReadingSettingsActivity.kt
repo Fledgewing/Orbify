@@ -37,7 +37,7 @@ class LocalReadingSettingsActivity : SettingsPage() {
         @Suppress("DEPRECATION")
         window.decorView.systemUiVisibility = if (numeric) android.view.View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
             android.view.View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY else 0
-        val root=page(scroll=true, dock=if (numeric && keypadShown) numberKeys() else null)
+        val root=page(scroll=true, dock=if (numeric && keypadShown) numberKeys() else null, inset=CompanionStyle.FORM_PAGE_INSET)
         root.addView(Ui.header(this,if(editing) "Local reading goal" else "Reading statistics","‹ Back") {
             if(editing) { editing=false;render() } else finish()
         })
@@ -91,7 +91,7 @@ class LocalReadingSettingsActivity : SettingsPage() {
     /** A fixed footer: the installed system IME may reserve a large navigation area. */
     private fun numberKeys() = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
-        val edge = Ui.dp(this@LocalReadingSettingsActivity, CompanionStyle.PAGE_INSET)
+        val edge = Ui.dp(this@LocalReadingSettingsActivity, CompanionStyle.FORM_PAGE_INSET)
         setPadding(edge, Ui.dp(this@LocalReadingSettingsActivity, 8), edge, 0)
         setBackgroundColor(Ui.PAPER)
         val rows = listOf(listOf("1", "2", "3"), listOf("4", "5", "6"),
