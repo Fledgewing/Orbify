@@ -16,12 +16,13 @@ def review(device, out):
     def shot(name):
         time.sleep(.4)
         device.shot(out / (name + '.png'))
-    device.command('local v=AccountView.active;v.server="";v.username="";v.password=nil;v:paint();assert(v.dialog.covers_fullscreen);return true')
+    device.command('local v=AccountView.active;v.state={signedIn=false};v.server="";v.username="";v.password=nil;v:paint();assert(v.dialog.covers_fullscreen);return true')
     shot('empty-form')
     for field, value in [('server', 'https://fixture.example.test'), ('username', 'reader'), ('password', 'wrong')]:
-        device.command('AccountView.active:edit(' + json.dumps(field) + ');top():setInputText(' + json.dumps(value) + ');return true')
+        device.command('AccountView.active:edit(' + json.dumps(field) + ');AccountView.active.editor:setInputText(' + json.dumps(value) + ');return true')
         shot('editing-' + field)
-        device.command('top():onCloseDialog();assert(AccountView.active.' + field + '==' + json.dumps(value) + ');return true')
+        device.command('local e=AccountView.active.editor;local f=e.dialog_frame.dimen;local k=e._input_widget.keyboard.dimen;assert(f.y+f.h<=k.y,"editor actions overlap keyboard");return true')
+        device.command('AccountView.active.editor:onCloseDialog();assert(AccountView.active.' + field + '==' + json.dumps(value) + ');return true')
     shot('filled-form')
     # Hold only the fixture completion callback so the real in-flight page can
     # be captured deterministically; dispatch still calls the normal worker port.
@@ -38,7 +39,7 @@ def review(device, out):
         time.sleep(.2)
     device.command('assert(AccountView.active.error);return true')
     shot('error')
-    device.command('AccountView.active:edit("password");top():setInputText("fixture");top():onCloseDialog();AccountView.active.dialog:getButtonById("save").callback();return true')
+    device.command('AccountView.active:edit("password");AccountView.active.editor:setInputText("fixture");AccountView.active.editor:onCloseDialog();AccountView.active.dialog:getButtonById("save").callback();return true')
     deadline=time.monotonic()+20
     while device.command('return AccountView.active.busy and "busy" or "done"') == 'busy':
         if time.monotonic() > deadline: raise TimeoutError('sign-in success')

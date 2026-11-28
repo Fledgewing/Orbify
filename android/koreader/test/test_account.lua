@@ -35,6 +35,7 @@ return function(test,eq,ok,here)
             args.moveFocusTo=function(self,x,y) self.focus=y end
             return args
         end} end
+        if name=="ui/widget/inputtext" then return {extend=function(_,o) return o end} end
         if name=="ui/widget/inputdialog" then return {new=function(_,args)
             args.onShowKeyboard=function() end
             args.getInputText=function() return "typed-secret" end
@@ -87,7 +88,7 @@ return function(test,eq,ok,here)
     test("account flows: native password field is masked, cleared and never included in a paint",function()
         local v=e.AccountView.open("sync"); v:edit("password")
         local keyboard=current
-        eq(keyboard.text_type,"password"); keyboard.buttons[1][2].callback()
+        eq(keyboard.text_type,"password"); eq(keyboard.inputtext_class.show_password_toggle,false); keyboard.buttons[1][2].callback()
         eq(keyboard.cleared,""); eq(keyboard.input,""); eq(v.password,"typed-secret")
         for _,line in ipairs(v.dialog.buttons) do for _,b in ipairs(line) do ok(not b.text:find("typed-secret",1,true)) end end
         v:back(); eq(v.password,nil); eq(focused(v),"sync"); v:close()

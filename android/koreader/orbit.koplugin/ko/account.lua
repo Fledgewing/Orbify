@@ -86,6 +86,9 @@ function AccountView:edit(field)
     dialog=require("ui/widget/inputdialog"):new{title=({server="Server",username="User name",password="Password"})[field],
         input=field=="password" and "" or self[field],text_type=field=="password" and "password" or nil,
         fullscreen=true, allow_newline=false, enter_callback=use,
+        -- KOReader sizes fullscreen before adding its password-toggle row. Omit
+        -- that optional row so Done stays above the keyboard; input stays masked.
+        inputtext_class=field=="password" and require("ui/widget/inputtext"):extend{show_password_toggle=false} or nil,
         buttons={{{text="Cancel",callback=function() clear();self:paint() end},{text="Done",callback=use}}}}
     -- Native Back/outside dismissal is also a draft commit. Cancel alone discards.
     dialog.onCloseDialog=use

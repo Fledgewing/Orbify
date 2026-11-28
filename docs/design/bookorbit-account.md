@@ -306,3 +306,8 @@ The stacking cause is pinned KOReader commit
 and `:737` routes native dismissal through `onCloseDialog`; the account editor
 uses that dismissal to retain a draft. This also explains why a nonmodal native
 input could sit behind the old modal account form.
+
+The same pinned `inputdialog.lua:437` inserts its optional password-toggle row
+after the available-height calculation at `:311`. The account editor subclasses
+native InputText with `show_password_toggle=false` (`inputtext.lua:585`) so Done
+stays above the keyboard; password masking is unchanged.
