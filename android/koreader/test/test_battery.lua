@@ -28,12 +28,17 @@ return function(test,eq,ok,here)
     end)
     test('battery: clock corrections and unavailable measurements are never filled from UI time',function()
         local d={level='—',page_estimate='Learning · estimate available after measured use',
-            overview={'Your usual use: — Needs 24 h of observed use'},overview_count=1,
-            charges={'Earlier recorded charge · clock boundary'},charges_count=1}
+            overview_details={},overview_details_count=0,
+            charge_details={{title='Earlier recorded charge',duration='clock boundary'}},charge_details_count=1}
         local p=e.BatteryWidgetPlan.page({display=d},1,1)
-        eq(p.level,'—'); eq(p.rows[1],d.overview[1])
-        eq(e.BatteryWidgetPlan.page({display=d},4,1).rows[1],d.charges[1])
-        eq(e.BatteryWidgetPlan.page(nil,4,1).rows[1],'— No charges recorded')
+        eq(p.level,'—'); eq(#p.rows,0)
+        eq(e.BatteryWidgetPlan.page({display=d},4,1).rows[1],d.charge_details[1])
+        eq(#e.BatteryWidgetPlan.page(nil,4,1).rows,0)
+    end)
+    test('battery: empty and short daily histories have no empty second page',function()
+        local p=e.BatteryWidgetPlan.page({display={daily_count=1,daily={{day='Today',fraction=0}}}},3,2)
+        eq(p.pages,1);eq(p.page,1);eq(#p.rows,1);eq(p.rows[1].fraction,0)
+        eq(e.BatteryWidgetPlan.page(nil,3,1).pages,1)
     end)
     test('battery: daily pagination selects at most seven immutable ready-to-draw rows',function()
         local d={daily={},daily_count=14}

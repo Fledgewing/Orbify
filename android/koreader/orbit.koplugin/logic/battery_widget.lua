@@ -39,12 +39,15 @@ function BatteryWidgetPlan.widget(data,w,h)
 end
 function BatteryWidgetPlan.page(data,tab,page)
     local d=BatteryWidgetPlan.display(data)
-    local key=({"overview","rates","daily","charges"})[tab] or "overview"
-    local count=math.min(d[key.."_count"] or 0,key == "daily" and 14 or key == "charges" and 5 or 9)
+    local key=({"overview_details","rate_details","daily","charge_details"})[tab] or "overview_details"
+    local count=math.min(d[key.."_count"] or 0,tab==3 and 14 or tab==4 and 5 or tab==2 and 12 or 9)
     local rows={}
-    local first=key == "daily" and page == 2 and 8 or 1
-    local last=key == "daily" and math.min(count,first+6) or count
-    for i=first,last do rows[#rows+1]=d[key][i] end
-    if #rows==0 then rows[1]=key == "charges" and "— No charges recorded" or "— Needs measured use" end
-    return {level=d.level or "—",estimate=d.page_estimate,rows=rows,daily=key == "daily",pages=key == "daily" and 2 or 1}
+    local pages=tab==3 and math.max(1,math.ceil(count/7)) or 1
+    page=math.max(1,math.min(page or 1,pages))
+    local first=tab==3 and (page-1)*7+1 or 1
+    local last=tab==3 and math.min(count,first+6) or count
+    for i=first,last do if d[key] and d[key][i] then rows[#rows+1]=d[key][i] end end
+    return {level=d.level or "—",estimate=d.page_estimate or d.estimate,rows=rows,
+        daily=tab==3,pages=pages,page=page,
+        empty=tab==4 and "No charges recorded yet" or tab==3 and "No daily use recorded yet" or "Learning your usage"}
 end
