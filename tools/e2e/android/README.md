@@ -277,3 +277,14 @@ pixel inside the last key, and bottom gap. `--baseline` records the old geometry
 without accepting it; `--pin-only` resumes just the PIN group; `--companion-only` selects the goal footer. The baseline
 error specimen uses a nonempty wrong PIN because Android's old PBKDF2 provider
 crashed on an empty password; the corrected build exercises empty OK directly.
+
+
+SIGNIN: after setup on a dedicated 1404×1872/300 dpi AVD, run
+`python3 tools/e2e/android/signin.py --serial emulator-N --out <evidence>`.
+The flow checks each native editor and action area above the keyboard, retained
+field drafts, enabled submit, fixture-adapter error and success, and signed-in
+summary. Its upgrade image renders the adapter's public prefill contract;
+`AccountAdapterTest` and `LegacyLoginAdoptionTest` establish real encrypted import,
+idempotency and secret redaction. It holds only the fixture completion callback
+for a deterministic in-flight capture. Approved/native pairs are under
+`docs/review/SIGNIN/`.

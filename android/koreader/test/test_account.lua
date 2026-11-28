@@ -35,6 +35,7 @@ return function(test,eq,ok,here)
             args.moveFocusTo=function(self,x,y) self.focus=y end
             return args
         end} end
+        if name=="ui/widget/inputtext" then return {extend=function(_,o) return o end} end
         if name=="ui/widget/inputdialog" then return {new=function(_,args)
             args.onShowKeyboard=function() end
             args.getInputText=function() return "typed-secret" end
@@ -50,7 +51,7 @@ return function(test,eq,ok,here)
         getTopmostVisibleWidget=function() return current end,scheduleIn=function() end}
     e.Library={paint=function() return {accountState=function() return {signedIn=true,sync=login("user"),opds=login("account")} end,flush=function() end} end,
         accountReturned=function() end,retry=function() end,changed=function() end,accountCommand=function(op,args,done)
-            commands[#commands+1]={op=op,kind=args.kind,password=args.password}; completion=done
+            commands[#commands+1]={op=op,kind=args.kind,password=args.password,server=args.server,username=args.username}; completion=done
         end}
     setfenv(assert(loadfile(root .. "ko/account.lua")),e)()
     local function tap(v,id)
@@ -87,10 +88,43 @@ return function(test,eq,ok,here)
     test("account flows: native password field is masked, cleared and never included in a paint",function()
         local v=e.AccountView.open("sync"); v:edit("password")
         local keyboard=current
-        eq(keyboard.text_type,"password"); keyboard.buttons[1][2].callback()
+        eq(keyboard.text_type,"password"); eq(keyboard.inputtext_class.show_password_toggle,false); keyboard.buttons[1][2].callback()
         eq(keyboard.cleared,""); eq(keyboard.input,""); eq(v.password,"typed-secret")
         for _,line in ipairs(v.dialog.buttons) do for _,b in ipairs(line) do ok(not b.text:find("typed-secret",1,true)) end end
         v:back(); eq(v.password,nil); eq(focused(v),"sync"); v:close()
+    end)
+    test("account form: native Done and Back retain drafts, enable submit and call the worker",function()
+        local v=e.AccountView.open("account")
+        eq(v.dialog.modal,false);eq(v.backdrop,nil)
+        for _,field in ipairs({"server","username","password"}) do
+            v:edit(field);local input=current
+            eq(input.fullscreen,true)
+            if field=="username" then input:onCloseDialog() else input.buttons[1][2].callback() end
+            eq(v[field],"typed-secret");eq(input.cleared,"")
+            if field~="password" then
+                local found=false
+                for _,r in ipairs(v.dialog.rows) do if r.id==field then eq(r.detail,"typed-secret");found=true end end
+                ok(found)
+            end
+        end
+        local save
+        for _,line in ipairs(v.dialog.buttons) do if line[1].id=="save" then save=line[1] end end
+        eq(save.enabled,true);save.callback()
+        local c=commands[#commands];eq(c.op,"account.signIn");eq(c.server,"typed-secret");eq(c.username,"typed-secret");eq(c.password,"typed-secret")
+        eq(v.password,nil);v:close()
+    end)
+    test("account form: imported public identity prefills without a password",function()
+        local v=e.AccountView.open();v.state={signedIn=false,server="https://fixture.invalid",username="reader"}
+        v:form("account");eq(v.server,"https://fixture.invalid");eq(v.username,"reader");eq(v.password,nil)
+        v:edit("server");current.buttons[1][1].callback();eq(v.server,"https://fixture.invalid");v:close()
+    end)
+    test("account form: late imported defaults do not replace an edited field",function()
+        local v=e.AccountView.open("account");v:edit("server");current:onCloseDialog()
+        local read=e.AccountView.read
+        e.AccountView.read=function() return {server="https://imported.invalid",username="imported-reader"} end
+        v.state={pending=true};v:paint()
+        eq(v.server,"typed-secret");eq(v.username,"imported-reader");eq(v.password,nil)
+        e.AccountView.read=read;v:close()
     end)
     test("account UI: only the neutral library port owns commands and state",function()
         local f=assert(io.open(root .. "ko/account.lua","rb")); local text=f:read("*a"); f:close()
@@ -118,7 +152,7 @@ return function(test,eq,ok,here)
         ok(v.dialog.rows[5].sub);ok(v.dialog.rows[6].sub);ok(v.dialog.rows[7].section)
         eq(v.dialog.rows[8].detail,"Set up by your account");ok(v.dialog.rows[8].callback)
         v.result={"Sync login: Found","OPDS login: Created"};v.page="result";v:paint()
-        eq(v.dialog.fitContent,true);eq(v.dialog.h,nil)
+        eq(v.dialog.modal,false);eq(v.dialog.h,nil)
         v.state={signedIn=false,sync={},opds={}};v.page="summary";v:paint()
         eq(#v.dialog.rows,2);eq(v.dialog.rows[1].text,"Sign in to your server");eq(v.dialog.rows[2].text,"Until you sign in")
         v:close()
