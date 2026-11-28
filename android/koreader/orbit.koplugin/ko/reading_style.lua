@@ -28,11 +28,27 @@ end
 function Library.readingSupported(ui)
     return ui and ui.rolling and ui.font and ui.typeset and ui.document and ui.document.setFontFace ~= nil
 end
+-- Same registered face list as KOReader's native font menu. engineInit consumes
+-- FontList once; we do no independent directory scan or font registration.
+-- Pinned KOReader 9192014d frontend/document/credocument.lua:120-131;
+-- frontend/apps/reader/modules/readerfont.lua:67-70,278-280.
+function Library.readingFonts()
+    return ReadingStyle.fontChoices(require("document/credocument"):engineInit().getFontFaces())
+end
+-- Only query registered metadata for the four visible rows. Font:getFace caches
+-- the loaded FreeType face; an absent or unrenderable face uses the UI font.
+function Library.readingFontPreview(face, size)
+    local cre=require("document/credocument"):engineInit()
+    local path,index=cre.getFontFaceFilenameAndFaceIndex(face)
+    if not path then path,index=cre.getFontFaceFilenameAndFaceIndex(face,nil,true) end
+    if path then return require("ui/font"):getFace(path,size,index) end
+end
 function Library.readingFace(index, copied)
     local f=ReadingStyle.fonts[index]
     local cre=require("document/credocument"):engineInit()
     local face=copied or f.face
     local path, faceindex=cre.getFontFaceFilenameAndFaceIndex(face)
+    if not path then path,faceindex=cre.getFontFaceFilenameAndFaceIndex(face,nil,true) end
     if not path then face=f.fallback; path,faceindex=cre.getFontFaceFilenameAndFaceIndex(face) end
     return face, path or f.file, faceindex
 end
