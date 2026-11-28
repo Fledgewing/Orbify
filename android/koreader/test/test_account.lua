@@ -35,7 +35,12 @@ return function(test,eq,ok,here)
             args.moveFocusTo=function(self,x,y) self.focus=y end
             return args
         end} end
-        if name=="ui/widget/inputtext" then return {extend=function(_,o) return o end} end
+        if name=="ui/widget/inputtext" then return {new=function(_,o)
+            o.getText=function() return "typed-secret" end
+            o.setText=function(self,text) self.cleared=text end
+            o.onShowKeyboard=function() end;o.onCloseKeyboard=function() end
+            return o
+        end} end
         if name=="ui/widget/inputdialog" then return {new=function(_,args)
             args.onShowKeyboard=function() end
             args.getInputText=function() return "typed-secret" end
@@ -44,6 +49,7 @@ return function(test,eq,ok,here)
         end} end
         return nativeRequire(name)
     end
+    e.BookSyncUI={new=function() return {px=function(n) return n end,text=function() return {face={},free=function() end} end} end}
     e.SettingsPage={new=function(o) o.onClose=o.onBack;return o end}
     e.Device={screen={getWidth=function() return 700 end,scaleBySize=function(_,n) return n end}}
     e.now_s=function() return 1 end; e.log=function() end
@@ -88,8 +94,8 @@ return function(test,eq,ok,here)
     test("account flows: native password field is masked, cleared and never included in a paint",function()
         local v=e.AccountView.open("sync"); v:edit("password")
         local keyboard=current
-        eq(keyboard.text_type,"password"); eq(keyboard.inputtext_class.show_password_toggle,false); keyboard.buttons[1][2].callback()
-        eq(keyboard.cleared,""); eq(keyboard.input,""); eq(v.password,"typed-secret")
+        eq(keyboard._input_widget.text_type,"password"); eq(keyboard._input_widget.show_password_toggle,false); keyboard.buttons[1][2].callback()
+        eq(keyboard._input_widget.cleared,""); eq(v.password,"typed-secret")
         for _,line in ipairs(v.dialog.buttons) do for _,b in ipairs(line) do ok(not b.text:find("typed-secret",1,true)) end end
         v:back(); eq(v.password,nil); eq(focused(v),"sync"); v:close()
     end)
@@ -98,9 +104,9 @@ return function(test,eq,ok,here)
         eq(v.dialog.modal,false);eq(v.backdrop,nil)
         for _,field in ipairs({"server","username","password"}) do
             v:edit(field);local input=current
-            eq(input.fullscreen,true)
+            eq(input._input_widget.height,24);eq(input._input_widget.bordersize,0);ok(input._input_widget.enter_callback)
             if field=="username" then input:onCloseDialog() else input.buttons[1][2].callback() end
-            eq(v[field],"typed-secret");eq(input.cleared,"")
+            eq(v[field],"typed-secret");eq(input._input_widget.cleared,"")
             if field~="password" then
                 local found=false
                 for _,r in ipairs(v.dialog.rows) do if r.id==field then eq(r.detail,"typed-secret");found=true end end
@@ -125,6 +131,33 @@ return function(test,eq,ok,here)
         v.state={pending=true};v:paint()
         eq(v.server,"typed-secret");eq(v.username,"imported-reader");eq(v.password,nil)
         e.AccountView.read=read;v:close()
+    end)
+    test("account editor: rejects pasted line breaks without replacing the saved draft",function()
+        local v=e.AccountView.open("account");v.server="https://saved.invalid";v:edit("server")
+        current._input_widget.getText=function() return "first\nsecond" end
+        current:onCloseDialog();eq(v.server,"https://saved.invalid");eq(v.error[3],"server")
+        eq(v.editor,nil);v:close()
+    end)
+    test("account presentation: success names the identity and setup; errors precede editable fields",function()
+        local labels={}
+        local K={px=function(n) return n end,gray=1,black=0,light=2}
+        K.canvas=function(w,h) return {dimen={w=w,h=h}} end
+        K.put=function(c,child,x,y) return child end
+        K.label=function(c,text) labels[#labels+1]=text end
+        K.icon=function() return {} end;K.frame=function(c) return c end
+        K.button=function(o) return {o} end
+        local paragraph=e.AccountView.paragraph
+        e.AccountView.paragraph=function(k,c,text,x,y,w,size) labels[#labels+1]=text;return y+24 end
+        local v=e.AccountView.open("account");v.state={signedIn=true,username="reader",server="https://fixture.invalid",sync={set=true,origin="user"},opds={set=true,outcome="created"}}
+        v.page="result";v:paint();eq(v.dialog.title,"Your server");eq(v.dialog.intro,nil)
+        v.dialog.content(K,{},702,67,function() end)
+        local rendered=table.concat(labels,"|")
+        for _,text in ipairs({"Signed in as reader","https://fixture.invalid","Sync login","Kept the login you set.","OPDS login","Created for this reader."}) do ok(rendered:find(text,1,true),text) end
+        v:form("account");v.error=P.error("unauthorized");v:paint();labels={}
+        local ends=e.AccountView.notice(K,{},v.error,24,170,654)
+        ok(ends<v.dialog.startY,"error card ends before the first field")
+        eq(labels[1],v.error[1]);eq(labels[2],v.error[2]);eq(v.dialog.title,"Your server")
+        e.AccountView.paragraph=paragraph;v:close()
     end)
     test("account UI: only the neutral library port owns commands and state",function()
         local f=assert(io.open(root .. "ko/account.lua","rb")); local text=f:read("*a"); f:close()
