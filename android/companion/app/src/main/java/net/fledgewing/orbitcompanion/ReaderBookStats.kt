@@ -41,7 +41,7 @@ object ReaderBookStats {
                 mapOf("available" to true,"pages_read" to maxOf(visits?.first ?: 0,book.third),
                     "reading_seconds" to maxOf(visits?.second ?: 0,book.second),"days_start_to_finish" to days,
                     "started_date" to first,"started" to first?.let { LuaValue.str(LocalDate.parse(it).format(
-                        java.time.format.DateTimeFormatter.ofPattern("d MMM yyyy",java.util.Locale.getDefault()))) },
+                        java.time.format.DateTimeFormatter.ofPattern("d MMM yyyy",java.util.Locale.ENGLISH))) },
                     "started_days" to first?.let { ChronoUnit.DAYS.between(LocalDate.parse(it),
                         java.time.Instant.ofEpochSecond(now).atZone(java.time.ZoneId.systemDefault()).toLocalDate()).takeIf { n -> n>=0 } })
             }

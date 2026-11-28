@@ -61,9 +61,9 @@ object RetainedMetrics {
                 if(month in 0..11 && !date.isAfter(today)) totals[month]+=value
             }
             val maximum=totals.maxOrNull() ?: 0L
-            mapOf("state" to "ready","source" to source("days"),"labels" to (0L..11L).map { text(first.plusMonths(it).format(DateTimeFormatter.ofPattern("MMM"))) },
+            mapOf("state" to "ready","source" to source("days"),"labels" to (0L..11L).map { text(first.plusMonths(it).format(DateTimeFormatter.ofPattern("MMM",java.util.Locale.ENGLISH))) },
                 "levels" to totals.map { it.toDouble()/maxOf(1,maximum) },"total" to text(duration(totals.sum())),
-                "previous" to text("Previous month: ${duration(totals[10])}"),"period" to text(first.format(DateTimeFormatter.ofPattern("MMM yyyy"))+" – "+today.format(DateTimeFormatter.ofPattern("MMM yyyy"))))
+                "previous" to text("Previous month: ${duration(totals[10])}"),"period" to text(first.format(DateTimeFormatter.ofPattern("MMM yyyy",java.util.Locale.ENGLISH))+" – "+today.format(DateTimeFormatter.ofPattern("MMM yyyy",java.util.Locale.ENGLISH))))
         }
         return mapOf("metrics" to metrics,"state" to data["state"],"freshness" to data["freshness"],"row_count" to 1)
     }

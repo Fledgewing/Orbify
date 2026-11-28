@@ -82,3 +82,17 @@ receiver, test clock or data-reset route.
 Platforms: Android plugin and Companion share this corrected store/model. X4 Pro,
 X4 and X3 use their independent firmware collectors; their existing scope and
 measurement limits remain unchanged and are recorded in the feature matrix.
+
+## Date label review
+
+Android's root locale uses numeric placeholder month names (`M11`) for `MMM`.
+Battery Daily now explicitly uses English, matching the approved `Thu 26 Nov`
+labels. The same audit covers charge timestamps, Companion Battery's Data since
+and history labels, Stats year/month charts, record dates, weekday names, finish
+forecasts and Book info read dates. ISO storage/export dates remain unchanged.
+
+`BatteryDateLabelsTest` checks the projected daily/charge labels, all twelve Stats
+month names, record dates and monthly ranges with root and French device locales.
+The production build, lint and 27 targeted tests pass. The native recorder
+acceptance is repeated with the corrected formatter; see the date-label pair in
+the capture gallery.
