@@ -73,6 +73,15 @@ class AccountAdapterTest {
             "opds" to ServerCredentials.Login("https://library.invalid/api/v1","fixture-opds","fixture-private","user",legacyOwner)))
         assertTrue(k.calls.isEmpty()); assertEquals(0,k.syncCreates); assertEquals(0,k.opdsCreates)
         assertEquals(legacyOwner,k.adapter.owner()); assertEquals(legacyOwner,k.adapter.positionOwner())
+        assertEquals("fixture-sync",k.adapter.state()["username"])
+        assertEquals("https://library.invalid/api/v1",k.adapter.state()["server"])
+        k.credentials.adoptLegacy(mapOf("sync" to ServerCredentials.Login("https://other.invalid/api/v1","other","private-new","user")))
+        assertEquals("fixture-sync",k.adapter.state()["username"])
+        for (publicValue in listOf(k.adapter.state().toString(), k.logs.toString(), k.credentials.login("sync").toString())) {
+            assertFalse(publicValue.contains("a".repeat(32)))
+            assertFalse(publicValue.contains("fixture-private"))
+            assertFalse(publicValue.contains("private-new"))
+        }
         assertEquals(false,k.adapter.state()["signedIn"])
         assertEquals(true,(k.adapter.state()["sync"] as Map<*,*>)["available"])
         assertEquals(true,(k.adapter.state()["catalog"] as Map<*,*>)["cachedDetail"])

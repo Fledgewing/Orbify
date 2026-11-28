@@ -174,7 +174,10 @@ internal class BookOrbitServerAdapter(private val credentials: ServerCredentials
                 "outcome" to if (kind == "sync") accountState["connectorOutcome"] else "created") + ("available" to (c != null && (c.origin == "user" || accountState["signedIn"] == true)))
         }
         return mapOf("signedIn" to accountState["signedIn"], "expiresAt" to accountState["expiresAt"],
-            "username" to accountState["username"], "server" to accountState["server"],
+            // A legacy sync key cannot authenticate /auth/login. Publish only public
+            // draft fields; account tokens and connector keys never leave the adapter.
+            "username" to (accountState["username"] ?: credentials.login("sync")?.takeIf { it.adopted }?.user?.let(LuaValue::str)),
+            "server" to (accountState["server"] ?: credentials.login("sync")?.takeIf { it.adopted }?.server),
             "account" to mapOf("set" to (accountState["signedIn"] == true), "origin" to "user".takeIf { accountState["signedIn"] == true }),
             "sync" to status("sync"), "opds" to status("opds"), "owner" to sourceOwner,
             "catalog" to mapOf("canWriteStatus" to (sourceOwner!=null && sourceOwner==positionOwner()),"cachedDetail" to (legacy!=null || credentials.login("sync")?.let { it.adopted && it.owner()==sourceOwner }==true),"canRefresh" to (legacy!=null || credentials.login("sync")?.owner()==sourceOwner)))

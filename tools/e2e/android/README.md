@@ -257,6 +257,15 @@ The picker uses immutable `twelveHour` metadata; Done previews through the
 companion validator and only the outer Save persists. Unknown-clock UI routes its
 connection action to existing companion Wi-Fi controls without claiming clock sync.
 
+NAV Home routing and bottom-zone input: after setup, run `python3 tools/e2e/android/nav_home.py
+--serial emulator-N --out <evidence>`. This selects the companion as the emulator's HOME,
+opens its retained app-icon task first, and injects actual Android Home keys from
+both a book and BookSync Home. It checks single/double routing, then taps the
+bottom zone with the saved native menu preference set to swipe-only. It captures
+screens, logcat, task state and a JSON receipt. The synthetic covered library uses
+the same fake server interface as the other reviews. It leaves this disposable
+emulator configured for NAV; never point it at a reader.
+
 
 Numeric-keypad physical-edge proof: after the fixture setup and `home.seed`, run
 `numeric_keypads.py --serial emulator-N --out <evidence>` at 1404×1872 / 300 dpi.
@@ -278,3 +287,14 @@ unavailable capabilities, the dedicated editor bar and the header gear/More shee
 Search is verified in the native window stack because its virtual keyboard is the
 topmost widget. The temporary capability double wraps only the presentation port
 and is restored in `finally`; no server endpoint or shipping fixture route is added.
+
+
+SIGNIN: after setup on a dedicated 1404×1872/300 dpi AVD, run
+`python3 tools/e2e/android/signin.py --serial emulator-N --out <evidence>`.
+The flow checks each native editor and action area above the keyboard, retained
+field drafts, enabled submit, fixture-adapter error and success, and signed-in
+summary. Its upgrade image renders the adapter's public prefill contract;
+`AccountAdapterTest` and `LegacyLoginAdoptionTest` establish real encrypted import,
+idempotency and secret redaction. It holds only the fixture completion callback
+for a deterministic in-flight capture. Approved/native pairs are under
+`docs/review/SIGNIN/`.
