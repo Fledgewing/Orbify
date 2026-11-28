@@ -1,13 +1,13 @@
-11-28 11:46:09.191  3249  3249 I OrbitCompanion: home press: START_KOREADER
-11-28 11:46:09.294  3249  3249 I OrbitCompanion: home: booksync -> command home
-11-28 11:46:11.007  3249  3249 I OrbitCompanion: koreader started command=home held=landscape (home press) in 1713 ms
-11-28 11:46:36.277  3249  3249 I OrbitCompanion: home press: START_KOREADER
-11-28 11:46:36.278  3249  3249 I OrbitCompanion: home: booksync -> command home
-11-28 11:46:36.284  3249  3249 I OrbitCompanion: koreader started command=home held=landscape (home press) in 6 ms
-11-28 11:46:37.504  3249  3249 I OrbitCompanion: home press: SHOW_LAUNCHER
-11-28 11:46:49.255  3249  3249 I OrbitCompanion: home press: START_KOREADER
-11-28 11:46:49.256  3249  3249 I OrbitCompanion: home: booksync -> command home
-11-28 11:46:49.260  3249  3249 I OrbitCompanion: koreader started command=home held=landscape (home press) in 4 ms
-11-28 11:46:50.088  3249  3249 I OrbitCompanion: home press: SHOW_LAUNCHER
-11-28 11:46:58.969  5263  5312 I KOReader: OrbitAndroid: NAV: physical bottom-zone tap -> reader-bottom-panel; saved activate_menu=swipe
-11-28 11:47:00.738  5263  5312 I KOReader: OrbitAndroid: NAV: bottom-edge swipe did not open a reader menu
+11-28 11:50:28.288  8874  8874 I OrbitCompanion: home press: START_KOREADER
+11-28 11:50:28.289  8874  8874 I OrbitCompanion: home: booksync -> command home
+11-28 11:50:28.308  8874  8874 I OrbitCompanion: koreader started command=home held=landscape (home press) in 18 ms
+11-28 11:50:38.802  8874  8874 I OrbitCompanion: home press: START_KOREADER
+11-28 11:50:38.804  8874  8874 I OrbitCompanion: home: booksync -> command home
+11-28 11:50:38.823  8874  8874 I OrbitCompanion: koreader started command=home held=landscape (home press) in 19 ms
+11-28 11:50:39.369  8874  8874 I OrbitCompanion: home press: SHOW_LAUNCHER
+11-28 11:50:46.760  8874  8874 I OrbitCompanion: home press: START_KOREADER
+11-28 11:50:46.760  8874  8874 I OrbitCompanion: home: booksync -> command home
+11-28 11:50:46.783  8874  8874 I OrbitCompanion: koreader started command=home held=landscape (home press) in 23 ms
+11-28 11:50:47.263  8874  8874 I OrbitCompanion: home press: SHOW_LAUNCHER
+11-28 11:51:00.036  9043  9080 I KOReader: OrbitAndroid: NAV: physical bottom-zone tap -> reader-bottom-panel; saved activate_menu=swipe
+11-28 11:51:02.616  9043  9080 I KOReader: OrbitAndroid: NAV: bottom-edge swipe did not open a reader menu

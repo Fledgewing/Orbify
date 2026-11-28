@@ -61,7 +61,7 @@ panel references come from the approved BookSync Home mockups.
 ## Validation and remaining differences
 
 - 26 targeted JVM tests; `lintDebug`.
-- 354 Lua flows; 276 logic tests plus 13 Home presentation assertions.
+- 356 Lua flows; 276 logic tests plus 13 Home presentation assertions.
 - Pinned KOReader source-symbol compatibility; optional koreader-base scan not supplied.
 - Four feature-registry checks.
 - Native emulator checks and frame captures in `receipt.json`; Home log excerpt in `home-log.txt`.
