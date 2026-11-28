@@ -66,8 +66,8 @@ use KOReader's document pagination. Missing/unknown totals show no progress grou
 
 ## W31 correction (maintainer brief approved)
 
-The preview.1 regression is corrected: Small/Medium/Large select fixed 14/18/22
-point faces. Each strip measures one bold text line and adds one scaled pixel of
+The preview.1 regression is corrected: Small/Medium/Large select fixed 12/18/22
+point faces. Small uses regular text; Medium and Large use bold. Each strip measures its selected text line and adds one scaled pixel of
 padding per edge. Neither native footer height nor page margins enlarge the text
 or battery. Horizontal anchors follow scaled book margins or rendered PDF bounds;
 the battery group retains its four scaled pixel inset and gaps.
@@ -211,3 +211,12 @@ A single Refresh tap now checks for a running Full refresh before network checks
 or normal refresh notices. It expands that run's existing progress badge with the
 latest status, leaving the run and catalog view intact. Long press keeps its
 existing Full refresh behavior.
+
+## PANEL correction on 0.12.1
+
+The 0.11 Small-weight repair (#141, `419bf7af`) is present in
+`v0.11.4-rc.1` but is absent from the ancestry of `feature/0.12.1`.
+The interface extraction (#184) and reader-panel fix (#263) retained that older
+14 pt bold implementation. PANEL restores 12 pt regular Small measurement and
+painting for both the clock and bottom strip, preserving the later session toggles.
+Regression tests cover regular Small and bold Medium/Large without rewriting saved settings.

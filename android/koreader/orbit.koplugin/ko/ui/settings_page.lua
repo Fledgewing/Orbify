@@ -70,7 +70,7 @@ function SettingsPage.new(o)
         end
         local labelY=row.sub and (rh-p(42))/2 or (rh-p(23))/2
         if row.card then labelY=p(15) end
-        K.label(rc,row.text,x,labelY,rw-x-dw-p(row.callback and detail and 43 or 18),row.size or (row.section and "caption" or o.root and "body" or "small"),{bold=row.bold~=false,serif=row.serif,muted=row.enabled==false})
+        K.label(rc,row.text,x,labelY,rw-x-dw-p(row.callback and detail and 43 or 18),row.size or (row.section and "caption" or o.root and "body" or "small"),{bold=row.bold~=false,serif=row.serif,face_func=row.face_func,muted=row.enabled==false})
         if row.card then
             local lines={};for line in (row.sub or ""):gmatch("[^\n]+") do lines[#lines+1]=line end
             K.put(rc,K.segments{w=rw-p(24),h=p(58),items={"Battery saver","Balanced","Always current"},selected=({["Battery saver"]=1,Balanced=2,["Always up to date"]=3})[lines[1]],onChange=row.cardChange},p(12),p(42))

@@ -21,7 +21,7 @@ def review(device, out):
     for field, value in [('server', 'https://fixture.example.test'), ('username', 'reader'), ('password', 'wrong')]:
         device.command('AccountView.active:edit(' + json.dumps(field) + ');AccountView.active.editor:setInputText(' + json.dumps(value) + ');return true')
         shot('editing-' + field)
-        device.command('local e=AccountView.active.editor;local f=e.dialog_frame.dimen;local k=e._input_widget.keyboard.dimen;assert(f.y+f.h<=k.y,"editor actions overlap keyboard");return true')
+        device.command('local e=AccountView.active.editor;local f=e:getButtonById("field").dimen;local d=e:getButtonById("done").dimen;local k=e._input_widget.keyboard.dimen;assert(f.h==BookSyncUI.new().px(52));assert(f.y+f.h<=k.y and d.y+d.h<=k.y,"editor actions overlap keyboard");return true')
         device.command('AccountView.active.editor:onCloseDialog();assert(AccountView.active.' + field + '==' + json.dumps(value) + ');return true')
     shot('filled-form')
     # Hold only the fixture completion callback so the real in-flight page can
@@ -39,6 +39,9 @@ def review(device, out):
         time.sleep(.2)
     device.command('assert(AccountView.active.error);return true')
     shot('error')
+    for code in ('unavailable', 'too-old', 'two-step'):
+        device.command('local v=AccountView.active;v.error=AccountPlan.error(' + json.dumps(code) + ');v:paint();return true')
+        shot('error-' + code)
     device.command('AccountView.active:edit("password");AccountView.active.editor:setInputText("fixture");AccountView.active.editor:onCloseDialog();AccountView.active.dialog:getButtonById("save").callback();return true')
     deadline=time.monotonic()+20
     while device.command('return AccountView.active.busy and "busy" or "done"') == 'busy':
@@ -46,13 +49,16 @@ def review(device, out):
         time.sleep(.2)
     device.command('assert(AccountView.active.state.signedIn);assert(AccountView.active.page=="result");return true')
     shot('signed-in-result')
+    device.command('local v=AccountView.active;v.fixtureState=v.state;v.state={signedIn=true,server="https://fixture.example.test",username="reader",sync={set=true,origin="user"},opds={set=true,origin="account",outcome="created"}};v:paint();return true')
+    shot('result-kept-created')
+    device.command('local v=AccountView.active;v.state=v.fixtureState;v.fixtureState=nil;return true')
     device.command('AccountView.active.dialog:getButtonById("done").callback();return true')
     shot('signed-in')
     # Native rendering of the adapter's public upgrade contract. JVM adoption tests
     # establish the real encrypted import; this fixture must not invent account tokens.
     device.command('local v=AccountView.active;v.state={signedIn=false,server="https://fixture.example.test/api/v1",username="reader",sync={set=true,available=true,origin="user"}};v:form("account");assert(v.password==nil);return true')
     shot('adopted-sync-prefill')
-    (out/'checks.json').write_text(json.dumps({'size':[1404,1872],'dpi':300,'drafts':'native editor Back commits each field','submit':'native save button to fixture ServerAdapter','upgrade':'native public-state rendering; encrypted import/idempotency/redaction verified by JVM tests'},indent=2)+'\n')
+    (out/'checks.json').write_text(json.dumps({'size':[1404,1872],'dpi':300,'drafts':'native editor Back commits each field','submit':'native save button to fixture ServerAdapter','editor':'single visible line; field and Done above docked keyboard','upgrade':'native public-state rendering; encrypted import/idempotency/redaction verified by JVM tests'},indent=2)+'\n')
 
 if __name__ == '__main__':
     p=argparse.ArgumentParser(description=__doc__)

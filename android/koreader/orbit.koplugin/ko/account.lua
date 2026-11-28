@@ -18,7 +18,7 @@ function AccountView.open(kind)
 end
 function AccountView:close()
     self.alive=false; self:retireCommand(); self.password=nil
-    if self.editor then UIManager:close(self.editor);self.editor=nil end
+    if self.editor then self.editor._input_widget:onCloseKeyboard(); UIManager:close(self.editor);self.editor=nil end
     if self.dialog then UIManager:close(self.dialog); self.dialog=nil end
     if self.backdrop then UIManager:close(self.backdrop);self.backdrop=nil end
     if AccountView.active==self then AccountView.active=nil end
@@ -69,32 +69,68 @@ function AccountView:command(op,args)
     self.pending_cancel=retire
     args.password=nil
 end
+-- Measured kit text: long identities and translated copy grow the card, not clip.
+function AccountView.paragraph(K,c,text,x,y,w,size,options)
+    options=options or {}
+    local sample=K.text{text="",w=w,size=size or "small",serif=options.serif}
+    local textWidget=require("ui/widget/textboxwidget"):new{text=text,width=w,face=sample.face,
+        bold=options.bold or false,fgcolor=options.muted and K.gray or K.black}
+    sample:free();K.put(c,textWidget,x,y)
+    return y+textWidget:getSize().h
+end
+function AccountView.notice(K,c,error,x,y,w)
+    local p=K.px;local card=K.canvas(w,p(160))
+    K.put(card,K.icon{name="notice-warning",w=p(22)},p(14),p(14))
+    local bottom=AccountView.paragraph(K,card,error[1],p(46),p(12),w-p(60),"small",{bold=true})
+    bottom=AccountView.paragraph(K,card,error[2],p(46),bottom+p(5),w-p(60),"caption")+p(14)
+    local fitted=K.canvas(w,bottom);for _,child in ipairs(card) do fitted[#fitted+1]=child end
+    K.put(c,K.frame(fitted,{w=w,h=bottom,radius=p(12),border=p(2)}),x,y)
+    return y+bottom
+end
 function AccountView:edit(field)
     if self.busy then return end
-    local dialog
+    local dialog,input
+    local K=BookSyncUI.new();local p=K.px
+    local label=({server="Server",username="User name",password="Password"})[field]
+    local hint=({server="Include https:// and your server address.",username="Use the user name for your server account.",password="Enter your server password. It stays hidden."})[field]
     local function clear()
-        dialog:setInputText(""); dialog.input=""; UIManager:close(dialog)
+        input:setText("");input:onCloseKeyboard();UIManager:close(dialog)
         self.editor=nil
     end
     local function use()
-        local value=dialog:getInputText()
+        local value=input:getText()
         local max=field=="server" and 2048 or field=="username" and 100 or 1024
-        if #value<=max then self[field]=value; self.edited[field]=true; self.error=nil
-        else self.error={"That entry is too long","Shorten it and try again.",field} end
-        clear(); self.focus=field; self:paint(); return true
+        if #value<=max and not value:find("[\r\n]") then self[field]=value;self.edited[field]=true;self.error=nil
+        else self.error={"Check this entry","Use one line and shorten it if needed.",field} end
+        clear();self.focus=field;self:paint();return true
     end
-    dialog=require("ui/widget/inputdialog"):new{title=({server="Server",username="User name",password="Password"})[field],
-        input=field=="password" and "" or self[field],text_type=field=="password" and "password" or nil,
-        fullscreen=true, allow_newline=false, enter_callback=use,
-        -- KOReader sizes fullscreen before adding its password-toggle row. Omit
-        -- that optional row so Done stays above the keyboard; input stays masked.
-        inputtext_class=field=="password" and require("ui/widget/inputtext"):extend{show_password_toggle=false} or nil,
-        buttons={{{text="Cancel",callback=function() clear();self:paint() end},{text="Done",callback=use}}}}
-    -- Native Back/outside dismissal is also a draft commit. Cancel alone discards.
+    local function cancel() clear();self:paint();return true end
+    local sample=K.text{text="",w=p(600),size="body"};local face=sample.face;sample:free()
+    input=require("ui/widget/inputtext"):new{text=field=="password" and "" or self[field],
+        text_type=field=="password" and "password" or nil,show_password_toggle=false,
+        width=Device.screen:getWidth()-p(80),height=p(24),padding=0,margin=0,bordersize=0,scroll=true,
+        face=face,parent=self.dialog,enter_callback=use}
+    dialog=SettingsPage.new{title="Sign in to your server",subtitle=label,rows={},onBack=use,
+        content=function(kit,c,w,y,put)
+            kit.label(c,label,p(24),p(94),w-p(48),"medium",{bold=true})
+            kit.label(c,hint,p(24),p(126),w-p(48),"small",{muted=true})
+            local box=kit.canvas(w-p(48),p(52));kit.put(box,input,p(16),p(14))
+            put(kit.frame(box,{w=w-p(48),h=p(52),radius=p(12),border=p(2)}),p(24),p(160),"field")
+            local aw=(w-p(60))/2
+            put(kit.button{text="Cancel",w=aw,h=p(52),variant="outline",callback=cancel},p(24),p(236),"cancel")
+            put(kit.button{text="Done",w=aw,h=p(52),callback=use},p(36)+aw,p(236),"done")
+            return p(288)
+        end}
+    input.parent=dialog
+    dialog._input_widget=input
     dialog.onCloseDialog=use
+    dialog.getInputText=function() return input:getText() end
+    dialog.setInputText=function(_,value) input:setText(value) end
+    -- Retain the controller's native input contract for button and keyboard callers.
+    dialog.buttons={{{text="Cancel",callback=cancel},{text="Done",callback=use}}}
     self.editor=dialog
     UIManager:show(dialog) -- gate: user action (account keyboard)
-    dialog:onShowKeyboard()
+    input:onShowKeyboard()
 end
 function AccountView:paint()
     if not self.alive then return end
@@ -146,7 +182,7 @@ function AccountView:paint()
         row("keep",out and "Stay signed in" or "Keep it",function() self:back() end)
         row("confirm",out and "Sign out" or "Remove",function() self:command(out and "account.signOut" or "login.remove",{kind=self.kind}) end,not self.busy)
     elseif self.page=="result" then
-        title="Signed in as " .. (a.username or "your account") .. "\n" .. table.concat(self.result,"\n")
+        title="Your server"
         row("done","Done",function() self.page="summary"; self.focus=self.returnFocus; self:paint() end)
     else
         title=self.kind=="account" and "Sign in to your server" or AccountPlan.names[self.kind] .. " · " .. AccountPlan.status(AccountPlan.login(a,self.kind)) .. "\n" ..
@@ -170,7 +206,6 @@ function AccountView:paint()
         end,not self.busy and self.server~="" and self.username~="" and self.password~=nil and self.password~="")
     end
     if self.error then
-        title=title .. "\n" .. self.error[1] .. "\n" .. self.error[2]
         if self.error[3]=="phone" then row("phone","Phone setup · on the X4 build",function() end) end
     end
     assert(#buttons<=Budgets.get("screens","account-" .. self.page).displayRows,"Account display row budget exceeded")
@@ -201,7 +236,7 @@ function AccountView:paint()
     end
     local scale=Device.screen:getWidth()/702
     local dialog=SettingsPage.new{title=self.page=="form" and "Your server" or heading or title,subtitle="BookSync settings",
-        modal=false,startY=self.page=="form" and scale*175 or nil,intro=self.page~="form" and subtitle or nil,rows=display,onBack=function() self:back() end,
+        modal=false,startY=self.page=="form" and scale*(self.error and 275 or 175) or nil,intro=self.page~="form" and subtitle or nil,rows=display,onBack=function() self:back() end,
         content=function(K,c,w,y,put)
             if hasActions then
                 local p=K.px
@@ -209,16 +244,42 @@ function AccountView:paint()
                     K.label(c,heading or title,p(24),p(88),w-p(48),20,{serif=true,bold=true})
                     K.label(c,"Use your server account, once.",p(24),p(120),w-p(48),"caption")
                     K.label(c,"BookSync then sets up sync and OPDS for you.",p(24),p(140),w-p(48),"caption")
-                    K.label(c,self.error and self.error[1] or "Tap a field to edit it. Done or Back keeps your entry.",p(24),y+p(7),w-p(48),"caption",{bold=self.error~=nil,muted=not self.error})
-                    if self.error then K.label(c,self.error[2],p(24),y+p(28),w-p(48),"caption") end
+                    if self.error then AccountView.notice(K,c,self.error,p(24),p(170),w-p(48)) end
+                    K.label(c,"Tap a field to edit it. Done or Back keeps your entry.",p(24),y+p(7),w-p(48),"caption",{muted=true})
+                elseif self.page=="result" then
+                    local cw=w-p(48);local card=K.canvas(cw,p(700))
+                    K.put(card,K.icon{name="check",w=p(24)},p(18),p(21))
+                    local bottom=AccountView.paragraph(K,card,"Signed in as "..(a.username or "your account"),p(52),p(20),cw-p(72),"medium",{bold=true})
+                    bottom=AccountView.paragraph(K,card,a.server or self.server or "Your server",p(20),bottom+p(10),cw-p(40),"small",{muted=true})
+                    bottom=AccountView.paragraph(K,card,"BookSync used your server account to set up the rest:",p(20),bottom+p(20),cw-p(40),"small")+p(12)
+                    for _,kind in ipairs({"sync","opds"}) do
+                        local l=AccountPlan.login(a,kind)
+                        local what=not l.set and "Not set up yet. Open Your server to finish setup."
+                            or l.origin=="user" and "Kept the login you set."
+                            or l.outcome=="created" and "Created for this reader."
+                            or "Found the login already on your server."
+                        K.label(card,AccountPlan.names[kind],p(20),bottom,p(150),"small",{bold=true})
+                        bottom=AccountView.paragraph(K,card,what,p(180),bottom,cw-p(200),"small")+p(12)
+                        local line=K.frame(K.canvas(cw-p(40),p(1)),{w=cw-p(40),h=p(1),background=K.light})
+                        K.put(card,line,p(20),bottom);bottom=bottom+p(16)
+                    end
+                    if AccountPlan.login(a,"sync").origin=="user" or AccountPlan.login(a,"opds").origin=="user" then
+                        bottom=AccountView.paragraph(K,card,"To use the account’s login instead, open it in Your server and choose Replace with the account’s.",p(20),bottom,cw-p(40),"caption",{muted=true})+p(16)
+                    end
+                    local actionY=bottom
+                    bottom=bottom+p(72)
+                    local fitted=K.canvas(cw,bottom);for _,child in ipairs(card) do fitted[#fitted+1]=child end
+                    put(K.frame(fitted,{w=cw,h=bottom,radius=p(18),border=p(1.5)}),p(24),p(88),"success")
+                    put(K.button{text="Done",w=p(110),h=p(52),callback=actions[1].callback},p(44),p(88)+actionY,"done")
+                    return p(88)+bottom
                 end
                 local aw=(w-p(48)-p(12)*(#actions-1)) / math.max(1,#actions)
                 for i,r in ipairs(actions) do
                     local button=K.button{text=r.text,w=aw,h=p(52),enabled=r.enabled,variant=i==#actions and "solid" or "outline",callback=r.callback}
                     if r.enabled==false then button[1].background=K.tile;button[1].color=K.rule end
-                    put(button,p(24)+(i-1)*(aw+p(12)),y+p(self.error and 65 or 30),r.id)
+                    put(button,p(24)+(i-1)*(aw+p(12)),y+p(30),r.id)
                 end
-                return y+p(self.error and 65 or 30)+p(52)
+                return y+p(30)+p(52)
             end
         end}
     dialog.buttons=buttons

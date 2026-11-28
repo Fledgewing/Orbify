@@ -132,7 +132,7 @@ function ReaderPanel.show(ui, screen, key, reuse, attempt)
     local native=controls and controls.items and controls.items[1] or {}
     local caps = not bottom and paint:read("capabilities", {limit=1}) or {}
     local account=caps.account or {}
-    local m = ReaderPanelPlan.model(result, battery,ui and ui.document and Library.readerMetadata(ui))
+    local m = ReaderPanelPlan.model(result, battery,screen~="details" and ui and ui.document and Library.readerMetadata(ui))
     paint:flush()
     local rows = {
         {kind="title", text=m.title}, {kind="label", text=m.author},

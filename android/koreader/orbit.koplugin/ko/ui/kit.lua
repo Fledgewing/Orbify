@@ -16,7 +16,7 @@ function BookSyncUI.new(scale)
         space={xs=4,sm=8,gap=12,pad=16,edge=20},line={hair=1.5,control=1.5,card=2,focus=3},
         radius={cover=3,small=10,card=16,sheet=20},tap=52,coverRatio=2/3,
         face={display="NotoSerif-Regular.ttf",ui="NotoSans-Regular.ttf"}}
-    K.icons={chevR=true,search=true,home=true,play=true,more=true,check=true,sync=true,feather=true,sparkle=true,calendar=true,stack=true,clock=true,books=true,toc=true,bookmark=true,["goto"]=true,info=true,kmenu=true,plus=true,minus=true,x=true,edit=true,trash=true,resize=true,arrowL=true,arrowR=true,arrowU=true,arrowD=true}
+    K.icons={sun=true,moon=true,chevR=true,search=true,home=true,play=true,more=true,check=true,sync=true,feather=true,sparkle=true,calendar=true,stack=true,clock=true,books=true,toc=true,bookmark=true,["goto"]=true,info=true,kmenu=true,plus=true,minus=true,x=true,edit=true,trash=true,resize=true,arrowL=true,arrowR=true,arrowU=true,arrowD=true}
     K.black,K.white,K.gray,K.light=BB.COLOR_BLACK,BB.COLOR_WHITE,BB.Color8(0x55),BB.Color8(0xcf)
     K.tile,K.rule=BB.Color8(0xec),K.black
     function K.px(n) return math.floor(n*K.scale+.5) end
@@ -25,7 +25,13 @@ function BookSyncUI.new(scale)
     function K.text(o)
         local size=type(o.size)=="number" and o.size or K.tokens.type[o.size or "body"]
         -- Font:getFace scales point sizes by DPI; our layout is already in pixels.
-        local face=Font:getFace(K.tokens.face[o.serif and "display" or "ui"],K.px(size)*1000/Device.screen:scaleBySize(1000))
+        local points=K.px(size)*1000/Device.screen:scaleBySize(1000)
+        local face
+        if o.face_func then
+            local ok,preview=pcall(o.face_func,points)
+            if ok then face=preview end
+        end
+        face=face or Font:getFace(K.tokens.face[o.serif and "display" or "ui"],points)
         return Text:new{text=tostring(o.text or ""),face=face,max_width=math.max(1,o.w),
             fgcolor=o.ink and K.white or o.muted and K.gray or K.black,bold=o.bold or false}
     end
