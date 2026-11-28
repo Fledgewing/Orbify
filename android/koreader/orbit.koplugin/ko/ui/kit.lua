@@ -112,8 +112,11 @@ function BookSyncUI.new(scale)
     function K.cover(o)
         local w=o.w;local h=o.h or math.floor(w/K.tokens.coverRatio)
         local c=K.canvas(w,h)
-        if o.file then
-            K.put(c,require("ui/widget/imagewidget"):new{file=o.file,width=w,height=h,scale_factor=0},0,0)
+        if o.image or o.file then
+            -- A sheet may lend its open-document cover across cold rebuilds.
+            -- ImageWidget owns scaled copies; the sheet releases the original.
+            K.put(c,require("ui/widget/imagewidget"):new{image=o.image,image_disposable=not o.image,
+                file=o.file,width=w,height=h,scale_factor=0},0,0)
         else
             K.label(c,o.title or "Untitled",K.px(8),math.floor(h*.28),w-K.px(16),"small",{serif=true,bold=true})
             K.label(c,o.author or "BookSync",K.px(8),h-K.px(30),w-K.px(16),"caption",{muted=true})

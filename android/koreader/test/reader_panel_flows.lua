@@ -56,6 +56,7 @@ return function(here, test, ok, eq, audit)
             getTopmostVisibleWidget=function() return W.top end}
         E.wrap=function(t,k,f) t[k]=f(t[k]) end
         E.require=function(name)
+            if name=="util" then return {htmlToPlainText=function(value) W.html_input=value;return W.plain_description or value end} end
             if name=="device" then return {hasFrontlight=function() return W.hardware end,hasNaturalLight=function() return W.warmth_supported end,
                 getPowerDevice=function() return W.power end,screen={getWidth=function() return 600*(W.scale or 1) end,getHeight=function() return 800*(W.scale or 1) end,scaleBySize=function(_,n) return math.ceil(n*(W.scale or 1)) end}} end
             if name=="document/credocument" then return {engineInit=function() return {getFontFaces=function() return W.fonts or {} end,getFontFaceFilenameAndFaceIndex=function(face) if face==W.missing_font then return nil end;return face .. ".ttf",W.font_indexes and W.font_indexes[face] or 0 end} end} end
@@ -962,20 +963,63 @@ return function(here, test, ok, eq, audit)
         local m=E.Library.readerMetadata(ui);eq(m.total_pages,200);eq(m.description,"Native EPUB description")
     end)
 
+    test("Book info: embedded cover is loaded once per open and released once across rebuilds",function()
+        local W,E=world();local loads,frees=0,0
+        W.book.items[1].cover_path="/cache/library-cover.png"
+        local image
+        W.ui.document.getCoverPageImage=function()
+            loads=loads+1;image={free=function() frees=frees+1 end};return image
+        end
+        E.ReaderPanel.show(W.ui,"reader-top-panel");eq(loads,0)
+        E.ReaderPanel.show(W.ui,"book-info")
+        local s=E.ReaderPanel.sheet;eq(loads,1);eq(s.document_cover,image)
+        local borrowed=0
+        local function visit(w)
+            if type(w)~="table" then return end
+            if w.image==image then eq(w.image_disposable,false);borrowed=borrowed+1 end
+            for _,v in ipairs(w) do visit(v) end
+        end
+        visit(s);eq(borrowed,1,'the cover image replaces the text placeholder')
+        E.ReaderPanel.show(W.ui,"book-info",nil,s)
+        eq(loads,1);eq(frees,0);eq(s.document_cover,image)
+        s:free();s:onCloseWidget();eq(frees,1)
+        E.ReaderPanel.close()
+        E.ReaderPanel.show(W.ui,"book-info");eq(loads,2)
+        E.ReaderPanel.sheet:onCloseWidget();eq(frees,2)
+    end)
+    test("Book info: absent or unreadable embedded cover retains the library fallback",function()
+        for _,getter in ipairs({function() return nil end,function() error('invalid embedded image') end}) do
+            local W,E=world();W.book.items[1].cover_path="/cache/library-cover.png"
+            W.ui.document.getCoverPageImage=getter
+            E.ReaderPanel.show(W.ui,"book-info")
+            local s=E.ReaderPanel.sheet;eq(s.document_cover,nil)
+            local found=false
+            local function visit(w)
+                if type(w)~="table" then return end
+                if w.file=="/cache/library-cover.png" then found=true end
+                for _,v in ipairs(w) do visit(v) end
+            end
+            visit(s);ok(found)
+        end
+    end)
     test("reader panels: signed-out unindexed open book uses native scalars and cached pace",function()
-        local W,E=world();W.missing=true;W.caps={};W.book={items={}}
+        local W,E=world();W.caps={};W.book={items={{stats={reading_seconds=3900,pages_read=6,started="23 Nov 2026"}}}}
         local ui=W.ui
-        ui.doc_props={title="Local book",authors="Local author"}
+        ui.doc_props={title="Stale title",description="Stale description"}
+        ui.document.getProps=function() return {title="Local book",authors="Local author",description="<p>Document &amp; description</p>"} end
+        W.plain_description="Document & description"
         ui.document.info.number_of_pages=462;ui.view.state.page=7
         local loads=0
         ui.toc={fillToc=function(self) loads=loads+1;self.toc={{page=1,title="Opening"},{page=15,title="The journey"}} end}
         E.OrbitAndroid.onReaderReady({ui=ui});eq(loads,1)
         ui.toc.fillToc=function() error("panel paint must never load TOC") end
-        ui.statistics={settings={is_enabled=true},avg_time=30,book_read_time=180,book_read_pages=6}
+        ui.statistics={settings={is_enabled=true},avg_time=30,book_read_time=0,book_read_pages=0}
         E.ReaderPanel.show(ui,"reader-top-panel")
         local s=E.ReaderPanel.sheet
         eq(s.model.title,"Local book");eq(s.model.author,"Local author")
-        eq(s.model.time,"3 min reading time");eq(s.model.pages,"6 pages read")
+        eq(s.model.time,"1 h 05 m");eq(s.model.pages,"6 pages read")
+        eq(s.model.started,"23 Nov 2026");eq(s.model.description,"Document & description")
+        eq(W.html_input,"<p>Document &amp; description</p>")
         eq(s.model.progress,7/462);eq(s.native.chapter,"Chapter 1 of 2")
         eq(s.native.time_left,"3 h 48 m left in book")
         E.ReaderPanel.show(ui,"reader-bottom-panel")

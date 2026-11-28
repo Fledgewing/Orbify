@@ -420,7 +420,7 @@ function ReaderSurface.build(sheet)
     else
         local m=sheet.model
         header(sheet.screen=="details" and "Full details" or "Book info")
-        put(K.cover{w=p(132),h=p(198),title=m.title,author=m.author,file=m.cover_path},22,96)
+        put(K.cover{w=p(132),h=p(198),title=m.title,author=m.author,file=m.cover_path,image=sheet.document_cover},22,96)
         label(m.title,170,96,480,"title",{serif=true,bold=true})
         label(m.author,170,133,480,"body")
         if m.series_line then
