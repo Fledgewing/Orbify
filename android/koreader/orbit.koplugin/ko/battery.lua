@@ -129,7 +129,7 @@ function BatteryUI.create()
         local result=paint:battery()
         self.metrics=paint:flush()
         local plan=BatteryWidgetPlan.page(result,self.tab,self.page)
-        local K=BookSyncUI.new();local p=K.px
+        local K=CatalogUI.kit();local p=K.px
         local w,h=self.dimen.w,self.dimen.h
         local edge=p(25);local width=w-2*edge
         local c=K.canvas(w,h)
@@ -213,26 +213,36 @@ function BatteryUI.create()
                 K.label(c,"± is one standard error. Reading uses measured screen-on time.",edge,y,width,"caption",{muted=true})
             end
         elseif self.tab==3 then
-            local dayW,screenW=p(108),p(100)
+            local d=BatteryWidgetPlan.display(result)
+            local hasPages,hasRefreshes=false,false
+            for _,r in ipairs(d.daily or {}) do
+                hasPages=hasPages or r.pages~=nil;hasRefreshes=hasRefreshes or r.refreshes~=nil
+            end
+            local dayW,screenW=p(108),p(74)
+            local rightX=w-edge
+            local refreshX=hasRefreshes and rightX-p(70) or nil
+            if refreshX then rightX=refreshX-p(12) end
+            local pagesX=hasPages and rightX-p(64) or nil
+            if pagesX then rightX=pagesX-p(12) end
+            local screenX=rightX-screenW
+            local chartX=edge+dayW
             K.label(c,"Day",edge,y,dayW,"caption",{bold=true})
-            K.label(c,"% used",edge+dayW,y,width-dayW-screenW,"caption",{bold=true})
-            K.label(c,"Screen on",w-edge-screenW,y,screenW,"caption",{bold=true})
+            K.label(c,"% used",chartX,y,screenX-chartX-p(12),"caption",{bold=true})
+            K.label(c,"Screen on",screenX,y,screenW,"caption",{bold=true})
+            if pagesX then K.label(c,"Pages",pagesX,y,p(64),"caption",{bold=true}) end
+            if refreshX then K.label(c,"Refreshes",refreshX,y,p(70),"caption",{bold=true}) end
             y=y+p(25);rule(y,true)
-            local graphW=width-dayW-screenW-p(72)
+            local graphW=math.min(p(150),screenX-chartX-p(96))
             for _,r in ipairs(plan.rows) do
                 K.label(c,r.day,edge,y+p(26),dayW-p(8),"small",{bold=true})
                 local barW=math.floor(graphW*math.max(0,math.min(1,r.graph_fraction or r.fraction or 0)))
-                if barW>0 then K.put(c,K.frame(K.canvas(barW,p(12)),{w=barW,h=p(12),ink=true,radius=p(2)}),edge+dayW,y+p(31)) end
-                K.label(c,r.used,edge+dayW+barW+p(8),y+p(26),p(64),"small",{bold=true})
-                if r.charged then K.put(c,require("ui/widget/imagewidget"):new{file=SOURCE_DIR.."/ko/ui/icons/charge.svg",width=p(16),height=p(16),is_icon=true,alpha=true},edge+dayW+barW+p(57),y+p(29)) end
-                K.label(c,r.screen,w-edge-screenW,y+p(26),screenW,"small")
+                if barW>0 then K.put(c,K.frame(K.canvas(barW,p(12)),{w=barW,h=p(12),ink=true,radius=p(2)}),chartX,y+p(31)) end
+                K.label(c,r.used,chartX+barW+p(8),y+p(26),p(48),"small",{bold=true})
+                if r.charged then K.put(c,require("ui/widget/imagewidget"):new{file=SOURCE_DIR.."/ko/ui/icons/charge.svg",width=p(16),height=p(16),is_icon=true,alpha=true},chartX+barW+p(57),y+p(29)) end
+                K.label(c,r.screen,screenX,y+p(26),screenW,"small")
+                if pagesX then K.label(c,r.pages or "—",pagesX,y+p(26),p(64),"small") end
+                if refreshX then K.label(c,r.refreshes or "—",refreshX,y+p(26),p(70),"small") end
                 y=y+p(78);rule(y)
-            end
-            if plan.pages>1 then
-                y=y+p(14)
-                K.put(c,K.button{text="‹",w=p(60),h=p(52),variant="outline",enabled=self.page>1,callback=function() self:turn(self.page-1) end},edge,y)
-                K.label(c,self.page.." / "..plan.pages,w/2-p(20),y+p(16),p(60),"small")
-                K.put(c,K.button{text="›",w=p(60),h=p(52),variant="outline",enabled=self.page<plan.pages,callback=function() self:turn(self.page+1) end},w-edge-p(60),y)
             end
         else
             section("Last "..#plan.rows.." charges")
@@ -252,6 +262,11 @@ function BatteryUI.create()
             for _,r in ipairs(d.overview_details or {}) do
                 if r.section=="Charging" then row(r) end
             end
+        end
+        if (self.tab==3 or self.tab==4) and #plan.rows>0 then
+            K.pager(c,{w=w,h=h,offset=(self.page-1)*plan.limit,limit=plan.limit,total=plan.total,
+                forwardEnabled=self.page<plan.pages,
+                previous=function() self:turn(self.page-1) end,next=function() self:turn(self.page+1) end})
         end
         local old=self[1]
         self[1]=HomeWidgets.ui().Frame:new{padding=0,margin=0,bordersize=0,background=HomeWidgets.ui().BB.COLOR_WHITE,c}
