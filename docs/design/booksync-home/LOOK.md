@@ -51,7 +51,7 @@ X4 Pro, X4 and X3 keep their separately implemented firmware presentation, pendi
 firmware acceptance under the existing Android-first ruling.
 
 Reproduce with the emulator setup documented in tools/e2e/android/README.md, then
-`tools/e2e/android/look.py --serial emulator-N --phase before --seed --out <before>`
+`python3 tools/e2e/android/look.py --serial emulator-N --phase before --seed --out <before>`
 and `--phase after --out <after>`. Before uses the recorded base commit. The fake
 companion must be rebuilt when companion source changes. Never target a physical
 reader. Focused regressions cover disk first paint, refresh continuity, failed and

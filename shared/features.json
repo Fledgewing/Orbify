@@ -5406,7 +5406,7 @@
             },
             {
               "path": "android/koreader/orbit.koplugin/ko/ui/kit.lua",
-              "line": 99
+              "line": 105
             }
           ],
           "deferred": "Battery history, full widget library, cached covers and richer book actions"

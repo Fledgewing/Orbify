@@ -2,7 +2,7 @@
 
 The maintainer approved thicker black Home lines, tighter settings rows and row dividers.
 These four before/after pairs were refreshed on the merged source against target commit
-`316830fb` (including SIGNIN, STORE, NAV, AUTHOR, BATT, PANEL and FONTS). The full local gallery is
+`fec53955` (including SIGNIN, STORE, NAV, AUTHOR, BATT, PANEL, FONTS and the grouped-Library/reader follow-ups). The full local gallery is
 [index.html](index.html); original captures and approved references are beside it.
 
 All captures are native KOReader on a disposable 1404 × 1872 / 300 dpi Android emulator,
@@ -27,8 +27,8 @@ or production BookOrbit server was used.
 
 Validation is recorded in [validation.json](validation.json). Reproduce with the guarded
 emulator setup in `tools/e2e/android/README.md`, rebuild the fixture APK, and run
-`tools/e2e/android/look.py --serial emulator-N --phase before --base 316830fb --out <before>`
-then `--phase after --base 316830fb --out <after>` on the same synthetic fixture.
+`python3 tools/e2e/android/look.py --serial emulator-N --phase before --base fec53955 --out <before>`
+then `--phase after --base fec53955 --out <after>` on the same synthetic fixture.
 
 Remaining differences: synthetic book titles/covers, account details and saved values;
 the Sync reference uses Custom while the fixture uses Balanced; the fixture includes
@@ -36,7 +36,7 @@ its Companion setup row. Typography and navigation outside LOOK retain the targe
 implementation. Native emulator rendering establishes layout and bitmap continuity;
 physical e-ink timing remains part of device acceptance.
 
-An additional cold Author-group smoke check exceeded its unchanged 20-second
+An additional cold Author-group smoke check on the earlier `c6d69ff4` integration exceeded its unchanged 20-second
 publication deadline. A later diagnostic observed complete covered rows; the scenario
 was not retried or recorded as passing. The requested LOOK Home first-paint/refresh
 checks and four capture pairs passed. Cold grouped-library timing is not established

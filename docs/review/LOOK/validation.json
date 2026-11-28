@@ -1,5 +1,5 @@
 {
-  "base": "316830fb",
+  "base": "fec53955",
   "nativeCoversReadyBeforeRepaint": 8,
   "unchangedBitmapsRetainedAcrossThreeRefreshes": 8,
   "lua": {
@@ -11,11 +11,13 @@
   },
   "jvm": {
     "net.fledgewing.orbitcompanion.server.bookorbit.FastCatalogTest": 20,
-    "net.fledgewing.orbitcompanion.server.bookorbit.LocalBookCoversTest": 4
+    "net.fledgewing.orbitcompanion.server.bookorbit.LocalBookCoversTest": 4,
+    "net.fledgewing.orbitcompanion.SeriesPresentationTest": 9
   },
   "lintDebug": "passed",
   "features": "4 passed",
   "koreaderCompatibility": "pinned hooks passed",
   "additionalAuthorColdGroup": "Timed out at the unchanged 20-second deadline before covers/groups published; a later read observed complete covered rows. No retry; no cold-group timing claim.",
-  "capturedSourceCommit": "2c5b19a3d987ca5b3653f6cbbaf193e506b86334"
+  "capturedSourceCommit": "cc1840a483b654420f1cbdc69e5d8566abc36468",
+  "additionalAuthorColdGroupRevision": "c6d69ff4"
 }

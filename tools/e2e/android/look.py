@@ -58,7 +58,7 @@ if __name__=="__main__":
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--serial",required=True);p.add_argument("--out",required=True,type=Path)
     p.add_argument("--phase",choices=("before","after"),required=True)
-    p.add_argument("--base",default="316830fb");p.add_argument("--seed",action="store_true")
+    p.add_argument("--base",default="fec53955");p.add_argument("--seed",action="store_true")
     p.add_argument("--capture-only",action="store_true",help="Capture an already initialized fixture without restaging")
     a=p.parse_args()
     if a.capture_only:capture(Emulator(a.serial),a.out,a.phase,a.base)
