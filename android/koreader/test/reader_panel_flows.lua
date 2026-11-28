@@ -731,6 +731,36 @@ return function(here, test, ok, eq, audit)
         E.ReaderPanel.goDialog(ui);sheet=E.ReaderPanel.sheet;ui.document={file="other.epub"};sheet.go_submit()
         eq(E.ReaderPanel.sheet,nil);eq(W.history,2)
     end)
+    test("reminder keypads: 12/24-hour last row stays at physical bottom",function()
+        for _,factor in ipairs({1,2.34}) do
+            local W,E=world();W.scale=factor;E.Library.reminders={subscribe=function() end}
+            setfenv(assert(loadfile(here.."/../orbit.koplugin/ko/reminders.lua")),E)()
+            for _,twelve in ipairs({false,true}) do
+                local dialog=E.RemindersUI.timePicker(1260,twelve,function() end)
+                local zero=dialog:getButtonById("key-0")
+                local gap=E.Device.screen:getHeight()-zero.overlap_offset[2]-zero.height
+                ok(gap>=0 and gap<=24,"last reminder key must reach screen edge")
+                dialog.model:key("backspace");dialog:rebuild()
+                eq(dialog.keypad_y+dialog.keypad_h,E.Device.screen:getHeight())
+                dialog:onClose()
+            end
+        end
+    end)
+    test("reader keypad: last row stays at the physical bottom at every scale",function()
+        for _,factor in ipairs({1,2.34,3}) do
+            local W,E=world();W.scale=factor
+            E.ReaderPanel.goDialog(W.ui)
+            local sheet=E.ReaderPanel.sheet
+            local zero
+            for _,child in ipairs(sheet.frame[1]) do if child.text=="0" then zero=child end end
+            ok(zero,"zero key present")
+            local bottom=sheet.sheet_y+zero.overlap_offset[2]+zero.height
+            local gap=sheet.screen_h-bottom
+            ok(gap>=0 and gap<=24,"last key row must reach screen edge")
+            sheet.go_percent=true;sheet.go_error="Enter a valid percentage";sheet:build()
+            eq(sheet.sheet_y+sheet.sheet_h,sheet.screen_h)
+        end
+    end)
     test("reader bottom sheets: taps above navigation and keypad close without navigating",function()
         local W,E=world();local ui=W.ui
         ui.toc={toc={{page=1,title="One"}}}

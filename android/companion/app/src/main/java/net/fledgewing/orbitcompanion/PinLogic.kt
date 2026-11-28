@@ -23,6 +23,9 @@ object PinHash {
     }
 
     fun verify(pin: String, stored: String?): Boolean {
+        // Android's PBKDF2 provider rejects an empty password; invalid input is
+        // a wrong try, just as it is on the host JVM, not an uncaught exception.
+        if (!valid(pin)) return false
         val parts = stored?.split('$') ?: return false
         if (parts.size != 4 || parts[0] != PREFIX) return false
         val iterations = parts[1].toIntOrNull() ?: return false
