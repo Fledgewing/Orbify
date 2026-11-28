@@ -30,12 +30,13 @@ synthetic library and fake server use `tools/e2e`'s ServerAdapter interface.
 
 The requested full list adds an Installed fonts section and Previous/Next to the
 approved radio editor, increasing its height. Named presets, radio treatment,
-weight stepper, preview and Done use the existing owned design. Native font
+weight stepper, preview and Done use the existing owned design. The panel font
+caption and Custom segment both show the selected font and weight. Native font
 metrics, the installed font's name and the synthetic reading text differ from
 the static mockup. The panel's broader layout is owned by the separate PANEL
 slice. No physical device is used.
 
-Validation: 353 flow tests pass (including fake registered-font sorting,
+Validation: 355 flow tests pass after merging the latest feature/0.12.1 (including fake registered-font sorting,
 deduplication, paging, Settings/panel selection, persistence by name and preset
 switching); the pinned KOReader source compatibility check passes (base/ffi
 checkout unavailable, so its symbol check was skipped). The feature-table checks

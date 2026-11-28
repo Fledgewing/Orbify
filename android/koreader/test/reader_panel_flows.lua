@@ -611,6 +611,16 @@ return function(here, test, ok, eq, audit)
         E.Library.readingApply(ui,"font","custom");eq(ui.font.font_face,"Bookerly");eq(W.setFontFace,"Bookerly")
         eq(ui.typeset.configurable.embedded_fonts,0)
         eq(E.CustomReading.panelRows(ui,function() end)[1].choices[3].font_name,"Bookerly")
+        E.ReaderPanel.show(ui,"reader-bottom-panel")
+        local function hasText(node,text)
+            if type(node)~="table" then return false end
+            if node.text==text then return true end
+            for _,child in ipairs(node) do if hasText(child,text) then return true end end
+            return false
+        end
+        ok(hasText(E.ReaderPanel.sheet,"Custom · Bookerly · weight +1"),"panel font caption names the chosen font")
+        ok(hasText(E.ReaderPanel.sheet,"Bookerly +1"),"Custom segment names the chosen font")
+        E.ReaderPanel.close()
         pageRow().next();eq(pageRow().text,"Installed fonts · 2 / 3");ok(not faceRow("Bookerly"))
         pageRow().next();ok(faceRow("Zulu"));pageRow().next();eq(E.CustomReading.editor.font_page,3)
         pageRow().previous();eq(E.CustomReading.editor.font_page,2)

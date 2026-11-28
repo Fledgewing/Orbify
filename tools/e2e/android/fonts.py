@@ -59,11 +59,11 @@ def review(device, out):
         installed_font='Abel (SIL Open Font License), /sdcard/koreader/fonts/Abel-Regular.ttf',
         persistence='Native document font_face and BookSync custom selection verified after close/reopen',
         data='tools/e2e fixture ServerAdapter and seeded 59-book library'), indent=2) + '\n')
-    pairs = [('reading-settings', 'm8c-r10-8-font-custom.webp'),
+    pairs = [('reading-settings', 'm8c-r10-3-settings-reading.webp'),
              ('installed-fonts', 'm8c-r10-4-custom-font.webp'),
              ('installed-selected', 'm8c-r10-4-custom-font.webp'),
              ('installed-page-2', 'm8c-r10-4-custom-font.webp'),
-             ('reader-selected', 'm8c-r10-1-panel-custom.webp'),
+             ('reader-selected', 'm8c-r10-8-font-custom.webp'),
              ('reader-custom-font', 'm8c-r10-4-custom-font.webp')]
     sections = []
     for name, reference in pairs:
