@@ -155,7 +155,7 @@ open class LauncherActivity : EinkActivity() {
 
     override fun onResume() {
         super.onResume()
-        // Back from Android's install prompt (the Install row is here now): "Android is checking…".
+        // Keep update-return state current when this navigation surface resumes.
         Updater.onPageResumed(this)
         // Unfrozen since: drop the stale message.
         if (why == Vendor.disabledMessage(this, "KOReader") && Koreader.state(this) != AppState.FROZEN) why = null
@@ -163,8 +163,10 @@ open class LauncherActivity : EinkActivity() {
     }
 
     protected open fun render() {
-        val root = page()
-        root.addView(Ui.header(this, "BookSync"))
+        val root = page(inset=CompanionStyle.LAUNCHER_INSET)
+        root.addView(Ui.header(this, "BookSync").apply {
+            setPadding(0,Ui.dp(this@LauncherActivity,8),0,Ui.dp(this@LauncherActivity,CompanionStyle.LAUNCHER_HEADER_BOTTOM))
+        })
         val choice = Prefs(this).homeApp
         if (HomeApp.isApp(choice)) {
             // "Home opens" another app: it is the big first tile; KOReader stays a tile below.
@@ -180,58 +182,43 @@ open class LauncherActivity : EinkActivity() {
             root.addView(Ui.gap(this, 8))
         }
         val koFirst = !HomeApp.isApp(choice)
-        val open = Ui.button(this, "Open KOReader\n", solid = koFirst, heightDp = if (koFirst) CompanionStyle.HERO_HEIGHT else 120, sp = if (koFirst) CompanionStyle.HERO_TYPE else CompanionStyle.TILE_TYPE) {
-            if (Koreader.goHome(this, "launcher button")) {
+        val subtitle=if(Prefs(this).homeButton==HomeButton.SMART) "back to your book" else "opens on BookSync Home"
+        val open=Ui.launcherHero(this,subtitle,koFirst) {
+            if(Koreader.goHome(this,"launcher button")) {
                 HomeActivity.decider.startedByHand(SystemClock.elapsedRealtime())
             } else {
-                why = Koreader.problem(this) ?: "KOReader didn't start."
+                why=Koreader.problem(this) ?: "KOReader didn't start."
                 render()
             }
         }
-        open.text = android.text.SpannableStringBuilder().apply {
-            append("Open KOReader\n")
-            val s = length
-            append(if (Prefs(this@LauncherActivity).homeButton == HomeButton.SMART) "back to your book" else "opens on library home")
-            setSpan(android.text.style.RelativeSizeSpan(CompanionStyle.subtitleScale(if (koFirst) CompanionStyle.HERO_TYPE else CompanionStyle.TILE_TYPE)), s, length, 0)
-            setSpan(android.text.style.StyleSpan(android.graphics.Typeface.NORMAL), s, length, 0)
-        }
         root.addView(open)
-        why?.let { root.addView(Ui.text(this, it, 18f, color = Ui.MID).apply { setPadding(0, Ui.dp(this@LauncherActivity, 8), 0, 0) }) }
-        if (Koreader.state(this) == AppState.FROZEN) {
-            root.addView(Ui.gap(this, 8))
-            root.addView(
-                Ui.button(this, "Re-enable KOReader") {
-                    tryStart(Vendor.reenablePage(this, Koreader.PKG), "re-enable page")
-                },
-            )
+        // Normal double Home needs no explanatory banner: the destination itself is the feedback.
+        why?.takeUnless { it == "Home pressed twice." }?.let {
+            root.addView(Ui.text(this,it,CompanionStyle.LAUNCHER_BODY,color=Ui.MID))
         }
-        Attention.evaluate(this, "launcher", notify = false)
-        root.addView(Ui.gap(this, 12))
-        root.addView(
-            Ui.weightRow(
-                this,
-                Ui.launcherTile(this, "⋯", "Other apps") { startActivity(Intent(this, AppsActivity::class.java)) },
-                Ui.launcherTile(this, "⚙", "Settings") { startActivity(Intent(this, SettingsActivity::class.java)) },
-            ),
-        )
-        root.addView(Ui.gap(this, 12))
-        // Setup right under the two buttons (M8C feedback: the main view fits on one screen, and
-        // "1 thing needs you" is the one line that matters); the old "N setup steps need you"
-        // banner said the same and is gone.
-        StatusPanel.setupCard(this, root)
-        root.addView(Ui.gap(this, 8))
-        // Wi-Fi by hand: on here is the user's, so "Just in time" leaves it on until they turn it off.
-        val wifiOn = Net.wifiEnabled(this)
-        root.addView(Ui.row(this, "Wi-Fi", if (wifiOn) "on · ${Prefs(this).wifiOwner.key}" else "off", Ui.toggle(this, wifiOn), onClick = {
-            if (wifiOn) {
-                Net.setWifi(this, false, "launcher Wi-Fi tile")
-            } else {
-                Net.setWifi(this, true, "launcher Wi-Fi tile", WifiOwner.MANUAL)
-            }
-            android.os.Handler(mainLooper).postDelayed({ if (!isFinishing) render() }, 800)
-        }, compact = true))
-        // Status and info, moved here from the old "Companion" page (companion-settings §5.9).
-        StatusPanel.draw(this, root, wifiRow = false, setup = false) { if (!isFinishing) render() }
+        if (Koreader.state(this) == AppState.FROZEN) {
+            root.addView(Ui.gap(this,8))
+            root.addView(Ui.button(this,"Re-enable KOReader") {
+                tryStart(Vendor.reenablePage(this,Koreader.PKG),"re-enable page")
+            })
+        }
+        Attention.evaluate(this,"launcher",notify=false)
+        root.addView(Ui.gap(this,22))
+        root.addView(Ui.weightRow(this,
+            Ui.launcherTile(this,"apps","Other apps") { startActivity(Intent(this,AppsActivity::class.java)) },
+            Ui.launcherTile(this,"companion","Companion") { startActivity(Intent(this,CompanionActivity::class.java)) },
+            gapDp=20))
+        root.addView(Ui.gap(this,26))
+        root.addView(Ui.launcherStatus(this,Status.networkLine(this),Status.lastSleepSync(this)))
+        val summary=Setup.summary(this)
+        if (summary !is Checklist.Summary.AllSet) {
+            root.addView(Ui.gap(this,12))
+            root.addView(Ui.text(this,"Setup: ${Checklist.summaryTitle(summary)} ›",CompanionStyle.LAUNCHER_BODY).apply {
+                tag="launcher:setup";minHeight=Ui.dp(this@LauncherActivity,56)
+                gravity=Gravity.CENTER_VERTICAL
+                Ui.clickable(this, { startActivity(Intent(this@LauncherActivity,SetupActivity::class.java)) })
+            })
+        }
     }
 
     @Deprecated("Deprecated in Java")
