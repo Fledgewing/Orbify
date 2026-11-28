@@ -28,11 +28,9 @@ class LocalBookCovers(private val directory: File, private val firstPdfPage: ((F
         if(runCatching { Looper.getMainLooper()?.let { it == Looper.myLooper() } }.getOrNull()==true) return null
         require(size in sizes)
         BulkWork.checkpoint()
-        val signature="${book.canonicalPath}:${book.length()}:${book.lastModified()}:${sidecar?.length()}:${sidecar?.lastModified()}"
-        fun hash(value: String)=MessageDigest.getInstance("SHA-256").digest(value.toByteArray()).joinToString("") { "%02x".format(it) }
-        val prefix=hash(book.canonicalPath)+"-"
-        val generation=prefix+hash(signature)
-        val target=File(directory,"$generation-${size.first}x${size.second}.jpg")
+        val target=target(book,sidecar,size)
+        val generation=target.name.substringBeforeLast("-")
+        val prefix=generation.substringBefore("-")+"-"
         if(target.isFile) return target
         return runCatching {
             NoMedia.directory(directory)
@@ -61,6 +59,15 @@ class LocalBookCovers(private val directory: File, private val firstPdfPage: ((F
                 target
             } finally { source.recycle() }
         }.getOrNull()
+    }
+    /** Cheap worker-side lookup for catalog rows: no extraction and no directory scan. */
+    fun cached(book: File, sidecar: File? = null): File? =
+        target(book,sidecar,sizes.last()).takeIf { it.isFile }
+
+    private fun target(book: File, sidecar: File?, size: Pair<Int,Int>): File {
+        val signature="${book.canonicalPath}:${book.length()}:${book.lastModified()}:${sidecar?.length()}:${sidecar?.lastModified()}"
+        fun hash(value: String)=MessageDigest.getInstance("SHA-256").digest(value.toByteArray()).joinToString("") { "%02x".format(it) }
+        return File(directory,"${hash(book.canonicalPath)}-${hash(signature)}-${size.first}x${size.second}.jpg")
     }
     private fun decode(bytes: ByteArray): Bitmap? {
         val bounds=BitmapFactory.Options().apply { inJustDecodeBounds=true }

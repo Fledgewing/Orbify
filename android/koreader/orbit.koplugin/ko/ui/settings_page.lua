@@ -19,8 +19,8 @@ function SettingsPage.new(o)
         return K.icon{name=name,w=size}
     end
     local function rule(y)
-        local line=K.frame(K.canvas(w-2*edge,p(1)),{w=w-2*edge,h=p(1)})
-        line.background=K.light;put(line,edge,y)
+        -- Full list width, inside the page gutter; no surrounding row boxes.
+        put(K.divider(w-2*edge,true),edge,y-1)
     end
     if o.modal then
         K.label(c,o.title,edge,p(20),w-2*edge,20,{serif=true,bold=true})
@@ -43,7 +43,7 @@ function SettingsPage.new(o)
         sample:free()
     end
     for i,row in ipairs(o.rows or {}) do
-        local rh=row.h or p(o.root and 105 or 73)
+        local rh=row.h or p(o.root and K.settings.root or K.settings.row)
         local rc=K.canvas(w-2*edge,rh)
         local rw=w-2*edge
         local x=0
@@ -73,7 +73,7 @@ function SettingsPage.new(o)
         K.label(rc,row.text,x,labelY,rw-x-dw-p(row.callback and detail and 43 or 18),row.size or (row.section and "caption" or o.root and "body" or "small"),{bold=row.bold~=false,serif=row.serif,muted=row.enabled==false})
         if row.card then
             local lines={};for line in (row.sub or ""):gmatch("[^\n]+") do lines[#lines+1]=line end
-            K.put(rc,K.segments{w=rw-p(24),items={"Battery saver","Balanced","Always current"},selected=({["Battery saver"]=1,Balanced=2,["Always up to date"]=3})[lines[1]],onChange=row.cardChange},p(12),p(42))
+            K.put(rc,K.segments{w=rw-p(24),h=p(58),items={"Battery saver","Balanced","Always current"},selected=({["Battery saver"]=1,Balanced=2,["Always up to date"]=3})[lines[1]],onChange=row.cardChange},p(12),p(42))
             for j=2,math.min(#lines,3) do K.label(rc,lines[j],p(12),p(102+(j-2)*24),rw-p(24),"caption",{muted=true}) end
         elseif row.sub then K.label(rc,row.sub,x,labelY+p(23),rw-x-p(12),"caption",{muted=not o.root}) end
         if row.toggle~=nil then

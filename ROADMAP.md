@@ -10,6 +10,7 @@ CrossInk 2.x only; 1.6 is retired).
 
 | Outcome | Platforms | Status | Design |
 |---|---|---|---|
+| Stronger Home outlines, covers present on first paint and retained through refresh, and denser settings with row dividers. | Android; X4 Pro/X4/X3 retain their firmware presentation pending firmware acceptance | designing (LOOK emulator prototype; maintainer gallery approval pending) | [LOOK review](docs/design/booksync-home/LOOK.md) |
 | Withdraw broken releases through a signed Android feed and require reader opening flows before publication. | Android | building (W35 implementation requested) | [release safety](docs/design/release-safety.md) |
 | Caller-verified companion commands and one tested plugin–companion contract, with file operations confined to BookSync data. | Android | building (approved design; caller checks merged) | [security](docs/design/security.md), [contract](android/docs/INTERFACE.md) |
 

@@ -46,6 +46,7 @@ class LocalBookCoversTest {
                 assertArrayEquals(image(Color.RED),cache.embedded(book))
                 val first=worker.submit<File?> { cache.cover(book) }.get()!!
                 assertTrue(first.isFile)
+                assertEquals(first,cache.cached(book))
                 for(size in LocalBookCovers.sizes) {
                     val cover=worker.submit<File?> { cache.cover(book,size=size) }.get()!!
                     val bitmap=BitmapFactory.decodeFile(cover.path)
@@ -55,9 +56,28 @@ class LocalBookCoversTest {
                 assertEquals(first,worker.submit<File?> { cache.cover(book) }.get())
                 assertEquals(stamp,first.lastModified())
                 book.setLastModified(book.lastModified()+10000)
+                assertNull(cache.cached(book))
                 val changed=worker.submit<File?> { cache.cover(book) }.get()!!
                 assertNotEquals(first,changed);assertFalse(first.exists())
             }
+        } finally { worker.shutdownNow();root.deleteRecursively() }
+    }
+    @Test fun catalogPublishesAnAlreadyExtractedCoverWithoutAnotherAcquisition() {
+        val root=Files.createTempDirectory("published-cover").toFile()
+        val worker=Executors.newSingleThreadExecutor()
+        try {
+            val book=File(root,"book.epub");epub(book,"properties='cover-image'")
+            val cache=File(root,"cache")
+            val saved=worker.submit<File?> { LocalBookCovers(File(cache,"local-covers")).cover(book) }.get()!!
+            val catalog=worker.submit<Map<String,Any?>> { DeviceLibrary(listOf(root),cache).personalCatalog(DeviceLibrary.OWNER) }.get()
+            val row=(catalog["items"] as List<*>).single() as Map<*,*>
+            assertEquals(saved.path,row["cover_path"])
+            assertEquals(true,(row["available"] as Map<*,*>)["cover"])
+            val refreshed=worker.submit<Map<String,Any?>> {
+                DeviceLibrary(listOf(root),cache).project(DeviceLibrary.OWNER,mapOf("op" to "cover","key" to row["key"]))
+            }.get()
+            assertEquals(saved.path,refreshed["local_path"])
+            assertTrue(saved.isFile)
         } finally { worker.shutdownNow();root.deleteRecursively() }
     }
     @Test fun cbzUsesFirstPageAndEpubUsesFirstSpineImageWithoutACoverDeclaration() {
