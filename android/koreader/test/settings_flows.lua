@@ -69,6 +69,43 @@ return function(test,eq,ok,E,W,Widget)
             v.dialog:onClose(); eq(v.alive,false)
         end)
     end)
+    test("Settings presentation: M8C partitions by height, keeps headings with actions and 9 mm targets",function()
+        withUI(function()
+            local width,height,page=E.Device.screen.getWidth,E.Device.screen.getHeight,E.SettingsPage.new
+            E.Device.screen.getWidth=function() return 1404 end
+            E.Device.screen.getHeight=function() return 1872 end
+            local shown
+            E.SettingsPage.new=function(o) shown=o;return Widget:new{} end
+            local success,why=pcall(function()
+                local rows={}
+                for i=1,24 do rows[i]={text="Setting "..i,callback=function() end} end
+                rows[2]={text="Mode",card_text=function() return "Balanced\nDetail" end,card_action=function() end,sub_item_table={}}
+                rows[3].section=true;rows[14].section=true
+                local v=E.SettingsView.open("Density",function() return rows end,"settings-sync")
+                local seen,pages={},0
+                while true do
+                    pages=pages+1
+                    local used=134
+                    for i,row in ipairs(shown.rows) do
+                        used=used+row.h
+                        if not rows[tonumber(row.id:match("%d+$") or "2")].section then ok(row.h>=300*9/25.4,"9 mm target") end
+                        ok(not seen[row.id],"no repeated row");seen[row.id]=true
+                    end
+                    ok(used<=1872-132,"content clears fixed page controls")
+                    ok(not rows[v.offset+#shown.rows].section,"heading stays with its first action")
+                    local next=button(v,"next")
+                    if not next or not next.enabled then break end
+                    next.callback()
+                end
+                eq(pages,2,"24 rows including mode and headings fit two pages")
+                local count=0;for _ in pairs(seen) do count=count+1 end;eq(count,24)
+                button(v,"previous").callback();eq(v.offset,0)
+                v:close()
+            end)
+            E.Device.screen.getWidth,E.Device.screen.getHeight,E.SettingsPage.new=width,height,page
+            ok(success,why)
+        end)
+    end)
     test("Settings sleep choices: bounded counts, multi-select, categories, loading, error, empty and missing",function()
         withUI(function()
             local state="ready"
