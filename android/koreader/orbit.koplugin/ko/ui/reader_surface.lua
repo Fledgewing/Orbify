@@ -71,10 +71,13 @@ function ReaderSurface.build(sheet)
         local paint=slider.paintTo
         function slider:paintTo(bb,x,y)
             paint(self,bb,x,y)
-            local value=math.max(0,math.min(1,options.value or 0));local d=p(26);local cy=p(26)
+            local value=math.max(0,math.min(1,options.value or 0));local d=p(options.light and 36 or 26);local cy=p(26)
             bb:paintRect(x,y,options.w,p(52),K.white)
-            bb:paintRoundedRect(x,y+cy-p(2),options.w,p(4),K.light,p(2))
+            bb:paintRoundedRect(x,y+cy-p(2),options.w,p(4),options.light and K.gray or K.light,p(2))
             if value>0 then bb:paintRoundedRect(x,y+cy-p(2),math.max(p(4),math.floor(options.w*value)),p(4),K.black,p(2)) end
+            if options.light then
+                for i=0,4 do bb:paintRect(x+math.floor((options.w-p(2))*i/4),y+cy-p(5),p(2),p(10),K.black) end
+            end
             local xx=x+math.floor((options.w-d)*value)
             bb:paintRoundedRect(xx,y+cy-d/2,d,d,K.black,d/2)
             bb:paintRoundedRect(xx+p(1.5),y+cy-d/2+p(1.5),d-2*p(1.5),d-2*p(1.5),K.white,(d-2*p(1.5))/2)
@@ -127,12 +130,12 @@ function ReaderSurface.build(sheet)
         put(title,math.max(118,(596-title:getSize().w/K.scale)/2),21)
         local author=K.text{text=r.author,w=p(350),size="caption",muted=true}
         put(author,math.max(118,(596-author:getSize().w/K.scale)/2),46)
-        local x=486
+        local x=660-52-(#r.choices-2)*62
         for i=2,#r.choices do local cell=r.choices[i];circle(cell.icon,cell.text,x,15,cell.callback,cell.marked);x=x+62 end
         rule(81)
         for i,cell in ipairs(rows[2].choices) do
             local xx=16+(i-1)*105
-            circle(cell.icon,cell.text,xx+(i==6 and 37 or 26.5),98,cell.callback,i==6)
+            circle(cell.icon,cell.text,xx+(i==6 and 37 or 26.5),98,cell.callback,false)
             local text=K.text{text=cell.text,w=p(i==6 and 128 or 105),size="caption",bold=true}
             put(text,i==6 and xx+16 or xx+(105-text:getSize().w/K.scale)/2,158)
         end
@@ -277,7 +280,7 @@ function ReaderSurface.build(sheet)
             for i,r in ipairs(lights.controls) do
                 local x=i==1 and 18 or 350
                 label(r.name=="warmth" and "☾" or "☼",x,452,36,24)
-                put(track(readingSlider{w=p(218),value=r.value/100,text=r.text,onChange=function(v) r.set(math.floor(v*100+.5)) end}),x+42,435)
+                put(track(readingSlider{w=p(218),light=true,value=r.value/100,text=r.text,onChange=function(v) r.set(math.floor(v*100+.5)) end}),x+42,435)
                 label(r.value,x+286,452,32,"small",{bold=true})
             end
         else label("Controlled by your reader's system light settings",18,452,620,"small",{muted=true}) end

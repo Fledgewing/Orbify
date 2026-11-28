@@ -13,10 +13,12 @@ end
 function ReaderPanelPlan.model(result, battery, native)
     native=native or {}
     local b = result.items and result.items[1] or {}
-    local pct = tonumber(b.progress)
+    local pct = tonumber(native.progress or b.progress)
     if pct and (pct ~= pct or pct == math.huge or pct == -math.huge) then pct = nil end
     if pct then pct = math.max(0, math.min(100, pct)) end
-    local stats = b.stats or {}
+    local stats = {}
+    for k,v in pairs(b.stats or {}) do stats[k]=v end
+    for k,v in pairs(native.stats or {}) do stats[k]=v end
     local battery_text=battery and battery.display and battery.display.page_estimate
         or "Battery estimate not available yet"
     local series=b.series_line
@@ -27,8 +29,8 @@ function ReaderPanelPlan.model(result, battery, native)
         end
     end
     return { key=b.key, time_left=b.time_left, chapter_time_left=b.chapter_time_left, cover_path=b.cover_path, description=native.description or b.description, series_line=series,
-        total_pages=native.total_pages or b.total_pages, started=b.started or (stats.started_days and (stats.started_days.." days ago")), stats=stats, title=b.title or "Book info not saved yet",
-        author=table.concat(b.authors or {}, ", "), progress=pct and pct/100,
+        total_pages=native.total_pages or b.total_pages, started=b.started or (stats.started_days and (stats.started_days.." days ago")), stats=stats, title=native.title or b.title or "Book info not saved yet",
+        author=native.authors or table.concat(b.authors or {}, ", "), progress=pct and pct/100,
         progress_text=pct and (string.format("%d%% read", math.floor(pct+0.5))) or "Progress not saved yet",
         battery=battery_text, battery_short=ReaderPanelPlan.batteryLabel(battery_text),
         days=stats.days_start_to_finish and (tostring(stats.days_start_to_finish) .. " days start to finish") or "Days start to finish: not saved yet",

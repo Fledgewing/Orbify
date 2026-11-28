@@ -159,7 +159,7 @@ local NEEDS = {
     { "frontend/apps/reader/modules/readerview.lua", { "paintTo" } },
     { "frontend/apps/reader/modules/readertypeset.lua", { "onSetPageMargins", { "unscaled_margins", F } } },
     { "frontend/apps/reader/modules/readerrolling.lua", { "onUpdatePos", "onRedrawCurrentView", { "cre_top_bar_enabled", F } } },
-    { "frontend/apps/reader/modules/readertoc.lua", { "getTocTitleByPage" } },
+    { "frontend/apps/reader/modules/readertoc.lua", { "getTocTitleByPage", "fillToc" } },
     { "frontend/document/document.lua", { "getPageCount" } },
     { "frontend/ui/widget/widget.lua", { "getSize" } },
     { "frontend/ui/widget/textwidget.lua", { "getSize", "paintTo", "free", "setText", "isTruncated" } },
