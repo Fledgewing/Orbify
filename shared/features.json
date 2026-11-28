@@ -2920,7 +2920,7 @@
       "platforms": {
         "android": {
           "status": "supported",
-          "note": "Public About ships notice asset",
+          "note": "Public About ships notice asset; companion and KOReader group the BookOrbit credit in an outlined box below BookSync licences",
           "reason": null,
           "evidence": [
             {
@@ -2932,7 +2932,7 @@
         },
         "x4_pro": {
           "status": "supported",
-          "note": "About credit enabled",
+          "note": "About credit enabled; firmware row layout retained (this outline correction targets Android About screens)",
           "reason": null,
           "evidence": [
             {
@@ -2944,7 +2944,7 @@
         },
         "x4": {
           "status": "supported",
-          "note": "About credit enabled",
+          "note": "About credit enabled; firmware row layout retained (this outline correction targets Android About screens)",
           "reason": null,
           "evidence": [
             {
@@ -2956,7 +2956,7 @@
         },
         "x3": {
           "status": "missing",
-          "note": "In-product BookSync About credit omitted",
+          "note": "In-product BookSync About credit omitted; no About credit layout to change",
           "reason": "hardware: About strings excluded for flash; distribution licences still shipped",
           "evidence": [
             {

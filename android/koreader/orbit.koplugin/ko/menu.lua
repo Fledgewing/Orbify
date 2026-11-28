@@ -48,12 +48,21 @@ end
 -- Tiny bundled notice, loaded only for this explicit menu action.
 function OrbitAndroid:showAbout()
     local credits = Library.resources.about()
-    local lines = { "BookSync " .. PATCH_VERSION }
-    for i, text in ipairs(credits.paragraphs) do
-        table.insert(lines, text)
-        if i == 2 then table.insert(lines, credits.url) end
+    local function escape(text)
+        return (text:gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;"):gsub('"', "&quot;"))
     end
-    UIManager:show(TextViewer:new{ title = _("About BookSync"), text = table.concat(lines, "\n\n") }) -- gate: user action (About menu)
+    local own, upstream = {}, {}
+    for i, text in ipairs(credits.paragraphs) do
+        local target = (i == 1 or i == 5) and own or upstream
+        target[#target + 1] = '<p style="margin: 0 0 0.65em;">' .. escape(text) .. "</p>"
+        if i == 2 then target[#target + 1] = '<p style="margin: 0 0 0.65em;">' .. escape(credits.url) .. "</p>" end
+    end
+    local text = '<div style="font-family: sans-serif;"><p style="margin: 0 0 0.65em;">BookSync '
+        .. escape(PATCH_VERSION) .. '</p>'
+        .. table.concat(own)
+        .. '<div style="border: 2px solid black; padding: 0.8em; margin-top: 1em;">'
+        .. '<b>' .. escape(credits.project) .. '</b>' .. table.concat(upstream) .. '</div></div>'
+    UIManager:show(TextViewer:new{ title = _("About BookSync"), text = text, text_format = "html" }) -- gate: user action (About menu)
 end
 
 function OrbitAndroid:statusText()

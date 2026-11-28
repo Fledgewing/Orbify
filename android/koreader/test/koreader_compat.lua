@@ -43,6 +43,7 @@ end
 -- Symbols: name (a function), or { name, kind }.
 local F, T = "field", "text"
 local NEEDS = {
+    { "frontend/ui/widget/textviewer.lua", { {"text_format", F} } },
     { "frontend/ui/widget/container/inputcontainer.lua", { {"stop_events_propagation", T} } },
     { "frontend/docsettings.lua", { {"function DocSettings:flush(data, no_custom_metadata)", T} } },
     { "frontend/apps/reader/modules/readerrolling.lua", { "onSaveSettings" } },
