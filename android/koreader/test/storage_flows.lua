@@ -159,6 +159,37 @@ return function(test,eq,ok,E,W,withHost)
             callback({folder='BookSync',freshness={saved=true}}); eq(page[1],before); eq(E.StorageUI.active,nil)
         end)
     end)
+    test('storage: folder changes retain every last-known projection until a complete reply',function()
+        withHost(function()
+            local current='/Books'
+            local downloadRoot=E.Library.downloadRoot
+            E.Library.downloadRoot=function() return current end
+            local settings=E.G_reader_settings
+            E.G_reader_settings={saveSetting=function(_,key,value) eq(key,'download_dir');current=value end}
+            local read=E.LibraryAdapter.read
+            local missing=false
+            E.LibraryAdapter.read=function(raw)
+                if E.Cache.decode(raw).op=='storage.summary' then
+                    if missing then return nil end
+                    local d=data();d.folder_label='/Books';d.download_path='/Books';return d,700
+                end
+                return read(raw)
+            end
+            local done
+            E.LibraryAdapter.command=function(_,_,callback) done=callback end
+            local page=E.StorageUI.show('folder')
+            ok(click(page,'/BookSync'));eq(page.data.folder,'Books');eq(current,'/Books')
+            missing=true
+            local paint=E.Library.paint('settings-library');local retained=paint:storage();local usage=paint:flush()
+            eq(retained.folder,'Books');eq(retained.folder_label,'/Books');eq(retained.caption,'1.2 GB free of 32 GB')
+            ok(usage.bytes>0,'retained data stays charged to the paint budget')
+            local result=data();result.folder='BookSync';result.folder_label='/BookSync';result.download_path='/BookSync'
+            done(result);eq(current,'/BookSync')
+            paint=E.Library.paint('settings-library');retained=paint:storage();paint:flush()
+            eq(retained.folder,'BookSync');eq(retained.folder_label,'/BookSync');eq(retained.on_device,2)
+            E.G_reader_settings=settings;E.Library.downloadRoot=downloadRoot
+        end)
+    end)
     test('storage: Settings rows inherit owned targets and Back preserves the initiating focus',function()
         withHost(function()
             local read=E.LibraryAdapter.read
@@ -193,6 +224,12 @@ return function(test,eq,ok,E,W,withHost)
             ok(click(page,'Catalog cache limit\nCovers and details for browsing offline'))
             local dialog=W.shown[#W.shown]
             eq(dialog.title,'Catalog cache limit')
+            local selected=0
+            for _,choice in ipairs(dialog.storage_choices) do
+                eq(choice.radio,true)
+                if choice.checked_func() then selected=selected+1;eq(choice.text,E.StorageUI.cacheValue()) end
+            end
+            eq(selected,1,'exactly one current cache limit is marked')
             eq(#dialog.buttons,#E.Cache.STORAGE_LIMITS_MB+1)
             for _,line in ipairs(dialog.buttons) do ok(line[1].height>=50); ok(line[1].callback) end
             dialog.buttons[#dialog.buttons][1].callback()
