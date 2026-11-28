@@ -21,6 +21,18 @@ class StatsLogicTest {
     private fun reading(t: Long, level: Int, kind: String = "battery", pages: Int = 0, full: Int = 0, content: String = "text") =
         Snap(t, kind, level, charging = false, screen = true, radio = false, wmode = "jit", content = content, light = false, pages = pages, full = full)
 
+    @Test fun poweredScreenTimeSurvivesTheRepeatedLocalHourWithoutBecomingUsualUse() {
+        val z=java.time.ZoneId.of("America/Los_Angeles")
+        val a=java.time.LocalDateTime.of(2026,11,1,0,30).atZone(z).toInstant().toEpochMilli()
+        val b=java.time.LocalDateTime.of(2026,11,1,2,30).atZone(z).toInstant().toEpochMilli()
+        val day=BatteryStats.daily(listOf(Snap(a,Snap.START,80,true,true),Snap(b,"battery",90,false,true)),z).values.single()
+        assertEquals(180.0,day.chargingScreenMin,1e-9)
+        assertEquals(0.0,day.screenMin,1e-9)
+        assertNull(BatteryStats.onShare(listOf(day)))
+        val export=StatsExport.build(StatsExport.Device("Fixture","Reader",null,null,null),"test",b,z,
+            emptyMap(),listOf(day),emptyList())
+        assertEquals(180,export.getJSONArray("daily").getJSONObject(0).getInt("screen_on_min"))
+    }
     @Test
     fun segmentsSplitOnStateAndKeepTheTransitionPoint() {
         val rows = listOf(

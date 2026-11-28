@@ -120,6 +120,12 @@ function BatteryUI.create()
         self.tab,self.page=1,1
         self.dimen=Geom:new{w=Device.screen:getWidth(),h=Device.screen:getHeight()}
         self.key_events={Close={{"Back"}}}
+        self.changed=function(event)
+            if event.kind=="library" and BatteryUI.active==self and topWidget()==self then
+                self:rebuild();UIManager:setDirty(self,"ui")
+            end
+        end
+        self.unsubscribe=Library.observe(self.changed)
         self:rebuild()
     end
     function Page:rebuild()
@@ -284,7 +290,13 @@ function BatteryUI.create()
     end
     function Page:turn(page) self.page=page; self:rebuild(); UIManager:setDirty(self,"ui") end
     function Page:onCloseWidget()
-        if BatteryUI.active==self then BatteryUI.active=nil end
+        if self.unsubscribe then self.unsubscribe();self.unsubscribe=nil end
+        self.changed=nil
+        if BatteryUI.active==self then
+            BatteryUI.active=nil
+            Library.readingVisibilityChanged("battery-close")
+            Stats.send("battery-close")
+        end
         if self.refresh then UIManager:unschedule(self.refresh); self.refresh=nil end
     end
     function Page:onClose() self:onCloseWidget(); UIManager:close(self); return true end
@@ -298,9 +310,17 @@ function BatteryUI.show()
     end
     if BatteryUI.active then UIManager:close(BatteryUI.active) end
     BatteryUI.opening=true
+    -- The user left the book for this page. Release the companion's work gate
+    -- before asking for its refreshed battery projection, and close the current batch.
+    Library.readingVisibilityChanged("battery")
+    Stats.send("battery")
+    Library.retry()
     local ok,page=pcall(BatteryUI.create)
     BatteryUI.opening=nil
-    if not ok then error(page) end
+    if not ok then
+        Library.readingVisibilityChanged("battery-error");Stats.send("battery-error")
+        error(page)
+    end
     BatteryUI.active=page
     UIManager:show(page) -- gate: user action (Battery widget or Settings)
     return page

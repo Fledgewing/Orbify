@@ -20,7 +20,7 @@ import java.time.ZoneId
  * Raw rows for 90 days, daily rollups forever. Rolled up when the Battery page opens or the
  * service starts, never on a timer.
  */
-class StatsStore private constructor(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "stats.db", null, 2) {
+class StatsStore private constructor(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "stats.db", null, 3) {
     companion object {
         @Volatile
         private var inst: StatsStore? = null
@@ -39,7 +39,7 @@ class StatsStore private constructor(ctx: Context) : SQLiteOpenHelper(ctx.applic
         db.execSQL("CREATE INDEX snap_t ON snap(t)")
         db.execSQL(
             "CREATE TABLE daily(day INTEGER PRIMARY KEY, used_pct INTEGER, screen_min REAL, standby_min REAL, " +
-                "charge_min REAL, pages INTEGER, full INTEGER, partial INTEGER, charges INTEGER)",
+                "charge_min REAL, pages INTEGER, full INTEGER, partial INTEGER, charges INTEGER, charging_screen_min REAL NOT NULL DEFAULT 0)",
         )
         db.execSQL(
             "CREATE TABLE daily_cat(day INTEGER NOT NULL, cat TEXT NOT NULL, n INTEGER, sxx REAL, sxy REAL, syy REAL, " +
@@ -50,6 +50,10 @@ class StatsStore private constructor(ctx: Context) : SQLiteOpenHelper(ctx.applic
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) db.execSQL("ALTER TABLE snap ADD COLUMN elapsed INTEGER")
+        if (oldVersion < 3 && newVersion >= 3) {
+            db.execSQL("ALTER TABLE daily ADD COLUMN charging_screen_min REAL NOT NULL DEFAULT 0")
+            setMeta(db,"charging_screen_rebuild","1")
+        }
     }
 
     private fun Boolean?.toInt(): Int? = this?.let { if (it) 1 else 0 }
@@ -137,7 +141,7 @@ class StatsStore private constructor(ctx: Context) : SQLiteOpenHelper(ctx.applic
                 for (d in days.values) {
                     db.insertWithOnConflict("daily", null, ContentValues().apply {
                         put("day", d.day); put("used_pct", d.usedPct); put("screen_min", d.screenMin); put("standby_min", d.standbyMin)
-                        put("charge_min", d.chargeMin); put("pages", d.pages); put("full", d.full); put("partial", d.partial); put("charges", d.charges)
+                        put("charge_min", d.chargeMin); put("charging_screen_min",d.chargingScreenMin); put("pages", d.pages); put("full", d.full); put("partial", d.partial); put("charges", d.charges)
                     }, SQLiteDatabase.CONFLICT_REPLACE)
                 }
                 setMeta(db, "rolled_until", (today - 1).toString())
@@ -146,6 +150,19 @@ class StatsStore private constructor(ctx: Context) : SQLiteOpenHelper(ctx.applic
                 db.endTransaction()
             }
             OLog.i("stats: rolled up ${range.last - range.first + 1} day(s), ${cells.size} cells")
+        }
+        // Upgrade only the new field from retained observations. Never manufacture
+        // powered screen time from charge duration (the screen may have been off).
+        if (meta("charging_screen_rebuild")=="1") {
+            val observed=BatteryStats.daily(snapsSince(Long.MIN_VALUE),zone)
+            db.beginTransaction()
+            try {
+                for (d in observed.values) db.update("daily",ContentValues().apply {
+                    put("charging_screen_min",d.chargingScreenMin)
+                },"day=?",arrayOf(d.day.toString()))
+                db.delete("meta","k=?",arrayOf("charging_screen_rebuild"))
+                db.setTransactionSuccessful()
+            } finally { db.endTransaction() }
         }
         // Preserve the latest five session details before deleting their raw evidence.
         retainCharges(db)
@@ -173,8 +190,8 @@ class StatsStore private constructor(ctx: Context) : SQLiteOpenHelper(ctx.applic
             }
         }
         val days = ArrayList<DayTotals>()
-        readableDatabase.rawQuery("SELECT day, used_pct, screen_min, standby_min, charge_min, pages, full, partial, charges FROM daily " + (dayLimit?.let { "WHERE day >= ${BatteryStats.day(now, zone)-it+1} " } ?: "") + "ORDER BY day", null).use { c ->
-            while (c.moveToNext()) days += DayTotals(c.getLong(0), c.getInt(1), c.getDouble(2), c.getDouble(3), c.getDouble(4), c.getInt(5), c.getInt(6), c.getInt(7), c.getInt(8))
+        readableDatabase.rawQuery("SELECT day, used_pct, screen_min, standby_min, charge_min, pages, full, partial, charges, charging_screen_min FROM daily " + (dayLimit?.let { "WHERE day >= ${BatteryStats.day(now, zone)-it+1} " } ?: "") + "ORDER BY day", null).use { c ->
+            while (c.moveToNext()) days += DayTotals(c.getLong(0), c.getInt(1), c.getDouble(2), c.getDouble(3), c.getDouble(4), c.getInt(5), c.getInt(6), c.getInt(7), c.getInt(8), c.getDouble(9))
         }
         val rows = snapsSince(dayStart(rolled + 1, zone) - LOOKBACK_DAYS * DAY_MS)
         val live = BatteryStats.rollup(BatteryStats.segments(rows, now), zone).filterKeys { it.first > rolled }
@@ -208,7 +225,11 @@ class StatsStore private constructor(ctx: Context) : SQLiteOpenHelper(ctx.applic
  * Records battery-relevant state changes (docs/design/STATS-DESIGN.md "What is recorded"). Lives in
  * the foreground service; uses only broadcasts the system sends anyway: no alarms, no polling.
  */
-class StatsRecorder(private val ctx: Context, private val prefs: Prefs) {
+class StatsRecorder(private val ctx: Context, private val prefs: Prefs,
+    private val wall: () -> Long = System::currentTimeMillis,
+    private val elapsed: () -> Long = android.os.SystemClock::elapsedRealtime,
+    private val battery: () -> Intent? = { ctx.registerReceiver(null,IntentFilter(Intent.ACTION_BATTERY_CHANGED)) },
+) {
     private val store = StatsStore.get(ctx)
     private var level = -1
     private var charging = false
@@ -240,13 +261,12 @@ class StatsRecorder(private val ctx: Context, private val prefs: Prefs) {
     }
 
     fun start() {
-        val filter = IntentFilter(Intent.ACTION_BATTERY_CHANGED)
-        ctx.registerReceiver(null, filter)?.let { readBattery(it) }
+        battery()?.let { readBattery(it) }
         record(Snap.START)
         ctx.registerReceiver(batteryReceiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED).apply { addAction(Intent.ACTION_TIME_CHANGED) })
         registered = true
         try {
-            store.rollup(System.currentTimeMillis(), ZoneId.systemDefault())
+            store.rollup(wall(), ZoneId.systemDefault())
         } catch (e: Exception) {
             OLog.w("stats: rollup failed", e)
         }
@@ -263,17 +283,26 @@ class StatsRecorder(private val ctx: Context, private val prefs: Prefs) {
         if(i.getStringExtra("visibility_only")=="1") return
         fun n(k: String) = i.getStringExtra(k)?.toIntOrNull()?.coerceAtLeast(0) ?: 0
         val c = i.getStringExtra("content")?.takeIf { it in setOf("text", "comic", "webtoon", "pdf") }
-        content = if (i.getStringExtra("open") == "1") c else null
-        contentAt = System.currentTimeMillis()
-        record("stats", n("pages"), n("full"), n("partial"))
+        val foreground=i.getStringExtra("reading")=="1"
+        content = if (i.getStringExtra("open") == "1" && i.getStringExtra("reading")!="0") c else null
+        contentAt = wall()
+        record("stats", n("pages"), n("full"), n("partial"),if(foreground) true else null)
         OLog.d("stats: ${i.getStringExtra("reason")} ${n("pages")} pages, ${n("full")}/${n("partial")} refreshes, ${content ?: "no book"}")
     }
 
-    fun record(kind: String, pages: Int = 0, full: Int = 0, partial: Int = 0) {
+    fun record(kind: String, pages: Int = 0, full: Int = 0, partial: Int = 0, screenOn: Boolean? = null) {
         try {
-            val now = System.currentTimeMillis()
-            val screen = (ctx.getSystemService(Context.POWER_SERVICE) as PowerManager).isInteractive
-            val book = content?.takeIf { now - contentAt <= BatteryStats.CONTENT_FRESH_MS }
+            // The already-running five-minute STATS batch is also an observation:
+            // sample current sticky battery state even if a vendor delayed its receiver.
+            battery()?.let { readBattery(it) }
+            val now = wall()
+            if(kind=="screen_off") { content=null;contentAt=0 }
+            val book = content?.takeIf { now - contentAt in 0..BatteryStats.CONTENT_FRESH_MS }
+            val screen = when(kind) {
+                "screen_off" -> false
+                "screen_on" -> true
+                else -> screenOn ?: ((ctx.getSystemService(Context.POWER_SERVICE) as PowerManager).isInteractive || book!=null)
+            }
             val cr = ctx.contentResolver
             val bright = try { Settings.System.getInt(cr, Settings.System.SCREEN_BRIGHTNESS) } catch (e: Exception) { null }
             val light = Vendor.profile(ctx).lightKey?.let { k ->
@@ -284,7 +313,7 @@ class StatsRecorder(private val ctx: Context, private val prefs: Prefs) {
                 }
             }
             store.insert(Snap(now, kind, level, charging, screen, Net.wifiEnabled(ctx), Net.vpnUp(ctx), prefs.wifiMode.key,
-                book, light, bright, pages, full, partial, temp, volt, android.os.SystemClock.elapsedRealtime()))
+                book, light, bright, pages, full, partial, temp, volt, elapsed()))
         } catch (e: Exception) {
             OLog.w("stats: record $kind failed", e)
         }

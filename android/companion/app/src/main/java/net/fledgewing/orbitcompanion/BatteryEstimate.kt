@@ -149,7 +149,7 @@ object BatteryEstimate {
             "hours_usual_use" to usual, "hours_reading_nonstop" to BatteryStats.hoursLeftAt(level ?: -1, screenOn),
             "hours_standby_only" to BatteryStats.hoursLeftAt(level ?: -1, asleep),
             "pct_used_per_day" to days.filter { it.day in (today-13)..today }.sortedBy { it.day }.map {
-                mapOf("day" to it.day, "used_pct" to it.usedPct, "screen_on_minutes" to it.screenMin, "charges" to it.charges, "full_refreshes" to it.full)
+                mapOf("day" to it.day, "used_pct" to it.usedPct, "screen_on_minutes" to it.screenMin+it.chargingScreenMin, "charges" to it.charges, "full_refreshes" to it.full)
             }, "recent_charges" to (recentCharges ?: charges(segments,last)).take(5), "modes" to modes,
             "freshness" to mapOf("saved" to (last != null), "origin" to "local-device", "at" to last?.t)), zone, now)
     }

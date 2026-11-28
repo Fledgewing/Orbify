@@ -171,7 +171,7 @@ class BatteryActivity : EinkActivity() {
         section(root, "TODAY")
         val today = v.days.lastOrNull()?.takeIf { it.day == BatteryStats.day(System.currentTimeMillis(), zone) } ?: DayTotals(0)
         line(root, "Used", null, "${today.usedPct}%")
-        line(root, "Screen on", null, minText(today.screenMin))
+        line(root, "Screen on", null, minText(today.screenMin+today.chargingScreenMin))
         line(root, "Pages turned", null, "${today.pages}")
         line(root, "Full / partial refreshes", null, "${today.full} / ${today.partial}")
         val since = LocalDate.ofEpochDay(BatteryStats.day(v.rawSince, zone))
@@ -228,7 +228,7 @@ class BatteryActivity : EinkActivity() {
             row.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
             row.addView(Ui.text(this, "${d.usedPct}%", 18f, bold = true))
             root.addView(row)
-            val extra = listOfNotNull(minText(d.screenMin), "${d.pages} pages", "${d.full} full", if (d.charges > 0) "charged" else null).joinToString(" · ")
+            val extra = listOfNotNull(minText(d.screenMin+d.chargingScreenMin), "${d.pages} pages", "${d.full} full", if (d.charges > 0) "charged" else null).joinToString(" · ")
             root.addView(Ui.text(this, extra, 14f, color = Ui.MID).apply { setPadding(Ui.dp(this@BatteryActivity, 90), 0, 0, Ui.dp(this@BatteryActivity, 8)) })
         }
         if (shown.isEmpty()) root.addView(Ui.text(this, "No days yet.", 18f, color = Ui.MID))

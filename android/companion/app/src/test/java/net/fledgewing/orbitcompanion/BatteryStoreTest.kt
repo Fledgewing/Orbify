@@ -15,6 +15,31 @@ class BatteryStoreTest {
     private fun reset(store: StatsStore) {
         for (table in listOf("snap","daily","daily_cat","meta")) store.writableDatabase.delete(table,null,null)
     }
+    @Test fun upgradePreservesLegacyDataAndRebuildsRetainedPoweredScreenTime() {
+        val store=StatsStore.get(RuntimeEnvironment.getApplication());reset(store)
+        android.database.sqlite.SQLiteDatabase.create(null).use { db ->
+            db.execSQL("CREATE TABLE daily(day INTEGER PRIMARY KEY,screen_min REAL)")
+            db.execSQL("CREATE TABLE meta(k TEXT PRIMARY KEY,v TEXT)")
+            db.execSQL("INSERT INTO daily VALUES(1,60)")
+            store.onUpgrade(db,2,3)
+            db.rawQuery("SELECT screen_min,charging_screen_min FROM daily",null).use {
+                assertTrue(it.moveToFirst());assertEquals(60.0,it.getDouble(0),0.0);assertEquals(0.0,it.getDouble(1),0.0)
+            }
+        }
+        val zone=java.time.ZoneId.of("America/Los_Angeles")
+        val start=java.time.LocalDate.of(2026,11,27).atTime(23,30).atZone(zone).toInstant().toEpochMilli()
+        val now=start+2*3_600_000L;val yesterday=BatteryStats.day(start,zone)
+        store.insert(Snap(start,Snap.START,80,true,true,elapsed=1_000_000))
+        store.insert(Snap(now,"battery",90,false,true,elapsed=1_000_000+2*3_600_000L))
+        store.writableDatabase.execSQL("INSERT INTO daily(day,used_pct,screen_min,standby_min,charge_min,pages,full,partial,charges) VALUES(?,0,0,0,30,0,0,0,0)",arrayOf(yesterday))
+        store.writableDatabase.execSQL("INSERT INTO meta VALUES('rolled_until',?)",arrayOf(yesterday.toString()))
+        store.writableDatabase.execSQL("INSERT INTO meta VALUES('charging_screen_rebuild','1')")
+        val snapshot=store.batterySnapshot(now,zone)
+        val days=(snapshot["pct_used_per_day"] as List<*>).map { it as Map<*,*> }
+        assertEquals(listOf(30.0,90.0),days.map { (it["screen_on_minutes"] as Number).toDouble() })
+        store.close()
+        assertEquals(30.0,store.view(now,zone).days.first().chargingScreenMin,1e-9)
+    }
     @Test fun aFutureRollupCursorCannotHideCurrentMeasurementsAfterClockCorrection() {
         val store=StatsStore.get(RuntimeEnvironment.getApplication())
         reset(store)
