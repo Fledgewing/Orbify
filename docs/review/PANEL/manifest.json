@@ -1,0 +1,12 @@
+{
+  "serial": "emulator-5628",
+  "avd": "booksync-PANEL",
+  "resolution": "1404x1872",
+  "dpi": 300,
+  "before_commit": "52a60933",
+  "after_commit": "65abf8bd",
+  "signed_in": false,
+  "fixture": "tools/e2e/android/reader_panels.py real EPUB and native MD5-linked statistics database; tools/e2e fake ServerAdapter",
+  "local_book": "EPUB copied outside seeded Books folder after catalog materialization; native Library reads do not require a catalog row",
+  "hardware": "Actual generic emulator brightness taps; supplemental warmth capture uses an explicitly emulated native power driver, no warm LEDs"
+}

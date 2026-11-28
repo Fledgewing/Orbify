@@ -179,6 +179,15 @@ return function(here, test, ok, eq, audit)
         E.ReaderPanel.show(W.ui,"reader-top-panel")
         for _,r in ipairs(E.ReaderPanel.sheet:rows()) do ok(r.text~="Sync") end
         ok(row(E,"Battery estimate not available yet"))
+        local mark,gear,stock
+        for _,control in ipairs(E.ReaderPanel.sheet.focus_controls) do
+            if control.text=="Add bookmark" then mark=control elseif control.text=="BookSync settings" then gear=control
+            elseif control.text=="KOReader menu" then stock=control end
+        end
+        eq(mark.overlap_offset[1],math.floor(608*600/702+.5),"bookmark stays at right margin without Sync")
+        eq(gear.overlap_offset[1],math.floor(546*600/702+.5))
+        eq(stock[1].background,1,"native menu uses the same outline circle as its peers")
+
         W.caps={progress={syncCurrent=true}}
         E.ReaderPanel.show(W.ui,"reader-top-panel")
         local sync=row(E,"Sync"); sync.action()
