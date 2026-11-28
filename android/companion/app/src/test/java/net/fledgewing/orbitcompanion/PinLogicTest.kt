@@ -15,7 +15,7 @@ class PinLogicTest {
         val h = PinHash.hash("4821")
         assertTrue(PinHash.verify("4821", h))
         assertFalse(PinHash.verify("4822", h))
-        assertFalse(PinHash.verify("", h))
+        for (invalid in listOf("", "1", "123", "123456789", "12a4")) assertFalse(PinHash.verify(invalid, h))
         assertFalse("PIN not in the stored value", h.contains("4821"))
         assertTrue(h.startsWith("pbkdf2-sha256$${PinHash.ITERATIONS}$"))
         assertNotEquals("salted: same PIN, different hash", h, PinHash.hash("4821"))

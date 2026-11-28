@@ -1,0 +1,346 @@
+[
+  {
+    "screen": "pin-set",
+    "before": {
+      "screen": "pin-set",
+      "bounds": [
+        491,
+        967,
+        421,
+        180
+      ],
+      "lowest_pixel": 1146,
+      "bottom_gap": 725
+    },
+    "after": {
+      "screen": "pin-set",
+      "bounds": [
+        491,
+        1677,
+        421,
+        180
+      ],
+      "lowest_pixel": 1856,
+      "bottom_gap": 15
+    },
+    "note": "All existing PIN key sizes, labels, order and inter-row spacing are retained. The maintainer\u2019s physical-edge correction supersedes the older checklist illustration."
+  },
+  {
+    "screen": "pin-confirm",
+    "before": {
+      "screen": "pin-confirm",
+      "bounds": [
+        491,
+        967,
+        421,
+        180
+      ],
+      "lowest_pixel": 1146,
+      "bottom_gap": 725
+    },
+    "after": {
+      "screen": "pin-confirm",
+      "bounds": [
+        491,
+        1677,
+        421,
+        180
+      ],
+      "lowest_pixel": 1856,
+      "bottom_gap": 15
+    },
+    "note": "The same fixed keypad layout is shared by every PIN mode and prompt state."
+  },
+  {
+    "screen": "pin-unlock",
+    "before": {
+      "screen": "pin-unlock",
+      "bounds": [
+        491,
+        967,
+        421,
+        180
+      ],
+      "lowest_pixel": 1146,
+      "bottom_gap": 725
+    },
+    "after": {
+      "screen": "pin-unlock",
+      "bounds": [
+        491,
+        1677,
+        421,
+        180
+      ],
+      "lowest_pixel": 1856,
+      "bottom_gap": 15
+    },
+    "note": "The same fixed keypad layout is shared by every PIN mode and prompt state."
+  },
+  {
+    "screen": "pin-error",
+    "before": {
+      "screen": "pin-error",
+      "bounds": [
+        491,
+        967,
+        421,
+        180
+      ],
+      "lowest_pixel": 1146,
+      "bottom_gap": 725
+    },
+    "after": {
+      "screen": "pin-error",
+      "bounds": [
+        491,
+        1677,
+        421,
+        180
+      ],
+      "lowest_pixel": 1856,
+      "bottom_gap": 15
+    },
+    "note": "Before uses a nonempty wrong PIN. After uses empty OK: Android previously crashed in PBKDF2; invalid PINs now follow the existing wrong-try path."
+  },
+  {
+    "screen": "pin-guard",
+    "before": {
+      "screen": "pin-guard",
+      "bounds": [
+        491,
+        967,
+        421,
+        180
+      ],
+      "lowest_pixel": 1146,
+      "bottom_gap": 725
+    },
+    "after": {
+      "screen": "pin-guard",
+      "bounds": [
+        491,
+        1677,
+        421,
+        180
+      ],
+      "lowest_pixel": 1856,
+      "bottom_gap": 15
+    },
+    "note": "The same fixed keypad layout is shared by every PIN mode and prompt state."
+  },
+  {
+    "screen": "time-24h",
+    "before": {
+      "screen": "time-24h",
+      "bounds": [
+        491,
+        1703,
+        421,
+        132
+      ],
+      "lowest_pixel": 1834,
+      "bottom_gap": 37
+    },
+    "after": {
+      "screen": "time-24h",
+      "bounds": [
+        491,
+        1726,
+        421,
+        132
+      ],
+      "lowest_pixel": 1857,
+      "bottom_gap": 14
+    },
+    "note": "Original approval is 480\u00d7800; M8C is 1404\u00d71872. Bottom placement follows the newer maintainer ruling. Existing content, time validation and key sizes stay the same."
+  },
+  {
+    "screen": "time-12h",
+    "before": {
+      "screen": "time-12h",
+      "bounds": [
+        491,
+        1703,
+        421,
+        132
+      ],
+      "lowest_pixel": 1834,
+      "bottom_gap": 37
+    },
+    "after": {
+      "screen": "time-12h",
+      "bounds": [
+        491,
+        1726,
+        421,
+        132
+      ],
+      "lowest_pixel": 1857,
+      "bottom_gap": 14
+    },
+    "note": "Same physical edge in 12-hour mode; AM/PM, field replacement and Done remain unchanged."
+  },
+  {
+    "screen": "goto-page",
+    "before": {
+      "screen": "goto-page",
+      "bounds": [
+        554,
+        1688,
+        300,
+        116
+      ],
+      "lowest_pixel": 1803,
+      "bottom_gap": 68
+    },
+    "after": {
+      "screen": "goto-page",
+      "bounds": [
+        554,
+        1740,
+        300,
+        116
+      ],
+      "lowest_pixel": 1855,
+      "bottom_gap": 16
+    },
+    "note": "The original reader sheet and its native escape stay available; its four rows now end at an eight-unit screen-edge margin."
+  },
+  {
+    "screen": "goto-percent",
+    "before": {
+      "screen": "goto-percent",
+      "bounds": [
+        554,
+        1688,
+        300,
+        116
+      ],
+      "lowest_pixel": 1803,
+      "bottom_gap": 68
+    },
+    "after": {
+      "screen": "goto-percent",
+      "bounds": [
+        554,
+        1740,
+        300,
+        116
+      ],
+      "lowest_pixel": 1855,
+      "bottom_gap": 16
+    },
+    "note": "Percent validation and the existing key sizes/labels are unchanged."
+  },
+  {
+    "screen": "companion-goal-keyboard",
+    "before": {
+      "screen": "companion-goal-keyboard",
+      "bounds": [
+        400,
+        1660,
+        295,
+        130
+      ],
+      "lowest_pixel": 1763,
+      "bottom_gap": 108,
+      "method": "white native-IME key silhouette against tinted keyboard, excluding navigation"
+    },
+    "after": {
+      "screen": "companion-goal-keyboard",
+      "bounds": [
+        491,
+        1744,
+        421,
+        120
+      ],
+      "lowest_pixel": 1863,
+      "bottom_gap": 8
+    },
+    "note": "The system IME\u2019s 108 px bottom navigation/padding gap required an owned fixed footer. The editable field, hardware text input, selection replacement, backspace, Done (hide), Save and Off are retained. Captured 999 exercises the upper valid value; the reference uses 12."
+  },
+  {
+    "screen": "companion-goal",
+    "before": {
+      "screen": "companion-goal"
+    },
+    "after": {
+      "screen": "companion-goal"
+    },
+    "note": "Done hides the keyboard and preserves the draft. Tap the field to reopen it. Reference goal is 12; the validation specimen is 999."
+  },
+  {
+    "screen": "companion-goal-off",
+    "before": {
+      "screen": "companion-goal-off",
+      "bounds": [
+        400,
+        1660,
+        295,
+        130
+      ],
+      "lowest_pixel": 1763,
+      "bottom_gap": 108,
+      "method": "white native-IME key silhouette against tinted keyboard, excluding navigation"
+    },
+    "after": {
+      "screen": "companion-goal-off",
+      "bounds": [
+        491,
+        1744,
+        421,
+        120
+      ],
+      "lowest_pixel": 1863,
+      "bottom_gap": 8
+    },
+    "note": "Off is now explicit in the companion too, with its keyboard attached directly to the physical bottom."
+  },
+  {
+    "screen": "goal-saved-12",
+    "before": {
+      "screen": "goal-saved-12"
+    },
+    "after": {
+      "screen": "goal-saved-12"
+    },
+    "note": "A saved local goal of 12 is visible and asserted through the Library interface; 999 is also tested for save/reopen."
+  },
+  {
+    "screen": "goal-off",
+    "before": {
+      "screen": "goal-off"
+    },
+    "after": {
+      "screen": "goal-off"
+    },
+    "note": "The original blank value was the Off state, not a hidden saved 12. Off now appears explicitly; saving still requires 1\u2013999, and Off remains a separate action."
+  },
+  {
+    "screen": "goal-keyboard",
+    "before": {
+      "screen": "goal-keyboard",
+      "bounds": [
+        0,
+        1123,
+        1404,
+        749
+      ],
+      "lowest_pixel": 1871,
+      "bottom_gap": 0
+    },
+    "after": {
+      "screen": "goal-keyboard",
+      "bounds": [
+        0,
+        1123,
+        1404,
+        749
+      ],
+      "lowest_pixel": 1871,
+      "bottom_gap": 0
+    },
+    "note": "Supplied native keyboard reference, not a mockup. This untouched KOReader keyboard already reaches the physical bottom."
+  }
+]
