@@ -129,30 +129,129 @@ function BatteryUI.create()
         local result=paint:battery()
         self.metrics=paint:flush()
         local plan=BatteryWidgetPlan.page(result,self.tab,self.page)
-        local s=function(n) return Device.screen:scaleBySize(n) end
+        local K=BookSyncUI.new();local p=K.px
         local w,h=self.dimen.w,self.dimen.h
-        local c=HomeWidgets.canvas(w,h)
-        HomeWidgets.text(c,"Battery · "..plan.level,s(16),s(12),w-s(180),24,false,true)
-        BatteryUI.glyph(c,(result.level or 0)/100,w-s(164),s(22),s(44),s(18))
-        HomeWidgets.button(c,"Close",w-s(100),s(8),s(90),s(50),function() self:onClose() end)
-        HomeWidgets.text(c,plan.estimate,s(16),s(52),w-s(32),16,false,true)
+        local edge=p(25);local width=w-2*edge
+        local c=K.canvas(w,h)
+        local function rule(y,black)
+            K.put(c,K.frame(K.canvas(width,p(1)),{w=width,h=p(1),background=black and K.black or K.light}),edge,y)
+        end
+        local function glyph(fraction,x,y,gw,gh)
+            local g=K.progress{w=gw,h=gh,value=fraction}
+            function g:paintTo(bb,gx,gy)
+                local body=gw-p(7);local stroke=p(2)
+                bb:paintRoundedRect(gx+p(1),gy+p(1),body,gh-p(2),K.black,math.floor(gh*.18))
+                bb:paintRoundedRect(gx+p(1)+stroke,gy+p(1)+stroke,body-2*stroke,gh-p(2)-2*stroke,K.white,math.max(0,math.floor(gh*.18)-stroke))
+                local iw=math.floor((body-p(5))*math.max(0,math.min(1,fraction or 0)))
+                if iw>0 then bb:paintRoundedRect(gx+p(3.5),gy+p(3.5),iw,gh-p(7),K.black,math.min(math.floor(iw/2),math.floor(gh*.1))) end
+                bb:paintRoundedRect(gx+body+p(1.5),gy+math.floor(gh*.3),p(4),math.floor(gh*.4),K.black,p(1))
+            end
+            K.put(c,g,x,y)
+        end
+        local function right(text,y,size)
+            local label=K.text{text=text,w=width*.55,size=size or "small",bold=true}
+            K.put(c,label,w-edge-label:getSize().w,y)
+        end
+        local back=K.canvas(p(88),p(58))
+        K.put(back,require("ui/widget/imagewidget"):new{file=SOURCE_DIR.."/ko/ui/icons/settings-chevL.svg",width=p(18),height=p(18),is_icon=true,alpha=true},p(9),p(20))
+        K.label(back,"Home",p(30),p(18),p(58),"small",{bold=true})
+        K.put(c,K.hit(back,{w=p(88),h=p(58),text="Home",callback=function() self:onClose() end}),p(15),p(3))
+        K.label(c,"Battery",p(111),p(6),w-p(135),"medium",{bold=true})
+        K.label(c,plan.level.." · "..(plan.estimate or ""),p(111),p(31),w-p(135),"caption",{muted=true})
+        K.put(c,K.frame(K.canvas(w,p(1)),{w=w,h=p(1),ink=true}),0,p(63))
+        -- Continuous tabs match the approved Battery strip; hit regions still use the kit.
+        local tabs=K.canvas(width,p(54))
         for i,title in ipairs(BatteryWidgetPlan.tabs) do
-            HomeWidgets.button(c,(self.tab==i and "• " or "")..title,(i-1)*w/4,s(84),w/4,s(50),function()
-                self.tab,self.page=i,1; self:rebuild(); UIManager:setDirty(self,"ui")
-            end)
+            local x=math.floor((i-1)*width/4);local tw=math.floor(i*width/4)-x
+            local segment=K.canvas(tw,p(54))
+            if i==self.tab then
+                K.put(segment,K.frame(K.canvas(tw,p(54)),{w=tw,h=p(54),ink=true,radius=(i==1 or i==4) and p(12) or 0}),0,0)
+                if i==1 or i==4 then
+                    K.put(segment,K.frame(K.canvas(p(12),p(54)),{w=p(12),h=p(54),ink=true}),i==1 and tw-p(12) or 0,0)
+                end
+            end
+            local label=K.text{text=title,w=tw-p(8),size="small",bold=true,ink=i==self.tab}
+            K.put(segment,label,(tw-label:getSize().w)/2,(p(54)-label:getSize().h)/2)
+            K.put(tabs,K.hit(segment,{w=tw,h=p(54),text=title,callback=function()
+                self.tab,self.page=i,1;self:rebuild();UIManager:setDirty(self,"ui")
+            end}),x,0)
+            if i>1 then K.put(tabs,K.frame(K.canvas(p(1),p(54)),{w=p(1),h=p(54),ink=true}),x,0) end
         end
-        local step=math.min(s(58),math.floor((h-s(200))/math.max(1,#plan.rows)))
-        for i,row in ipairs(plan.rows) do
-            local y=s(140)+(i-1)*step
-            HomeWidgets.put(c,require("ui/widget/textboxwidget"):new{
-                text=type(row)=="table" and row.text or row,width=w-s(32),
-                face=HomeWidgets.ui().Font:getFace("cfont",14)},s(16),y)
-            if type(row)=="table" then BatteryUI.glyph(c,row.fraction,s(16),y+step-s(12),w-s(32),s(6)) end
+        K.put(c,K.frame(tabs,{w=width,h=p(54),border=p(1),radius=p(12),transparent=true}),edge,p(78))
+        self.page=plan.page
+        local y=p(143)
+        local function section(title)
+            K.label(c,title:upper(),edge,y,width,"caption",{bold=true});y=y+p(25)
         end
-        if plan.pages>1 then
-            HomeWidgets.button(c,"‹",s(16),h-s(52),s(80),s(50),function() self:turn(1) end)
-            HomeWidgets.button(c,"›",w-s(96),h-s(52),s(80),s(50),function() self:turn(2) end)
-            HomeWidgets.text(c,self.page.." / 2",w/2-s(20),h-s(42),s(80),16)
+        local function row(r)
+            local rh=p(48)
+            local value=K.text{text=r.value,w=width*.55,size="small",bold=true}
+            local available=width-value:getSize().w-p(12)
+            K.label(c,r.title,edge,y+p(r.sub and 6 or 10),available,"small",{bold=true})
+            if r.sub then K.label(c,r.sub,edge,y+p(28),width,"caption",{muted=true}) end
+            K.put(c,value,w-edge-value:getSize().w,y+p(12))
+            rule(y+rh);y=y+rh
+        end
+        if self.tab==1 then
+            glyph((result.level or 0)/100,edge,y+p(27),p(96),p(48))
+            K.label(c,plan.level,edge+p(116),y-p(4),width-p(116),52,{bold=true})
+            K.label(c,plan.estimate,edge+p(116),y+p(62),width-p(116),"body",{bold=true})
+            y=y+p(100)
+        end
+        if #plan.rows==0 then
+            K.label(c,plan.empty,edge,y+p(12),width,"body",{bold=true})
+        elseif self.tab==1 or self.tab==2 then
+            local previous
+            for _,r in ipairs(plan.rows) do
+                if r.section~=previous then
+                    y=y+p(previous and 18 or 3);section(r.section);previous=r.section
+                end
+                row(r)
+            end
+            if self.tab==2 then
+                y=y+p(12)
+                K.label(c,"± is one standard error. Reading uses measured screen-on time.",edge,y,width,"caption",{muted=true})
+            end
+        elseif self.tab==3 then
+            local dayW,screenW=p(108),p(100)
+            K.label(c,"Day",edge,y,dayW,"caption",{bold=true})
+            K.label(c,"% used",edge+dayW,y,width-dayW-screenW,"caption",{bold=true})
+            K.label(c,"Screen on",w-edge-screenW,y,screenW,"caption",{bold=true})
+            y=y+p(25);rule(y,true)
+            local graphW=width-dayW-screenW-p(72)
+            for _,r in ipairs(plan.rows) do
+                K.label(c,r.day,edge,y+p(26),dayW-p(8),"small",{bold=true})
+                local barW=math.floor(graphW*math.max(0,math.min(1,r.graph_fraction or r.fraction or 0)))
+                if barW>0 then K.put(c,K.frame(K.canvas(barW,p(12)),{w=barW,h=p(12),ink=true,radius=p(2)}),edge+dayW,y+p(31)) end
+                K.label(c,r.used,edge+dayW+barW+p(8),y+p(26),p(64),"small",{bold=true})
+                if r.charged then K.put(c,require("ui/widget/imagewidget"):new{file=SOURCE_DIR.."/ko/ui/icons/charge.svg",width=p(16),height=p(16),is_icon=true,alpha=true},edge+dayW+barW+p(57),y+p(29)) end
+                K.label(c,r.screen,w-edge-screenW,y+p(26),screenW,"small")
+                y=y+p(78);rule(y)
+            end
+            if plan.pages>1 then
+                y=y+p(14)
+                K.put(c,K.button{text="‹",w=p(60),h=p(52),variant="outline",enabled=self.page>1,callback=function() self:turn(self.page-1) end},edge,y)
+                K.label(c,self.page.." / "..plan.pages,w/2-p(20),y+p(16),p(60),"small")
+                K.put(c,K.button{text="›",w=p(60),h=p(52),variant="outline",enabled=self.page<plan.pages,callback=function() self:turn(self.page+1) end},w-edge-p(60),y)
+            end
+        else
+            section("Last "..#plan.rows.." charges")
+            for _,r in ipairs(plan.rows) do
+                glyph(r.to_fraction,edge,y+p(26),p(34),p(17))
+                K.label(c,r.title,edge+p(48),y+p(15),width/2,"small",{bold=true})
+                K.label(c,r.duration,edge+p(48),y+p(37),width/2,"caption",{muted=true})
+                local bx=w-edge-p(120);local bw=p(70)
+                K.label(c,r.from,bx-p(62),y+p(24),p(58),"small",{bold=true})
+                local bar=K.canvas(bw,p(8))
+                local from,to=math.floor(bw*r.from_fraction),math.floor(bw*r.to_fraction)
+                if to>from then K.put(bar,K.frame(K.canvas(to-from,p(8)),{w=to-from,h=p(8),ink=true}),from,0) end
+                K.put(c,K.frame(bar,{w=bw,h=p(8),border=p(1),radius=p(4)}),bx,y+p(31))
+                right(r.to,y+p(24));y=y+p(70);rule(y)
+            end
+            local d=BatteryWidgetPlan.display(result)
+            for _,r in ipairs(d.overview_details or {}) do
+                if r.section=="Charging" then row(r) end
+            end
         end
         local old=self[1]
         self[1]=HomeWidgets.ui().Frame:new{padding=0,margin=0,bordersize=0,background=HomeWidgets.ui().BB.COLOR_WHITE,c}

@@ -45,6 +45,35 @@ class BatteryEstimateTest {
         assertTrue(LuaValue.encode(bounded).size<=16384)
 
     }
+    @Test fun detailRowsHideMissingEvidenceAndKeepMeasuredZeroAndPolicyProvenance() {
+        val empty = BatteryEstimate.display(emptyMap(),zone,t)["display"] as Map<*,*>
+        for (key in listOf("overview_details","rate_details","charge_details")) assertTrue((empty[key] as List<*>).isEmpty())
+        val shown = BatteryEstimate.display(mapOf("screen_on" to mapOf("pct_per_hour" to 0.0,"standard_error" to 0.0),
+            "modes" to listOf(mapOf("hours_usual_use" to 54.0,"estimated" to true)),
+            "pct_used_per_day" to listOf(mapOf("day" to BatteryStats.day(t,zone),"used_pct" to 0.0,"screen_on_minutes" to 0.0))),zone,t)["display"] as Map<*,*>
+        val rates = shown["rate_details"] as List<*>
+        assertEquals(1,rates.size)
+        assertEquals("0.0 ± 0.0 %/h",LuaValue.utf8((rates[0] as Map<*,*>)["value"] as String))
+        val mode = (shown["overview_details"] as List<*>).single() as Map<*,*>
+        assertTrue(LuaValue.utf8(mode["sub"] as String).contains("pooled rates"))
+        val day = (shown["daily"] as List<*>).single() as Map<*,*>
+        assertEquals("Today",LuaValue.utf8(day["day"] as String));assertEquals(0.0,day["graph_fraction"])
+        assertEquals("0.0%",LuaValue.utf8(day["used"] as String))
+    }
+    @Test fun groupedDetailsUseTheExistingEvidenceThresholdAndRemainWithinTheSnapshotBudget() {
+        val measured = Sums(n=10,sxx=10.0,sxy=-40.0,syy=160.0,hours=2.0,change=8.0,segments=1)
+        val categories=listOf("reading|content=text","reading|content=comic","reading|content=pdf",
+            "reading|wifi_mode=off_reading","reading|wifi_mode=jit","reading|light=on","reading|light=off",
+            "standby|wifi_mode=always_on","standby|wifi_mode=jit","standby|wifi_mode=off_reading","reading","standby")
+        val totals=categories.associateWith { measured }
+        val full=BatteryEstimate.snapshot(totals,List(14) { DayTotals(BatteryStats.day(t,zone)-it,usedPct=8) },row(0,78),emptyList(),t,zone,
+            recentCharges=List(5) { mapOf("start" to t,"from_pct" to 12,"to_pct" to 100,"hours" to 2.0) })
+        val details=(full["display"] as Map<*,*>)["rate_details"] as List<*>
+        assertEquals(12,details.size)
+        assertTrue(LuaValue.encode(full).size<=16384)
+        val low=BatteryEstimate.snapshot(mapOf("reading|light=on" to measured.copy(hours=0.5)),emptyList(),row(0,78),emptyList(),t,zone)
+        assertTrue(((low["display"] as Map<*,*>)["rate_details"] as List<*>).isEmpty())
+    }
     @Test fun usualUseClipsExactlySevenDaysAndIgnoresChargingAndGaps() {
         val rows=listOf(row(0,100,true),row(100,90),row(200,80),row(201,90,charging=true),row(202,100),row(210,80).copy(kind=Snap.START))
         val day=BatteryEstimate.usualDays(rows,t+210*h).single()
