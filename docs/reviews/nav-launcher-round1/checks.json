@@ -1,0 +1,13 @@
+{
+  "serial": "emulator-5638",
+  "size": "1404x1872",
+  "dpi": 300,
+  "checks": [
+    "actual double Home from book opens compact launcher",
+    "only hero, Other apps, Companion, two-line status and one needed-setup row",
+    "Companion opens detailed status; Settings stays accessible; Back returns",
+    "Other apps tile opens AppsActivity",
+    "hero opens BookSync Home",
+    "smart Home subtitle says back to your book"
+  ]
+}

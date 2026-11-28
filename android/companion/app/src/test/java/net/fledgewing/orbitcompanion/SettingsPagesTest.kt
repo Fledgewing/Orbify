@@ -222,13 +222,18 @@ class SettingsPagesTest {
     }
 
     @Test
-    fun launcherButtonOpensSettings() {
+    fun launcherCompanionTileKeepsStatusAndSettingsOneTapAway() {
         val a = open<LauncherActivity>()
-        val b = all(a.window.decorView).filterIsInstance<TextView>().first { it.text.toString().contains("Settings") }
+        val b = all(a.window.decorView).filterIsInstance<TextView>().first { it.text.toString()=="Companion" }
         val tile = b.parent as View
-        assertTrue("the whole Settings tile is a tap target", tile.hasOnClickListeners())
+        assertTrue("the whole Companion tile is a tap target", tile.hasOnClickListeners())
         tile.performClick()
-        assertEquals(SettingsActivity::class.java.name, shadowOf(a).nextStartedActivity.component?.className)
-        assertNotNull("status moved to the launcher page", tagged(a, "status:service"))
+        assertEquals(CompanionActivity::class.java.name, shadowOf(a).nextStartedActivity.component?.className)
+        assertNull(tagged(a,"status:service"))
+        assertNotNull(tagged(a,"launcher:network"))
+        val companion=open<CompanionActivity>()
+        assertNotNull(tagged(companion,"status:service"))
+        all(companion.window.decorView).filterIsInstance<TextView>().first { it.text.toString()=="Settings" }.performClick()
+        assertEquals(SettingsActivity::class.java.name,shadowOf(companion).nextStartedActivity.component?.className)
     }
 }

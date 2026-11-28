@@ -342,34 +342,26 @@ item id to choice) and the plugin applies it at its next start or resume, becaus
 KOReader's and BookOrbit's own settings, which only KOReader can write. Until then the row shows
 Waiting for KOReader.
 
-### 5.9 The launcher page replaces the in-between Companion page
+### 5.9 Compact launcher and Companion details
 
-In Full mode, the launcher page's "⚙ Companion" button opened `StatusActivity`, a status page with
-its own Settings button. That in-between page is gone: the button is now **⚙ Settings** and opens
-the top page (§5.1). What the page showed moved to the launcher page, which already had Network
-and Last sleep sync. What it let you do moved to the matching section. Every item keeps its id
-and its PIN behaviour (mockups 13-15).
+Maintainer Round 1 ruling (2026-11-28) supersedes the earlier consolidation of status
+rows onto the launcher. The approved Android launcher mockup governs the double-Home
+page: Open KOReader with its destination subtitle, Other apps and Companion tiles,
+and a compact two-line Network / Last sleep sync card. Only a needed setup prompt
+appears below it, as one compact row. An ordinary double Home adds no explanation banner.
 
-| Was on the Companion page | Now | PIN |
-|---|---|---|
-| Settings button | the launcher button, renamed **Settings** | Settings opens read-only while locked (§4.7) |
-| Wi-Fi | launcher page (its Wi-Fi row, which was already there) | open |
-| Tailscale, Service, Screen-off permission | launcher page (`StatusPanel`) | open |
-| Battery › | launcher page | open |
-| Last sleep sync, Last wake network ready in, Wi-Fi turns off | launcher page, in the Network card | open |
-| Setup summary card | launcher page, right under Other apps / Settings (the old "N setup steps need you" line under Open KOReader said the same and is gone; M8C feedback, 2026-11-24: the main view fits on one screen) | open (Setup's own rules) |
-| Frozen apps line | launcher page | open |
-| What's new line | launcher page | open |
-| App version: update ready, **Install** | launcher page | through the keypad, as before (`PinActivity.thenInstall`) |
-| Test network | Sync and Wi-Fi › Do now | hidden while locked |
-| App version, Check for updates | Updates and details, first row | `Pin.run`, as before |
+The Companion tile opens `CompanionActivity`, with the existing detailed status,
+recovery, update/install and battery destinations and a Settings header action.
+Settings retains its PIN/read-only policy; setup and Install retain their existing gates.
+The detailed Wi-Fi, Tailscale, Service and permission rows do not appear on the launcher.
+The shared `CompanionStyle` defines launcher type roles, icon paths and spacing; native
+text factories retain their common minimum. The subtitle says BookSync Home or back
+to your book according to the current Home setting.
 
-`StatusActivity` stays the app's launcher icon, the `SHOW_STATUS` target and the notification's
-target. It still runs the first-run Mode choice, the "Setup needs you" prompt and
-`Updater.onPageResumed`. In Full mode it then shows the launcher page, which also calls
-`Updater.onPageResumed` itself, since its Install row can open Android's prompt. In Add-on mode
-the launcher page isn't used, so `StatusActivity` stays the main page: the same `StatusPanel` rows
-under a Settings button.
+`StatusActivity` remains the app-icon, `SHOW_STATUS` and notification task root. Full
+mode renders the compact launcher there; Add-on mode retains its existing detailed
+main page. Returning from Android update prompts still calls `Updater.onPageResumed`.
+
 
 ## 6. The sleep screen in the companion
 
