@@ -153,16 +153,16 @@ return function(here, test, ok, eq)
         w.ui.typeset.unscaled_margins={31,25,47,29}
         w.E.S.status_orbit_size="small"
         R.enable(w.ui); local s=R.session
-        eq(s.top.height,14); eq(s.bottom.height,14)
+        eq(s.top.height,12); eq(s.bottom.height,12)
         eq(s.left,31); eq(s.width,522)
-        eq(s.top.size,14); eq(s.bottom.size,14)
+        eq(s.top.size,12); eq(s.bottom.size,12)
         local count=0
         s.Text={new=function(_,t)
-            eq(t.fgcolor,s.BB.COLOR_BLACK); eq(t.bold,true)
+            eq(t.fgcolor,s.BB.COLOR_BLACK); eq(t.bold,false)
             return { getSize=function() return {w=#t.text,h=t.face.size-2} end,
                 free=function() end,paintTo=function(_,bb,x,y)
                     ok(x>=31 and x+#t.text<=553)
-                    ok(y>=786 or y+t.face.size-2<=14)
+                    ok(y>=788 or y+t.face.size-2<=12)
                     count=count+1
                 end }
         end}
@@ -170,14 +170,14 @@ return function(here, test, ok, eq)
         local refresh=R.refreshGeometry; R.refreshGeometry=function() end
         local rects={}
         R.paint(s,{paintRect=function(_,x,y,width,height,color)
-            ok(x>=31 and x+width<=553); ok(y>=786 or y+height<=14)
+            ok(x>=31 and x+width<=553); ok(y>=788 or y+height<=12)
             rects[#rects+1]={x,y,width,height,color}
         end},0,0)
         R.refreshGeometry=refresh
         ok(count>=3); ok(#rects>=6)
         eq(rects[3][5],1); eq(rects[4][5],0) -- battery black outline, white inset
         w.ui.typeset.unscaled_margins={40,10,50,12}; R.refreshGeometry(s)
-        eq(s.top.height,14); eq(s.bottom.height,14); eq(s.left,40); eq(s.width,510)
+        eq(s.top.height,12); eq(s.bottom.height,12); eq(s.left,40); eq(s.width,510)
         R.disable()
     end)
     test("status: minimum inset and unclipped 100 percent plus charging mark at every size and scale", function()
@@ -274,7 +274,7 @@ return function(here, test, ok, eq)
                 w.v.state={offset={x=20,y=12}}
                 w.v.visible_area={w=560,h=772}
                 R.refreshGeometry(s)
-                eq(s.top.height,0); eq(s.bottom.height,14); eq(s.left,20); eq(s.width,560)
+                eq(s.top.height,12); eq(s.bottom.height,12); eq(s.left,20); eq(s.width,560)
                 w.v.state.offset.y=0; w.v.visible_area.h=800
                 R.paint(s,{paintRect=function() error("zoom removed surround") end},0,0)
                 eq(s.top.height,0); eq(s.bottom.height,0)
@@ -286,10 +286,10 @@ return function(here, test, ok, eq)
         local w,R=world(false); w.ui.rolling.cre_top_bar_enabled=false
         R.enable(w.ui); local s=R.session; w.dirty={}
         s.clock="12:01"; s.battery=77
-        s.tick(); eq(#w.dirty,1); eq(w.dirty[1].rect.y,0); eq(w.dirty[1].rect.h,14)
+        s.tick(); eq(#w.dirty,1); eq(w.dirty[1].rect.y,0); eq(w.dirty[1].rect.h,12)
         eq(w.dirty[1].mode,"partial"); eq(w.queue[s.tick],60)
         s.clock="12:02"; w.capacity=76; s.tick()
-        eq(#w.dirty,2); eq(w.dirty[2].rect.y,786)
+        eq(#w.dirty,2); eq(w.dirty[2].rect.y,788)
         w.top={}; s.tick(); eq(#w.dirty,2)
         w.E.OrbitAndroid.onSuspend({ui=w.ui}); eq(w.queue[s.tick],nil)
         w.E.OrbitAndroid.onResume({ui=w.ui}); eq(w.queue[s.tick],60)
@@ -311,6 +311,7 @@ return function(here, test, ok, eq)
                     R.enable(w.ui)
                     eq(R.session.top.height,expected); eq(R.session.bottom.height,expected)
                     eq(R.session.top.size,expected); eq(R.session.bottom.size,expected)
+                    eq(R.session.top.bold,size~="small");eq(R.session.bottom.bold,size~="small")
                     eq(w.v.footer:getHeight(),0); eq(w.v.footer.reclaim_height,true)
                     eq(w.margins[2],math.max(margin,expected)); eq(w.margins[4],math.max(margin,expected))
                     R.disable()
