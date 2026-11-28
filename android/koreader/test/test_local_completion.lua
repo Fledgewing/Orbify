@@ -66,7 +66,7 @@ return function(test,eq,ok,here,Cache)
         e.currentTarget=nil
         pending({goal_label='Off · This reader only'})
         eq(paints,1)
-        view.make()[1].callback();local editor=form;form.controls["goal-save"].callback()
+        view.make()[1].callback();eq(form.controls["goal-number"].text,"Off");local editor=form;form.controls["goal-save"].callback()
         eq(top,editor);eq(e.dirty,1);eq(paints,1)
     end)
 

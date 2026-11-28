@@ -4,7 +4,6 @@ package net.fledgewing.orbitcompanion
 import android.os.Handler
 import android.os.Looper
 import android.text.InputType
-import android.view.WindowManager
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import android.widget.LinearLayout
@@ -15,6 +14,7 @@ class LocalReadingSettingsActivity : SettingsPage() {
     private var snapshot: Map<String,Any?>? = null
     private var editing = false
     private var input: EditText? = null
+    private var keypadShown = true
     private var notice: String? = null
     private var generation = 0
     override fun onResume() { super.onResume(); load() }
@@ -33,7 +33,11 @@ class LocalReadingSettingsActivity : SettingsPage() {
         } }
     }
     override fun render() {
-        val root=page(scroll=true)
+        val numeric = editing && !locked
+        @Suppress("DEPRECATION")
+        window.decorView.systemUiVisibility = if (numeric) android.view.View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+            android.view.View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY else 0
+        val root=page(scroll=true, dock=if (numeric && keypadShown) numberKeys() else null)
         root.addView(Ui.header(this,if(editing) "Local reading goal" else "Reading statistics","‹ Back") {
             if(editing) { editing=false;render() } else finish()
         })
@@ -46,11 +50,15 @@ class LocalReadingSettingsActivity : SettingsPage() {
             })
             root.addView(Ui.text(this, "Books to finish on this reader", CompanionStyle.FORM_BODY))
             val typed=input?.text?.toString()
+            val selection=input?.let { it.selectionStart to it.selectionEnd }
             input=Ui.input(this).apply {
                 inputType=InputType.TYPE_CLASS_NUMBER
                 setSingleLine()
-                hint=""
+                showSoftInputOnFocus = false
+                setOnClickListener { if (!keypadShown) { keypadShown=true;render() } }
+                hint="Off"
                 setText(typed ?: data?.get("target")?.toString().orEmpty())
+                selection?.let { setSelection(it.first.coerceIn(0, length()), it.second.coerceIn(0, length())) }
                 textSize = CompanionStyle.textSize(this@LocalReadingSettingsActivity, CompanionStyle.FORM_BODY)
                 typeface = CompanionStyle.sans
                 minHeight = Ui.dp(this@LocalReadingSettingsActivity, CompanionStyle.FORM_TARGET)
@@ -71,15 +79,41 @@ class LocalReadingSettingsActivity : SettingsPage() {
                     call("reading.local.goal",mapOf("target" to input!!.text.toString()))
                 }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = Ui.dp(this@LocalReadingSettingsActivity, 8) })
             })
-            window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
             input!!.requestFocus()
-            input!!.post { (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager).showSoftInput(input,InputMethodManager.SHOW_IMPLICIT) }
         } else {
             input=null
-            root.addView(Ui.row(this,"Local reading goal",data?.get("goal_label")?.toString()?.let(LuaValue::utf8) ?: "Loading…",onClick=if(locked || data==null) null else ({editing=true;render()})))
+            root.addView(Ui.row(this,"Local reading goal",data?.get("goal_label")?.toString()?.let(LuaValue::utf8) ?: "Loading…",onClick=if(locked || data==null) null else ({editing=true;keypadShown=true;render()})))
             root.addView(Ui.row(this,"Finished this year",data?.get("count_label")?.toString()?.let(LuaValue::utf8) ?: "Loading…"))
             root.addView(Ui.text(this, "Only books explicitly marked finished count.\nAccount totals remain separate when overlap is unknown.", CompanionStyle.FORM_CAPTION, color = Ui.MID))
             notice?.let { root.addView(note(it)) }
         }
     }
+    /** A fixed footer: the installed system IME may reserve a large navigation area. */
+    private fun numberKeys() = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        val edge = Ui.dp(this@LocalReadingSettingsActivity, CompanionStyle.PAGE_INSET)
+        setPadding(edge, Ui.dp(this@LocalReadingSettingsActivity, 8), edge, 0)
+        setBackgroundColor(Ui.PAPER)
+        val rows = listOf(listOf("1", "2", "3"), listOf("4", "5", "6"),
+            listOf("7", "8", "9"), listOf("⌫", "0", "Done"))
+        rows.forEachIndexed { index, row ->
+            val keys = row.map { key ->
+                Ui.button(this@LocalReadingSettingsActivity, key, heightDp = 64, sp = 24f) {
+                    if (key == "Done") { keypadShown=false;render() }
+                    else input?.let { field ->
+                        val start = minOf(field.selectionStart, field.selectionEnd).coerceAtLeast(0)
+                        val end = maxOf(field.selectionStart, field.selectionEnd).coerceAtLeast(start)
+                        val from = if (key == "⌫" && start == end) (start-1).coerceAtLeast(0) else start
+                        field.text.replace(from, end, if (key == "⌫") "" else key)
+                        field.setSelection(if (key == "⌫") from else from+1)
+                    }
+                }
+            }
+            addView(Ui.weightRow(this@LocalReadingSettingsActivity, *keys.toTypedArray()),
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = Ui.dp(this@LocalReadingSettingsActivity, if (index == rows.lastIndex) 4 else 8)
+                })
+        }
+    }
+
 }
