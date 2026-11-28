@@ -33,7 +33,7 @@ function R.record(input)
     local out={fontIndex=math.max(1,math.min(#R.fonts,math.floor(number(s.fontIndex,1)))),
         weight=R.clamp("font",number(s.weight,1)), margins=R.clamp("margins",number(s.margins,46)),
         spacing=R.clamp("spacing",number(s.spacing,1.42)), contrast=R.clamp("contrast",number(s.contrast,.2))}
-    -- A one-time copy may name any installed KOReader face (no installed-font scan).
+    -- Store the engine face name, never a page index or filesystem path.
     if type(s.face)=="string" and #s.face<=160 then out.face=s.face end
     return out
 end
@@ -58,3 +58,19 @@ function R.pair(key, saved)
 end
 -- Custom first applies; only an already-selected Custom opens the editor.
 function R.tap(selected, choice) return choice=="custom" and selected=="custom" and "edit" or "apply" end
+
+-- Native engine names include bundled, user and enabled system fonts. Do not mutate
+-- the engine's list (the stock menu may sort its own copy by recent use).
+function R.fontChoices(faces)
+    local out,seen={},{}
+    for _,face in ipairs(faces) do
+        if type(face)=="string" and face~="" and #face<=160 and not seen[face] then
+            seen[face]=true; out[#out+1]=face
+        end
+    end
+    table.sort(out,function(a,b)
+        local x,y=a:lower(),b:lower()
+        return x==y and a<b or x<y
+    end)
+    return out
+end

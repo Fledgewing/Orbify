@@ -297,3 +297,9 @@ and both destination subtitles. `launcher_gallery.py --evidence <evidence>
 --publish <repo evidence directory>` pairs the native frames with the approved
 reference retained in NAV #273. Both tools operate only on the disposable emulator
 or local images; the driver refuses physical serials.
+
+Round 1 SIGNIN also asserts the compact field stays 52 kit units high and both
+field and Done fit above the docked keyboard. The gallery includes all four error
+messages and a kept/created setup rendering fixture alongside real adapter
+failure/success. Run the same `signin.py` command with a new output directory;
+round 1 approved/native comparisons are in `docs/review/SIGNIN-R1/`.

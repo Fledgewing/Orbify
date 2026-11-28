@@ -1,0 +1,4 @@
+p. 131 of 232 · 56% / 14 · The Lantern Room / 2 h 53 m left in book
+Signed in: false. Library reader rows: 0 (asserted before both panels).
+Light taps: 75%, 0%, 100%; warm-driver contract tap: 65%.
+Native geometry: footer baseline=1060 px; Edit presets right=1320 px; both icon/value/track centres agree within 1 px

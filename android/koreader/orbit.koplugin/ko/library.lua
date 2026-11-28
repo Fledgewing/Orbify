@@ -274,7 +274,7 @@ function Library:read(op, args)
     -- A ready pre-upgrade view has no root counts/extended source vocabulary.
     -- A new cache identity materializes the changed neutral shape immediately.
     if (op=="window" or op=="counts" or op=="facets" or op=="groups") and args.source=="unopened" then local ui=liveUI();args.exclude_path=ui and ui.document and ui.document.file end
-    if op=="reader" or op=="reader.controls" then args.projection=2 elseif op=="library.summary" then args.projection=2 elseif op=="sources" then args.projection=6 end
+    if op=="reader" or op=="reader.controls" then args.projection=2 elseif op=="library.summary" then args.projection=2 elseif op=="sources" then args.projection=6 elseif op=="groups" then args.projection=2 end
     local remainingRows=math.min(self.budget.rows-self.usage.rows,self.screen_budget.rows-self.metrics.rows)
     local remainingBytes=math.min(self.budget.bytes-self.usage.bytes,self.screen_budget.bytes-self.metrics.bytes)
     assert(remainingRows>=1 and remainingBytes>=1,"Library caller budget exhausted")
@@ -545,7 +545,20 @@ function Library:series(key, offset, limit)
     return self:read("series", {key=key,offset=offset or 0,limit=limit or 12})
 end
 function Library:groups(source, query, offset, limit, exclude_current, preview, group_limit)
-    return self:read("groups", {source=source,query=query,offset=offset or 0,limit=limit or 8,exclude_current=exclude_current,preview=preview,group_limit=group_limit})
+    local args={source=source,query=query,offset=offset or 0,limit=limit or 8,exclude_current=exclude_current,preview=preview,group_limit=group_limit}
+    local result=self:read("groups",args)
+    -- Warm exactly one adjacent window in the existing post-paint batch. No
+    -- speculative decode, count or catalog work on the UI thread. Back uses the
+    -- retained cursor's saved window; Next can paint its saved counts and rows.
+    if result.next and not result.pending then
+        local nextArgs=Cache.copy(args); nextArgs.offset=result.next
+        local request=Cache.encode(nextArgs)
+        if not self.seen[request] then
+            assert(#self.pending<Budgets.MAX_BATCH,"Library paint request budget exceeded")
+            self.seen[request]=true;table.insert(self.pending,request)
+        end
+    end
+    return result
 
 end
 

@@ -71,10 +71,13 @@ function ReaderSurface.build(sheet)
         local paint=slider.paintTo
         function slider:paintTo(bb,x,y)
             paint(self,bb,x,y)
-            local value=math.max(0,math.min(1,options.value or 0));local d=p(26);local cy=p(26)
+            local value=math.max(0,math.min(1,options.value or 0));local d=p(options.light and 36 or 26);local cy=p(26)
             bb:paintRect(x,y,options.w,p(52),K.white)
-            bb:paintRoundedRect(x,y+cy-p(2),options.w,p(4),K.light,p(2))
+            bb:paintRoundedRect(x,y+cy-p(2),options.w,p(4),options.light and K.gray or K.light,p(2))
             if value>0 then bb:paintRoundedRect(x,y+cy-p(2),math.max(p(4),math.floor(options.w*value)),p(4),K.black,p(2)) end
+            if options.light then
+                for i=0,4 do bb:paintRect(x+math.floor((options.w-p(2))*i/4),y+cy-p(5),p(2),p(10),K.black) end
+            end
             local xx=x+math.floor((options.w-d)*value)
             bb:paintRoundedRect(xx,y+cy-d/2,d,d,K.black,d/2)
             bb:paintRoundedRect(xx+p(1.5),y+cy-d/2+p(1.5),d-2*p(1.5),d-2*p(1.5),K.white,(d-2*p(1.5))/2)
@@ -127,12 +130,12 @@ function ReaderSurface.build(sheet)
         put(title,math.max(118,(596-title:getSize().w/K.scale)/2),21)
         local author=K.text{text=r.author,w=p(350),size="caption",muted=true}
         put(author,math.max(118,(596-author:getSize().w/K.scale)/2),46)
-        local x=486
+        local x=660-52-(#r.choices-2)*62
         for i=2,#r.choices do local cell=r.choices[i];circle(cell.icon,cell.text,x,15,cell.callback,cell.marked);x=x+62 end
         rule(81)
         for i,cell in ipairs(rows[2].choices) do
             local xx=16+(i-1)*105
-            circle(cell.icon,cell.text,xx+(i==6 and 37 or 26.5),98,cell.callback,i==6)
+            circle(cell.icon,cell.text,xx+(i==6 and 37 or 26.5),98,cell.callback,false)
             local text=K.text{text=cell.text,w=p(i==6 and 128 or 105),size="caption",bold=true}
             put(text,i==6 and xx+16 or xx+(105-text:getSize().w/K.scale)/2,158)
         end
@@ -217,7 +220,7 @@ function ReaderSurface.build(sheet)
                     if active then selected=i end
                 end
                 if r.key=="font" and names[selected] then
-                    local value=K.text{text=names[selected]:gsub("\n.*$",""),w=p(160),size="caption",muted=true,bold=true}
+                    local value=K.text{text=r.choices[selected].font_name and names[selected]:gsub("\n"," · ") or names[selected]:gsub("\n.*$",""),w=p(240),size="caption",muted=true,bold=true}
                     put(value,x+groupWidth-value:getSize().w/K.scale,y)
                 end
                 -- Segment shape and selection are shared with Home; specimens and
@@ -229,7 +232,7 @@ function ReaderSurface.build(sheet)
                     local sub=K.canvas(p(cw),p(54))
                     if face then
                         local specimen=K.text{text="Aa",w=p(cw),size=19,serif=true,ink=i==selected}
-                        K.put(sub,specimen,(p(cw)-specimen:getSize().w)/2,p(8))
+                        K.put(sub,specimen,(p(cw)-specimen:getSize().w)/2,p(detail and 2 or 8))
                     end
                     local text=K.text{text=name,w=p(cw-8),size=face and 10 or 14,bold=true,ink=i==selected}
                     local textX=(p(cw)-text:getSize().w)/2
@@ -244,7 +247,11 @@ function ReaderSurface.build(sheet)
                         end
                         K.put(sub,icon,left,p(18));textX=left+iw+gap
                     end
-                    K.put(sub,text,textX,p(face and 31 or detail and 10 or 18))
+                    K.put(sub,text,textX,p(face and (detail and 24 or 31) or detail and 10 or 18))
+                    if detail and face then
+                        local value=K.text{text=detail:gsub(" · weight "," "),w=p(cw-8),size=9,bold=true,ink=i==selected}
+                        K.put(sub,value,(p(cw)-value:getSize().w)/2,p(39))
+                    end
                     if detail and not face then
                         local value=K.text{text=detail,w=p(cw-8),size=10,bold=true,ink=i==selected}
                         local editable=i==selected
@@ -276,16 +283,30 @@ function ReaderSurface.build(sheet)
         if lights then
             for i,r in ipairs(lights.controls) do
                 local x=i==1 and 18 or 350
-                label(r.name=="warmth" and "☾" or "☼",x,452,36,24)
-                put(track(readingSlider{w=p(218),value=r.value/100,text=r.text,onChange=function(v) r.set(math.floor(v*100+.5)) end}),x+42,435)
-                label(r.value,x+286,452,32,"small",{bold=true})
+                put(K.icon{name=r.name=="warmth" and "moon" or "sun",w=p(24)},x,449)
+                put(track(readingSlider{w=p(218),light=true,value=r.value/100,text=r.text,onChange=function(v) r.set(math.floor(v*100+.5)) end}),x+42,435)
+                local value=K.text{text=r.value,w=p(32),size="small",bold=true}
+                K.put(c,value,p(x+286),p(461)-math.floor(value:getSize().h/2))
             end
         else label("Controlled by your reader's system light settings",18,452,620,"small",{muted=true}) end
         rule(501,16,646)
-        button("More reading settings…",18,506,252,actions.choices[1].callback,{icon="kmenu",variant="ghost",size="small",h=46})
-        label("KOReader's style menu",276,522,216,"small")
-        button("Edit presets",575,506,94,actions.choices[2].callback,{variant="ghost",size=13,h=46})
-        put(K.frame(K.canvas(p(77),p(1)),{w=p(77),h=p(1),ink=true}),583,536)
+        -- One inline text run, aligned by native font baselines rather than
+        -- separate button/label centering. Both actions retain full-height hits.
+        local footerW,footerH=p(642),p(46)
+        local title=K.text{text="More reading settings…",w=p(270),size="small",bold=true}
+        local subtitle=K.text{text="KOReader's style menu",w=p(240),size="small",muted=true}
+        local edit=K.text{text="Edit presets",w=p(110),size="small"}
+        local editX=footerW-edit:getSize().w
+        local leftW=editX-p(16)
+        local left=K.canvas(leftW,footerH)
+        K.put(left,K.icon{name="kmenu",w=p(18)},0,(footerH-p(18))/2)
+        K.put(left,title,p(27),p(24)-title:getBaseline())
+        K.put(left,subtitle,p(27)+title:getSize().w+p(10),p(24)-subtitle:getBaseline())
+        put(track(K.hit(left,{w=leftW,h=footerH,text="More reading settings…",callback=actions.choices[1].callback})),18,506)
+        local right=K.canvas(edit:getSize().w,footerH)
+        K.put(right,edit,0,p(24)-edit:getBaseline())
+        K.put(right,K.frame(K.canvas(edit:getSize().w,p(1)),{w=edit:getSize().w,h=p(1),ink=true}),0,p(27))
+        K.put(c,track(K.hit(right,{w=edit:getSize().w,h=footerH,text="Edit presets",callback=actions.choices[2].callback})),p(18)+editX,p(506))
     elseif gotoPage then
         header("Go to",sheet.go_error or (sheet.go_percent and "Percent 0 to 100" or "Page 1 to "..tostring(sheet.go_total or "—")))
         button("",552,14,52,function() close();Library.readerNativeAction(sheet.ui,"goto") end,{icon="more",variant="ghost"})
