@@ -30,6 +30,20 @@ class SettingsStoreTest {
         SettingsStore.useSchema(SettingsSchema.parse(java.io.File("../../../shared/settings/schema.json").readText()))
     }
 
+    @Test fun retiredHomeRepairsAlreadyMigratedStoreAndKeepsUserChoices() {
+        val values=ctx.getSharedPreferences("orbit_settings", Context.MODE_PRIVATE)
+        val times=ctx.getSharedPreferences("orbit_settings_at", Context.MODE_PRIVATE)
+        values.edit().putBoolean("_migrated",true).putString("home_button","bookorbit").commit()
+        times.edit().putLong("home_button",42).commit()
+        assertEquals("booksync",SettingsStore.stored(ctx,"home_button"))
+        assertEquals(42L,SettingsStore.at(ctx,"home_button"))
+        val d=SettingsStore.schema(ctx).byKey.getValue("home_button")
+        assertEquals("booksync",SettingsSync.fromWire(d,"bookorbit"))
+        SettingsStore.store(ctx,"home_button","smart")
+        SettingsStore.resetForTest()
+        assertEquals("smart",SettingsStore.stored(ctx,"home_button"))
+    }
+
     @Test
     fun channelMigratesStoredOptInOnceAndNewChoicesWin() {
         val old = ctx.getSharedPreferences("orbit", Context.MODE_PRIVATE)

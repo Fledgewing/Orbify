@@ -159,13 +159,17 @@ function CatalogUI.storage(page)
     if plan.warning then K.label(c,plan.warning,edge,y+p(6),w-2*edge,"caption",{bold=true});y=y+p(44) end
     if plan.message then K.label(c,plan.message,edge,y+p(6),w-2*edge,"small");y=y+p(30) end
     K.label(c,"FREE UP SPACE",edge,y+p(20),w-2*edge,"caption",{bold=true});y=y+p(44)
-    local function action(label,sub,icon,callback)
+    local function action(label,sub,icon,callback,value)
         -- Storage's older saved projections encode the separator as a Latin-1 byte.
         sub=type(sub)=="string" and sub:gsub("\194?\183","·") or sub
         local area=K.canvas(w-2*edge,p(64))
         K.put(area,K.icon{name=icon,w=p(24)},0,p(20))
-        K.label(area,label,p(36),p(10),w-2*edge-p(66),"body",{bold=true})
+        K.label(area,label,p(36),p(10),w-2*edge-p(value and 220 or 66),"body",{bold=true})
         K.label(area,sub or "",p(36),p(34),w-2*edge-p(66),"caption")
+        if value then
+            local v=K.text{text=value,w=p(160),size="small",bold=true}
+            K.put(area,v,w-2*edge-p(30)-v:getSize().w,p(20))
+        end
         K.label(area,"›",w-2*edge-p(18),p(20),p(18),"body")
         local control=K.hit(area,{text=label..(sub and "\n"..sub or ""),w=w-2*edge,h=p(64),callback=function() if not page.busy then callback() end end,enabled=not page.busy})
         K.put(c,control,edge,y);page.controls[#page.controls+1]=control
@@ -174,7 +178,7 @@ function CatalogUI.storage(page)
     for _,a in ipairs(plan.actions) do
         action(a.label,a.detail,a.id=="old" and "clock" or a.id=="finished" and "trash" or "books",function() page.confirm=a;page:confirmation() end)
     end
-    action("Catalog cache limit","Covers and details for browsing offline","stack",function() StorageUI.cacheLimit() end)
+    action("Catalog cache limit","Covers and details for browsing offline","stack",function() StorageUI.cacheLimit() end,StorageUI.cacheValue())
     if data.pending or data.error then action("Retry",plan.message,"sync",function() Library.retry();page:rebuild() end) end
     back.text="Back";page.controls[#page.controls+1]=back
     CatalogUI.install(page,K,c,page.metrics)

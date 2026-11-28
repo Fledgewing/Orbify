@@ -86,6 +86,7 @@ interface ConnectorInstaller {
     fun retirementPlan(): Map<String,Any?> = emptyMap()
     val minimumVersion: String
     val homeModeKey: String
+    val retiredHomeModeKeys: Set<String> get() = emptySet()
     fun coverCacheDir(root: File): File
     fun setupId(label: String): String?
     fun pluginDir(): File

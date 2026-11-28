@@ -3129,7 +3129,7 @@
       "platforms": {
         "android": {
           "status": "supported",
-          "note": "Companion schema row; conditional on parent/capability",
+          "note": "Single Android Home opens BookSync Home; double Home within two seconds opens the companion launcher from a book or Home. The HOME dispatcher has a separate task affinity; retired home values migrate idempotently to booksync on both sides.",
           "reason": null,
           "evidence": [
             {
@@ -3145,8 +3145,8 @@
         },
         "x4_pro": {
           "status": "not_applicable",
-          "note": "KOReader/Android helper or internal key; firmware has no such subsystem",
-          "reason": "not applicable: KOReader/Android helper or internal key; firmware has no such subsystem",
+          "note": "Android HOME dispatch and KOReader setting migration do not apply to native firmware navigation.",
+          "reason": "not applicable: this repair concerns Android launcher tasks and KOReader preferences; this reader runs native CrossInk firmware.",
           "evidence": [
             {
               "path": "android/koreader/orbit.koplugin/ko/settings.lua",
@@ -3161,8 +3161,8 @@
         },
         "x4": {
           "status": "not_applicable",
-          "note": "KOReader/Android helper or internal key; firmware has no such subsystem",
-          "reason": "not applicable: KOReader/Android helper or internal key; firmware has no such subsystem",
+          "note": "Android HOME dispatch and KOReader setting migration do not apply to native firmware navigation.",
+          "reason": "not applicable: this repair concerns Android launcher tasks and KOReader preferences; this reader runs native CrossInk firmware.",
           "evidence": [
             {
               "path": "android/koreader/orbit.koplugin/ko/settings.lua",
@@ -3177,8 +3177,8 @@
         },
         "x3": {
           "status": "not_applicable",
-          "note": "KOReader/Android helper or internal key; firmware has no such subsystem",
-          "reason": "not applicable: KOReader/Android helper or internal key; firmware has no such subsystem",
+          "note": "Android HOME dispatch and KOReader setting migration do not apply to native firmware navigation.",
+          "reason": "not applicable: this repair concerns Android launcher tasks and KOReader preferences; this reader runs native CrossInk firmware.",
           "evidence": [
             {
               "path": "android/koreader/orbit.koplugin/ko/settings.lua",
@@ -5620,7 +5620,7 @@
       "platforms": {
         "android": {
           "status": "partial",
-          "note": "Owned plugin forms, independent encrypted logins, provenance-aware sign-out, provisioning result and sync setup actions; upgrades atomically adopt existing independent logins in the encrypted vault without changing credentials or catalog identity",
+          "note": "Owned plugin forms, independent encrypted logins, provenance-aware sign-out, provisioning result and sync setup actions; upgrades atomically adopt existing independent logins in the encrypted vault without changing credentials or catalog identity; SIGNIN fixes the full-page form, fullscreen native field editing with retained drafts, and public server/user prefill from adopted sync credentials (a sync key cannot restore an account token session)",
           "reason": "deliberately deferred: browser/OIDC sign-in, firmware phone pairing and real-device acceptance follow; Android-first implementation authorised 2026-11-25.",
           "evidence": [
             {
@@ -5638,7 +5638,7 @@
         "x4_pro": {
           "status": "missing",
           "note": "Account login and token storage follow Android; legacy-login adoption follows with the firmware account model",
-          "reason": "deliberately deferred: maintainer authorised Android-first account screens on 2026-11-25; firmware account adapter, credential storage and phone pairing follow.",
+          "reason": "deliberately deferred: maintainer authorised Android-first account screens on 2026-11-25; firmware account adapter, credential storage and phone pairing follow. SIGNIN changes KOReader presentation and Android upgrade prefill; firmware uses separate native account screens.",
           "evidence": [
             {
               "path": "docs/design/bookorbit-account.md",
@@ -5651,7 +5651,7 @@
         "x4": {
           "status": "missing",
           "note": "Account login and token storage follow Android; legacy-login adoption follows with the firmware account model",
-          "reason": "deliberately deferred: maintainer authorised Android-first account screens on 2026-11-25; firmware account adapter, credential storage and phone pairing follow.",
+          "reason": "deliberately deferred: maintainer authorised Android-first account screens on 2026-11-25; firmware account adapter, credential storage and phone pairing follow. SIGNIN changes KOReader presentation and Android upgrade prefill; firmware uses separate native account screens.",
           "evidence": [
             {
               "path": "docs/design/bookorbit-account.md",
@@ -5664,7 +5664,7 @@
         "x3": {
           "status": "missing",
           "note": "Account login and token storage follow Android; legacy-login adoption follows with the firmware account model",
-          "reason": "deliberately deferred: maintainer authorised Android-first account screens on 2026-11-25; firmware account adapter, credential storage and phone pairing follow.",
+          "reason": "deliberately deferred: maintainer authorised Android-first account screens on 2026-11-25; firmware account adapter, credential storage and phone pairing follow. SIGNIN changes KOReader presentation and Android upgrade prefill; firmware uses separate native account screens.",
           "evidence": [
             {
               "path": "docs/design/bookorbit-account.md",
@@ -5900,7 +5900,7 @@
       "platforms": {
         "android": {
           "status": "partial",
-          "note": "Real StatFs capacity, tracked file/cache figures, patterned bar, confirmed local removal, Collections paging and folder selection One-row Library captions fit the measured portrait-tablet tile height. V3 adds the kit Storage header, large free-space figure, patterned rounded bars and cleanup rows; eligibility and sizes remain worker-owned.",
+          "note": "Real StatFs capacity, tracked file/cache figures, patterned bar, confirmed local removal, Collections paging and folder selection One-row Library captions fit the measured portrait-tablet tile height. V3 adds the kit Storage header, large free-space figure, patterned rounded bars and cleanup rows; eligibility and sizes remain worker-owned. STORE adds selected storage choices and parent values, retains last-known figures during an atomic folder change, and paints saved Library pages/counts immediately.",
           "reason": "deliberately deferred: real-device acceptance and release follow the Android 0.12 foundation",
           "evidence": [
             {
@@ -5916,7 +5916,7 @@
         "x4_pro": {
           "status": "missing",
           "note": "Owned storage and Collections screens follow Android Android emulator review fixes follow in the deferred firmware implementation.",
-          "reason": "deliberately deferred: maintainer authorised Android first on 2026-11-25; firmware implementation follows. V3 repairs KOReader presentation only; the approved Android-first staging remains in effect.",
+          "reason": "deliberately deferred: maintainer authorised Android first on 2026-11-25; firmware implementation follows. V3 and STORE repair KOReader presentation and companion storage publication only; the approved Android-first staging remains in effect.",
           "evidence": [
             {
               "path": "docs/design/booksync-home/DESIGN-NOTES.md",
@@ -5927,7 +5927,7 @@
         "x4": {
           "status": "missing",
           "note": "Owned storage and Collections screens follow Android Android emulator review fixes follow in the deferred firmware implementation.",
-          "reason": "deliberately deferred: maintainer authorised Android first on 2026-11-25; firmware implementation follows. V3 repairs KOReader presentation only; the approved Android-first staging remains in effect.",
+          "reason": "deliberately deferred: maintainer authorised Android first on 2026-11-25; firmware implementation follows. V3 and STORE repair KOReader presentation and companion storage publication only; the approved Android-first staging remains in effect.",
           "evidence": [
             {
               "path": "docs/design/booksync-home/DESIGN-NOTES.md",
@@ -5938,7 +5938,7 @@
         "x3": {
           "status": "missing",
           "note": "Owned storage and Collections screens follow Android Android emulator review fixes follow in the deferred firmware implementation.",
-          "reason": "deliberately deferred: maintainer authorised Android first on 2026-11-25; firmware implementation follows. V3 repairs KOReader presentation only; the approved Android-first staging remains in effect.",
+          "reason": "deliberately deferred: maintainer authorised Android first on 2026-11-25; firmware implementation follows. V3 and STORE repair KOReader presentation and companion storage publication only; the approved Android-first staging remains in effect.",
           "evidence": [
             {
               "path": "docs/design/booksync-home/DESIGN-NOTES.md",
@@ -6326,7 +6326,7 @@
       "platforms": {
         "android": {
           "status": "partial",
-          "note": "Bottom-docked Contents with chapter numbers/current state/page labels; quote-led saved items and tabs; contextual search matches and owned query field; page/percent numeric keypad. Native advanced options and reversible instance hooks remain available. The page/percent keypad ends at the physical screen bottom with an eight-unit key margin.",
+          "note": "Bottom-docked Contents with chapter numbers/current state/page labels; quote-led saved items and tabs; contextual search matches and owned query field; page/percent numeric keypad. Native advanced options and reversible instance hooks remain available. The page/percent keypad ends at the physical screen bottom with an eight-unit key margin. NAV: the native bottom zone accepts a single tap even with a saved swipe-only menu preference; bottom swipes/pans never open the BookSync bottom menu. The per-reader tap policy also applies in native-menu mode without rewriting the global/top-menu preference.",
           "reason": "deliberately deferred: physical acceptance and publication remain; automatic menu recommendations are implemented in the add-on outcome.",
           "evidence": [
             {
@@ -6337,7 +6337,7 @@
         },
         "x4_pro": {
           "status": "missing",
-          "note": "The V2 Android reader-panel visual repair uses the approved shared UI kit; firmware presentation remains in the later Xteink slice.",
+          "note": "The V2 Android reader-panel visual repair uses the approved shared UI kit; firmware presentation remains in the later Xteink slice. NAV changes KOReader tap activation only; native firmware input remains separate.",
           "reason": "deliberately deferred: maintainer approved this Android-owned V2 slice; firmware implementation and device acceptance remain. Slice PIN corrects Android numeric-entry presentation; this firmware cell retains its existing implementation and scope.",
           "evidence": [
             {
@@ -6348,7 +6348,7 @@
         },
         "x4": {
           "status": "missing",
-          "note": "The V2 Android reader-panel visual repair uses the approved shared UI kit; firmware presentation remains in the later Xteink slice.",
+          "note": "The V2 Android reader-panel visual repair uses the approved shared UI kit; firmware presentation remains in the later Xteink slice. NAV changes KOReader tap activation only; native firmware input remains separate.",
           "reason": "deliberately deferred: maintainer approved this Android-owned V2 slice; firmware implementation and device acceptance remain. Slice PIN corrects Android numeric-entry presentation; this firmware cell retains its existing implementation and scope.",
           "evidence": [
             {
@@ -6359,7 +6359,7 @@
         },
         "x3": {
           "status": "missing",
-          "note": "The V2 Android reader-panel visual repair uses the approved shared UI kit; firmware presentation remains in the later Xteink slice.",
+          "note": "The V2 Android reader-panel visual repair uses the approved shared UI kit; firmware presentation remains in the later Xteink slice. NAV changes KOReader tap activation only; native firmware input remains separate.",
           "reason": "deliberately deferred: maintainer approved this Android-owned V2 slice; firmware implementation and device acceptance remain; X3 also requires measured flash fit. Slice PIN corrects Android numeric-entry presentation; this firmware cell retains its existing implementation and scope.",
           "evidence": [
             {

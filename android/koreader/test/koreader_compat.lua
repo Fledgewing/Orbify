@@ -62,7 +62,7 @@ local NEEDS = {
     { "frontend/apps/reader/modules/readerbookmark.lua", { "onShowBookmark", "onToggleBookmark", "getBookmarkPageNumber", "getBookmarkPageString", "gotoBookmark" } },
     { "frontend/apps/reader/modules/readergoto.lua", { "onShowGotoDialog" } },
     { "frontend/apps/reader/modules/readersearch.lua", { "onShowFulltextSearchInput" } },
-    { "frontend/apps/reader/modules/readerconfig.lua", { "onShowConfigMenu", "onCloseConfigMenu", "onTapShowConfigMenu", "onSwipeShowConfigMenu" } },
+    { "frontend/apps/reader/modules/readerconfig.lua", { "onShowConfigMenu", "onCloseConfigMenu", "onTapShowConfigMenu", "onSwipeShowConfigMenu", { "activation_menu", T } } },
     { "frontend/apps/reader/modules/readerrolling.lua", { "onGotoPercent", "onGotoNextChapter", "onGotoPrevChapter", "onSetStatusLine", {"current_page", F} } },
     { "frontend/apps/reader/modules/readerpaging.lua", { "onGotoPercentage", "onGotoNextChapter", "onGotoPrevChapter" } },
     { "frontend/apps/reader/modules/readerfont.lua", { "onSetFontSize" } },
@@ -145,7 +145,7 @@ local NEEDS = {
     { "frontend/apps/reader/readerui.lua", { {"doc_props", T} } },
     -- V2 reader sheets: native input, dimmed book backdrop and contextual matches.
     { "frontend/ui/widget/container/alphacontainer.lua", { "paintTo", {"alpha", F} } },
-    { "frontend/ui/widget/inputtext.lua", { "getText", "onShowKeyboard", "onCloseKeyboard", {"enter_callback", T}, {"parent", F} } },
+    { "frontend/ui/widget/inputtext.lua", { "getText", "onShowKeyboard", "onCloseKeyboard", {"show_password_toggle", F}, {"enter_callback", T}, {"parent", F} } },
     { "frontend/ui/widget/textboxwidget.lua", { {"PTF_HEADER", F}, {"PTF_BOLD_START", F}, {"PTF_BOLD_END", F}, {"height_overflow_show_ellipsis", F} } },
     -- Device-local Custom reading styles: quiet native setters and in-place Settings return.
     { "frontend/apps/reader/modules/readerfont.lua", { {"font_face", F}, {"font_base_weight", T}, {"line_spacing", T}, {"font_gamma", T} } },
@@ -176,7 +176,7 @@ local NEEDS = {
     -- The sleep screen (ko/sleepscreen.lua): the open book's cover and title, and the text input.
     { "frontend/apps/filemanager/filemanagerbookinfo.lua", { "getCoverImage" } },
     { "frontend/apps/reader/readerui.lua", { { "doc_props", F } } },
-    { "frontend/ui/widget/inputdialog.lua", { "getInputText", "setInputText", "onShowKeyboard" } },
+    { "frontend/ui/widget/inputdialog.lua", { "getInputText", "setInputText", "onShowKeyboard", "onCloseDialog", {"fullscreen", F}, {"inputtext_class", F} } },
 }
 -- Widgets the plugin builds with: each module must still exist.
 for _, w in ipairs({ "infomessage", "textviewer", "confirmbox", "button", "container/bottomcontainer",
