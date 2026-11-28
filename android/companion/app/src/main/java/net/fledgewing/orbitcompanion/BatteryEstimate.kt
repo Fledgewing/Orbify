@@ -137,6 +137,15 @@ object BatteryEstimate {
             "usual_use" to mapOf("screen_on_percent" to share?.times(100), "window_days" to 7,
                 "hours_observed" to recent.sumOf { it.screenMin+it.standbyMin }/60,
                 "missing" to if (share == null) "Needs 24 h of observed use" else null),
+            "breakdowns" to listOf(
+                Triple("reading|content=text","Text","reading"), Triple("reading|content=comic","Comics","reading"),
+                Triple("reading|content=pdf","PDF","reading"), Triple("reading|wifi_mode=off_reading","Wi-Fi off while reading","reading"),
+                Triple("reading|wifi_mode=jit","Wi-Fi just in time","reading"), Triple("reading|light=on","Front light on","reading"),
+                Triple("reading|light=off","Front light off","reading"), Triple("standby|wifi_mode=always_on","Wi-Fi always on","standby"),
+                Triple("standby|wifi_mode=jit","Wi-Fi just in time","standby"), Triple("standby|wifi_mode=off_reading","Off while reading mode","standby")
+            ).mapNotNull { (key,title,group) -> BatteryStats.rate(key,totals[key])?.takeIf { it.shown }?.let {
+                rate(it) + mapOf("title" to title,"group" to group)
+            } },
             "hours_usual_use" to usual, "hours_reading_nonstop" to BatteryStats.hoursLeftAt(level ?: -1, screenOn),
             "hours_standby_only" to BatteryStats.hoursLeftAt(level ?: -1, asleep),
             "pct_used_per_day" to days.filter { it.day in (today-13)..today }.sortedBy { it.day }.map {
@@ -182,6 +191,15 @@ object BatteryEstimate {
             val date = (d["day"] as? Number)?.toLong()?.let { java.time.LocalDate.ofEpochDay(it).toString() } ?: "Date unavailable"
             mapOf("text" to LuaValue.str("$date · ${decimal(d["used_pct"]) ?: "—"}% used · ${duration(number(d["screen_on_minutes"])?.div(60)) ?: "—"} screen on" +
                 if ((number(d["charges"]) ?: 0.0) > 0) " · charged" else ""),
+                "day" to LuaValue.str((d["day"] as? Number)?.toLong()?.let {
+                    val day = java.time.LocalDate.ofEpochDay(it)
+                    when (it) { BatteryStats.day(now,zone) -> "Today"; BatteryStats.day(now,zone)-1 -> "Yesterday"
+                        else -> day.format(java.time.format.DateTimeFormatter.ofPattern("EEE d MMM",java.util.Locale.ROOT)) }
+                } ?: "Date unavailable"),
+                "used" to LuaValue.str("${decimal(d["used_pct"]) ?: "—"}%"),
+                "screen" to LuaValue.str(duration(number(d["screen_on_minutes"])?.div(60)) ?: "—"),
+                "charged" to ((number(d["charges"]) ?: 0.0) > 0),
+                "graph_fraction" to ((number(d["used_pct"]) ?: 0.0)/(days.maxOfOrNull { number(it["used_pct"]) ?: 0.0 } ?: 0.0).coerceAtLeast(1.0)).coerceIn(0.0,1.0),
                 "fraction" to ((number(d["used_pct"]) ?: 0.0)/100).coerceIn(0.0,1.0))
         }
         val overview = listOf(reading, standby,
@@ -191,6 +209,45 @@ object BatteryEstimate {
         val rates = listOf("Reading · ${rate("screen_on")}", "Standby · ${rate("standby")}", "Charging · ${rate("charging_rate")}",
             "± is one standard error. Reading uses measured screen-on time.",
             "Content, Wi-Fi and front-light breakdowns · — Needs grouped measurements")
+        // Ready-to-draw detail rows: missing evidence is omitted, never a fake zero.
+        fun detail(section: String, title: String, value: String, sub: String? = null) =
+            mapOf("section" to LuaValue.str(section), "title" to LuaValue.str(title),
+                "value" to LuaValue.str(value), "sub" to sub?.let(LuaValue::str))
+        val overviewDetails = buildList {
+            duration(data["hours_reading_nonstop"])?.let { add(detail("How the estimate is made", "If you read text non-stop", it,
+                "${number(data["level"])?.toInt() ?: "—"}% ÷ reading ${rate("screen_on")}")) }
+            duration(data["hours_standby_only"])?.let { add(detail("How the estimate is made", "In standby only", it,
+                "${number(data["level"])?.toInt() ?: "—"}% ÷ standby ${rate("standby")}")) }
+            decimal(share["screen_on_percent"])?.let { add(detail("How the estimate is made", "Your usual use",
+                "screen on $it% of the time", "last 7 days: the share used to blend the two")) }
+            if (number((data["charging_rate"] as? Map<*, *>)?.get("pct_per_hour")) != null)
+                add(detail("Charging", "Charging rate", rate("charging_rate"), "from your recorded charges"))
+            modes.forEachIndexed { i, mode -> duration(mode["hours_usual_use"])?.let {
+                add(detail("Modes · at your usual use", modeNames[i], "≈ $it",
+                    if (mode["estimated"] == true) "Estimate · Wi-Fi pattern not measured; pooled rates" else "Measured Wi-Fi pattern"))
+            } }
+        }
+        val rateDetails = buildList {
+            val breakdowns = (data["breakdowns"] as? List<*>).orEmpty().take(10).mapNotNull { it as? Map<*,*> }
+            for ((key,title,section) in listOf(Triple("screen_on","All reading","Reading · screen on, not charging"),
+                Triple("standby","All standby","Standby · screen off, not charging"))) {
+                if (number((data[key] as? Map<*, *>)?.get("pct_per_hour")) != null) add(detail(section,title,rate(key)))
+                for (r in breakdowns.filter { it["group"] == if (key == "screen_on") "reading" else "standby" }) {
+                    val value = decimal(r["pct_per_hour"]) ?: continue
+                    add(detail(section,r["title"] as? String ?: continue,
+                        value + (decimal(r["standard_error"])?.let { " ± $it" } ?: " · uncertainty unavailable") + " %/h"))
+                }
+            }
+        }
+        val chargeDetails = charges.map { c ->
+            val date = (c["start"] as? Number)?.toLong()?.let {
+                java.time.Instant.ofEpochMilli(it).atZone(zone).format(java.time.format.DateTimeFormatter.ofPattern("EEE HH:mm",java.util.Locale.ROOT))
+            } ?: "Date unavailable"
+            mapOf("title" to LuaValue.str(date), "duration" to LuaValue.str((duration(c["hours"]) ?: "Duration unavailable") + if (c["ongoing"] == true) " · charging" else ""),
+                "from" to LuaValue.str("${c["from_pct"]}%"), "to" to LuaValue.str("${c["to_pct"]}%"),
+                "from_fraction" to ((number(c["from_pct"]) ?: 0.0)/100).coerceIn(0.0,1.0),
+                "to_fraction" to ((number(c["to_pct"]) ?: 0.0)/100).coerceIn(0.0,1.0))
+        }
         val today = BatteryStats.day(now,zone)
         val week = days.filter { (it["day"] as? Number)?.toLong() in (today-6)..today }
         val used = week.sumOf { number(it["used_pct"]) ?: 0.0 }
@@ -205,6 +262,9 @@ object BatteryEstimate {
             "charging_rate" to LuaValue.str("Charging · ${rate("charging_rate")}"),
             "used_week" to LuaValue.str(if (week.isEmpty()) "— Needs measured daily use" else "${decimal(used)}% used this week"),
             "last_charge" to LuaValue.str(charges.firstOrNull()?.let { "Last charge · ${charge(it)}" } ?: "— No charges recorded"),
+            "overview_details" to overviewDetails, "overview_details_count" to overviewDetails.size,
+            "rate_details" to rateDetails, "rate_details_count" to rateDetails.size,
+            "charge_details" to chargeDetails, "charge_details_count" to chargeDetails.size,
             "overview" to lines(overview), "overview_count" to overview.size,
             "rates" to lines(rates), "rates_count" to rates.size,
             "daily" to daily, "daily_count" to daily.size,
