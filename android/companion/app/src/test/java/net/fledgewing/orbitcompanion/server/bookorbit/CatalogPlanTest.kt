@@ -14,6 +14,33 @@ class CatalogPlanTest {
     private val books = "/koreader/plugin/catalog/books"
     private fun query(path: String) = MirrorLogic.parseQuery(MirrorLogic.splitPath(path).second)
 
+    @Test fun reconnectRetriesBackOffPersistAcrossReopenAndStopAfterFiveFailures() {
+        val root = java.nio.file.Files.createTempDirectory("catalog-retry-policy").toFile()
+        var time = 1000L
+        try {
+            for (attempt in 1..5) {
+                CacheStore(root, {}, ::JdbcSql).use { store ->
+                    CatalogPlan.recordOutcome(store, "failed", time)
+                    val state = CatalogPlan.recovery(store, false) + mapOf("left" to 50L, "op" to "full")
+                    val next = state["retry_at"] as Long
+                    assertEquals(60L * (1L shl (attempt - 1)), next - time)
+                    assertNull(CatalogPlan.operation("resume", state, null, false, next - 1, 0))
+                    assertEquals(if (attempt < 5) "resume" else null,
+                        CatalogPlan.operation("resume", state, null, false, next, 0))
+                    assertEquals("resume", CatalogPlan.operation("full", state, null, true, time, 0))
+                    assertTrue((state["pause_label"] as String).startsWith("Refresh paused: database or worker error"))
+                    time = next
+                }
+            }
+            CacheStore(root, {}, ::JdbcSql).use { store ->
+                assertEquals(5L, CatalogPlan.recovery(store, false)["failures"])
+                CatalogPlan.recordOutcome(store, "finished", time)
+                assertEquals(0L, CatalogPlan.recovery(store, false)["failures"])
+                assertNull(CatalogPlan.recovery(store, false)["pause_label"])
+            }
+        } finally { root.deleteRecursively() }
+    }
+
     @Test fun everyBookSheetCombinationIsCoveredAcrossEverySelector() {
         for (selector in listOf("", "libraryId", "collectionId", "smartScopeId", "author", "seriesId", "series", "ids")) {
             val base = books + if (selector.isEmpty()) "" else "?$selector=7&sort=title&buckets=1"

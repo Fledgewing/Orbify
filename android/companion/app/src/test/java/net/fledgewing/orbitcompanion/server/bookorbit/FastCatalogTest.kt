@@ -59,6 +59,29 @@ class FastCatalogTest {
     private fun run(store: CacheStore, op: String = "full", request: (String) -> Map<*, *> = ::reply, progress: (Int)->Unit = {}) =
         FastCatalogRefresh(store, plan(op), request, {}, {false}, {1000}, progress, { println(it) }).run()
 
+    @Test fun measuredStageEstimateExcludesReadingPauseAndDoesNotEstimateWholeRunFromPercent() {
+        val root = Files.createTempDirectory("bulk-stage-throughput").toFile()
+        var clock = 0L
+        val stages = arrayListOf<Map<String, Any?>>()
+        try {
+            CacheStore(root, {}, ::JdbcSql).use { store ->
+                val executor = FastCatalogRefresh(store, plan(), ::reply,
+                    { clock += 60000 }, { false }, { 1000 }, {}, {},
+                    clock = { clock.also { clock += 500 } }, onWork = stages::add)
+                assertEquals("finished", executor.run())
+                val local = stages.filter { it["phase"] == "Local indexing/publication" && it["phase_total"] != null }
+                assertTrue(local.size >= books.size)
+                val measured = local.first { (it["phase_done"] as Int) >= 3 && it["phase_eta_s"] != null }
+                assertTrue("reading time must not inflate throughput ETA", (measured["phase_eta_s"] as Long) < 60)
+                assertNull(local.first()["phase_eta_s"])
+                val secondary = stages.filter { it["phase"] == "Secondary series" }
+                assertTrue(secondary.size > 2)
+                val last = secondary.last()
+                assertEquals(last["phase_total"], last["phase_done"])
+            }
+        } finally { root.deleteRecursively() }
+    }
+
     @Test fun refreshLogsStartEachPhaseAndFinish() {
         val root = Files.createTempDirectory("bulk-observable").toFile()
         try {
@@ -96,6 +119,8 @@ class FastCatalogTest {
         try {
             assertEquals("finished", worker.run(plan(), CacheWorker.Creds("https://books.example/api/v1", "reader", "key")))
             assertTrue(requests > 0)
+            assertNull(state()["eta_s"])
+            assertEquals("Secondary series", state()["phase"])
             assertEquals(0L, progress.first())
             assertTrue(progress.filterNotNull().any { it in 1L..99L })
             assertEquals(100L, state()["pct"])
@@ -136,8 +161,14 @@ class FastCatalogTest {
             }
         })
         try {
+            worker.store.own(plan().owner)
+            worker.store.putWindow("legacy", "books", null, 0, mapOf("items" to books, "total" to books.size), 1L)
+            worker.store.db().exec("INSERT INTO jobs VALUES ('page','legacy',0,0)")
+            assertTrue(worker.store.db().query("SELECT 1 FROM lists") { true }.isNotEmpty())
             assertEquals("finished", worker.run(plan(), creds))
             assertTrue(nested)
+            for (table in listOf("lists", "list_items", "jobs"))
+                assertTrue("legacy $table retired", worker.store.db().query("SELECT 1 FROM $table") { true }.isEmpty())
             val summary = LuaValue.parse(File(root, "mirror/summary.lua").readBytes()) as Map<*, *>
             assertEquals("finished", summary["why"])
         } finally { worker.store.close(); root.deleteRecursively() }

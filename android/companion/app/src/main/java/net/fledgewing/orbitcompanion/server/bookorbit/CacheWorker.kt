@@ -548,6 +548,8 @@ class CacheWorker(
         val written = ArrayList<Map<String, Any?>>()
         var writtenMore = false
         var details = 0L
+        var phase: Map<String, Any?> = emptyMap()
+        var phaseWrittenMs = Long.MIN_VALUE / 2
         val fetchCpu = java.util.concurrent.atomic.AtomicLong()
         var parseCpu = 0L; var writeCpu = 0L
     }
@@ -909,16 +911,16 @@ class CacheWorker(
         return sortedMapOf(
             "v" to 4L, "runner" to "companion", "engine" to (if (r.plan.m["catalog"] is Map<*, *>) "bulk" else "crawl"), "run" to r.plan.run, "running" to running.takeIf { it }, "beat" to now(),
             "owner" to r.plan.owner,"op" to store.meta("run_op"), "at" to metaLong("full_at"), "lib_version" to store.meta("lib_version"),
-            "done" to r.done, "total" to r.total, "left" to left, "pct" to r.pct, "rate" to Math.round(rate * 10) / 10.0,
-            "eta_s" to (if (rate > 0 && left > 0) (left / rate).toLong() else null), "skipped" to r.skipped, "errors" to r.errors,
+            "done" to r.done, "total" to r.total, "left" to left, "pct" to r.pct, "rate" to if (r.plan.m["catalog"] is Map<*, *>) null else Math.round(rate * 10) / 10.0,
+            "eta_s" to (if (r.plan.m["catalog"] !is Map<*, *> && rate > 0 && left > 0) (left / rate).toLong() else null), "skipped" to r.skipped, "errors" to r.errors,
             "covers" to sortedMapOf<String, Any?>("ok" to r.covers[0], "not_modified" to r.covers[1], "failed" to r.covers[2], "bytes" to r.covers[3]),
             "cover_total" to r.coverTotal, "limit_note" to r.limitNote, "revalidating" to (store.meta("run_op") == "revalidate" && running).takeIf { it },
-            "bytes" to store.fileBytes(), "started_at" to metaLong("run_started"), "why" to why)
+            "bytes" to store.fileBytes(), "started_at" to metaLong("run_started"), "why" to why) + r.phase + CatalogPlan.recovery(store, running)
     }
 
-    private fun writeStatus(r: Run, running: Boolean): Boolean {
+    private fun writeStatus(r: Run, running: Boolean, why: String? = null): Boolean {
         onProgress(if (running && store.meta("run_op") == "full") r.pct else null)
-        val written=write(File(mirrorDir, "status.lua"), LuaValue.encode(status(r, running)))
+        val written=write(File(mirrorDir, "status.lua"), LuaValue.encode(status(r, running, why)))
         if(written) runCatching { publishCatalogState() }.onFailure { log("catalog status projection deferred") }
         return written
     }
@@ -958,10 +960,19 @@ class CacheWorker(
         val r = Run(plan)
         r.startedMs = clockMs()
         try {
-            return runMirror(plan, creds, yieldTo, r)
+            if (plan.m["manual"] == true) {
+                CatalogPlan.recordOutcome(store, "finished", now())
+            }
+            val outcome = runMirror(plan, creds, yieldTo, r)
+            if (plan.m["catalog"] is Map<*, *>) {
+                CatalogPlan.recordOutcome(store, outcome, now())
+                writeStatus(r, false, outcome)
+            }
+            return outcome
         } catch (e: Exception) {
             log("mirror: run failed (${e.javaClass.simpleName}); checkpoints retained")
             r.errors++
+            runCatching { CatalogPlan.recordOutcome(store, "failed", now()) }
             val state = try {
                 if (plan.m["catalog"] is Map<*, *>) {
                     r.total = 100
@@ -1019,7 +1030,14 @@ class CacheWorker(
                 body.entries.associate { it.key.toString() to it.value } + ("_bulkBytes" to reply.body.size.toLong())
             }, { yieldTo(); checkpoint() }, { File(mirrorDir, "stop").isFile || st.meta("owner")!=plan.owner }, now, { pct ->
                 r.pct = pct.toLong(); r.done = pct.toLong(); writeStatus(r, true)
-            }, log, dataRoom={growth -> plan.limit==null || room(r,growth,false,st.fileBytes())})
+            }, log, dataRoom={growth -> plan.limit==null || room(r,growth,false,st.fileBytes())}, onWork={ phase ->
+                val changed = r.phase["phase"] != phase["phase"]
+                r.phase = phase
+                if (changed || clockMs() - r.phaseWrittenMs >= STATUS_EVERY_MS) {
+                    r.phaseWrittenMs = clockMs()
+                    writeStatus(r, true)
+                }
+            })
             val why = fast.run()
             event(mapOf("kind" to "library_source", "owner" to plan.owner))
             if (why == "storage limit") r.limitNote = mapOf("at" to now(), "limit" to plan.limit,

@@ -59,6 +59,8 @@ class CatalogPlan(private val plan: CacheWorker.Plan) {
     companion object {
         fun operation(action:String,state:Map<String,Any?>,limit:Long?,manual:Boolean,now:Long,last:Long):String? {
             require(action in setOf("full","resume","refresh","incremental","covers"))
+            if (!manual && ((state["failures"] as? Number)?.toLong() ?: 0L) >= 5L) return null
+            if (!manual && now < ((state["retry_at"] as? Number)?.toLong() ?: 0L)) return null
             val left=(state["left"] as? Number)?.toLong() ?: 0L
             if(left>0 && state["op"]=="full") {
                 val blocked=((state["limit_note"] as? Map<*,*>)?.get("limit") as? Number)?.toLong()
@@ -68,6 +70,31 @@ class CatalogPlan(private val plan: CacheWorker.Plan) {
             val at=(state["at"] as? Number)?.toLong() ?: 0L
             if(action=="incremental" && (at<=0 || now-last<900)) return null
             return if(action=="refresh") if(at>0) "revalidate" else "full" else action
+        }
+
+        /** Account-scoped durable recovery; reconnects cannot bypass the cooldown or cap. */
+        fun recordOutcome(store: CacheStore, why: String, now: Long) = store.transaction {
+            if (why == "finished") {
+                store.setMeta("catalog_failures", null); store.setMeta("catalog_retry_at", null)
+                store.setMeta("catalog_failure_reason", null)
+            } else if (why != "stopped") {
+                val failures = minOf(5L, (store.meta("catalog_failures")?.toLongOrNull() ?: 0L) + 1L)
+                store.setMeta("catalog_failures", failures)
+                store.setMeta("catalog_retry_at", now + minOf(3600L, 60L * (1L shl (failures.toInt() - 1))))
+                store.setMeta("catalog_failure_reason", when (why) {
+                    "storage limit" -> "storage limit reached"
+                    "failed" -> "database or worker error"
+                    else -> "catalog unavailable or incomplete"
+                })
+            }
+        }
+
+        fun recovery(store: CacheStore, running: Boolean): Map<String, Any?> {
+            val failures = store.meta("catalog_failures")?.toLongOrNull() ?: 0L
+            val reason = store.meta("catalog_failure_reason")
+            return mapOf("failures" to failures, "retry_at" to store.meta("catalog_retry_at")?.toLongOrNull(),
+                "pause_label" to if (!running && reason != null) "Refresh paused: $reason; " +
+                    (if (failures >= 5 || reason == "storage limit reached") "try Full refresh" else "retrying when connected after the retry delay") else null)
         }
 
         /** Status contains no protocol data or credentials, and is one budgeted display row. */
@@ -80,7 +107,7 @@ class CatalogPlan(private val plan: CacheWorker.Plan) {
                 if(plan.isFile && plan.length()<=131072) (runCatching { LuaValue.parse(plan.readBytes()) }.getOrNull() as? Map<*,*>)?.get("owner") else null
             }
             val raw=if(checkpointOwner!=null && checkpointOwner==store.meta("owner") && saved["engine"]=="bulk") saved else emptyMap<Any,Any>()
-            val fields=listOf("run","running","beat","op","at","done","total","left","pct","rate","eta_s","skipped","errors","covers","cover_total","limit_note","revalidating","bytes","started_at","why")
+            val fields=listOf("run","running","beat","op","at","done","total","left","pct","rate","eta_s","skipped","errors","covers","cover_total","limit_note","revalidating","bytes","started_at","why","phase","phase_done","phase_total","phase_eta_s","failures","retry_at","pause_label")
             val result=fields.associateWith { raw[it] }.toMutableMap()
             val at=(raw["at"] as? Number)?.toLong()?.takeIf { it>0 }
             result["saved_label"]=if(at==null) "Not saved for offline yet (hold refresh for a Full refresh)" else

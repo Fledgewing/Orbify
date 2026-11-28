@@ -207,6 +207,43 @@ return function(test,eq,ok,here,Cache)
             old();eq(h.leases,0)
         end)
     end
+    test("delivery: repeated reconnects neither restart a live refresh nor show a start popup",function()
+        local h=harness();local L=h.e.Library;local starts=0;local finishes={}
+        h.current.catalog={canRefresh=true}
+        h.e.Badge.start=function() starts=starts+1 end
+        h.e.Badge.running=true
+        h.e.Badge.finish=function(text) finishes[#finishes+1]=text end
+        L.refreshCatalog("resume",false);h:ready({run="wanted"});h:step()
+        for i=1,6 do L.refreshCatalog("resume",false);eq(#h.sent,1);eq(starts,0) end
+        h.status={run="wanted",running=false,why="failed",pause_label="Refresh paused: database or worker error; retrying",beat=h.time}
+        h:step();eq(#finishes,1);eq(finishes[1],h.status.pause_label);eq(h.leases,0)
+    end)
+    test("badge: bulk counts and measured ETA name the stage rather than treating percent as jobs",function()
+        local env=setmetatable({_ = function(s) return s end,UIUtil={count=tostring,now=function() return 0 end},UIManager={scheduleIn=function() end}}, {__index=_G})
+        setfenv(assert(loadfile(root.."ko/badge.lua")),env)()
+        local text=env.Badge.long({done=85,total=100,phase="Local indexing/publication",phase_done=300,phase_total=1000,phase_eta_s=120},85)
+        ok(text:find("300 of 1000",1,true));ok(text:find("about 2 min for this stage",1,true))
+        eq(text:find("85 of 100",1,true),nil)
+        env.Badge.start(false,{pct=85});env.Badge.expand()
+        env.Badge.finish("Refresh paused: catalog unavailable; retrying")
+        eq(env.Badge.history[#env.Badge.history],"Refresh paused: catalog unavailable; retrying")
+        eq(env.Badge.expanded,true)
+    end)
+    test("delivery: leaving and returning to a screen preserves the refresh and its watcher",function()
+        local h=harness();local L=h.e.Library
+        L.refreshCatalog("full",true);h:ready({run="wanted"});h:step()
+        local generation=L.catalog_generation
+        h.current.catalog={canRefresh=true}
+        for _,screen in ipairs({"library","settings","home"}) do
+            h.top={name=screen}
+            h.status={run="wanted",running=true,pct=85,beat=h.time}
+            h:step()
+            L.refreshCatalog("resume",false)
+            eq(L.catalog_generation,generation);eq(#h.sent,1);eq(h.leases,1)
+        end
+        h.status={run="wanted",running=false,pct=100,why="finished",beat=h.time};h:step()
+        eq(h.leases,0);eq(#h.sent,1);eq(#h.q,0)
+    end)
     test("delivery: catalog ignores another run and retains a healthy long run",function()
         local h=harness();local L=h.e.Library;h.e.Badge.running=true
         L.refreshCatalog("full",true);h:ready({run="wanted"});h:step()

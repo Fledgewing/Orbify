@@ -948,7 +948,7 @@ function Library.refreshCatalog(action,manual)
                 local stale=status.beat and Store.now()-status.beat>=90
                 if status.running~=true or stale then
                     finish()
-                    if Badge.running and not reading() then Badge.finish((stale or status.why and status.why~="finished") and _("Paused · it goes on when the server answers") or nil,status) end
+                    if Badge.running and not reading() then Badge.finish(status.pause_label or (stale or status.why and status.why~="finished") and _("Paused · it goes on when the server answers") or nil,status) end
                     LibraryAdapter.reset()
                     Library.changed({kind="catalog",owner=owner})
                     if Library.catalogFinished then Library.catalogFinished(status) end

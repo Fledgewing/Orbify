@@ -332,6 +332,29 @@ requests in 4 min 12 s (59 items/s), 0 errors`.
   it never takes focus (`reading-gate.md`).
 - **The companion** shows the same % in its status area ("Full refresh · 37%").
 
+### Bulk refresh recovery and measured stage progress (0.12.1 correction)
+
+The existing transaction owner joins reentrant storage retirement and patch calls to the
+mirror's open write transaction. Initialization, SQL calls and close share the same monitor;
+other writer threads wait. A caught nested failure rolls back the entire outer transaction.
+
+The bulk engine's percentages are phase milestones, not book/job counts. Do not derive a
+whole-run ETA by dividing those milestones by elapsed time. Local indexing and secondary-series
+work publish actual stage counts, advance within their milestone ranges, and refresh the
+heartbeat at work boundaries. The expanded badge shows the stage and its completed/total
+units. After three completed units and one measured second, it may show a time estimate **for
+this stage**, from completed units per active second. Time spent yielding to reading is excluded.
+Unknown stage sizes and cold stages have no estimate. This is a host-tested estimate; its
+accuracy on each reader still needs device acceptance.
+
+Failed bulk outcomes persist an account-scoped failure count and retry deadline. Automatic
+reconnect retries wait 1, 2, 4, 8 and 16 minutes and stop after five consecutive failures;
+manual Full refresh may resume immediately and starts a fresh retry budget. Completion clears
+the failure state. A paused badge gives a bounded reason and says whether a reconnect may
+retry after the delay or a manual Full refresh is needed. Screen navigation owns no stop file,
+refresh command or worker lifetime. A user-opened progress watcher survives screen changes;
+automatic resume does not show the start popup.
+
 ## Xteink: the same rule
 
 The Xteink's Full refresh (sync tile, or Settings › BookOrbit › Home) plans its requests up front

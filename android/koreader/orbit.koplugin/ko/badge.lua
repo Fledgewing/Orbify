@@ -32,7 +32,16 @@ function Badge.long(s, pct)
     s = s or {}
     local parts = { string.format(_("Full refresh · %d%%"), pct or 0) }
     local total = math.max(tonumber(s.total) or 0, tonumber(s.done) or 0)
-    if total > 0 then table.insert(parts, string.format(_("%s of %s"), UIUtil.count(s.done or 0), UIUtil.count(total))) end
+    if total > 0 and not s.phase then table.insert(parts, string.format(_("%s of %s"), UIUtil.count(s.done or 0), UIUtil.count(total))) end
+    if s.phase then
+        local stage = s.phase
+        if tonumber(s.phase_total) and s.phase_total > 0 then
+            stage = stage .. string.format(" · %s of %s", UIUtil.count(s.phase_done or 0), UIUtil.count(s.phase_total))
+        end
+        local stage_eta = tonumber(s.phase_eta_s)
+        if stage_eta and stage_eta > 0 then stage = stage .. string.format(_(" · about %d min for this stage"), math.max(1,math.floor(stage_eta/60+0.5))) end
+        table.insert(parts, stage)
+    end
     local eta = tonumber(s.eta_s)
     if eta and eta > 0 then
         table.insert(parts, eta < 90 and _("about 1 min left") or string.format(_("about %d min left"), math.floor(eta / 60 + 0.5)))
@@ -111,7 +120,7 @@ end
 
 -- Shows or changes the badge. -- gate: the Full refresh badge, the user's one exception (sqlite-cache.md "Progress display")
 function Badge.draw()
-    local text = Badge.expanded and Badge.long(Badge.status, Badge.pct) or Badge.text_now or Badge.short(Badge.pct)
+    local text = Badge.text_now or (Badge.expanded and Badge.long(Badge.status, Badge.pct) or Badge.short(Badge.pct))
     Badge.history = Badge.history or {}
     if Badge.widget and Badge.widget.text == text and Badge.widget.expanded == Badge.expanded then return end
     table.insert(Badge.history, text)
@@ -185,7 +194,7 @@ function Badge.finish(text, s)
     if s then Badge.status = s end
     if text == nil then Badge.pct = 100 end
     Badge.text_now = text or _("Done")
-    Badge.expanded = nil
+    Badge.expanded = text and true or nil
     Badge.draw()
     Badge.closing = function() Badge.closing = nil; Badge.close() end
     UIManager:scheduleIn(text and Badge.DONE_S * 2 or Badge.DONE_S, Badge.closing)
