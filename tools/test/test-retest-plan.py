@@ -109,7 +109,7 @@ class CarryForward(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.results(flags=['typo'])
 
-    def test_missing_pass_ref_and_nonancestor_fail_closed(self):
+    def test_missing_ref_requires_retest_but_branch_divergence_uses_endpoint_diff(self):
         self.rows = [self.row('refresh', version='missing')]
         self.assertIn('ref unavailable', self.results()['Android', 'refresh']['detail'])
         self.git('checkout', '-qb', 'side')
@@ -118,7 +118,8 @@ class CarryForward(unittest.TestCase):
         self.git('tag', 'side-pass')
         self.git('checkout', '--detach', 'v1')
         self.rows = [self.row('refresh', version='side-pass')]
-        self.assertIn('not an ancestor', self.results()['Android', 'refresh']['detail'])
+        self.assertFalse(self.results()['Android', 'refresh']['retest'])
+        self.assertIn('carried from side-pass', self.results()['Android', 'refresh']['detail'])
 
     def test_invalid_target_errors(self):
         with self.assertRaises(ValueError):
