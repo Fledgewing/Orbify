@@ -5900,7 +5900,7 @@
       "platforms": {
         "android": {
           "status": "partial",
-          "note": "Real StatFs capacity, tracked file/cache figures, patterned bar, confirmed local removal, Collections paging and folder selection One-row Library captions fit the measured portrait-tablet tile height. V3 adds the kit Storage header, large free-space figure, patterned rounded bars and cleanup rows; eligibility and sizes remain worker-owned.",
+          "note": "Real StatFs capacity, tracked file/cache figures, patterned bar, confirmed local removal, Collections paging and folder selection One-row Library captions fit the measured portrait-tablet tile height. V3 adds the kit Storage header, large free-space figure, patterned rounded bars and cleanup rows; eligibility and sizes remain worker-owned. STORE adds selected storage choices and parent values, retains last-known figures during an atomic folder change, and paints saved Library pages/counts immediately.",
           "reason": "deliberately deferred: real-device acceptance and release follow the Android 0.12 foundation",
           "evidence": [
             {
@@ -5916,7 +5916,7 @@
         "x4_pro": {
           "status": "missing",
           "note": "Owned storage and Collections screens follow Android Android emulator review fixes follow in the deferred firmware implementation.",
-          "reason": "deliberately deferred: maintainer authorised Android first on 2026-11-25; firmware implementation follows. V3 repairs KOReader presentation only; the approved Android-first staging remains in effect.",
+          "reason": "deliberately deferred: maintainer authorised Android first on 2026-11-25; firmware implementation follows. V3 and STORE repair KOReader presentation and companion storage publication only; the approved Android-first staging remains in effect.",
           "evidence": [
             {
               "path": "docs/design/booksync-home/DESIGN-NOTES.md",
@@ -5927,7 +5927,7 @@
         "x4": {
           "status": "missing",
           "note": "Owned storage and Collections screens follow Android Android emulator review fixes follow in the deferred firmware implementation.",
-          "reason": "deliberately deferred: maintainer authorised Android first on 2026-11-25; firmware implementation follows. V3 repairs KOReader presentation only; the approved Android-first staging remains in effect.",
+          "reason": "deliberately deferred: maintainer authorised Android first on 2026-11-25; firmware implementation follows. V3 and STORE repair KOReader presentation and companion storage publication only; the approved Android-first staging remains in effect.",
           "evidence": [
             {
               "path": "docs/design/booksync-home/DESIGN-NOTES.md",
@@ -5938,7 +5938,7 @@
         "x3": {
           "status": "missing",
           "note": "Owned storage and Collections screens follow Android Android emulator review fixes follow in the deferred firmware implementation.",
-          "reason": "deliberately deferred: maintainer authorised Android first on 2026-11-25; firmware implementation follows. V3 repairs KOReader presentation only; the approved Android-first staging remains in effect.",
+          "reason": "deliberately deferred: maintainer authorised Android first on 2026-11-25; firmware implementation follows. V3 and STORE repair KOReader presentation and companion storage publication only; the approved Android-first staging remains in effect.",
           "evidence": [
             {
               "path": "docs/design/booksync-home/DESIGN-NOTES.md",
