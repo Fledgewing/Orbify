@@ -48,6 +48,6 @@ function BatteryWidgetPlan.page(data,tab,page)
     local last=tab==3 and math.min(count,first+6) or count
     for i=first,last do if d[key] and d[key][i] then rows[#rows+1]=d[key][i] end end
     return {level=d.level or "—",estimate=d.page_estimate or d.estimate,rows=rows,
-        daily=tab==3,pages=pages,page=page,
+        daily=tab==3,pages=pages,page=page,total=count,limit=tab==3 and 7 or 5,
         empty=tab==4 and "No charges recorded yet" or tab==3 and "No daily use recorded yet" or "Learning your usage"}
 end

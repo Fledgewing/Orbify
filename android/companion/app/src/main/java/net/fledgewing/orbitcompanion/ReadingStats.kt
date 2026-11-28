@@ -27,6 +27,29 @@ object ReadingStats {
             AndroidSql(file, readOnly = true).use { db -> aggregate(db, now, zone, includedThrough) }
         }.getOrElse { if (it is InterruptedException) throw it; unavailable("error") }
     }
+    /** Battery's trailing fourteen local days, using KOReader's layout-normalized
+     * page_stat view and distinct book/page pairs per day (including repeat visits once).
+     * Null means no usable borrowed DB; an available empty DB yields fourteen zeroes. */
+    fun dailyPages(file: File, now: Long, zone: ZoneId): Map<Long, Long>? {
+        if (!file.isFile) return null
+        BulkWork.checkpoint()
+        return runCatching { AndroidSql(file, readOnly=true).use { dailyPages(it,now,zone) } }
+            .getOrElse { if (it is InterruptedException) throw it; null }
+    }
+    internal fun dailyPages(db: Sql, now: Long, zone: ZoneId): Map<Long, Long> {
+        val today=Instant.ofEpochSecond(now).atZone(zone).toLocalDate()
+        val days=(13L downTo 0L).map { today.minusDays(it) }
+        val args=days.flatMap { day -> listOf(day.toEpochDay(),day.atStartOfDay(zone).toEpochSecond(),
+            minOf(now,day.plusDays(1).atStartOfDay(zone).toEpochSecond())) }.toTypedArray()
+        // One read statement gives all days the same SQLite snapshot. Do not open
+        // an IMMEDIATE/write transaction on KOReader's borrowed read-only database.
+        return db.query("""WITH days(day,first,last) AS (VALUES ${days.joinToString(",") { "(?,?,?)" }})
+            SELECT day,(SELECT COUNT(*) FROM (
+                SELECT id_book,page FROM page_stat WHERE start_time>=days.first AND start_time<days.last
+                GROUP BY id_book,page)) FROM days ORDER BY day""",*args) {
+            (it.long(0) ?: error("missing day")) to (it.long(1) ?: 0L)
+        }.toMap()
+    }
     /** Measured fractional-page pace survives layout changes (page_stat_data.total_pages).
      * Five sane visits are required; missing identity/locator/pace never becomes a guess. */
     fun forecast(db: Sql, md5: String, fraction: Double?, now: Long, dailySeconds: Long,

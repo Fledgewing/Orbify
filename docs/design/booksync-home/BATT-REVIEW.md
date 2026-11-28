@@ -19,10 +19,9 @@ request per rebuild. Pending refresh stops on close and never reopens the page.
 
 ## Deliberate differences from the synthetic approval
 
-- Per-100-page and per-100-refresh measurements are not in the current companion
-  snapshot. Their rows and the daily Pages/Refreshes columns are omitted. The
-  remaining daily chart uses the available width; it retains the measured
-  percentage and screen-on time.
+- Per-100-page and per-100-refresh battery-rate measurements are not in the
+  current companion snapshot, so those Overview rows remain omitted. Daily
+  Pages and Refreshes are supplied from their recorded sources (round 1 below).
 - Grouped rates are displayed only after the existing statistics evidence gate
   allows them. Content, Wi-Fi and front-light rows are comparisons of measured
   conditions, not additive attribution of energy consumption. Reading includes
@@ -60,4 +59,34 @@ The first screen uses the real companion projection. The measured four-tab
 specimens use the temporary snapshot adapter with the approval's synthetic
 numbers and the production renderer. Additional screens show learning, no daily
 history and the second daily page. No BookOrbit network or physical reader is
-used. The adapter is restored in `finally`.
+used. The adapter is restored in `finally`. Add `--seed-statistics` for the round-1
+real SQLite publication proof: it replaces the disposable emulator's statistics
+with synthetic page visits. The fake server runtime uses the real battery recorder
+for this projection; the shipping APK and server adapter are unchanged.
+
+## Round 1: centred pager and daily counts
+
+[Round-1 captures and comparison gallery](review/BATT-R1/index.html).
+
+Daily and Charges call the existing `CatalogUI.kit().pager`: centred outlined
+circles, “Page N of M”, and disabled grey arrows at the boundaries. Daily keeps
+seven rows per page; Charges retains the existing bounded last-five sessions and
+shows “Page 1 of 1”. Empty histories have no pager.
+
+Daily Pages reads KOReader's **layout-normalized `page_stat` view**, counting
+distinct `(id_book, page)` pairs within each local day, rather than counting
+repeated visits or raw `page_stat_data` rows. The pinned KOReader source defines
+the view at `plugins/statistics.koplugin/main.lua:435` and its daily count at
+`:2027` (commit `9192014d8bd82a91dc1012473be0f238dedfdb54` in
+`tools/upstreams.lock`). One read statement with fourteen bounded day aggregates runs in the companion,
+using zone-aware midnight boundaries including DST. The borrowed database is
+opened read-only. A valid empty day displays zero; a missing/unreadable database
+leaves Pages unavailable instead of inventing zeroes. Battery's projection cache
+identity advances so a saved pre-round-1 snapshot is republished.
+
+Refreshes also has a source: `ko/runtime.lua:55` observes the refresh modes sent by
+KOReader, `Stats.send` forwards the batch, and `StatsStore` retains daily `full`
+counts (`StatsLogic.kt:304`). These recorded full-refresh counts now enter the
+Battery snapshot and Daily column, including a valid zero. They are not inferred
+from pages. Raw daily data and formatted display fields stay within the existing
+16 KiB snapshot budget.

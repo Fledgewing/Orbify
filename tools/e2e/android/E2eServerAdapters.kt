@@ -179,7 +179,7 @@ object ServerAdapters {
                     val requests=LuaValue.parse(LuaValue.str(raw).toByteArray(Charsets.ISO_8859_1)) as List<*>
                     projectionStore(root).use { store ->
                         store.db().exec("INSERT OR REPLACE INTO meta(k,v) VALUES ('owner',?)", OWNER)
-                        readBatch { LibraryReadModel(store, adapter=adapter).publish(owner,requests) }
+                        readBatch { LibraryReadModel(store, adapter=adapter,battery={ StatsStore.get(requireNotNull(context)).batterySnapshot(System.currentTimeMillis(),java.time.ZoneId.systemDefault()) }).publish(owner,requests) }
                     }
                     event()
                 }.onFailure { OLog.w("emulator fixture projection failed",it) }

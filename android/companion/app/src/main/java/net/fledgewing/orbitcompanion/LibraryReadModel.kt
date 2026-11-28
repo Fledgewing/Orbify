@@ -63,6 +63,11 @@ class LibraryReadModel(
         val localCompletion by lazy { LibraryLocalReading.snapshot(store.root.parentFile!!) }
         val storage by lazy { DeviceStorage(store, projection) }
         val power by lazy { battery() }
+        val batteryDetails by lazy {
+            val zone=java.time.ZoneId.systemDefault()
+            BatteryEstimate.withDailyPages(power,ReadingStats.dailyPages(
+                java.io.File(store.root.parentFile,"statistics.sqlite3"),clock(),zone),zone,clock()*1000)
+        }
         val stats by lazy { ReadingStats.display(AccountStats.combine(ReadingStats.withLocalCompletion(localStats, localCompletion), if (local) null else projection.cachedReadingStats(owner), account, clock()), clock(), AccountStats.zone(account)) }
         for (encoded in requests) {
             val start = System.nanoTime()
@@ -76,6 +81,9 @@ class LibraryReadModel(
                 args["op"] in setOf("window","counts","facets","groups") && args["source"]=="unopened" -> unopened.window(args)
                 else -> null
             } else null } catch (_:IllegalArgumentException) { mapOf("error" to "unsupported","items" to emptyList<Any>()) }
+            // The borrowed statistics query may yield at its work checkpoint.
+            // Resolve it before taking the projection cache write transaction.
+            val localBattery=if(args["op"]=="battery") batteryDetails else null
             store.transaction {
                 if (!local && store.meta("owner") != owner) return@transaction
                 val projected = try { when {
@@ -96,7 +104,7 @@ class LibraryReadModel(
                     "local.light" -> LocalWidgets.light(args["native"] as? Map<*, *> ?: emptyMap<Any, Any>())
                     "device.clock" -> ClockWidget.snapshot(clock(), power, twelve = args["twelve_hour"] == true)
                     "mode-estimates" -> BatteryEstimate.modeRows(power, (args["limit"] as? Number)?.toInt() ?: 3)
-                    "battery" -> power
+                    "battery" -> requireNotNull(localBattery)
                     "sleep.choices" -> SleepChoiceWindow.project(sleepChoices(), args)
                     "capabilities" -> projection.capabilities(owner) + mapOf("battery" to true,"removeDownload" to true)
                     else -> projection.project(owner, args)
