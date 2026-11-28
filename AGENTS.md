@@ -249,6 +249,8 @@ commit's pin and publish only at the matching Android tag.
 
 ## Test builds: sideload first, release after
 
+Before asking the maintainer to test a build, run `tools/retest-plan <build-ref>` and only list areas not carried forward.
+
 Test a change on a real device before any release: build a test build, sideload it over USB,
 and publish the release only once it works there. Test builds are workflow artifacts only: no
 tag, no release, never offered by any updater. The scripts print what they will change and

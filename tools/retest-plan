@@ -1,0 +1,177 @@
+#!/usr/bin/env python3
+"""Plan manual device tests from append-only evidence and committed Git changes."""
+import argparse
+from datetime import date
+from fnmatch import fnmatchcase
+from functools import lru_cache
+import json
+from pathlib import Path
+import subprocess
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+COLUMNS = ['Date (PT)', 'Version (tag)', 'Platform', 'Device', 'Area id', 'Result', 'Notes', 'Issue or PR']
+RESULTS = {'pass', 'fail', 'pass with notes'}
+
+
+def git(repo, *args):
+    result = subprocess.run(['git', '-C', str(repo), *args], capture_output=True)
+    if result.returncode:
+        raise ValueError(f'git {args[0]} failed: {result.stderr.decode().strip()}')
+    return result.stdout.decode()
+
+
+def commit(repo, ref):
+    # Resolve once and use object IDs thereafter: refs cannot become Git options.
+    return git(repo, 'rev-parse', '--verify', '--end-of-options', ref + '^{commit}').strip()
+
+
+def matches(path, pattern):
+    """Root-relative, case-sensitive shell globs; ** matches zero or more directories."""
+    @lru_cache(None)
+    def walk(parts, globs):
+        if not globs:
+            return not parts
+        if globs[0] == '**':
+            return walk(parts, globs[1:]) or bool(parts and walk(parts[1:], globs))
+        return bool(parts and fnmatchcase(parts[0], globs[0]) and walk(parts[1:], globs[1:]))
+    return walk(tuple(path.split('/')), tuple(pattern.split('/')))
+
+
+def load_areas(path):
+    config = json.loads(path.read_text())
+    platforms, areas = config['platforms'], config['areas']
+    if config.get('schema') != 1 or not platforms or len(set(platforms)) != len(platforms):
+        raise ValueError('invalid area schema/platforms')
+    ids = set()
+    for area in areas:
+        if not area['id'] or area['id'] in ids or not area['test'].strip():
+            raise ValueError('duplicate/empty area id or missing test')
+        ids.add(area['id'])
+        if not area['platforms'] or set(area['platforms']) - set(platforms):
+            raise ValueError(f"invalid platforms: {area['id']}")
+        if set(area['paths']) != set(area['platforms']):
+            raise ValueError(f"paths must cover each platform: {area['id']}")
+        for patterns in area['paths'].values():
+            if not patterns or any(not p or p.startswith('/') or '..' in p.split('/') for p in patterns):
+                raise ValueError(f"invalid source globs: {area['id']}")
+    return config
+
+
+def load_log(path, config):
+    areas = {a['id']: a for a in config['areas']}
+    rows, header = [], False
+    for number, line in enumerate(path.read_text().splitlines(), 1):
+        if not line.startswith('|'):
+            continue
+        cells = [c.strip() for c in line.strip().strip('|').split('|')]
+        if cells == COLUMNS:
+            header = True
+            continue
+        if all(c and set(c) <= set('-: ') for c in cells):
+            continue
+        if not header or len(cells) != len(COLUMNS):
+            raise ValueError(f'{path}:{number}: invalid log table')
+        when, version, platform, device, area, result, notes, issue = cells
+        date.fromisoformat(when)
+        if (not version or not device or area not in areas or
+                platform not in areas[area]['platforms'] or result not in RESULTS):
+            raise ValueError(f'{path}:{number}: invalid result')
+        if result == 'fail' and not ('/issues/' in issue or '/pull/' in issue):
+            raise ValueError(f'{path}:{number}: failure needs an issue or PR link')
+        rows.append(dict(date=when, version=version, platform=platform, device=device,
+                         area=area, result=result, notes=notes, issue=issue))
+    if not header:
+        raise ValueError(f'{path}: missing log header')
+    return rows
+
+
+def plan(repo, target, config, rows, flags=()):
+    target_sha = commit(repo, target)
+    unknown = set(flags) - {a['id'] for a in config['areas']}
+    if unknown:
+        raise ValueError('unknown flagged areas: ' + ', '.join(sorted(unknown)))
+    # Append order is authoritative: corrections/new failures supersede old evidence
+    # only for that exact platform/device/area, never another device's failure.
+    latest = {}
+    for row in rows:
+        latest[(row['platform'], row['device'], row['area'])] = row
+    diffs = {}
+    output = []
+    for platform in config['platforms']:
+        for area in config['areas']:
+            if platform not in area['platforms']:
+                continue
+            evidence = [r for (p, _, a), r in latest.items() if p == platform and a == area['id']]
+            reasons, carried = [], []
+            if area['id'] in flags:
+                reasons.append('explicitly flagged')
+            if not evidence:
+                reasons.append('no recorded pass')
+            for row in evidence:
+                label = f"{row['device']} at {row['version']}"
+                if row['result'] == 'fail':
+                    reasons.append(f"last result failed ({label}; {row['issue']}; {row['notes']})")
+                    continue
+                version = row['version']
+                if version not in diffs:
+                    try:
+                        passed_sha = commit(repo, version)
+                        ancestor = subprocess.run(['git', '-C', str(repo), 'merge-base', '--is-ancestor',
+                                                   passed_sha, target_sha], capture_output=True)
+                        if ancestor.returncode == 1:
+                            diffs[version] = (None, 'pass is not an ancestor of target')
+                        elif ancestor.returncode:
+                            raise ValueError('cannot establish ancestry')
+                        else:
+                            # Disable rename detection so both removed and added paths invalidate.
+                            files = git(repo, 'diff', '--no-renames', '--name-only', '-z',
+                                        passed_sha + '..' + target_sha, '--').split('\0')
+                            diffs[version] = ([f for f in files if f], None)
+                    except ValueError:
+                        diffs[version] = (None, 'pass ref unavailable or unreadable (fetch tags/history)')
+                files, error = diffs[version]
+                if error:
+                    reasons.append(f'{error} ({label})')
+                    continue
+                changed = [f for f in files if any(matches(f, g) for g in area['paths'][platform])]
+                if changed:
+                    reasons.append('changed ' + ', '.join(changed) + f' ({label})')
+                else:
+                    note = f"; notes: {row['notes']}" if row['result'] == 'pass with notes' else ''
+                    carried.append(f"carried from {version} ({row['device']}{note})")
+            output.append(dict(platform=platform, area=area['id'], test=area['test'],
+                               retest=bool(reasons), detail='retest: ' + '; '.join(reasons) if reasons else '; '.join(carried)))
+    return output
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('ref', help='tag or committed ref to test (working-tree edits are excluded)')
+    parser.add_argument('--repo', type=Path, default=ROOT)
+    parser.add_argument('--areas', type=Path, default=ROOT / 'docs/testing/areas.json')
+    parser.add_argument('--log', type=Path, default=ROOT / 'docs/testing/device-test-log.md')
+    parser.add_argument('--flag', action='append', default=[], metavar='AREA', help='force retest; repeatable')
+    parser.add_argument('--only-retest', action='store_true', help='hide carried areas when asking for device tests')
+    args = parser.parse_args()
+    try:
+        config = load_areas(args.areas)
+        rows = load_log(args.log, config)
+        results = plan(args.repo, args.ref, config, rows, args.flag)
+    except (ValueError, KeyError, TypeError, OSError) as error:
+        parser.exit(2, f'retest-plan: {error}\n')
+    print(f'Device test plan for {args.ref} (committed changes only)')
+    for platform in config['platforms']:
+        print(f'\n{platform}:')
+        selected = [r for r in results if r['platform'] == platform and (r['retest'] or not args.only_retest)]
+        for row in selected:
+            print(f"  {row['area']}: {row['detail']}")
+            if row['retest']:
+                print(f"    Test: {row['test']}")
+        if not selected:
+            print('  No retests needed from recorded evidence.')
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())
