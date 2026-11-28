@@ -1,0 +1,24 @@
+{
+  "emulator": "emulator-5668",
+  "size": [
+    1404,
+    1872
+  ],
+  "dpi": 300,
+  "checks": [
+    "real companion projection",
+    "four native tabs",
+    "centred kit pagers on Daily and Charges",
+    "daily Pages and recorded full Refreshes",
+    "one bounded snapshot per paint",
+    "no UI-thread network or subprocess",
+    "second daily page",
+    "learning and empty daily history"
+  ],
+  "measurements": "synthetic approval values; unmeasured rows omitted",
+  "avd": "booksync-BATT",
+  "sqlite_pages_checked": 255,
+  "pages_source": "KOReader page_stat: distinct book/page per local day",
+  "refreshes_source": "StatsStore DayTotals.full",
+  "jvm_tests": 20
+}

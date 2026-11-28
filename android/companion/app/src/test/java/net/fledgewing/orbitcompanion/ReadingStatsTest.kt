@@ -10,6 +10,8 @@ class ReadingStatsTest {
     private val zone = ZoneId.of("UTC")
     private fun at(s: String) = Instant.parse(s).epochSecond
     private fun fixture(block: (Sql) -> Unit) {
+        // Initialize in the plain test classloader even when a selected Robolectric test runs first.
+        Class.forName("org.sqlite.JDBC")
         val dir = Files.createTempDirectory("reading-fixture").toFile()
         try { JdbcSql(java.io.File(dir,"statistics.db")).use { db ->
             db.exec("CREATE TABLE page_stat_data(id_book INTEGER, page INTEGER, start_time INTEGER, duration INTEGER)")
@@ -17,6 +19,26 @@ class ReadingStatsTest {
         } } finally { dir.deleteRecursively() }
     }
     private fun row(db: Sql, time: String, seconds: Long) = db.exec("INSERT INTO page_stat_data VALUES(1,1,?,?)",at(time),seconds)
+    @Test fun batteryPagesUseNormalizedViewDistinctBookPagesAndLocalDayBoundaries() = fixture { db ->
+        db.exec("CREATE TABLE page_stat(id_book INTEGER,page INTEGER,start_time INTEGER,duration INTEGER)")
+        val z=ZoneId.of("America/New_York")
+        val now=at("2026-11-02T12:00:00Z")
+        fun add(book:Int,page:Int,time:String) = db.exec("INSERT INTO page_stat VALUES(?,?,?,60)",book,page,at(time))
+        add(1,1,"2026-11-01T05:30:00Z") // first 01:30 before fall-back
+        add(1,1,"2026-11-01T06:30:00Z") // same page, second 01:30
+        add(2,1,"2026-11-01T07:00:00Z") // another book counts separately
+        add(1,2,"2026-11-02T04:30:00Z") // still Nov 1 locally, a 25-hour day
+        add(1,1,"2026-11-02T06:00:00Z")
+        add(1,9,"2026-11-02T13:00:00Z") // future, excluded
+        add(1,9,"2026-10-01T06:00:00Z") // outside fourteen days
+        row(db,"2026-11-01T12:00:00Z",60) // raw-table decoy: use page_stat instead
+        val pages=ReadingStats.dailyPages(db,now,z)
+        assertEquals(14,pages.size)
+        assertEquals(3L,pages[java.time.LocalDate.parse("2026-11-01").toEpochDay()])
+        assertEquals(1L,pages[java.time.LocalDate.parse("2026-11-02").toEpochDay()])
+        assertEquals(0L,pages[java.time.LocalDate.parse("2026-10-31").toEpochDay()])
+        assertNull(ReadingStats.dailyPages(java.io.File("/missing-battery-pages"),now,z))
+    }
     @Suppress("UNCHECKED_CAST")
     @Test fun calendarWeekHoursRecordsStreakAndGoalAreSmallMaterializedValues() = fixture { db ->
         row(db,"2026-11-23T17:30:00Z",3600)
