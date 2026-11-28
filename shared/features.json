@@ -2554,7 +2554,7 @@
       "platforms": {
         "android": {
           "status": "supported",
-          "note": "Battery stats/export",
+          "note": "Foreground STATS resamples current battery; powered screen time is retained and exported separately from unplugged estimate evidence.",
           "reason": null,
           "evidence": [
             {
@@ -2566,7 +2566,7 @@
         },
         "x4_pro": {
           "status": "supported",
-          "note": "Record and export on USB mode",
+          "note": "Record and export on USB mode; existing firmware collector is unchanged by the Android observer fix",
           "reason": null,
           "evidence": [
             {
@@ -2582,7 +2582,7 @@
         },
         "x4": {
           "status": "supported",
-          "note": "Record and export on USB mode",
+          "note": "Record and export on USB mode; existing firmware collector is unchanged by the Android observer fix",
           "reason": null,
           "evidence": [
             {
@@ -2598,7 +2598,7 @@
         },
         "x3": {
           "status": "supported",
-          "note": "Record; Settings writes JSON export",
+          "note": "Record; Settings writes JSON export; existing firmware collector is unchanged by the Android observer fix",
           "reason": null,
           "evidence": [
             {
@@ -5758,7 +5758,7 @@
       "platforms": {
         "android": {
           "status": "partial",
-          "note": "Six widget sizes and kit Battery details: hero, grouped measured rates, daily bars with KOReader pages and recorded full refreshes, recent charges and mode estimates. Daily and Charges use the centred kit pager.",
+          "note": "Kit Battery details with live foreground observations, all screen-on time including charging, daily Pages/Refreshes and centred pagers. Opening over a book refreshes a previously ready snapshot.",
           "reason": "deliberately deferred: per-100-page/per-100-refresh battery measurements and reader-local Compare/Export actions are not exposed. Daily Pages uses the local KOReader statistics view; full refreshes use recorded BookSync events. Physical device acceptance remains pending.",
           "evidence": [
             {
@@ -5770,7 +5770,7 @@
         "x4_pro": {
           "status": "missing",
           "note": "Owned battery widget and page follow Android This review changes KOReader presentation only; firmware uses its existing native UI.",
-          "reason": "deliberately deferred: owned firmware Battery presentation remains pending in the separate firmware implementation. The centred pager and KOReader page-stat integration repair the Android page; firmware keeps its existing native stats and device-specific measurement limits.",
+          "reason": "deliberately deferred: owned firmware Battery presentation remains pending in the separate firmware implementation. Android observation, SQLite migration and modal refresh fixes do not change the firmware recorder or its hardware-specific measurement limits.",
           "evidence": [
             {
               "path": "docs/design/booksync-home/F12-O-NOTES.md",
@@ -5781,7 +5781,7 @@
         "x4": {
           "status": "missing",
           "note": "Owned battery widget and page follow Android This review changes KOReader presentation only; firmware uses its existing native UI.",
-          "reason": "deliberately deferred: owned firmware Battery presentation remains pending in the separate firmware implementation. The centred pager and KOReader page-stat integration repair the Android page; firmware keeps its existing native stats and device-specific measurement limits.",
+          "reason": "deliberately deferred: owned firmware Battery presentation remains pending in the separate firmware implementation. Android observation, SQLite migration and modal refresh fixes do not change the firmware recorder or its hardware-specific measurement limits.",
           "evidence": [
             {
               "path": "docs/design/booksync-home/F12-O-NOTES.md",
@@ -5792,7 +5792,7 @@
         "x3": {
           "status": "missing",
           "note": "Owned battery widget and page follow Android This review changes KOReader presentation only; firmware uses its existing native UI.",
-          "reason": "deliberately deferred: owned firmware Battery presentation remains pending in the separate firmware implementation. The centred pager and KOReader page-stat integration repair the Android page; firmware keeps its existing native stats and device-specific measurement limits.",
+          "reason": "deliberately deferred: owned firmware Battery presentation remains pending in the separate firmware implementation. Android observation, SQLite migration and modal refresh fixes do not change the firmware recorder or its hardware-specific measurement limits.",
           "evidence": [
             {
               "path": "docs/design/booksync-home/F12-O-NOTES.md",

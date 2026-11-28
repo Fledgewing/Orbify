@@ -149,7 +149,7 @@ object BatteryEstimate {
             "hours_usual_use" to usual, "hours_reading_nonstop" to BatteryStats.hoursLeftAt(level ?: -1, screenOn),
             "hours_standby_only" to BatteryStats.hoursLeftAt(level ?: -1, asleep),
             "pct_used_per_day" to days.filter { it.day in (today-13)..today }.sortedBy { it.day }.map {
-                mapOf("day" to it.day, "used_pct" to it.usedPct, "screen_on_minutes" to it.screenMin, "charges" to it.charges, "full_refreshes" to it.full)
+                mapOf("day" to it.day, "used_pct" to it.usedPct, "screen_on_minutes" to it.screenMin+it.chargingScreenMin, "charges" to it.charges, "full_refreshes" to it.full)
             }, "recent_charges" to (recentCharges ?: charges(segments,last)).take(5), "modes" to modes,
             "freshness" to mapOf("saved" to (last != null), "origin" to "local-device", "at" to last?.t)), zone, now)
     }
@@ -185,7 +185,7 @@ object BatteryEstimate {
         val modes = (data["modes"] as? List<*>).orEmpty().take(3).mapNotNull { it as? Map<*, *> }
         fun charge(c: Map<*, *>): String {
             val date = (c["start"] as? Number)?.toLong()?.let {
-                java.time.Instant.ofEpochMilli(it).atZone(zone).format(java.time.format.DateTimeFormatter.ofPattern("EEE HH:mm", java.util.Locale.ROOT))
+                java.time.Instant.ofEpochMilli(it).atZone(zone).format(java.time.format.DateTimeFormatter.ofPattern("EEE HH:mm", java.util.Locale.ENGLISH))
             } ?: "Date unavailable"
             return "$date · ${c["from_pct"]}% → ${c["to_pct"]}% in ${duration(c["hours"]) ?: "—"}" +
                 if (c["ongoing"] == true) " · charging" else ""
@@ -205,7 +205,7 @@ object BatteryEstimate {
                 "day" to LuaValue.str((d["day"] as? Number)?.toLong()?.let {
                     val day = java.time.LocalDate.ofEpochDay(it)
                     when (it) { BatteryStats.day(now,zone) -> "Today"; BatteryStats.day(now,zone)-1 -> "Yesterday"
-                        else -> day.format(java.time.format.DateTimeFormatter.ofPattern("EEE d MMM",java.util.Locale.ROOT)) }
+                        else -> day.format(java.time.format.DateTimeFormatter.ofPattern("EEE d MMM",java.util.Locale.ENGLISH)) }
                 } ?: "Date unavailable"),
                 "used" to LuaValue.str("${decimal(d["used_pct"]) ?: "—"}%"),
                 "screen" to LuaValue.str(duration(number(d["screen_on_minutes"])?.div(60)) ?: "—"),
@@ -254,7 +254,7 @@ object BatteryEstimate {
         }
         val chargeDetails = charges.map { c ->
             val date = (c["start"] as? Number)?.toLong()?.let {
-                java.time.Instant.ofEpochMilli(it).atZone(zone).format(java.time.format.DateTimeFormatter.ofPattern("EEE HH:mm",java.util.Locale.ROOT))
+                java.time.Instant.ofEpochMilli(it).atZone(zone).format(java.time.format.DateTimeFormatter.ofPattern("EEE HH:mm",java.util.Locale.ENGLISH))
             } ?: "Date unavailable"
             mapOf("title" to LuaValue.str(date), "duration" to LuaValue.str((duration(c["hours"]) ?: "Duration unavailable") + if (c["ongoing"] == true) " · charging" else ""),
                 "from" to LuaValue.str("${c["from_pct"]}%"), "to" to LuaValue.str("${c["to_pct"]}%"),

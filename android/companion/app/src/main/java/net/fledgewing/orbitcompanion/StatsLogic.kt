@@ -125,6 +125,7 @@ data class DayTotals(
     val full: Int = 0,
     val partial: Int = 0,
     val charges: Int = 0,
+    val chargingScreenMin: Double = 0.0,
 )
 
 object BatteryStats {
@@ -316,7 +317,8 @@ object BatteryStats {
                 val m = (t1 - t0) / 60_000.0
                 upd(d) {
                     when (st) {
-                        PowerState.CHARGING -> it.copy(chargeMin = it.chargeMin + m)
+                        PowerState.CHARGING -> it.copy(chargeMin = it.chargeMin + m,
+                            chargingScreenMin = it.chargingScreenMin + if (a.screen) m else 0.0)
                         PowerState.STANDBY -> it.copy(standbyMin = it.standbyMin + m)
                         else -> it.copy(screenMin = it.screenMin + m)
                     }
@@ -428,7 +430,7 @@ object StatsExport {
         val daily = JSONArray()
         sortedDays.forEach { d ->
             daily.put(JSONObject().put("day", LocalDate.ofEpochDay(d.day).toString()).put("used_pct", d.usedPct)
-                .put("screen_on_min", Math.round(d.screenMin)).put("standby_min", Math.round(d.standbyMin))
+                .put("screen_on_min", Math.round(d.screenMin+d.chargingScreenMin)).put("standby_min", Math.round(d.standbyMin))
                 .put("charge_min", Math.round(d.chargeMin)).put("pages", d.pages).put("full", d.full)
                 .put("partial", d.partial).put("charges", d.charges))
         }

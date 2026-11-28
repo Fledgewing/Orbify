@@ -71,7 +71,7 @@ object ReadingStats {
         val days = if (dailySeconds>0) kotlin.math.ceil(remaining.toDouble()/dailySeconds).toLong() else null
         val date = days?.takeIf { it<=36500 }?.let { Instant.ofEpochSecond(now).atZone(zone).toLocalDate().plusDays(it) }
         val result=mapOf("time_left" to LuaValue.str(duration), "finish_forecast" to date?.let {
-            LuaValue.str("Done by " + it.format(java.time.format.DateTimeFormatter.ofPattern("EEE d MMM"))) },
+            LuaValue.str("Done by " + it.format(java.time.format.DateTimeFormatter.ofPattern("EEE d MMM",java.util.Locale.ENGLISH))) },
             "forecast_source" to "this reader")
         return result + if(includePace) mapOf("remaining_seconds" to remaining,"seconds_per_fraction" to pace.second/pace.third) else emptyMap()
     }
@@ -257,7 +257,7 @@ object ReadingStats {
         val start = (year?.get("start") as? String)?.let { LocalDate.parse(it) }
         val months = if (start == null) emptyList() else (0L..364L).mapNotNull { offset ->
             val day = start.plusDays(offset)
-            if ((offset == 0L && day.dayOfMonth <= 15) || day.dayOfMonth == 1) mapOf("day" to offset.toInt(), "label" to LuaValue.str(day.format(java.time.format.DateTimeFormatter.ofPattern("MMM")))) else null
+            if ((offset == 0L && day.dayOfMonth <= 15) || day.dayOfMonth == 1) mapOf("day" to offset.toInt(), "label" to LuaValue.str(day.format(java.time.format.DateTimeFormatter.ofPattern("MMM",java.util.Locale.ENGLISH)))) else null
         }
         val records = data["records"] as? Map<*, *>
         val peak = (data["peak_hour"] as? Number)?.toInt()
@@ -265,9 +265,9 @@ object ReadingStats {
         return data + ("display" to mapOf(
             "week_total" to duration(week?.get("total_seconds")), "week_comparison" to comparison, "today_index" to today.dayOfWeek.value,
             "best_index" to best?.plus(1), "best_duration" to best?.let { duration(seconds!![it]) },
-            "best_day" to best?.let { LuaValue.str(java.time.DayOfWeek.of(it+1).getDisplayName(java.time.format.TextStyle.FULL, java.util.Locale.getDefault())) },
+            "best_day" to best?.let { LuaValue.str(java.time.DayOfWeek.of(it+1).getDisplayName(java.time.format.TextStyle.FULL, java.util.Locale.ENGLISH)) },
             "months" to months, "period" to period, "peak" to peak?.let { "$it:00" },
-            "record_day" to (records?.get("best_day") as? String)?.let { LuaValue.str(LocalDate.parse(it).format(java.time.format.DateTimeFormatter.ofPattern("d MMM"))) },
+            "record_day" to (records?.get("best_day") as? String)?.let { LuaValue.str(LocalDate.parse(it).format(java.time.format.DateTimeFormatter.ofPattern("d MMM",java.util.Locale.ENGLISH))) },
             "pages" to (records?.get("recorded_pages") as? Number)?.let { LuaValue.str(java.text.NumberFormat.getIntegerInstance().format(it)) },
             "longest" to records?.get("longest_session_seconds")?.let { duration(it) },
             "local_today" to data["local_today_seconds"]?.let { LuaValue.str("${duration(it)} today · this reader (separate)") }

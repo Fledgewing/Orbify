@@ -313,3 +313,13 @@ field and Done fit above the docked keyboard. The gallery includes all four erro
 messages and a kept/created setup rendering fixture alongside real adapter
 failure/success. Run the same `signin.py` command with a new output directory;
 round 1 approved/native comparisons are in `docs/review/SIGNIN-R1/`.
+
+Battery observation proof: after fixture setup and `home.seed`, run
+`battery_observations.py --serial emulator-N --out <evidence>` at 1404×1872 / 300 dpi.
+The test-only APK's `BatteryObservationFixture` accelerates real recorder batches
+into stats.db using controlled clocks and battery readings. It supplies historical
+unplugged evidence plus a 90-minute session, then a powered session. It resets only
+the disposable emulator's observation tables; no display adapter is replaced. The
+flow checks a ready cached Battery opened over a real book, its eventual visible
+publication, exact book return, post-close events and powered screen time. No
+fixture receiver or reset capability is packaged in the shipping APK.

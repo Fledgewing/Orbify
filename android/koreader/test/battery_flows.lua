@@ -49,6 +49,41 @@ return function(test,eq,ok,E,W,withHost)
             end
         end)
     end)
+    test('battery: a ready old snapshot refreshes on publication without replacing the host listener',function()
+        withHost(function()
+            local value=model()
+            value.display.page_estimate='Learning your usage'
+            E.LibraryAdapter.read=function() return value,2500 end
+            local page=E.BatteryUI.show()
+            local changed=page.changed;ok(changed);ok(E.Library.observers[changed])
+            local rebuild=page.rebuild;local paints=0
+            page.rebuild=function(self) paints=paints+1;return rebuild(self) end
+            local listener=E.Library.listener
+            value=model();E.Library.changed({kind='library'})
+            eq(paints,1);eq(E.Library.listener,listener)
+            page:onClose();eq(E.Library.observers[changed],nil)
+            changed({kind='library'});eq(paints,1)
+        end)
+    end)
+    test('battery: opening over a book reports the paused foreground before requesting its snapshot',function()
+        withHost(function()
+            local live,wifi,signal,send=E.liveUI,E.Wifi.state,E.Library.readingVisibilityChanged,E.Stats.send
+            local reported={}
+            local success,err=pcall(function()
+                E.liveUI=function() return {document={file='/books/fixture.epub'}} end
+                E.Wifi.state=function() return {foreground=true} end
+                E.Library.readingVisibilityChanged=function(reason) reported[#reported+1]={reason,E.reading()} end
+                E.Stats.send=function(reason) reported[#reported+1]={reason..'-sample',E.reading()} end
+                E.LibraryAdapter.read=function() return model(),2500 end
+                local page=E.BatteryUI.show()
+                eq(reported[1][1],'battery');eq(reported[1][2],false)
+                eq(reported[2][1],'battery-sample');eq(reported[2][2],false)
+                page:onClose();eq(reported[3][1],'battery-close');eq(reported[3][2],true)
+            end)
+            E.liveUI,E.Wifi.state,E.Library.readingVisibilityChanged,E.Stats.send=live,wifi,signal,send
+            ok(success,err)
+        end)
+    end)
     test('battery: user-opened page lifts the book gate only while opening or visible',function()
         local live,top,state=E.liveUI,E.topWidget,E.Wifi.state
         local success,err=pcall(function()

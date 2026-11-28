@@ -171,11 +171,11 @@ class BatteryActivity : EinkActivity() {
         section(root, "TODAY")
         val today = v.days.lastOrNull()?.takeIf { it.day == BatteryStats.day(System.currentTimeMillis(), zone) } ?: DayTotals(0)
         line(root, "Used", null, "${today.usedPct}%")
-        line(root, "Screen on", null, minText(today.screenMin))
+        line(root, "Screen on", null, minText(today.screenMin+today.chargingScreenMin))
         line(root, "Pages turned", null, "${today.pages}")
         line(root, "Full / partial refreshes", null, "${today.full} / ${today.partial}")
         val since = LocalDate.ofEpochDay(BatteryStats.day(v.rawSince, zone))
-        root.addView(Ui.text(this, "Data since ${since.dayOfMonth} ${since.month.getDisplayName(TextStyle.SHORT, Locale.getDefault())} · ${v.days.size} days", 15f, color = Ui.MID).apply {
+        root.addView(Ui.text(this, "Data since ${since.dayOfMonth} ${since.month.getDisplayName(TextStyle.SHORT, Locale.ENGLISH)} · ${v.days.size} days", 15f, color = Ui.MID).apply {
             setPadding(0, Ui.dp(this@BatteryActivity, 8), 0, 0)
         })
         foot(root, Ui.button(this, "Export…", heightDp = 64, sp = 19f) { tab = Tab.EXPORT; exportMsg = null; render() })
@@ -220,7 +220,7 @@ class BatteryActivity : EinkActivity() {
         val barMax = resources.displayMetrics.widthPixels - Ui.dp(this, 200)
         for (d in shown) {
             val date = LocalDate.ofEpochDay(d.day)
-            val name = if (d.day == today) "Today" else "${date.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.getDefault())} ${date.dayOfMonth}"
+            val name = if (d.day == today) "Today" else "${date.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.ENGLISH)} ${date.dayOfMonth}"
             val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
             row.addView(Ui.text(this, name, 18f, bold = true), LinearLayout.LayoutParams(Ui.dp(this, 90), ViewGroup.LayoutParams.WRAP_CONTENT))
             val bar = View(this).apply { setBackgroundColor(if (d.charges > 0) Ui.MID else Ui.INK) }
@@ -228,7 +228,7 @@ class BatteryActivity : EinkActivity() {
             row.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
             row.addView(Ui.text(this, "${d.usedPct}%", 18f, bold = true))
             root.addView(row)
-            val extra = listOfNotNull(minText(d.screenMin), "${d.pages} pages", "${d.full} full", if (d.charges > 0) "charged" else null).joinToString(" · ")
+            val extra = listOfNotNull(minText(d.screenMin+d.chargingScreenMin), "${d.pages} pages", "${d.full} full", if (d.charges > 0) "charged" else null).joinToString(" · ")
             root.addView(Ui.text(this, extra, 14f, color = Ui.MID).apply { setPadding(Ui.dp(this@BatteryActivity, 90), 0, 0, Ui.dp(this@BatteryActivity, 8)) })
         }
         if (shown.isEmpty()) root.addView(Ui.text(this, "No days yet.", 18f, color = Ui.MID))
