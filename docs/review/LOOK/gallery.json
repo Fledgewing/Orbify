@@ -1,0 +1,22 @@
+[
+  {
+    "screen": "settings",
+    "approved": "m8c-settings.webp",
+    "note": "Main rows: 170 \u2192 140 native px. One-pixel grey dividers distinguish the full touch zones. The fixture retains its Companion setup row."
+  },
+  {
+    "screen": "sync",
+    "approved": "m8c-r10-7-sync-your-own.webp",
+    "note": "Page 1 grows from 8 to 14 rows (including headings and the mode card); Sync uses 2 pages instead of 3. Ordinary targets are 112 px / 9.48 mm. The approved reference shows Custom mode; this fixture uses Balanced."
+  },
+  {
+    "screen": "reading",
+    "approved": "m8c-r10-3-settings-reading.webp",
+    "note": "Page 1 grows from 10 to 14 rows. Existing labels, values and controls are retained. This longer group still takes 2 pages."
+  },
+  {
+    "screen": "home",
+    "approved": "m8c-home-1.webp",
+    "note": "Card outlines: grey 2 px \u2192 black 4 px. Internal list separators: grey 2 px \u2192 black 3 px. Disk covers are ready before paint and remain available on rebuild. Synthetic books differ from the approved library."
+  }
+]

@@ -10,6 +10,7 @@ CrossInk 2.x only; 1.6 is retired).
 
 | Outcome | Platforms | Status | Design |
 |---|---|---|---|
+| Stronger Home outlines, covers present on first paint and retained through refresh, and denser settings with row dividers. | Android; X4 Pro/X4/X3 retain their firmware presentation pending firmware acceptance | building (LOOK design approved by maintainer; Android implemented, refreshed emulator acceptance and PR review pending) | [LOOK review](docs/design/booksync-home/LOOK.md) |
 | Withdraw broken releases through a signed Android feed and require reader opening flows before publication. | Android | building (W35 implementation requested) | [release safety](docs/design/release-safety.md) |
 | Caller-verified companion commands and one tested plugin–companion contract, with file operations confined to BookSync data. | Android | building (approved design; caller checks merged) | [security](docs/design/security.md), [contract](android/docs/INTERFACE.md) |
 
@@ -98,6 +99,7 @@ design and mockup approval still apply.
 | Outcome | Platforms | Status | Design |
 |---|---|---|---|
 | BookSync on jailbroken Kindle (KOReader + companion port) | Kindle | designing | [Kindle study and proposed design](docs/design/kindle/DESIGN.md) — NEEDS APPROVAL |
+| **Remember each list's view**: the Library and every book list reopen the way you left them (grouped by author or series, sort, order and filters), per list. | Android, X4 Pro, X4, X3 | requested (maintainer 2026-11-28) | — |
 
 ## Planned: backend independence
 

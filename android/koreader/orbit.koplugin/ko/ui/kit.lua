@@ -13,12 +13,12 @@ function BookSyncUI.new(scale)
     local Geom=require("ui/geometry")
     local Gesture=require("ui/gesturerange")
     K.tokens={type={caption=12,small=14,body=16,medium=19,title=25,heading=31,number=40},
-        space={xs=4,sm=8,gap=12,pad=16,edge=20},line={hair=1,control=1.5,card=1,focus=3},
+        space={xs=4,sm=8,gap=12,pad=16,edge=20},line={hair=1.5,control=1.5,card=2,focus=3},
         radius={cover=3,small=10,card=16,sheet=20},tap=52,coverRatio=2/3,
         face={display="NotoSerif-Regular.ttf",ui="NotoSans-Regular.ttf"}}
     K.icons={sun=true,moon=true,chevR=true,search=true,home=true,play=true,more=true,check=true,sync=true,feather=true,sparkle=true,calendar=true,stack=true,clock=true,books=true,toc=true,bookmark=true,["goto"]=true,info=true,kmenu=true,plus=true,minus=true,x=true,edit=true,trash=true,resize=true,arrowL=true,arrowR=true,arrowU=true,arrowD=true}
     K.black,K.white,K.gray,K.light=BB.COLOR_BLACK,BB.COLOR_WHITE,BB.Color8(0x55),BB.Color8(0xcf)
-    K.tile,K.rule=BB.Color8(0xec),BB.Color8(0x8c)
+    K.tile,K.rule=BB.Color8(0xec),K.black
     function K.px(n) return math.floor(n*K.scale+.5) end
     function K.canvas(w,h) return Overlap:new{dimen=Geom:new{w=w,h=h},allow_mirroring=false} end
     function K.put(c,child,x,y) child.overlap_offset={math.floor(x),math.floor(y)};c[#c+1]=child;return child end
@@ -106,7 +106,7 @@ function BookSyncUI.new(scale)
         local c=K.canvas(o.w,o.h);local pad=K.px(16)
         if o.title then K.label(c,o.title,pad,pad,o.w-2*pad-(o.all and K.px(90) or 0),"small",{bold=true,ink=o.ink}) end
         if o.all then K.put(c,K.button{text="All"..(o.count~=nil and " "..tostring(o.count) or ""),trailingIcon="chevR",w=K.px(90),h=K.px(52),variant="ghost",size="small",ink=o.ink,callback=o.all},o.w-pad-K.px(90),0) end
-        local frame=K.frame(c,{w=o.w,h=o.h,radius=K.px(16),border=K.px(1),ink=o.ink,color=o.ink and K.black or K.rule})
+        local frame=K.frame(c,{w=o.w,h=o.h,radius=K.px(16),border=K.px(K.tokens.line.card),ink=o.ink,color=K.black})
         frame.content=c;return frame
     end
     function K.cover(o)
@@ -171,6 +171,12 @@ function BookSyncUI.new(scale)
             if o.onChange then o.onChange(v) end;return true
         end
         return hit
+    end
+    -- Settings targets: 112 native px at M8C scale 2 = 9.48 mm at 300 dpi.
+    K.settings={row=56,root=70,section=30,card=160}
+    function K.divider(w,subtle)
+        local h=subtle and 1 or K.px(K.tokens.line.hair)
+        return K.frame(K.canvas(w,h),{w=w,h=h,background=subtle and BB.Color8(0xa0) or K.black})
     end
     function K.row(o)
         local h=o.h or K.px(64);local c=K.canvas(o.w,h);local x=0
