@@ -35,6 +35,7 @@ class DeviceLibrary(
     private val covers by lazy { cache?.let { LocalBookCovers(File(it,"local-covers")) } }
     private val books by lazy { files(roots).map { book(it) }.toList().also { firstSeen.rememberSeries(it);firstSeen.flush() } }
     private fun sidecar(file: File) = File(file.parentFile,"${file.nameWithoutExtension}.sdr")
+    private fun sourceCover(file: File) = sidecar(file).listFiles()?.filter { it.isFile && it.nameWithoutExtension=="cover" && Places.inside(it,roots)!=null }?.sortedBy { it.name }?.firstOrNull()
     private fun book(file: File, background: Boolean = true): Map<String,Any?> {
         if(background) BulkWork.checkpoint()
         val metadata=File(sidecar(file),"metadata.${file.extension}.lua")
@@ -44,14 +45,15 @@ class DeviceLibrary(
         val fraction=(data?.get("percent_finished") as? Number)?.toDouble()?.takeIf { it.isFinite() && it in 0.0..1.0 }
         val status=when(summary?.get("status")) { "complete" -> "finished"; "reading" -> "reading"; "abandoned" -> "abandoned"; else -> if(fraction!=null && fraction>0) "reading" else "unread" }
         val hash=MessageDigest.getInstance("SHA-256").digest(file.canonicalPath.toByteArray()).joinToString("") { "%02x".format(it) }
-        val cover=sidecar(file).listFiles()?.filter { it.isFile && it.nameWithoutExtension=="cover" && Places.inside(it,roots)!=null }?.sortedBy { it.name }?.firstOrNull()
+        val cover=sourceCover(file)
+        val publishedCover=covers?.cached(file,cover) ?: cover
         return mapOf("key" to "device:book:$hash","title" to LuaValue.boundedText((props?.get("title") as? String)?.let(LuaValue::utf8) ?: file.nameWithoutExtension,256),
             "series_key" to (props?.get("series") as? String), "series_position" to props?.get("series_index"),
             "authors" to listOfNotNull((props?.get("authors") as? String)?.let { LuaValue.boundedText(LuaValue.utf8(it),256) }),
             "added" to firstSeen.added(file),"md5" to data?.get("partial_md5_checksum"),"local_path" to LuaValue.str(file.canonicalPath),"on_device" to true,"status" to status,"progress" to fraction?.times(100),
-            "last_read" to (metadata.lastModified()/1000).takeIf { metadata.isFile },"cover_path" to cover?.path?.let(LuaValue::str),
+            "last_read" to (metadata.lastModified()/1000).takeIf { metadata.isFile },"cover_path" to publishedCover?.path?.let(LuaValue::str),
             "series" to listOfNotNull(props?.get("series")),"series_position" to props?.get("series_index"),
-            "formats" to listOf(file.extension.lowercase()),"available" to mapOf("cover" to (cover!=null)),"downloadable" to false)
+            "formats" to listOf(file.extension.lowercase()),"available" to mapOf("cover" to (publishedCover!=null)),"downloadable" to false)
     }
     override fun personalCatalog(owner: String): Map<String, Any?> =
         if (owner == OWNER) mapOf("items" to books, "freshness" to mapOf("saved" to true)) else unsupported()
@@ -124,8 +126,10 @@ class DeviceLibrary(
                 book(file,background=false).also { firstSeen.flush() }
             } else books.firstOrNull { it["key"]==request["key"] } ?: return rows(emptyList<Any>())
             return when(op) {
-                "cover" -> mapOf("local_path" to (covers?.cover(File(LuaValue.utf8(row["local_path"] as String)),
-                    (row["cover_path"] as? String)?.let { File(LuaValue.utf8(it)) })?.path?.let(LuaValue::str) ?: row["cover_path"]),"freshness" to fresh)
+                "cover" -> {
+                    val file=File(LuaValue.utf8(row["local_path"] as String))
+                    mapOf("local_path" to (covers?.cover(file,sourceCover(file))?.path?.let(LuaValue::str) ?: row["cover_path"]),"freshness" to fresh)
+                }
                 "progress","status" -> row + mapOf("freshness" to fresh)
                 "reader" -> {
                     val current=(request["native_progress"] as? Number)?.toDouble()?.takeIf { it.isFinite() && it in 0.0..1.0 }

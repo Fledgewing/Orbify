@@ -8,6 +8,7 @@ return function(test,eq,ok,E,W,Widget)
     local function withHost(fn)
         local saved={adapter=E.LibraryAdapter,ui=E.HomeWidgets._ui,layout=E.S.home_layout,screen=E.S.home_screen,
             width=E.Device.screen.getWidth,problem=E.Companion.workerProblem,scale=E.Device.screen.scaleBySize,height=E.Device.screen.getHeight,shown=W.shown,free=Widget.free,paint=Widget.paintTo,require=E.require,codec=E.Library.layout.codec,news=E.S.news_012_pending,path=E.Library.layout.path,loaded=E.Library.layout.loaded,save=E.HomeEditor.save,liveUI=E.liveUI,pin=E.Shared.pin_locked,refresh=E.Shared.refresh,wifiState=E.Wifi.state,eobSheet=E.FinishUI.sheet,open=E.Library.open,panel=E.ReaderPanel,readFile=E.Store.readFile,writeFile=E.Store.writeFile}
+        E.HomeWidgets.coverImages={}
         local batches,reads={},{}
         E.Device.screen.getWidth=function() return 702 end
         E.Device.screen.scaleBySize=function(_,n) return n end
@@ -840,6 +841,8 @@ return function(test,eq,ok,E,W,Widget)
                 local decoded=0
                 E.require=function(name)
                     if name=="ui/widget/imagewidget" then return U.Frame:extend{_render=function() decoded=decoded+1 end} end
+                    if name=="ui/renderimage" then return {renderImageFile=function() return {free=function() end} end} end
+                    if name=="lfs" then return {attributes=function() return {mode="file",size=100} end} end
                     return nativeRequire(name)
                 end
                 local imageCover=E.HomeWidgets.cover(c,b,0,0,80,120)
@@ -850,13 +853,68 @@ return function(test,eq,ok,E,W,Widget)
                 E.HomeHost.active=h;W.shown={h}
                 deliver("/saved-cover.jpg"); eq(decoded,1)
                 eq(dirtied,h,"prepared cover flags its initiating window for paint")
-                ok(imageCover[1]._render,"placeholder replaced by prepared bitmap")
+                ok(imageCover.coverReady,"placeholder replaced by prepared bitmap")
                 imageCover:free()
                 E.require=nativeRequire
             end)
             E.HomeHost.active=h;W.shown={h}
             E.Library.prepareCardCover,E.UIManager.setDirty=prepare,dirty
             ok(success,err)
+        end)
+    end)
+
+    test("Home covers: disk first paint, refresh retains bitmap and unchanged covers never dirty",function()
+        withHost(function(_,_,U)
+            local originalRequire,prepare,dirty=E.require,E.Library.prepareCardCover,E.UIManager.setDirty
+            local h=E.HomeHost.create();E.HomeHost.active=h;W.shown={h}
+            local decoded,paints,dirties=0,{},0
+            local deliver
+            E.require=function(name)
+                if name=="lfs" then return {attributes=function() return {mode="file",size=100} end} end
+                if name=="ui/renderimage" then return {renderImageFile=function(_,path) if path~="broken" then return {free=function() end} end end} end
+                if name=="ui/widget/imagewidget" then return U.Frame:extend{
+                    _render=function(self) if self.file=="broken" then error("decode failed") end;decoded=decoded+1 end,
+                    paintTo=function(self) paints[#paints+1]=self.file end} end
+                return originalRequire(name)
+            end
+            E.Library.prepareCardCover=function(_,done) deliver=done;return function() end end
+            E.UIManager.setDirty=function() dirties=dirties+1 end
+            local success,why=pcall(function()
+                local c=E.HomeWidgets.canvas(80,120)
+                local b={key="retained",title="Book",cover_path="saved"}
+                local first=E.HomeWidgets.cover(c,b,0,0,80,120)
+                ok(first.coverReady,"disk image ready before paint")
+                first:paintTo({},0,0);eq(paints[#paints],"saved");eq(decoded,1)
+                b.cover_path=nil
+                local refresh=E.HomeWidgets.cover(c,b,0,0,80,120)
+                first:free();refresh:paintTo({},0,0)
+                eq(paints[#paints],"saved","refresh never paints a placeholder over a drawn cover")
+                deliver("saved");eq(decoded,1);eq(dirties,0,"identical reply causes no decode or repaint")
+                deliver("broken");refresh:paintTo({},0,0);eq(paints[#paints],"saved");eq(dirties,0)
+                deliver("new");refresh:paintTo({},0,0);eq(paints[#paints],"new");eq(dirties,1)
+                refresh:free()
+                b.cover_path="new"
+                local rebuilt=E.HomeWidgets.cover(c,b,0,0,80,120)
+                ok(rebuilt.coverReady);rebuilt:paintTo({},0,0);eq(decoded,2);eq(paints[#paints],"new")
+                rebuilt:free()
+                -- Two same-size tiles can reference the same book on one Home page.
+                -- Sharing a decoded bitmap must not leave the second tile's placeholder.
+                local callbacks={}
+                E.Library.prepareCardCover=function(_,done) callbacks[#callbacks+1]=done;return function() end end
+                local duplicate={key="duplicate",title="Shared cover"}
+                local one=E.HomeWidgets.cover(c,duplicate,0,0,80,120)
+                local two=E.HomeWidgets.cover(c,duplicate,90,0,80,120)
+                one:paintTo({},0,0);two:paintTo({},90,0);eq(#callbacks,2)
+                callbacks[1]("shared");eq(decoded,3);eq(dirties,2)
+                one:paintTo({},0,0)
+                callbacks[2]("shared");eq(decoded,3);eq(dirties,3,"second tile needs its own first bitmap paint")
+                callbacks[2]("shared");eq(dirties,3,"duplicate delivery before paint coalesces")
+                two:paintTo({},90,0)
+                callbacks[1]("shared");callbacks[2]("shared");eq(dirties,3,"settled duplicates never repaint unchanged covers")
+                one:free();two:free()
+            end)
+            E.require,E.Library.prepareCardCover,E.UIManager.setDirty=originalRequire,prepare,dirty
+            ok(success,why)
         end)
     end)
 
