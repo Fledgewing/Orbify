@@ -8,9 +8,9 @@
   "path": "StatsRecorder \u2192 stats.db \u2192 LibraryReadModel \u2192 real native Battery",
   "accelerated_reading_minutes": 90,
   "unplugged_published": {
-    "screen_minutes": 90.0724,
+    "screen_minutes": 90.068366666667,
     "used_percent": 10.0,
-    "usual_use_hours": 113.9626094948
+    "usual_use_hours": 114.08743411713
   },
   "checks": [
     "unplugged reading recorded without battery callbacks",
