@@ -137,7 +137,7 @@ function HomeHost.create()
         self.unsubscribe=Library.subscribe(function(ev) self:invalidate(ev) end)
         self:rebuild()
     end
-    function Host:rebuild()
+    function Host:rebuild(onlyChanged)
         if self.widgetRefresh then UIManager:unschedule(self.widgetRefresh); self.widgetRefresh=nil end
         if self.series_key then return SeriesUI.paint(self) end
         if self.list_layout and self.filter.model.query.group~="none" and self.filter.model.query.group~=nil then return SeriesUI.groups(self) end
@@ -153,7 +153,6 @@ function HomeHost.create()
         self.signatures,self.changed_rects={},{}
         self.presentation=self.presentation or {}
         local registry=HomeHost.installed()
-        if type(caps.lists) == "table" and not caps.lists.read then registry.lists=nil end
         local resolved=assert(HomeHostPlan.resolve(HomeHost.document(),registry,caps))
         self.index=HomeHostPlan.page(self.index,0,#resolved.pages)
         local page=resolved.pages[self.index]
@@ -172,6 +171,12 @@ function HomeHost.create()
             local context=paint:widget(p.widget,p.instance)
             local ok,result=pcall(function()
                 local need=(HomeWidgets.needs[p.widget] or HomeHostPlan.need)(p)
+                -- An unavailable personal source must not erase a placed tile or
+                -- issue unsupported work. Keep its normal empty presentation.
+                if p.widget=="lists" and type(caps.lists)=="table" and caps.lists.read==false
+                    or need.source=="want-to-read" and caps.wantToRead==false then
+                    return {items={},total=0,freshness={saved=true}}
+                end
                 if p.widget == "lists" or p.widget == "booklist" then
                     local geometry=HomeHostPlan.cardGeometry(p,rect,scale)
                     need.limit=math.min(need.limit,math.max(1,geometry.capacity))
@@ -223,18 +228,25 @@ function HomeHost.create()
         end
         do
             local title=page.name or page.tab or "Home"
-            K.label(canvas,title,px(20),px(8),w-px(300),"title",{bold=true})
+            K.label(canvas,title,px(20),px(8),w-px(362),"title",{bold=true})
             local accountStatus,kind=AccountPlan.sync(account,true)
             self.account_status=accountStatus
             local last=Library.settings.read("last_sleep_sync") or {}
             local freshness=HomeHostPlan.syncFreshness(last,os.time(),accountStatus)
-            local sync=K.canvas(w-px(350),px(30))
-            K.label(sync,freshness,0,0,w-px(350),"caption",{muted=true})
-            K.put(canvas,K.hit(sync,{w=w-px(350),h=px(30),text=freshness,
+            local sync=K.canvas(w-px(412),px(30))
+            K.label(sync,freshness,0,0,w-px(412),"caption",{muted=true})
+            K.put(canvas,K.hit(sync,{w=w-px(412),h=px(30),text=freshness,
                 callback=function() if accountStatus then AccountView.open(kind=="sync" and "sync" or nil) else Library.localWidgetAction("control-sync") end end}),px(20),px(46))
             local signature=freshness..tostring(self.library_total)..title
             if self.header_signature~=signature then self.changed_rects[#self.changed_rects+1]={x=0,y=0,w=w,h=top};self.header_signature=signature end
-            K.put(canvas,K.search{count=self.library_total,w=px(194),callback=function() self:search() end},w-px(274),px(12))
+            K.put(canvas,K.search{count=self.library_total,w=px(194),callback=function() self:search() end},w-px(336),px(12))
+            K.icons["settings-gear"]=true
+            local settings=K.canvas(px(52),px(52))
+            K.put(settings,K.icon{name="settings-gear",w=px(22)},px(15),px(15))
+            K.put(canvas,K.hit(K.frame(settings,{w=px(52),h=px(52),radius=px(26),border=px(1.5)}),
+                {text="BookSync settings",w=px(52),h=px(52),callback=function()
+                    assert(Library.controller(),"BookSync module unavailable"):showSettings()
+                end}),w-px(132),px(12))
             local more=K.canvas(px(52),px(52));K.put(more,K.icon{name="more",w=px(22)},px(15),px(15))
             K.put(canvas,K.hit(K.frame(more,{w=px(52),h=px(52),radius=px(26),border=px(1.5)}),
                 {text="⋯",w=px(52),h=px(52),callback=function() self:menu() end}),w-px(70),px(12))
@@ -274,18 +286,22 @@ function HomeHost.create()
             UIManager:scheduleIn(refreshDelay,self.widgetRefresh)
         end
         local old=self[1]
-        self[1]=HomeWidgets.ui().Frame:new{padding=0,margin=0,bordersize=0,background=HomeWidgets.ui().BB.COLOR_WHITE,canvas}
-        if old then old:free() end
+        local frame=HomeWidgets.ui().Frame:new{padding=0,margin=0,bordersize=0,background=HomeWidgets.ui().BB.COLOR_WHITE,canvas}
+        if onlyChanged and old and #self.changed_rects==0 then
+            -- An unchanged publication has no dirty region. Keep the painted
+            -- tree: replacing it would leave new gesture ranges at (0,0) and
+            -- cover nodes unstarted until some unrelated repaint.
+            frame:free()
+        else
+            self[1]=frame
+            if old then old:free() end
+        end
     end
     function Host:menu()
         local menu
         menu=require("ui/widget/buttondialog"):new{title=_("Home"),buttons={
             {{text=_("Browse library"),callback=function() UIManager:close(menu);self:dispatch("browse") end}},
             {{text=_("Edit Home"),callback=function() UIManager:close(menu); HomeEditor.show(self) end}},
-            {{text=_("BookSync settings"),callback=function()
-                UIManager:close(menu)
-                assert(Library.controller(),"BookSync module unavailable"):showSettings()
-            end}},
             {{text=_("Cancel"),callback=function() UIManager:close(menu) end}},
         }}
         UIManager:show(menu) -- gate: user action (Home menu)
@@ -311,7 +327,7 @@ function HomeHost.create()
             self.redraw=nil
             -- Never show/focus Home on an event; only update an already visible Home.
             if HomeHost.active == self and topWidget() == self and not reading() then
-                self.invalid=nil; self:rebuild()
+                self.invalid=nil; self:rebuild(true)
                 for _,r in ipairs(self.changed_rects) do UIManager:setDirty(self,"ui",Geom:new(r)) end
             end
         end

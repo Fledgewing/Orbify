@@ -268,3 +268,13 @@ pixel inside the last key, and bottom gap. `--baseline` records the old geometry
 without accepting it; `--pin-only` resumes just the PIN group; `--companion-only` selects the goal footer. The baseline
 error specimen uses a nonempty wrong PIN because Android's old PBKDF2 provider
 crashed on an empty password; the corrected build exercises empty OK directly.
+
+
+HOMEED regression review: after `home.py`, run `home_edit.py --serial emulator-N
+--out <gallery>/native` at 1404×1872 / 300 dpi. It checks Done and Android Back,
+retention of the painted input/cover tree after an unchanged notification, real
+Android Search taps after both exits, empty placed Lists and Want to read with
+unavailable capabilities, the dedicated editor bar and the header gear/More sheet.
+Search is verified in the native window stack because its virtual keyboard is the
+topmost widget. The temporary capability double wraps only the presentation port
+and is restored in `finally`; no server endpoint or shipping fixture route is added.

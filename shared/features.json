@@ -1370,7 +1370,7 @@
       "platforms": {
         "android": {
           "status": "supported",
-          "note": "Owned Smart Home and companion-materialized local state Slice X1: signed-out local reading does not block Home; every KOReader Home recovery carries an explicit Home command. Opening the companion app retains its own visible task root.",
+          "note": "Owned Smart Home and companion-materialized local state Slice X1: signed-out local reading does not block Home; every KOReader Home recovery carries an explicit Home command. Opening the companion app retains its own visible task root. HOMEED: painted Home input/cover nodes survive unchanged publications after edit; placed Lists/Want to read retain empty states; editor controls reserve a bottom band. Header Settings gear is a review proposal pending maintainer approval.",
           "reason": null,
           "evidence": [
             {
@@ -1380,14 +1380,18 @@
             {
               "path": "android/koreader/orbit.koplugin/ko/library.lua",
               "line": 163
+            },
+            {
+              "path": "android/koreader/orbit.koplugin/ko/home_host.lua",
+              "line": 289
             }
           ],
           "version": "v0.11.3-rc.17"
         },
         "x4_pro": {
           "status": "partial",
-          "note": "Cached native Home and sync tile; no Android smart Home-button policy; Slice X1 changes Android launcher/KOReader routing only",
-          "reason": "deliberately deferred: ROADMAP Next release BookSync Home",
+          "note": "Cached native Home and sync tile; no Android smart Home-button policy; Slice X1 changes Android launcher/KOReader routing only HOMEED changes the Android widget editor and header only.",
+          "reason": "deliberately deferred: Android-first Home ruling; native firmware Home/editor integration remains in ROADMAP, including X3 Settings-list fallback",
           "evidence": [
             {
               "path": "xteink/overlay/patches/v2.0/0037g-orbify-home-sync-tile.patch",
@@ -1398,8 +1402,8 @@
         },
         "x4": {
           "status": "partial",
-          "note": "Cached native Home and sync tile; no Android smart Home-button policy; Slice X1 changes Android launcher/KOReader routing only",
-          "reason": "deliberately deferred: ROADMAP Next release BookSync Home",
+          "note": "Cached native Home and sync tile; no Android smart Home-button policy; Slice X1 changes Android launcher/KOReader routing only HOMEED changes the Android widget editor and header only.",
+          "reason": "deliberately deferred: Android-first Home ruling; native firmware Home/editor integration remains in ROADMAP, including X3 Settings-list fallback",
           "evidence": [
             {
               "path": "xteink/overlay/patches/v2.0/0037g-orbify-home-sync-tile.patch",
@@ -1410,8 +1414,8 @@
         },
         "x3": {
           "status": "partial",
-          "note": "Cached native Home and sync tile; no Android smart Home-button policy; Slice X1 changes Android launcher/KOReader routing only",
-          "reason": "deliberately deferred: ROADMAP Next release BookSync Home",
+          "note": "Cached native Home and sync tile; no Android smart Home-button policy; Slice X1 changes Android launcher/KOReader routing only HOMEED changes the Android widget editor and header only.",
+          "reason": "deliberately deferred: Android-first Home ruling; native firmware Home/editor integration remains in ROADMAP, including X3 Settings-list fallback",
           "evidence": [
             {
               "path": "xteink/overlay/patches/v2.0/0037g-orbify-home-sync-tile.patch",

@@ -58,7 +58,7 @@ def review(device,out,seed_books=True):
     device.shell("svc","power","stayon","true")
     device.shell("input","keyevent","224")
     device.wait_companion();device.dismiss_color_notice()
-    device.command('local w=top();if w and type(w.text)=="string" and w.text:find("BookSync Companion needs",1,true) then click("Later") end;local ui=liveUI();if ui and ui.document then ui:onClose() end;HomeHost.show();return true')
+    device.command('local w=top();if w and type(w.text)=="string" and w.text:find("BookSync Companion needs",1,true) then click("Later") end;HomeHost.show();return true')
     device.command('Library.companion.setupLater();Library.settings.write("news_012_pending",false);return true')
     device.command('AccountView.open();AccountView.active:command("account.signIn",{server="https://fixture.example.test",username="reader",password="fixture"});return true')
     deadline=time.monotonic()+20

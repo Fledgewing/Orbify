@@ -11,7 +11,8 @@ function HomeEditor.available(caps)
         d.pages={{id="picker",tab="Home",placements={{instance="picker",widget=id,version=contract.version,
             x=0,y=0,w=size[1],h=size[2],settings={}}}}}
         d.overrides["android-tablet"]={}
-        if #HomeHostPlan.resolve(d,{[id]=contract},caps).pages[1].placements>0 then out[#out+1]=id end
+        if #HomeHostPlan.resolve(d,{[id]=contract},caps).pages[1].placements>0
+            and not (id=="lists" and type(caps.lists)=="table" and caps.lists.read==false) then out[#out+1]=id end
     end
     table.sort(out)
     return out
@@ -112,7 +113,7 @@ function HomeEditor.create(host)
         if selected then button("Remove",w-px(132),px(12),px(52),function() self:action(function() return m:remove() end) end,{icon="trash",iconOnly=true,size="caption",radius=px(12)})
         else button("Add widget",w-px(160),px(12),px(84),function() self:pick() end,{size="caption"}) end
         button("Done",w-px(70),px(12),px(52),function() self:done() end,{variant="solid",icon="check",iconOnly=true,size="caption",radius=px(12)})
-        local top,bottom,inset,gap=px(76),px(58),px(18),px(12)
+        local top,bottom,inset,gap=px(76),px(112),px(18),px(12)
         local occupied={};local count=0
         for _,p in ipairs(pg.placements) do
             if not p.hidden then
@@ -164,7 +165,10 @@ function HomeEditor.create(host)
             end
             K.put(canvas,K.hit(slot,{text="+",w=r.w,h=r.h,callback=function() self:pick(sx,sy) end}),r.x+inset,r.y+top)
         end end end
-        local footer=h-px(52)
+        -- A dedicated band leaves room for placement tags, feedback and the
+        -- touch targets, including a full 20-unit margin below the controls.
+        local footer=h-px(72)
+        K.put(canvas,K.frame(K.canvas(w,px(1)),{w=w,h=px(1),background=K.light}),0,h-bottom+px(12))
         if selected then
             for i,move in ipairs({{"←",-1,0},{"↑",0,-1},{"↓",0,1},{"→",1,0}}) do
                 local dx,dy=move[2],move[3]
@@ -180,7 +184,7 @@ function HomeEditor.create(host)
             button("Pages",w-px(230),footer,px(100),function() self:pageMenu() end,{size="small"})
             button("Reset",w-px(118),footer,px(98),function() self:reset() end,{size="small"})
         end
-        if self.message then K.label(canvas,self.message,px(20),h-px(82),w-px(40),"caption") end
+        if self.message then K.label(canvas,self.message,px(20),h-px(96),w-px(40),"caption") end
         local pickerNodes=0
         if self.picker then
             local ids=HomeEditor.choices(host.caps or {});local per=5
