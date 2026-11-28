@@ -265,3 +265,15 @@ bottom zone with the saved native menu preference set to swipe-only. It captures
 screens, logcat, task state and a JSON receipt. The synthetic covered library uses
 the same fake server interface as the other reviews. It leaves this disposable
 emulator configured for NAV; never point it at a reader.
+
+
+Numeric-keypad physical-edge proof: after the fixture setup and `home.seed`, run
+`numeric_keypads.py --serial emulator-N --out <evidence>` at 1404×1872 / 300 dpi.
+It captures both reminder clock formats, Go to page/percent, local goal Off/saved
+12/native numeric keyboard, and PIN Set/confirmation/Unlock/error/Guard plus the companion goal footer using
+real touch callbacks and saved PIN state. Each keypad must draw within 24 pixels
+of the physical bottom. `measurements.json` records native bounds, lowest dark
+pixel inside the last key, and bottom gap. `--baseline` records the old geometry
+without accepting it; `--pin-only` resumes just the PIN group; `--companion-only` selects the goal footer. The baseline
+error specimen uses a nonempty wrong PIN because Android's old PBKDF2 provider
+crashed on an empty password; the corrected build exercises empty OK directly.

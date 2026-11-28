@@ -1,0 +1,143 @@
+[
+  {
+    "screen": "time-24h",
+    "bounds": [
+      491,
+      1726,
+      421,
+      132
+    ],
+    "lowest_pixel": 1857,
+    "bottom_gap": 14
+  },
+  {
+    "screen": "time-12h",
+    "bounds": [
+      491,
+      1726,
+      421,
+      132
+    ],
+    "lowest_pixel": 1857,
+    "bottom_gap": 14
+  },
+  {
+    "screen": "goal-off"
+  },
+  {
+    "screen": "goal-saved-12"
+  },
+  {
+    "screen": "goal-keyboard",
+    "bounds": [
+      0,
+      1123,
+      1404,
+      749
+    ],
+    "lowest_pixel": 1871,
+    "bottom_gap": 0
+  },
+  {
+    "screen": "goto-page",
+    "bounds": [
+      554,
+      1740,
+      300,
+      116
+    ],
+    "lowest_pixel": 1855,
+    "bottom_gap": 16
+  },
+  {
+    "screen": "goto-percent",
+    "bounds": [
+      554,
+      1740,
+      300,
+      116
+    ],
+    "lowest_pixel": 1855,
+    "bottom_gap": 16
+  },
+  {
+    "screen": "pin-set",
+    "bounds": [
+      491,
+      1677,
+      421,
+      180
+    ],
+    "lowest_pixel": 1856,
+    "bottom_gap": 15
+  },
+  {
+    "screen": "pin-confirm",
+    "bounds": [
+      491,
+      1677,
+      421,
+      180
+    ],
+    "lowest_pixel": 1856,
+    "bottom_gap": 15
+  },
+  {
+    "screen": "pin-unlock",
+    "bounds": [
+      491,
+      1677,
+      421,
+      180
+    ],
+    "lowest_pixel": 1856,
+    "bottom_gap": 15
+  },
+  {
+    "screen": "pin-error",
+    "bounds": [
+      491,
+      1677,
+      421,
+      180
+    ],
+    "lowest_pixel": 1856,
+    "bottom_gap": 15
+  },
+  {
+    "screen": "pin-guard",
+    "bounds": [
+      491,
+      1677,
+      421,
+      180
+    ],
+    "lowest_pixel": 1856,
+    "bottom_gap": 15
+  },
+  {
+    "screen": "companion-goal-keyboard",
+    "bounds": [
+      491,
+      1744,
+      421,
+      120
+    ],
+    "lowest_pixel": 1863,
+    "bottom_gap": 8
+  },
+  {
+    "screen": "companion-goal"
+  },
+  {
+    "screen": "companion-goal-off",
+    "bounds": [
+      491,
+      1744,
+      421,
+      120
+    ],
+    "lowest_pixel": 1863,
+    "bottom_gap": 8
+  }
+]

@@ -189,7 +189,8 @@ function RemindersUI.timePicker(minute,twelve,done)
         K.label(c,self.model.twelve and "12-hour time" or "24-hour time",p(18),p(278),p(444),14)
         K.label(c,"Tap a field to enter digits.",p(18),p(310),p(444),14)
         button("done","Done",18,p(345),444,51,function() self:submit() end,{variant="solid",enabled=self.model:text()~=nil,size=17})
-        self.keypad_h=p(224);self.keypad_y=sh-self.keypad_h
+        -- 16-unit top inset + four 45-unit keys + three 5-unit gaps + 5-unit bottom inset.
+        self.keypad_h=p(216);self.keypad_y=sh-self.keypad_h
         K.put(c,K.frame(K.canvas(sw,p(1)),{w=sw,h=p(1),ink=true}),0,self.keypad_y)
         local keys={"1","2","3","4","5","6","7","8","9","backspace","0","done-key"}
         for i,key in ipairs(keys) do
