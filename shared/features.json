@@ -5620,7 +5620,7 @@
       "platforms": {
         "android": {
           "status": "partial",
-          "note": "Owned plugin forms, independent encrypted logins, provenance-aware sign-out, provisioning result and sync setup actions; upgrades atomically adopt existing independent logins in the encrypted vault without changing credentials or catalog identity",
+          "note": "Owned plugin forms, independent encrypted logins, provenance-aware sign-out, provisioning result and sync setup actions; upgrades atomically adopt existing independent logins in the encrypted vault without changing credentials or catalog identity; SIGNIN fixes the full-page form, fullscreen native field editing with retained drafts, and public server/user prefill from adopted sync credentials (a sync key cannot restore an account token session)",
           "reason": "deliberately deferred: browser/OIDC sign-in, firmware phone pairing and real-device acceptance follow; Android-first implementation authorised 2026-11-25.",
           "evidence": [
             {
@@ -5638,7 +5638,7 @@
         "x4_pro": {
           "status": "missing",
           "note": "Account login and token storage follow Android; legacy-login adoption follows with the firmware account model",
-          "reason": "deliberately deferred: maintainer authorised Android-first account screens on 2026-11-25; firmware account adapter, credential storage and phone pairing follow.",
+          "reason": "deliberately deferred: maintainer authorised Android-first account screens on 2026-11-25; firmware account adapter, credential storage and phone pairing follow. SIGNIN changes KOReader presentation and Android upgrade prefill; firmware uses separate native account screens.",
           "evidence": [
             {
               "path": "docs/design/bookorbit-account.md",
@@ -5651,7 +5651,7 @@
         "x4": {
           "status": "missing",
           "note": "Account login and token storage follow Android; legacy-login adoption follows with the firmware account model",
-          "reason": "deliberately deferred: maintainer authorised Android-first account screens on 2026-11-25; firmware account adapter, credential storage and phone pairing follow.",
+          "reason": "deliberately deferred: maintainer authorised Android-first account screens on 2026-11-25; firmware account adapter, credential storage and phone pairing follow. SIGNIN changes KOReader presentation and Android upgrade prefill; firmware uses separate native account screens.",
           "evidence": [
             {
               "path": "docs/design/bookorbit-account.md",
@@ -5664,7 +5664,7 @@
         "x3": {
           "status": "missing",
           "note": "Account login and token storage follow Android; legacy-login adoption follows with the firmware account model",
-          "reason": "deliberately deferred: maintainer authorised Android-first account screens on 2026-11-25; firmware account adapter, credential storage and phone pairing follow.",
+          "reason": "deliberately deferred: maintainer authorised Android-first account screens on 2026-11-25; firmware account adapter, credential storage and phone pairing follow. SIGNIN changes KOReader presentation and Android upgrade prefill; firmware uses separate native account screens.",
           "evidence": [
             {
               "path": "docs/design/bookorbit-account.md",
@@ -5900,7 +5900,7 @@
       "platforms": {
         "android": {
           "status": "partial",
-          "note": "Real StatFs capacity, tracked file/cache figures, patterned bar, confirmed local removal, Collections paging and folder selection One-row Library captions fit the measured portrait-tablet tile height. V3 adds the kit Storage header, large free-space figure, patterned rounded bars and cleanup rows; eligibility and sizes remain worker-owned.",
+          "note": "Real StatFs capacity, tracked file/cache figures, patterned bar, confirmed local removal, Collections paging and folder selection One-row Library captions fit the measured portrait-tablet tile height. V3 adds the kit Storage header, large free-space figure, patterned rounded bars and cleanup rows; eligibility and sizes remain worker-owned. STORE adds selected storage choices and parent values, retains last-known figures during an atomic folder change, and paints saved Library pages/counts immediately.",
           "reason": "deliberately deferred: real-device acceptance and release follow the Android 0.12 foundation",
           "evidence": [
             {
@@ -5916,7 +5916,7 @@
         "x4_pro": {
           "status": "missing",
           "note": "Owned storage and Collections screens follow Android Android emulator review fixes follow in the deferred firmware implementation.",
-          "reason": "deliberately deferred: maintainer authorised Android first on 2026-11-25; firmware implementation follows. V3 repairs KOReader presentation only; the approved Android-first staging remains in effect.",
+          "reason": "deliberately deferred: maintainer authorised Android first on 2026-11-25; firmware implementation follows. V3 and STORE repair KOReader presentation and companion storage publication only; the approved Android-first staging remains in effect.",
           "evidence": [
             {
               "path": "docs/design/booksync-home/DESIGN-NOTES.md",
@@ -5927,7 +5927,7 @@
         "x4": {
           "status": "missing",
           "note": "Owned storage and Collections screens follow Android Android emulator review fixes follow in the deferred firmware implementation.",
-          "reason": "deliberately deferred: maintainer authorised Android first on 2026-11-25; firmware implementation follows. V3 repairs KOReader presentation only; the approved Android-first staging remains in effect.",
+          "reason": "deliberately deferred: maintainer authorised Android first on 2026-11-25; firmware implementation follows. V3 and STORE repair KOReader presentation and companion storage publication only; the approved Android-first staging remains in effect.",
           "evidence": [
             {
               "path": "docs/design/booksync-home/DESIGN-NOTES.md",
@@ -5938,7 +5938,7 @@
         "x3": {
           "status": "missing",
           "note": "Owned storage and Collections screens follow Android Android emulator review fixes follow in the deferred firmware implementation.",
-          "reason": "deliberately deferred: maintainer authorised Android first on 2026-11-25; firmware implementation follows. V3 repairs KOReader presentation only; the approved Android-first staging remains in effect.",
+          "reason": "deliberately deferred: maintainer authorised Android first on 2026-11-25; firmware implementation follows. V3 and STORE repair KOReader presentation and companion storage publication only; the approved Android-first staging remains in effect.",
           "evidence": [
             {
               "path": "docs/design/booksync-home/DESIGN-NOTES.md",

@@ -97,10 +97,57 @@ class DeviceStorageTest {
     @Test fun foldersArePersistedAndValidatedByTheWorker()=fixture { volume,_,_,storage ->
         val result=storage.command("fixture","storage.folder",mapOf("folder" to "BookSync"))
         assertEquals("BookSync",storage.summary("fixture")["folder"])
-        assertEquals(File(volume,"BookSync").path,LuaValue.utf8(result["download_path"] as String))
+        assertEquals(File(volume,"BookSync").canonicalPath,LuaValue.utf8(result["download_path"] as String))
         assertTrue(File(volume,"BookSync").isDirectory)
         assertThrows(IllegalArgumentException::class.java) { storage.command("fixture","storage.folder",mapOf("folder" to "../escape")) }
         assertThrows(IllegalArgumentException::class.java) { storage.command("other","storage.folder",mapOf("folder" to "Books")) }
+    }
+    @Test fun folderChangePublishesOnlyAfterPreparationAndRetainsOldChoiceOnFailure()=fixture { volume,store,files,_ ->
+        val target=File(store.root,"download-folder").apply { writeText("Books") }
+        files+=LocalBook(book(volume,"kept",200),false,null)
+        var preparing=false
+        var fail=false
+        val adapter=object:ServerAdapter {
+            override val id="fixture"
+            override fun localFiles(owner:String):List<LocalBook> {
+                if(preparing) {
+                    assertEquals("Books",target.readText())
+                    assertEquals(File(volume,"Books"),DeviceStorage.downloadRoot(store.root))
+                    if(fail) error("scan failed")
+                }
+                return files
+            }
+        }
+        val storage=DeviceStorage(store,adapter,volume,File(volume,"covers"),{32_000_000_000L to 4_000_000_000L})
+        preparing=true;fail=true
+        assertThrows(IllegalStateException::class.java) { storage.command("fixture","storage.folder",mapOf("folder" to "BookSync")) }
+        assertEquals("Books",target.readText())
+        fail=false
+        val result=storage.command("fixture","storage.folder",mapOf("folder" to "BookSync"))
+        preparing=false
+        assertEquals("BookSync",target.readText());assertEquals("/BookSync",result["folder_label"])
+        assertEquals(1,result["on_device"]);assertTrue(files.single().file.exists())
+        assertEquals("/BookSync",storage.summary("fixture",currentFolder=File(volume,"Books").path)["folder_label"])
+    }
+    @Test fun folderChangeRetainsLibraryWindowsAndAtomicallyUpdatesStorageRows()=fixture { volume,store,_,_ ->
+        var reads=0
+        val adapter=object:ServerAdapter {
+            override val id="fixture"
+            override fun localFiles(owner:String)=emptyList<LocalBook>()
+            override fun project(owner:String,request:Map<*,*>):Map<String,Any?> {
+                reads++
+                return mapOf("total" to 59,"items" to emptyList<Any>(),"freshness" to mapOf("saved" to true))
+            }
+        }
+        fun request(op:String)=String(LuaValue.encode(mapOf("op" to op,"limit" to 1,"current_folder" to File(volume,"Books").path)),Charsets.ISO_8859_1)
+        fun stored(op:String)=store.db().query("SELECT body FROM library_views WHERE owner=? AND request=?","fixture",request(op)) { it.bytes(0)!! }.single()
+        val model=LibraryReadModel(store,log={},adapter=adapter)
+        model.publish("fixture",listOf(request("window"),request("counts"),request("storage.summary")))
+        val page=stored("window");val count=stored("counts");val before=reads
+        model.storageCommand("fixture","storage.folder",mapOf("folder" to "BookSync"))
+        assertEquals(before,reads);assertArrayEquals(page,stored("window"));assertArrayEquals(count,stored("counts"))
+        val summary=LuaValue.parse(stored("storage.summary")) as Map<*,*>
+        assertEquals("BookSync",summary["folder"]);assertEquals("/BookSync",summary["folder_label"])
     }
     @Test fun normalCapacityHasNoWarningAndForegroundBookIsProtected()=fixture { volume,store,files,storage ->
         val file=book(volume,"open",100); files+=LocalBook(file,true,"1")
@@ -116,8 +163,10 @@ class DeviceStorageTest {
         val current=File(volume,"Existing books").apply { mkdirs() }
         val data=storage.summary("fixture",currentFolder=current.path)
         assertEquals("/Existing books",LuaValue.utf8(data["folder_label"] as String))
+        assertEquals("current",data["folder"])
+        assertEquals("current",((data["folders"] as List<*>).first() as Map<*,*>)["id"])
         assertEquals(current.canonicalPath,LuaValue.utf8(data["download_path"] as String))
-        assertEquals("Not selected",storage.summary("fixture")["folder_label"])
+        assertEquals("/Books",storage.summary("fixture")["folder_label"])
     }
 
     @Test fun clearCoversIncludesOwnedAccountSubfolders()=fixture { volume,_,_,storage ->

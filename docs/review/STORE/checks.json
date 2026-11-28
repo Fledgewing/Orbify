@@ -1,0 +1,58 @@
+[
+  {
+    "frame": "library-first-paint",
+    "result": "saved page on first rebuild"
+  },
+  {
+    "frame": "filter-first-paint",
+    "result": "saved count on first paint"
+  },
+  {
+    "frame": "parent-before",
+    "result": "true"
+  },
+  {
+    "frame": "storage-parent",
+    "result": "true"
+  },
+  {
+    "frame": "storage-parent",
+    "result": "250 MB"
+  },
+  {
+    "frame": "cache-picker",
+    "result": "true"
+  },
+  {
+    "frame": "folder-picker",
+    "result": "true"
+  },
+  {
+    "frame": "change-01-picker",
+    "result": "old folder retained; actual command dispatched"
+  },
+  {
+    "frame": "change-02-parent",
+    "result": "9.4 GB free"
+  },
+  {
+    "frame": "change-03-home",
+    "result": "true"
+  },
+  {
+    "frame": "change-04-library",
+    "result": "true"
+  },
+  {
+    "frame": "change-05-storage",
+    "result": "/Books"
+  },
+  {
+    "frame": "change-06-applied",
+    "result": "new folder applied atomically"
+  },
+  {
+    "frame": "folder-picker-applied",
+    "result": "true"
+  }
+]

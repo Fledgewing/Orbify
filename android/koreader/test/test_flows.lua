@@ -3276,6 +3276,28 @@ test("library device owner: local SQLite rows survive sign-out without adopting 
     ok(success,err)
 end)
 
+test("library first paint: saved pages survive changed allowances and supply the filter count", function()
+    local dir,st=fixtureStore()
+    st:run("CREATE TABLE library_views(owner TEXT,request TEXT,body BLOB,at INTEGER,PRIMARY KEY(owner,request))")
+    local saved={op="window",source="all",query={},offset=0,limit=8,bytes=16000}
+    local body=RE.Cache.encode({items={{title="Saved first"},{title="Saved second"}},total=59,freshness={saved=true}})
+    st:run("INSERT INTO library_views VALUES(?,?,?,1)",DBFX.owner,RE.Cache.encode(saved),body)
+    local success,err=pcall(function() withStore(dir,function()
+        local changed=RE.Cache.copy(saved);changed.limit=15;changed.bytes=16384
+        local page=RE.Store.library(DBFX.owner,RE.Cache.encode(changed))
+        eq(page.items[1].title,"Saved first");eq(page.total,59);eq(page.next,2)
+        changed.limit=1
+        eq(#RE.Store.library(DBFX.owner,RE.Cache.encode(changed)).items,1)
+        local count=RE.Store.library(DBFX.owner,RE.Cache.encode({op="counts",source="all",query={},limit=1,bytes=16384}))
+        eq(count.total,59);eq(count.items,nil)
+        changed.query={show="unread"};eq(RE.Store.library(DBFX.owner,RE.Cache.encode(changed)),nil)
+        changed.query={};changed.source="other";eq(RE.Store.library(DBFX.owner,RE.Cache.encode(changed)),nil)
+        changed.source="all";changed.offset=2;eq(RE.Store.library(DBFX.owner,RE.Cache.encode(changed)),nil)
+        eq(RE.Store.library("another-owner",RE.Cache.encode(saved)),nil)
+    end) end)
+    st:close();os.execute("rm -rf '"..dir.."'");ok(success,err)
+end)
+
 -- @fixture catalog/bulk-refresh/catalog.json @fixture catalog/bulk-refresh/schema.sql
 
 
