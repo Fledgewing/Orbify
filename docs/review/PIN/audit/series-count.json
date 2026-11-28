@@ -1,0 +1,12 @@
+{
+  "bounds": [
+    0,
+    1123,
+    1404,
+    749
+  ],
+  "screen": "series-count",
+  "note": "Unchanged native KOReader numeric keyboard; reaches physical y=1871.",
+  "lowest_pixel": 1871,
+  "bottom_gap": 0
+}

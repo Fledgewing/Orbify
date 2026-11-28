@@ -300,7 +300,8 @@ function ReaderSurface.build(sheet)
         label(sheet.go_percent and "%" or "/ "..tostring(sheet.go_total or "—"),388,202,140,"medium",{muted=true})
         rule(240,248,132)
         for index,key in ipairs({"1","2","3","4","5","6","7","8","9","←","0","Go"}) do
-            local x=105+((index-1)%3)*160;local y=254+math.floor((index-1)/3)*68
+            -- Four 58-unit keys, 10-unit row gaps and an 8-unit bottom margin.
+            local x=105+((index-1)%3)*160;local y=height/K.scale-(4*58+3*10+8)+math.floor((index-1)/3)*68
             local callback=key=="Go" and sheet.go_submit or function() sheet.go_edit(key=="←" and "back" or key) end
             button(key,x,y,150,callback,{h=58,size=key=="Go" and 16 or 28,radius=p(8),variant=key=="Go" and "solid" or "outline"})
         end
@@ -425,7 +426,7 @@ function ReaderSurface.build(sheet)
         if open then button(find("Open") and "Open" or "Download",22,516,160,open) end
     end
     sheet.sheet_h=height
-    sheet.sheet_y=top and p(10) or h-height-p(10)
+    sheet.sheet_y=top and p(10) or h-height-(gotoPage and 0 or p(10))
     sheet.sheet_x=p(12)
     sheet.plan={h=sheet.sheet_h,inner=width,items={}}
     sheet.too_small=height>h-p(12) or (not top and not bottom and logicalH<300)
