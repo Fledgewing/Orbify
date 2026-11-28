@@ -18,3 +18,13 @@ changes are included.
 [Device scenes](F42-sleep-mockups.html) and [contract](F42-sleep.md) fill the
 missing sleep gallery without changing B1–B5 or Home approvals. New BookSync sleep
 artwork and extras remain off. Existing native sleep and wake behavior is retained.
+
+## F37c independent logins and sign-out — NEEDS APPROVAL
+
+The [source-mapped proposal](F37c-account.md) and [real-device-frame gallery](f37c-account.html)
+add 30 states / 90 device views for separate sync/OPDS logins, origin results,
+service removal and all nine account-sign-out origin combinations. Android 0.12's
+plugin and companion define the wording and retention behavior. All additions are
+**NEEDS APPROVAL**; none is implemented or enabled by this docs-only change.
+The supplied 0.11 X4 photo informs compact density; no private photo or values
+are included. Existing Home, F37a/F37b and B1–B5 approvals stay unchanged.
