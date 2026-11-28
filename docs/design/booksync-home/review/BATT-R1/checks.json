@@ -20,5 +20,5 @@
   "sqlite_pages_checked": 255,
   "pages_source": "KOReader page_stat: distinct book/page per local day",
   "refreshes_source": "StatsStore DayTotals.full",
-  "jvm_tests": 20
+  "jvm_tests": 21
 }

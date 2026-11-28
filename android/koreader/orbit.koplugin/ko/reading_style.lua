@@ -28,11 +28,27 @@ end
 function Library.readingSupported(ui)
     return ui and ui.rolling and ui.font and ui.typeset and ui.document and ui.document.setFontFace ~= nil
 end
+-- Same registered face list as KOReader's native font menu. engineInit consumes
+-- FontList once; we do no independent directory scan or font registration.
+-- Pinned KOReader 9192014d frontend/document/credocument.lua:120-131;
+-- frontend/apps/reader/modules/readerfont.lua:67-70,278-280.
+function Library.readingFonts()
+    return ReadingStyle.fontChoices(require("document/credocument"):engineInit().getFontFaces())
+end
+-- Only query registered metadata for the four visible rows. Font:getFace caches
+-- the loaded FreeType face; an absent or unrenderable face uses the UI font.
+function Library.readingFontPreview(face, size)
+    local cre=require("document/credocument"):engineInit()
+    local path,index=cre.getFontFaceFilenameAndFaceIndex(face)
+    if not path then path,index=cre.getFontFaceFilenameAndFaceIndex(face,nil,true) end
+    if path then return require("ui/font"):getFace(path,size,index) end
+end
 function Library.readingFace(index, copied)
     local f=ReadingStyle.fonts[index]
     local cre=require("document/credocument"):engineInit()
     local face=copied or f.face
     local path, faceindex=cre.getFontFaceFilenameAndFaceIndex(face)
+    if not path then path,faceindex=cre.getFontFaceFilenameAndFaceIndex(face,nil,true) end
     if not path then face=f.fallback; path,faceindex=cre.getFontFaceFilenameAndFaceIndex(face) end
     return face, path or f.file, faceindex
 end
@@ -134,6 +150,9 @@ if baseReady then
     function OrbitAndroid:onReaderReady(...)
         local result=baseReady(self,...)
         Library.readingRestore(self.ui)
+        -- Prime the native chapter cache at the reader lifecycle boundary, never
+        -- on a panel paint. KOReader also does this for its own footer/TOC.
+        if self.ui and self.ui.toc and self.ui.toc.fillToc then self.ui.toc:fillToc() end
         return result
     end
 end
@@ -143,8 +162,9 @@ end
 function Library.readerInput(ui,summaryOnly)
     local finish=span("controls-input")
     local view=ui.view or {}
-    local total=ui.document.info and ui.document.info.number_of_pages
-    local page=view.state and view.state.page or ui.rolling and ui.rolling.current_page
+    local footer=view.footer or {}
+    local total=ui.document.info and ui.document.info.number_of_pages or footer.pages
+    local page=view.state and view.state.page or ui.rolling and ui.rolling.current_page or ui.paging and ui.paging.current_page or footer.pageno
     local input={page=page,total=total,marked=view.dogear_visible==true,chapters={},bookmarks={}}
     -- Keep the reader's current dogear visible even when a long annotation list
     -- needs sampling. It is already a cached scalar, with no anchor lookup.
@@ -197,13 +217,45 @@ function Library.readerInput(ui,summaryOnly)
     end
     finish(); return input
 end
+-- Open-document scalars are authoritative, even before indexing or sign-in. These
+-- reads touch only native in-memory state; the worker still owns saved statistics
+-- and bounded marker projection.
 function Library.readerMetadata(ui)
     local props=ui.doc_props or {}
+    local input=Library.readerInput(ui,true)
     local description=type(props.description)=="string" and props.description~="" and props.description:sub(1,4096) or nil
-    return {total_pages=ui.document.info and ui.document.info.number_of_pages,description=description}
+    local progress=type(input.page)=="number" and type(input.total)=="number" and input.total>0 and input.page/input.total*100 or nil
+    return {title=type(props.title)=="string" and props.title:sub(1,512) or nil,
+        authors=type(props.authors)=="string" and props.authors:sub(1,512) or nil,total_pages=input.total,progress=progress,description=description,
+        stats=ui.statistics and {reading_seconds=ui.statistics.book_read_time,pages_read=ui.statistics.book_read_pages}}
 end
 function Library:readerControls(ui)
-    return self:read("reader.controls",{limit=1,native=Library.readerInput(ui)})
+    local input=Library.readerInput(ui)
+    local result=self:read("reader.controls",{limit=1,native=input})
+    local saved=result.items and result.items[1] or {}
+    local native={}
+    for k,v in pairs(saved) do native[k]=v end
+    native.marked=input.marked
+    if type(input.page)=="number" and type(input.total)=="number" and input.total>0 then
+        native.progress=math.max(0,math.min(1,input.page/input.total))
+        native.position=string.format("p. %d of %d · %d%%",input.page,input.total,native.progress*100+.5)
+        local stats=ui.statistics
+        local pace=stats and stats.settings and stats.settings.is_enabled and stats.avg_time
+        local function remaining(pages,suffix)
+            if type(pace)~="number" or pace~=pace or pace<=0 or pace==math.huge then return nil end
+            local minutes=math.ceil(math.max(0,pages)*pace/60)
+            return (minutes>=60 and string.format("%d h %d m",math.floor(minutes/60),minutes%60) or minutes.." m").." left in "..suffix
+        end
+        native.time_left=remaining(input.total-input.page,"book") or native.time_left
+        local last=input.chapter_index==input.chapter_total
+        local nextPage=input.next_page or last and input.total
+        native.chapter_time_left=nextPage and remaining(nextPage-input.page,"chapter") or native.chapter_time_left
+    end
+    if input.chapter_index then
+        native.chapter="Chapter "..input.chapter_index.." of "..input.chapter_total
+        native.chapter_title=input.chapter_title and (input.chapter_index.." · "..input.chapter_title)
+    end
+    return {items={native},pending=result.pending,error=result.error}
 end
 function Library.readerAction(ui,action,value)
     local finish=span(action)
@@ -265,7 +317,7 @@ function Library.readerSettings(ui)
     local result={size=ui.font and ui.font.configurable.font_size or 22,status=owned and session.bottom_visible or not owned and footer and footer.mode~=0,
         clock=owned and session.top_visible~=false or not owned and ui.rolling and ui.rolling.cre_top_bar_enabled,
         light=power and power:frontlightIntensity(),
-        warmth=power and device:hasNaturalLight() and power:frontlightWarmth()}
+        warmth=power and device:hasNaturalLight() and (power:frontlightWarmth() or 0)}
     finish(); return result
 end
 
@@ -405,7 +457,12 @@ function Library.readerWindow(ui,kind,offset,limit,current)
                 title=(item.prev_text or "").." "..(item.matched_text or "Match").." "..(item.next_text or "")
                 local before=item.prev_text or ""
                 local from=math.max(1,#before-27)
-                while from<=#before and before:byte(from)>=128 and before:byte(from)<192 do from=from+1 end
+                -- A byte-safe cut can still bisect a word ("…hapter"). Advance
+                -- to the next whitespace boundary whenever the prefix was cut.
+                if from>1 then
+                    local boundary=before:find("%s",from-1)
+                    from=boundary and boundary+1 or #before+1
+                end
                 display.before=navigationText(before:sub(from),28)
                 display.match=navigationText(item.matched_text or "Match",160)
                 display.after=navigationText(item.next_text,28)

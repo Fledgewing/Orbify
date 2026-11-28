@@ -97,7 +97,7 @@ class UnopenedLibrary(private val roots:List<File>,private val readerRoot:File,p
         val rows=selected(args).filter { LibraryFilter.matches(it,query) }.sortedWith(LibraryFilter.comparator(query))
         val offset=((args["offset"] as? Number)?.toInt() ?: 0).coerceAtLeast(0);val limit=((args["limit"] as? Number)?.toInt() ?: 12).coerceIn(1,24)
         if(args["op"]=="groups") return SeriesPresentation.groups(rows,query,offset,limit,
-            ((args["preview"] as? Number)?.toInt() ?: 3).coerceIn(1,9),((args["group_limit"] as? Number)?.toInt() ?: 3).coerceIn(1,6))+
+            ((args["preview"] as? Number)?.toInt() ?: 3).coerceIn(1,9),((args["group_limit"] as? Number)?.toInt() ?: 3).coerceIn(1,12))+
             mapOf("context" to mapOf("coverage" to LuaValue.str("No saved opening record · local files")),"freshness" to mapOf("saved" to evidenceReady(),"origin" to "local-reader"))
         if(args["op"]=="facets") {
             val f=query.entries.associate { it.key.toString() to it.value }

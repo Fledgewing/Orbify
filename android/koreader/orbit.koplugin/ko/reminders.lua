@@ -26,7 +26,9 @@ function RemindersUI.page(view,items,buttons,nav,pageSize)
         local block=require("ui/widget/textboxwidget"):new{text=text,width=w,face=sample.face}
         K.put(parent,block,x,y);sample:free();return block:getSize().h
     end
+    local interval=view.title=="Interval" and view.screen=="reminders-editor"
     local y=p(148)
+    if interval then label("While reading",18,145,444,17);y=p(191) end
     if view.notice then
         y=p(137)+paragraph(c,view.notice,p(18),p(137),p(444),14)+p(12)
     end
@@ -41,12 +43,12 @@ function RemindersUI.page(view,items,buttons,nav,pageSize)
                 local title=row.kitText or row.text or ""
                 local note=row.note_func and row.note_func() or row.kitSub
                 local detail=row.kitDetail
-                if row.checked_func then detail=row.checked_func() and "●" or "○" end
+                if row.checked_func then detail=interval and (row.checked_func() and "Selected" or "") or (row.checked_func() and "●" or "○") end
                 local textHeight=paragraph(rc,title,p(9),p(note and 12 or 22),p(detail and 290 or 420),17)
                 if note then textHeight=textHeight+p(8)+paragraph(rc,note,p(9),p(39),p(411),14) end
                 h=math.max(h,textHeight+p(28));rc.dimen.h=h
                 if detail then
-                    local t=K.text{text=detail..(b.enabled and row.callback and not row.noChevron and " · ›" or ""),w=p(150),size=16}
+                    local t=K.text{text=detail..(b.enabled and row.callback and not row.noChevron and not interval and " · ›" or ""),w=p(150),size=16}
                     K.put(rc,t,p(435)-t:getSize().w,p(23))
                 end
                 local hit=K.hit(rc,{w=p(444),h=h,text=b.text,callback=b.callback,enabled=b.enabled})
@@ -288,11 +290,16 @@ function RemindersUI.open()
             local rows={{text=draft.enabled and "On" or "Off",kitText="Reminder",kitDetail=draft.enabled and "On" or "Off",noChevron=true,callback=function() draft.enabled=not draft.enabled end}}
             if draft.kind=="interval" then
                 rows[#rows+1]={text="Interval · "..(draft.detail or "Every 20 minutes of reading"),kitText="Interval",kitDetail=tostring(draft.intervalMinutes or 20).." minutes",callback=function()
+                    local selected=draft.intervalMinutes or 20
                     form:push("Interval",function()
                         local choices={}
-                        for _,n in ipairs({20,30,45,60}) do choices[#choices+1]={text=n.." minutes",checked_func=function() return draft.intervalMinutes==n end,callback=function()
-                            local nextDraft=copy(draft);nextDraft.intervalMinutes=n;preview(nextDraft,nil,function() form:back() end)
+                        for _,n in ipairs({20,30,45,60}) do choices[#choices+1]={text=n.." minutes",checked_func=function() return selected==n end,callback=function()
+                            selected=n
                         end} end
+                        choices[#choices+1]={text="Done",action=true,primary=true,callback=function()
+                            local nextDraft=copy(draft);nextDraft.intervalMinutes=selected
+                            preview(nextDraft,nil,function() form:back() end)
+                        end}
                         return choices
                     end)
                 end}

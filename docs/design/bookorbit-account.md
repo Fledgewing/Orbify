@@ -311,3 +311,24 @@ The same pinned `inputdialog.lua:437` inserts its optional password-toggle row
 after the available-height calculation at `:311`. The account editor subclasses
 native InputText with `show_password_toggle=false` (`inputtext.lua:585`) so Done
 stays above the keyboard; password masking is unchanged.
+
+
+### SIGNIN round 1 review
+
+The maintainer requested compact field editors and the approved account success
+and error hierarchy after merging #269. Editors now embed native InputText in a
+kit full page: label, short hint, one visible text line inside a 52-unit rounded
+field, Cancel/Done, and KOReader's docked keyboard. Native masking, selection,
+entry and cleanup stay with InputText; line breaks are rejected on commit.
+This removes the oversized fullscreen InputDialog and its native title/actions.
+InputText's fixed-height scroll/face fields and `setText`, `getText`, keyboard
+lifecycle are pinned at KOReader `9192014d8bd82a91dc1012473be0f238dedfdb54`,
+`frontend/ui/widget/inputtext.lua:38`, `:683`, `:962`, `:969`, `:998`.
+
+Success uses a kit checkmark/card under the Your server header, names the account
+and server, and explains both setup outcomes (created, found, kept or not yet set
+up). Existing user logins get the approved replacement guidance. Done returns to
+the existing summary/focus. It does not claim account-wide statistics coverage
+from a sign-in reply. Errors use the approved warning treatment before the
+fields: bold plain-English cause, then recovery instructions. The earlier
+full-page ruling remains; the approved modal scrim is not reintroduced.
