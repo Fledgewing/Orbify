@@ -462,7 +462,8 @@ return function(test,eq,ok,E,W,Widget)
             E.S.home_layout=nil
             local h=E.HomeHost.create(); E.HomeHost.active=h; W.shown={h}
             local rectangles=0
-            local bb={paintRect=function(_,x,y,w,h,color) ok(w>=0 and h>=0); ok(color~=nil); rectangles=rectangles+1 end}
+            local function painted(_,x,y,w,h,color) ok(w>=0 and h>=0);ok(color~=nil);rectangles=rectangles+1 end
+            local bb={paintRect=painted,paintRoundedRect=painted}
             for page=1,2 do
                 eq(h.index,page)
                 h[1]:paintTo(bb,0,0)

@@ -405,7 +405,7 @@ internal class BookOrbitProjection(private val store: CacheStore, private val cl
             val offset = ((a["offset"] as? Number)?.toInt() ?: 0).coerceAtLeast(0)
             val limit = ((a["limit"] as? Number)?.toInt() ?: 12).coerceIn(5, MAX_ROWS)
             val result = if (op == "groups") SeriesPresentation.groups(selected, filter, offset, limit,
-                ((a["preview"] as? Number)?.toInt() ?: 3).coerceIn(1,9), ((a["group_limit"] as? Number)?.toInt() ?: limit/4).coerceIn(1,6)) else {
+                ((a["preview"] as? Number)?.toInt() ?: 3).coerceIn(1,9), ((a["group_limit"] as? Number)?.toInt() ?: limit/4).coerceIn(1,12)) else {
                 val id = BookOrbitLibrary.id(owner, "series", sourceKey)!!
                 val title = store.db().query("SELECT name FROM bulk_sections WHERE g=? AND section='series' AND id=?", g, "series:$id") { it.text(0)?.let(LuaValue::str) }.firstOrNull()
                 SeriesPresentation.series(selected, title, offset, limit)

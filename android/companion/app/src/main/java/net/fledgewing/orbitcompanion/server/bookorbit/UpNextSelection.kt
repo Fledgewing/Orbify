@@ -24,7 +24,7 @@ internal object UpNextSelection {
         val offset=((args["offset"] as? Number)?.toInt() ?: 0).coerceAtLeast(0);val limit=((args["limit"] as? Number)?.toInt() ?: 12).coerceIn(1,24)
         val fresh=mapOf("saved" to (books!=null),"origin" to "cached-remote","at" to saved?.second,"stale" to (saved?.third!=null))
         if(args["op"]=="groups") return SeriesPresentation.groups(selected,query,offset,limit,
-            ((args["preview"] as? Number)?.toInt() ?: 3).coerceIn(1,9),((args["group_limit"] as? Number)?.toInt() ?: 3).coerceIn(1,6))+
+            ((args["preview"] as? Number)?.toInt() ?: 3).coerceIn(1,9),((args["group_limit"] as? Number)?.toInt() ?: 3).coerceIn(1,12))+
             mapOf("context" to mapOf("coverage" to LuaValue.str("Saved selection · ${rows.size} books")),"freshness" to fresh)
         if(args["op"]=="facets") {
             val facet=LibraryFacets(args["field"].toString(),query.entries.associate { it.key.toString() to it.value },now)

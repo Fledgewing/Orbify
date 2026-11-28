@@ -156,7 +156,7 @@ class DeviceLibrary(
         val limit=((request["limit"] as? Number)?.toInt() ?: 24).coerceIn(1,24)
         if(op=="groups") return SeriesPresentation.groups(selected,filter,offset,limit.coerceAtLeast(5),
             ((request["preview"] as? Number)?.toInt() ?: 3).coerceIn(1,9),
-            ((request["group_limit"] as? Number)?.toInt() ?: 2).coerceIn(1,6))+mapOf("freshness" to fresh)
+            ((request["group_limit"] as? Number)?.toInt() ?: 2).coerceIn(1,12))+mapOf("freshness" to fresh)
         if(op=="counts") return mapOf("total" to selected.size,"freshness" to fresh)
         if(op=="facets") return LibraryFacets(request["field"].toString(),filter,System.currentTimeMillis()/1000).let { facet ->
             selected.forEach { facet.include(it) }; facet.page(offset,limit)+mapOf("freshness" to fresh) }

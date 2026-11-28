@@ -86,7 +86,7 @@ internal object FinishedYears {
         val offset=((args["offset"] as? Number)?.toInt() ?: 0).coerceAtLeast(0)
         val limit=((args["limit"] as? Number)?.toInt() ?: 12).coerceIn(1,32)
         if(args["op"]=="groups") return SeriesPresentation.groups(selected,query,offset,limit,
-            ((args["preview"] as? Number)?.toInt() ?: 3).coerceIn(1,9),((args["group_limit"] as? Number)?.toInt() ?: 3).coerceIn(1,6))+
+            ((args["preview"] as? Number)?.toInt() ?: 3).coerceIn(1,9),((args["group_limit"] as? Number)?.toInt() ?: 3).coerceIn(1,12))+
             mapOf("context" to mapOf("coverage" to LuaValue.str("Saved selection · ${rows.size} books")),"freshness" to mapOf("saved" to (data!=null || pending.isNotEmpty()),"origin" to "cached-remote"))
         if(args["op"]=="facets") {
             val facet=LibraryFacets(args["field"].toString(),query.entries.associate { it.key.toString() to it.value },System.currentTimeMillis()/1000)

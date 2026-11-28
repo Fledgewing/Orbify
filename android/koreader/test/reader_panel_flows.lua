@@ -863,6 +863,15 @@ return function(here, test, ok, eq, audit)
         eq(result.items[1].before,"Before");eq(result.items[1].match,"word");eq(result.items[1].after,"after")
         ok(#E.UIUtil.encode(result)<16384)
     end)
+    test("reader search: context starts on a whole word after the bounded suffix cut",function()
+        local W,E=world();local ui=W.ui
+        for _,before in ipairs({"An earlier sentence Chapter context", "An earlier sentence naïve context", "An earlier sentence 中文 context"}) do
+            ui.booksync_search={document=ui.document,file=ui.document.file,query="word",results={{prev_text=before,matched_text="word",next_text="after"}}}
+            local item=E.Library.readerWindow(ui,"search",0,11).items[1]
+            ok(#item.before<=28)
+            ok(before:find(" "..item.before,1,true),'suffix begins at a word boundary')
+        end
+    end)
     test("reader owned keypad: valid page/percent, bounded entry and document lifetime",function()
         local W,E=world();local ui=W.ui
         ui.link={addCurrentLocationToStack=function() W.history=(W.history or 0)+1 end}

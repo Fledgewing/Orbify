@@ -1,0 +1,101 @@
+{
+  "resolution": [
+    1404,
+    1872
+  ],
+  "density_dpi": 300,
+  "fixture_books": 59,
+  "checks": {
+    "year": "365 visible cells; 14 marked days",
+    "interval": "selection stays in picker; Done updates draft; outer Back discards",
+    "book_info": "56%",
+    "search": "word boundary"
+  },
+  "pairs": [
+    {
+      "item": "1 \u00b7 Year grid",
+      "pair": "pairs/year-grid.webp",
+      "native": "stats-fourteen-days.png",
+      "note": "365 visible days; exactly 14 marked. Local source and real fixture totals differ from the approval.",
+      "native_sha256": "8c1605e9a728b034942974b29bc5158f908778f2f22ac0cac022bc47a9cebbbb"
+    },
+    {
+      "item": "2 \u00b7 Search pill",
+      "pair": "pairs/search-pill.webp",
+      "native": "stats-fourteen-days.png",
+      "note": "Search is bold; the 59-book count is muted and regular.",
+      "native_sha256": "8c1605e9a728b034942974b29bc5158f908778f2f22ac0cac022bc47a9cebbbb"
+    },
+    {
+      "item": "3 \u00b7 Stats icons and hourly bars",
+      "pair": "pairs/stats-widgets.webp",
+      "native": "stats-charge-icons.png",
+      "note": "Charge plug, seven streak dots and flame; hourly bars follow the non-monotonic fixture. Battery charge is a bounded saved presentation specimen; day/hour data comes from the native statistics database.",
+      "native_sha256": "0962bb85c3b44f4a34b39783033f2d74ee0250a18b69158b3ec67903cc3403de"
+    },
+    {
+      "item": "4 \u00b7 End of book",
+      "pair": "pairs/end-of-book.webp",
+      "native": "end-empty.png",
+      "note": "Pace is \u2014 when no measured data is available. Fixture metadata, rating and next-book content differ.",
+      "native_sha256": "a54ca0dba62f56741251d4af28822f3e8983614d2122aa59e7aeee65b2d718f7"
+    },
+    {
+      "item": "4 \u00b7 Compact local Series card",
+      "pair": "pairs/series-local.webp",
+      "native": "series-local.png",
+      "note": "Local-only series has a 76-unit card, with no empty download-preview area. The approval shows a remote next-three download state.",
+      "native_sha256": "1cec09811bd86cf91e95cb24f3949622476ceca1110f4616aff6934646b23ba1"
+    },
+    {
+      "item": "5 \u00b7 Search word boundary",
+      "pair": "pairs/search-snippet.webp",
+      "native": "search-word-boundary.png",
+      "note": "The bounded suffix starts at \u201csentence\u201d, preserving Chapter. One synthetic search result replaces the approval\u2019s book content.",
+      "native_sha256": "8bd1ff51e14317b1e6c2d376459f2279bce8c8238b3fa6f5f39321675191355f"
+    },
+    {
+      "item": "5 \u00b7 Book info READ",
+      "pair": "pairs/book-info.webp",
+      "native": "book-info-read.png",
+      "note": "READ is 56%, without \u201cread\u201d. The 56% specimen uses the real model and renderer; other fixture metadata differs. Broader reader-panel composition remains the PANEL slice.",
+      "native_sha256": "95fe503b9f3c951bdc34ac7914d6e6da066811743538fdd51743854bcfe43270"
+    },
+    {
+      "item": "6 \u00b7 Eye-rest interval",
+      "pair": "pairs/interval.webp",
+      "native": "rest-eyes-interval.png",
+      "note": "While reading, Selected and Done. Selecting remains in the picker; Done changes the draft; outer Save persists. Approval is cropped from the supplied tall reference; native capture is the complete M8C screen. The build footer retains the repository version.",
+      "native_sha256": "55eea0d8cfa60d9fa6fab5490ecda027e2d3d9ed50d810ada1b9eebe3c916140"
+    }
+  ],
+  "reminder_checks": [
+    "empty-and-eye-off",
+    "interval-selection",
+    "interval-30-draft",
+    "back-discards-eye-draft",
+    "time-keyboard-docked",
+    "message-keyboard-docked",
+    "save-failure-retains-draft",
+    "bedtime-saved",
+    "bedtime-over-home",
+    "page-key-dismisses-home",
+    "bedtime-over-page",
+    "page-key-no-fallthrough",
+    "snooze-1",
+    "snooze-2",
+    "missed-60-minutes",
+    "missed-expired-silent",
+    "eye-rest-static-page",
+    "eye-rest-touch-done",
+    "five-minute-break-reset",
+    "bedtime-wins-same-threshold",
+    "turn-off-failure-stays-enabled",
+    "turn-off-durable",
+    "restart-retains-local-settings"
+  ],
+  "lua_checks": {
+    "logic": 284,
+    "flows": 363
+  }
+}
