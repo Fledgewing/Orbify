@@ -47,7 +47,7 @@ def capture(d,out,phase,base):
     # Compare settled production screens; first-paint/refresh behavior has separate assertions.
     time.sleep(2)
     d.command('UI:forceRePaint();return true');d.shot(out/"home.png")
-    checks={"phase":phase,"base":base,"size":[1404,1872],"dpi":300,"server":"fake ServerAdapter","nativeCoversReadyBeforeRepaint":native_covers,"unchangedBitmapsRetainedAcrossThreeRefreshes":retained_covers,"screens":{}}
+    checks={"phase":phase,"base":base,"sourceCommit":subprocess.check_output(["git","rev-parse","HEAD"],cwd=ROOT,text=True).strip(),"size":[1404,1872],"dpi":300,"server":"fake ServerAdapter","nativeCoversReadyBeforeRepaint":native_covers,"unchangedBitmapsRetainedAcrossThreeRefreshes":retained_covers,"screens":{}}
     for name,group in (("settings",None),("sync","sync"),("reading","reading")):
         d.command('while SettingsView.active do local v=SettingsView.active;v.onBack=nil;v:close() end;plugin:showSettings('+ (json.dumps(group) if group else '')+');return true')
         time.sleep(.4);d.command('UI:forceRePaint();return true');d.shot(out/(name+".png"))
@@ -58,7 +58,7 @@ if __name__=="__main__":
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--serial",required=True);p.add_argument("--out",required=True,type=Path)
     p.add_argument("--phase",choices=("before","after"),required=True)
-    p.add_argument("--base",default="c6d69ff4");p.add_argument("--seed",action="store_true")
+    p.add_argument("--base",default="316830fb");p.add_argument("--seed",action="store_true")
     p.add_argument("--capture-only",action="store_true",help="Capture an already initialized fixture without restaging")
     a=p.parse_args()
     if a.capture_only:capture(Emulator(a.serial),a.out,a.phase,a.base)
