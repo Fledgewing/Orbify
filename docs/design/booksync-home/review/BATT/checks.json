@@ -1,0 +1,18 @@
+{
+  "emulator": "emulator-5668",
+  "size": [
+    1404,
+    1872
+  ],
+  "dpi": 300,
+  "checks": [
+    "real companion projection",
+    "four native tabs",
+    "one bounded snapshot per paint",
+    "no UI-thread network or subprocess",
+    "second daily page",
+    "learning and empty daily history"
+  ],
+  "measurements": "synthetic approval values; unmeasured rows omitted",
+  "avd": "booksync-BATT"
+}

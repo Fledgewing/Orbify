@@ -76,7 +76,7 @@ class SettingsSyncTest {
             assertEquals(name, want, taken.map { it.key })
             taken.forEach { local[it.key] = SettingEntry(it.v, it.at) }
             val expect = c.getJSONObject("expect")
-            for (k in expect.keys()) assertEquals("$name: $k", expect.getString(k), local[k]?.v)
+            for (k in expect.keys()) assertEquals("$name: $k", SettingsSync.fromWire(schema.byKey.getValue(k),expect.getString(k)) ?: expect.getString(k), local[k]?.v)
         }
     }
 

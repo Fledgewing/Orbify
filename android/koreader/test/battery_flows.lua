@@ -7,13 +7,13 @@ return function(test,eq,ok,E,W,withHost)
     end
     local function model()
         local daily={}
-        for i=1,14 do daily[i]={text='Day '..i..' · 4% used',fraction=.04} end
+        for i=1,14 do daily[i]={day='Day '..i,used='4%',screen='1 h',fraction=.04,graph_fraction=.5} end
         return {level=78,display={level='78%',estimate='≈ 2 d 6 h at your usual use',
             narrow_estimate='≈ 2 d 6 h · usual use',page_estimate='≈ 2 d 6 h left at your usual use',
             reading='19 h reading non-stop',standby='5 d standby only',
-            overview={'Your usual use: screen on 25% of the time, last 7 days'},overview_count=1,
-            rates={'Reading · 4.1 ± 0.3 %/h'},rates_count=1,daily=daily,daily_count=14,
-            charges={'Sun 21:10 · 12% → 100% in 2 h 20 m'},charges_count=1}}
+            overview_details={{section='How the estimate is made',title='Your usual use',value='screen on 25% of the time',sub='last 7 days'}},overview_details_count=1,
+            rate_details={{section='Reading',title='All reading',value='4.1 ± 0.3 %/h'}},rate_details_count=1,daily=daily,daily_count=14,
+            charge_details={{title='Sun 21:10',duration='2 h 20 m',from='12%',to='100%',from_fraction=.12,to_fraction=1}},charge_details_count=1}}
     end
     test('battery: every approved Home size reads one row in the host batch and opens the page',function()
         withHost(function(batches,reads)
@@ -38,6 +38,7 @@ return function(test,eq,ok,E,W,withHost)
                     ok(control.width>=50 and control.height>=50,'Battery touch minimum: '..control.text)
                     ok(control.overlap_offset[2]+control.height<=page.dimen.h,'Battery control in bounds')
                 end end
+                ok(click(page,'Rates'));eq(page.tab,2)
                 ok(click(page,'Daily')); eq(page.tab,3)
                 ok(click(page,'›')); eq(page.page,2)
                 ok(click(page,'Charges')); eq(page.tab,4)

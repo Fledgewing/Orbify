@@ -49,7 +49,8 @@ class DeviceStorage(private val store: ProjectionStore, private val adapter: Ser
     private fun folder(): String? = File(store.root,"download-folder").let { if (it.isFile) it.readText().takeIf(folders::contains) else null }
     fun summary(owner: String, excludePath: String? = null, currentFolder: String? = null): Map<String,Any?> {
         val selected=folder()
-        val destination=currentFolder?.let { Places.inside(it,listOf(volume)) } ?: selected?.let { File(volume,it) }
+        val destination=selected?.let { File(volume,it) } ?: currentFolder?.let { Places.inside(it,listOf(volume)) } ?: downloadRoot(store.root)
+        val selectedId=selected ?: destination?.name?.takeIf(folders::contains) ?: "current"
         val label=destination?.let { if(it.parentFile?.canonicalFile==volume.canonicalFile) "/${it.name}" else it.path } ?: "Not selected"
         val books=files(owner)
         val coverFiles=coverFiles()
@@ -86,8 +87,8 @@ class DeviceStorage(private val store: ProjectionStore, private val adapter: Ser
             "caption" to if (total!=null) "$freeLabel free of ${format(total)}" else "Space unavailable",
             "widget_label" to if(low) "Low space · $freeLabel free" else if(total!=null) "$freeLabel free of ${format(total)}" else "Space unavailable",
             "warning" to if(low) "Low space: $freeLabel free. ${if(free!!>=200_000_000) "Downloads still work." else "Downloads must leave 200 MB free."} Free ${format(total!!/10-free)} more to get back above 10% (${format(total/10)})." else null,
-            "parts" to parts,"actions" to actions,"folder" to (selected ?: destination?.name?.takeIf(folders::contains)),"download_path" to destination?.path?.let(LuaValue::str),"folder_label" to LuaValue.boundedText(label,160),
-            "folders" to folders.map { mapOf("id" to it,"label" to "/$it") },"local_coverage" to if(books==null) "not-saved" else "tracked-files")
+            "parts" to parts,"actions" to actions,"folder" to selectedId,"download_path" to destination?.path?.let(LuaValue::str),"folder_label" to LuaValue.boundedText(label,160),
+            "folders" to (if(selectedId=="current") listOf(mapOf("id" to "current","label" to LuaValue.boundedText(label,160))) else emptyList()) + folders.map { mapOf("id" to it,"label" to "/$it") },"local_coverage" to if(books==null) "not-saved" else "tracked-files")
     }
     private fun identified(owner: String, args: Map<*,*>): File {
         require(owner == DeviceLibrary.OWNER || store.meta("owner")==owner)
@@ -121,7 +122,12 @@ class DeviceStorage(private val store: ProjectionStore, private val adapter: Ser
                 val dir=Places.inside(File(volume,value),listOf(volume)) ?: error("folder")
                 check(dir.isDirectory || dir.mkdirs())
                 val target=File(store.root,"download-folder")
-                val temp=File(store.root,"download-folder.part"); temp.writeText(value); check(temp.renameTo(target))
+                // Finish fallible scanning/formatting before publishing the new destination.
+                val result=summary(owner,excludePath,dir.path) + mapOf("folder" to value,
+                    "download_path" to LuaValue.str(dir.path),"folder_label" to "/$value")
+                val temp=File(store.root,"download-folder.part")
+                try { temp.writeText(value); check(temp.renameTo(target)) } finally { temp.delete() }
+                return result
             }
             "storage.free" -> {
                 val action=args["action"] as? String ?: error("action")

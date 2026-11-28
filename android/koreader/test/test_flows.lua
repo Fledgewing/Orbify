@@ -254,7 +254,7 @@ end
 function W.companionCall(method, extras)
     local function answer(t) return { kind = "bundle", extras = t } end
     if method:match("%.call%.LIBRARY_BOOTSTRAP$") then
-        return answer({ok="1",body='{plugins={"bookorbit"},modules={"bookorbit_api"},settings_key="bookorbit",home_key="bookorbit",row_count=1}'})
+        return answer({ok="1",body='{plugins={"bookorbit"},modules={"bookorbit_api"},settings_key="bookorbit",home_key="booksync",retired_home_keys={"bookorbit"},row_count=1}'})
     end
     if method:match("%.call%.STATUS$") then
         W.last_status = extras
@@ -3274,6 +3274,28 @@ test("library device owner: local SQLite rows survive sign-out without adopting 
     RE.Cache.decode,RE.reading,RE.Db.conn=decode,reading,conn
     st:close(); os.execute("rm -rf '" .. dir .. "'")
     ok(success,err)
+end)
+
+test("library first paint: saved pages survive changed allowances and supply the filter count", function()
+    local dir,st=fixtureStore()
+    st:run("CREATE TABLE library_views(owner TEXT,request TEXT,body BLOB,at INTEGER,PRIMARY KEY(owner,request))")
+    local saved={op="window",source="all",query={},offset=0,limit=8,bytes=16000}
+    local body=RE.Cache.encode({items={{title="Saved first"},{title="Saved second"}},total=59,freshness={saved=true}})
+    st:run("INSERT INTO library_views VALUES(?,?,?,1)",DBFX.owner,RE.Cache.encode(saved),body)
+    local success,err=pcall(function() withStore(dir,function()
+        local changed=RE.Cache.copy(saved);changed.limit=15;changed.bytes=16384
+        local page=RE.Store.library(DBFX.owner,RE.Cache.encode(changed))
+        eq(page.items[1].title,"Saved first");eq(page.total,59);eq(page.next,2)
+        changed.limit=1
+        eq(#RE.Store.library(DBFX.owner,RE.Cache.encode(changed)).items,1)
+        local count=RE.Store.library(DBFX.owner,RE.Cache.encode({op="counts",source="all",query={},limit=1,bytes=16384}))
+        eq(count.total,59);eq(count.items,nil)
+        changed.query={show="unread"};eq(RE.Store.library(DBFX.owner,RE.Cache.encode(changed)),nil)
+        changed.query={};changed.source="other";eq(RE.Store.library(DBFX.owner,RE.Cache.encode(changed)),nil)
+        changed.source="all";changed.offset=2;eq(RE.Store.library(DBFX.owner,RE.Cache.encode(changed)),nil)
+        eq(RE.Store.library("another-owner",RE.Cache.encode(saved)),nil)
+    end) end)
+    st:close();os.execute("rm -rf '"..dir.."'");ok(success,err)
 end)
 
 -- @fixture catalog/bulk-refresh/catalog.json @fixture catalog/bulk-refresh/schema.sql

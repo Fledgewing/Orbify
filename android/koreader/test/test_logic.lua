@@ -50,6 +50,17 @@ test("0.12 first run: fresh install, additive upgrade and crash retry", function
     ok(M.HomePlan.migrate012(beforeFlush)); eq(beforeFlush.news_012_pending,true)
 end)
 
+test("retired Home value repairs an already migrated install once", function()
+    local H=M.HomePlan
+    local key,retired=H.SERVER_HOME,H.retiredHomeKeys
+    H.SERVER_HOME="booksync";H.retiredHomeKeys={"retired-home"}
+    local s={home_012_migrated=true,home_button="retired-home",home_screen="booksync",news_012_pending=false,settings_at={home_button=42}}
+    ok(H.migrate012(s));eq(s.home_button,"booksync");eq(s.settings_at.home_button,42)
+    eq(s.news_012_pending,false);eq(H.migrate012(s),false)
+    s.home_button="smart";eq(H.migrate012(s),false);eq(s.home_button,"smart")
+    H.SERVER_HOME,H.retiredHomeKeys=key,retired
+end)
+
 -- Turns `n` pages, all in chapter `key` (nil: no table of contents).
 local function turn(s, n, key, t)
     for _ = 1, n do Schedule.onPage(s, key, t) end

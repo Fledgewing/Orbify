@@ -103,13 +103,16 @@ class LibraryReadModel(
                 } } } catch (_: IllegalArgumentException) { mapOf("error" to "unsupported", "items" to emptyList<Any>()) }
                 // Enrich only the bounded display window, never the full catalog. Saved covers
                 // and personal pace share its row/byte budget and its single Home batch.
+                fun coverPath(row: Map<String, Any?>): Any? {
+                    val key = row["key"] as? String
+                    return (if (key == null) null else projection.project(owner, mapOf("op" to "cover", "key" to key))["local_path"]) ?: row["cover_path"]
+                }
                 val result = if (args["op"] == "window" && args["source"]!="unopened") {
                     val seconds = ((localStats["year"] as? Map<*, *>)?.get("seconds") as? List<*>).orEmpty()
                     val daily = seconds.takeLast(14).sumOf { (it as? Number)?.toLong() ?: 0 } / 14
                     projected + mapOf("items" to (projected["items"] as? List<*>).orEmpty().map { raw ->
                         @Suppress("UNCHECKED_CAST") val row = raw as Map<String, Any?>
-                        val key = row["key"] as? String
-                        val cover = (if (key == null) null else projection.project(owner, mapOf("op" to "cover", "key" to key))["local_path"]) ?: row["cover_path"]
+                        val cover = coverPath(row)
                         val enriched = personal.card(row, clock(), daily)
                         val series = (row["series"] as? List<*>)?.firstOrNull() as? String
                         enriched + mapOf("cover_path" to cover,
@@ -117,6 +120,16 @@ class LibraryReadModel(
                             "series_line" to series?.let { name -> LuaValue.str(LuaValue.utf8(name) + (row["series_position"]?.let { " · Book $it" } ?: "")) },
                             "time_left" to (enriched["time_left"] ?: "Not enough reading yet"),
                             "finish_forecast" to (enriched["finish_forecast"] ?: "Finish date unavailable"))
+                    })
+                } else if (args["op"] == "groups") {
+                    // The same adapter/cache lookup used by grid cards, only for the
+                    // already bounded nested display rows (never the whole catalog).
+                    projected + mapOf("items" to (projected["items"] as? List<*>).orEmpty().map { raw ->
+                        @Suppress("UNCHECKED_CAST") val group = raw as Map<String, Any?>
+                        group + mapOf("books" to (group["books"] as? List<*>).orEmpty().map { book ->
+                            @Suppress("UNCHECKED_CAST") val row = book as Map<String, Any?>
+                            row + mapOf("cover_path" to coverPath(row))
+                        })
                     })
                 } else projected
                 val items = result["items"] as? List<*>
@@ -166,6 +179,25 @@ class LibraryReadModel(
         if(op=="covers.acquire") return projection.project(owner,mapOf("op" to "cover","key" to args["key"]))
         val result = if(op=="storage.refresh") mapOf("ok" to true) else DeviceStorage(store, projection).command(owner, op, args)
         if(op=="storage.remove.preview") return result
+        if(op=="storage.folder") {
+            // Only the destination changes. Retain catalog/count/page snapshots and
+            // replace every saved storage summary in one transaction before notifying.
+            store.transaction {
+                val rows=store.db().query("SELECT owner,request,body FROM library_views LIMIT 64") { Triple(it.text(0)!!,it.text(1)!!,it.bytes(2)!!) }
+                for((savedOwner,request,body) in rows) {
+                    val savedArgs=LuaValue.parse(request.toByteArray(Charsets.ISO_8859_1)) as? Map<*,*> ?: continue
+                    if(savedArgs["op"]=="storage.summary") {
+                        val previous=LuaValue.parse(body) as? Map<*,*> ?: continue
+                        val updated=previous.toMutableMap()
+                        for(key in listOf("folder","download_path","folder_label","folders")) updated[key]=result[key]
+                        store.db().exec("UPDATE library_views SET body=?,at=? WHERE owner=? AND request=?",
+                            LuaValue.encode(updated),clock(),savedOwner,request)
+                    }
+                }
+            }
+            notifyChanged(owner)
+            return result
+        }
         // Local files are shared, but each owner is projected independently with fresh batch context.
         refreshLocalFiles(owner)
         val other = if (owner == DeviceLibrary.OWNER) store.meta("owner") else DeviceLibrary.OWNER

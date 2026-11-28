@@ -165,11 +165,58 @@ function Store.library(owner, request, maxBytes, user_surface)
     -- Device rows share this DB without claiming or reading the catalog's owner.
     local catalog_owner = owner ~= "device-local" and owner or nil
     return within(catalog_owner, "library:" .. request .. ":" .. maxBytes, function(conn)
-        local r = rows(conn, "SELECT body FROM library_views WHERE owner=? AND request=? AND length(body)<=?",
-            owner, request, maxBytes)[1]
+        local r = rows(conn, "SELECT CASE WHEN length(body)<=? THEN body END FROM library_views WHERE owner=? AND request=?",
+            maxBytes, owner, request)[1]
         local body = r and r[1]
-        if type(body) ~= "string" then return nil end
-        return Cache.decode(body), #body
+        if type(body) == "string" then return Cache.decode(body), #body end
+        if r then return nil end
+        local args=Cache.decode(request)
+        if type(args)~="table" or (args.op~="window" and args.op~="counts") then return nil end
+        -- Layouts and preceding reads change the byte/row allowance, not the
+        -- selection. Reuse one bounded saved page while its exact window refreshes.
+        local count=args.op=="counts"
+        if count then args.op="window";args.offset=0;args.projection=nil end
+        local limit=tonumber(args.limit) or 24
+        args.bytes="BOOKSYNC_BYTES";args.limit="BOOKSYNC_ROWS"
+        local function pattern(a)
+            return Cache.encode(a):gsub("!","!!"):gsub("%%","!%%"):gsub("_","!_")
+                :gsub('"BOOKSYNC!_BYTES"',"%%"):gsub('"BOOKSYNC!_ROWS"',"%%")
+        end
+        local pattern1=pattern(args)
+        -- Initial list entry and its filter sheet use the same default selection.
+        local query=args.query or {}
+        if FilterSheet then
+            local normalized=FilterSheet.new{source=args.source,query=query}.query
+            local defaults=FilterSheet.new{source=args.source}.query
+            args.query=normalized
+            pattern1=pattern(args)
+            if Cache.encode(normalized)==Cache.encode(defaults) then args.query={} end
+        end
+        local found=rows(conn,"SELECT body,request FROM library_views WHERE owner=? AND (request LIKE ? ESCAPE '!' OR request LIKE ? ESCAPE '!') AND length(body)<=? ORDER BY at DESC LIMIT 1",
+            owner,pattern1,pattern(args),maxBytes)[1]
+        if not found then return nil end
+        local saved=Cache.decode(found[2])
+        if type(saved)~="table" then return nil end
+        saved.bytes=args.bytes;saved.limit=args.limit
+        if FilterSheet then
+            saved.query=FilterSheet.new{source=saved.source,query=saved.query}.query
+            args.query=FilterSheet.new{source=args.source,query=args.query}.query
+        end
+        -- LIKE is only an index candidate: never let wildcard/case matching
+        -- substitute a different source, filter or offset.
+        if Cache.encode(saved)~=Cache.encode(args) then return nil end
+        local result=Cache.decode(found[1])
+        if type(result)~="table" or not (result.freshness and result.freshness.saved) then return nil end
+        if count then result={total=result.total,freshness=result.freshness,row_count=1}
+        elseif result.items then
+            while #result.items>limit do table.remove(result.items) end
+            local offset=tonumber(args.offset) or 0
+            result.next=result.total and offset+#result.items<result.total and offset+#result.items or nil
+            result.row_count=#result.items
+        end
+        local bytes=#Cache.encode(result)
+        if bytes>maxBytes then return nil end
+        return result,bytes
     end,user_surface)
 end
 
