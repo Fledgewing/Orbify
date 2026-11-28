@@ -75,13 +75,24 @@ function Editor:build()
     local rows={{kind="title",text="Custom " .. ReadingStyle.names[self.key]:lower()},
         {kind="notice",text="Changes apply straight away."}}
     if self.key=="font" then
-        if record.face then
+        if record.face and not self.available_faces[record.face] then
             rows[#rows+1]={kind="button",fontIndex=record.fontIndex,face=record.face,
-                text="● " .. record.face .. " (copied)",action=function() end}
+                text="● " .. record.face .. " (unavailable)",action=function() end}
         end
         for i,f in ipairs(ReadingStyle.fonts) do
             rows[#rows+1]={kind="button",fontIndex=i,text=(record.fontIndex==i and not record.face and "● " or "○ ") .. f.name,
                 action=function() local s=Library.readingCustom("reading-custom-" .. self.key); s.fontIndex=i; s.face=nil; Library.readingSave(s,self.ui,"reading-custom-" .. self.key); self:refresh() end}
+        end
+        local pages=math.max(1,math.ceil(#self.fonts/4))
+        self.font_page=math.max(1,math.min(self.font_page or 1,pages))
+        rows[#rows+1]={kind="font-page",text="Installed fonts · " .. self.font_page .. " / " .. pages,
+            previous=function() self.font_page=math.max(1,self.font_page-1); self:refresh() end,
+            next=function() self.font_page=math.min(pages,self.font_page+1); self:refresh() end}
+        for i=(self.font_page-1)*4+1,math.min(self.font_page*4,#self.fonts) do
+            local face=self.fonts[i]
+            rows[#rows+1]={kind="button",fontIndex=record.fontIndex,face=face,
+                text=(record.face==face and "● " or "○ ") .. face,
+                action=function() local s=Library.readingCustom("reading-custom-font"); s.face=face; Library.readingSave(s,self.ui,"reading-custom-font"); self:refresh() end}
         end
     end
     local function step(d) Library.readingSave(ReadingStyle.step(Library.readingCustom("reading-custom-" .. self.key),self.key,d),self.ui,"reading-custom-" .. self.key); self:refresh() end
@@ -96,14 +107,24 @@ function Editor:build()
     assert(Budgets.check(b,{rows=#rows,bytes=0,spawns=0,roundTrips=0,network=0,snapshotBytes=0}))
     local K=BookSyncUI.new();local p=K.px
     local choices={}
-    for _,r in ipairs(rows) do if r.fontIndex then
-        local selected=r.text:find("^● ")~=nil
-        choices[#choices+1]={text=r.text:gsub("^● ",""):gsub("^○ ",""),radio=selected,bold=selected,callback=r.action,h=p(52),size="body",rule=true,serif=r.fontIndex~=4}
-    end end
+    for _,r in ipairs(rows) do
+        if r.kind=="font-page" then
+            choices[#choices+1]={text=r.text,h=p(42),size="caption",bold=false,rule=false}
+        elseif r.fontIndex then
+            local selected=r.text:find("^● ")~=nil
+            choices[#choices+1]={text=r.text:gsub("^● ",""):gsub("^○ ",""),radio=selected,bold=selected,callback=r.action,h=p(52),size="body",rule=true,serif=r.fontIndex~=4}
+        end
+    end
     self[1]=SettingsPage.new{title=rows[1].text,subtitle="Used when you pick Custom in the reading panel. Changes apply straight away.",
-        modal=true,startY=p(76),w=p(self.key=="margins" and 640 or 598),h=p(self.key=="font" and (#choices*52+312) or 306),rows=choices,onBack=function() C.close() end,
+        modal=true,startY=p(76),w=p(self.key=="margins" and 640 or 598),h=p(self.key=="font" and (#choices*52+360) or 306),rows=choices,onBack=function() C.close() end,
         content=function(_,c,w,y,put)
-            local stepY=y+p(12)
+            if self.key=="font" then
+                for _,r in ipairs(rows) do if r.kind=="font-page" then
+                    put(K.button{text="Previous",w=p(112),variant="outline",enabled=self.font_page>1,callback=r.previous},p(24),y+p(8),"font-previous")
+                    put(K.button{text="Next",w=p(84),variant="outline",enabled=self.font_page*4<#self.fonts,callback=r.next},w-p(108),y+p(8),"font-next")
+                end end
+            end
+            local stepY=y+p(self.key=="font" and 64 or 12)
             K.label(c,self.key=="font" and "Weight" or ({spacing="Line height",contrast="Ink strength",margins="Side margins"})[self.key],p(24),stepY+p(13),p(240),"body",{bold=true})
             put(K.button{text="−",w=p(52),variant="outline",callback=function() step(-1) end},w-p(270),stepY,"less")
             K.label(c,self.key=="font" and string.format("Weight %+d",record.weight) or ReadingStyle.label(record,self.key),w-p(203),stepY+p(12),p(135),"body",{bold=true})
@@ -122,7 +143,14 @@ function Editor:refresh()
 end
 function C.open(key,ui,return_to)
     assert(ReadingStyle.names[key],"Unknown Custom editor")
-    C.editor=Editor:new{key=key,ui=ui,return_to=return_to}
+    local fonts=key=="font" and Library.readingFonts() or {}
+    local available,page={},1
+    local selected=Library.readingCustom().face
+    for i,face in ipairs(fonts) do
+        available[face]=true
+        if face==selected then page=math.ceil(i/4) end
+    end
+    C.editor=Editor:new{key=key,ui=ui,return_to=return_to,fonts=fonts,available_faces=available,font_page=page}
     UIManager:show(C.editor) -- gate: user action (Custom reading editor)
 end
 function C.copy(ui,menu)
@@ -164,9 +192,9 @@ function C.settingsRows(ui)
         rows[#rows+1]={text_func=function()
             local p=ReadingStyle.pair(key,Library.settings.read("reading_pairs"))
             return (key=="margins" and "Margin" or ReadingStyle.names[key]) .. " choices: " .. (key=="font" and ReadingStyle.presets[key][p[2]][1] or ReadingStyle.presets[key][p[1]][1] .. " and " .. ReadingStyle.presets[key][p[2]][1])
-        end,sub=key=="font" and "The panel shows Book’s own · Literary · Custom" or nil,sub_item_table=choices}
+        end,sub=key=="font" and "The panel shows Book’s own, a preset and Custom" or nil,sub_item_table=choices}
         rows[#rows+1]={menu_item_id="booksync-custom-" .. key,text_func=function() return "Custom " .. ReadingStyle.names[key]:lower() .. ": " .. ReadingStyle.label(Library.readingCustom(),key) end,
-            sub=key=="font" and "Pick the font and its weight" or nil,callback=function(menu)
+            sub=key=="font" and "Presets, all installed fonts and weight" or nil,callback=function(menu)
                 C.open(key,ui,function()
                     -- Keep the originating menu and its selected row alive under the editor.
                     if menu and menu.updateItems then menu:updateItems(menu.page,"booksync-custom-" .. key) end
@@ -192,6 +220,7 @@ function C.panelRows(ui,refresh,screen)
             local suffix=custom and selected[key]==choice and " ✎" or ""
             cells[#cells+1]={text=prefix .. ReadingStyle.names[key] .. "\n" .. label .. suffix,
                 display_text=prefix .. label .. suffix,
+                font_name=key=="font" and custom and ReadingStyle.label(Library.readingCustom(screen),key):gsub(" · weight.*$","") or nil,
                 callback=function()
                     if ReadingStyle.tap(selected[key],choice)=="edit" then C.open(key,ui,refresh)
                     else Library.readingApply(ui,key,choice,nil,screen); refresh() end

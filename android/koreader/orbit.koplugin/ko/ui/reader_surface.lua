@@ -217,7 +217,7 @@ function ReaderSurface.build(sheet)
                     if active then selected=i end
                 end
                 if r.key=="font" and names[selected] then
-                    local value=K.text{text=names[selected]:gsub("\n.*$",""),w=p(160),size="caption",muted=true,bold=true}
+                    local value=K.text{text=r.choices[selected].font_name or names[selected]:gsub("\n.*$",""),w=p(160),size="caption",muted=true,bold=true}
                     put(value,x+groupWidth-value:getSize().w/K.scale,y)
                 end
                 -- Segment shape and selection are shared with Home; specimens and
