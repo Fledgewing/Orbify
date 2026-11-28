@@ -109,6 +109,8 @@ class CatalogPlan(private val plan: CacheWorker.Plan) {
             val raw=if(checkpointOwner!=null && checkpointOwner==store.meta("owner") && saved["engine"]=="bulk") saved else emptyMap<Any,Any>()
             val fields=listOf("run","running","beat","op","at","done","total","left","pct","rate","eta_s","skipped","errors","covers","cover_total","limit_note","revalidating","bytes","started_at","why","phase","phase_done","phase_total","phase_eta_s","failures","retry_at","pause_label")
             val result=fields.associateWith { raw[it] }.toMutableMap()
+            // The status file may predate a crash or an accepted retry. SQLite owns the budget.
+            result.putAll(recovery(store, raw["running"] == true))
             val at=(raw["at"] as? Number)?.toLong()?.takeIf { it>0 }
             result["saved_label"]=if(at==null) "Not saved for offline yet (hold refresh for a Full refresh)" else
                 "Saved for offline · "+java.text.SimpleDateFormat("EEE HH:mm",java.util.Locale.getDefault()).format(java.util.Date(at*1000))+

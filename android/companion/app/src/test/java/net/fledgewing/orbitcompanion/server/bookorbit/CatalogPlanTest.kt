@@ -20,8 +20,12 @@ class CatalogPlanTest {
         try {
             for (attempt in 1..5) {
                 CacheStore(root, {}, ::JdbcSql).use { store ->
+                    store.own("fixture")
                     CatalogPlan.recordOutcome(store, "failed", time)
-                    val state = CatalogPlan.recovery(store, false) + mapOf("left" to 50L, "op" to "full")
+                    val status = File(root, "mirror/status.lua").apply { parentFile.mkdirs() }
+                    // Accepted status snapshots omit recovery fields; SQLite remains authoritative.
+                    status.writeBytes(LuaValue.encode(mapOf("engine" to "bulk", "owner" to "fixture", "left" to 50L, "op" to "full")))
+                    val state = CatalogPlan.status(store)
                     val next = state["retry_at"] as Long
                     assertEquals(60L * (1L shl (attempt - 1)), next - time)
                     assertNull(CatalogPlan.operation("resume", state, null, false, next - 1, 0))
