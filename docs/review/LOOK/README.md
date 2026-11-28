@@ -41,3 +41,8 @@ publication deadline. A later diagnostic observed complete covered rows; the sce
 was not retried or recorded as passing. The requested LOOK Home first-paint/refresh
 checks and four capture pairs passed. Cold grouped-library timing is not established
 by this review.
+
+After capture, companion-launcher follow-up `23569a90` was integrated. A Git blob
+comparison verifies that the complete KOReader plugin and the DeviceLibrary,
+DeviceLibraryIndex, LocalBookCovers and LibraryReadModel sources remain byte-identical
+to the captured source. The four LOOK pairs therefore retain the final rendering.

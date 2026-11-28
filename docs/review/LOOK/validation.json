@@ -19,5 +19,8 @@
   "koreaderCompatibility": "pinned hooks passed",
   "additionalAuthorColdGroup": "Timed out at the unchanged 20-second deadline before covers/groups published; a later read observed complete covered rows. No retry; no cold-group timing claim.",
   "capturedSourceCommit": "cc1840a483b654420f1cbdc69e5d8566abc36468",
-  "additionalAuthorColdGroupRevision": "c6d69ff4"
+  "additionalAuthorColdGroupRevision": "c6d69ff4",
+  "integratedTarget": "23569a90",
+  "koreaderPluginAndCoverSourcesIdenticalAfterLauncherMerge": true,
+  "postLauncherMergeChecks": "33 focused companion tests, lintDebug, 26 Lua checks, pinned hook compatibility and feature checks passed"
 }
