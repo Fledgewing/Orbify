@@ -15,6 +15,8 @@ class FastCatalogRefresh(
     private val log: (String) -> Unit,
     private val clock: () -> Long = { System.nanoTime() / 1_000_000 },
     private val dataRoom: (Long) -> Boolean = { true },
+    private val workProgress: (String, Long, Long, Long?) -> Unit = { _, _, _, _ -> },
+    private val failureReason: (String) -> Unit = {},
 ) {
     private val db get() = store.db()
     private val base = "/koreader/plugin/catalog"
@@ -25,6 +27,13 @@ class FastCatalogRefresh(
     private var failures = 0L
     private var percent = 0
     private var phaseLimit = 0
+    private var idleMs = 0L
+    private fun activeMs() = clock() - idleMs
+    private fun measured(name: String, done: Int, total: Int, start: Long) {
+        val elapsed = activeMs() - start
+        val eta = if (done > 0 && elapsed >= 1000 && done < total) (total - done) * elapsed / done / 1000 else null
+        workProgress(name, done.toLong(), total.toLong(), eta)
+    }
     private val old get() = store.meta("bulk_active")?.toLongOrNull()
     private fun key(s: String) = "bulk_stage_$s"
     private fun meta(s: String) = store.meta(key(s))
@@ -36,7 +45,9 @@ class FastCatalogRefresh(
     }
     private fun boundary() {
         check(!stopped()) { "stopped" }
+        val beforeIdle = clock()
         idle()
+        idleMs += clock() - beforeIdle
         check(!stopped()) { "stopped" }
         plan.limit?.let { check(store.fileBytes() < it) { "storage limit" } }
         check(dataRoom(1)) { "storage limit" }
@@ -61,6 +72,17 @@ class FastCatalogRefresh(
             "local indexing/publication" -> 89; "secondary series" -> 98
             else -> percent
         }
+        workProgress(when (name) {
+            "manifest" -> "Loading books"
+            "section metadata" -> "Loading sections"
+            "memberships" -> "Loading lists"
+            "dynamic selections" -> "Updating reading lists"
+            "missing-row batches" -> "Loading book information"
+            "ordering sequences" -> "Ordering books"
+            "local indexing/publication" -> "Preparing offline library"
+            "secondary series" -> "Completing series"
+            else -> name
+        }, 0, 0, null)
         val start = clock(); val before = requests; val bytes = received; val failed = failures
         try { return job() } finally {
             log("bulk: $name requests=${requests-before} bytes=${received-bytes} failures=${failures-failed} elapsedMs=${clock()-start}")
@@ -136,6 +158,13 @@ class FastCatalogRefresh(
             outcome = "finished"
             return outcome
         } catch (e: Exception) {
+            failureReason(when {
+                e is android.database.sqlite.SQLiteDatabaseLockedException -> "database is busy"
+                e is android.database.sqlite.SQLiteException -> "database transaction failed"
+                e is FetchFailure -> "BookOrbit did not answer"
+                e.message?.contains("watchdog") == true -> "catalog stopped making progress"
+                else -> "catalog could not be completed"
+            })
             if (e.message?.contains("watchdog") == true || e.message == "page total changed during enumeration") {
                 log("bulk: no-progress watchdog; staged cursor discarded")
                 set("identity", null)
@@ -294,21 +323,28 @@ class FastCatalogRefresh(
     private fun derive() {
         if (meta("derived") != null) return
         val series = entries("series")
-        for (book in allBooks()) {
+        val books = allBooks()
+        val started = activeMs()
+        for ((batchIndex, batch) in books.chunked(50).withIndex()) {
             boundary()
-            val id = (book["id"] as Number).toLong()
-            val name = book["seriesName"] as? String ?: continue
-            val sid = book["seriesId"]?.toString()
-            check(dataRoom(LuaValue.encode(context(book)).size * 4L + 16384)) { "storage limit" }
-            val matching = if (sid != null) series.filter { it["seriesId"].toString() == sid } else series.filter { it["title"] == name }
             store.transaction {
-                val c = context(book)
-                member("series", name.trim().lowercase(), id, c)
-                if (matching.size == 1) {
-                    val sid = matching.single()["seriesId"].toString()
-                    member("seriesId", sid, id, c); member("primarySeriesId", sid, id, c)
+                for (book in batch) {
+                    val id = (book["id"] as Number).toLong()
+                    val name = book["seriesName"] as? String ?: continue
+                    val sid = book["seriesId"]?.toString()
+                    check(dataRoom(LuaValue.encode(context(book)).size * 4L + 16384)) { "storage limit" }
+                    val matching = if (sid != null) series.filter { it["seriesId"].toString() == sid } else series.filter { it["title"] == name }
+                    val c = context(book)
+                    member("series", name.trim().lowercase(), id, c)
+                    if (matching.size == 1) {
+                        val matched = matching.single()["seriesId"].toString()
+                        member("seriesId", matched, id, c); member("primarySeriesId", matched, id, c)
+                    }
                 }
             }
+            val done = minOf(books.size, (batchIndex + 1) * 50)
+            measured("Indexing books", done, books.size, started)
+            tick(85 + if (books.isEmpty()) 2 else done * 2 / books.size)
         }
         set("derived", true)
     }
@@ -323,7 +359,14 @@ class FastCatalogRefresh(
             db.exec("UPDATE books SET detail=NULL,detail_at=NULL WHERE id IN (SELECT n.id FROM bulk_books n JOIN bulk_books o ON o.id=n.id WHERE n.g=? AND o.g=? AND (n.manifest<>o.manifest OR n.updated<>o.updated))", generation, old ?: 0L)
             db.exec("INSERT OR IGNORE INTO books(id) SELECT id FROM bulk_books WHERE g=?", generation)
             db.exec("UPDATE books SET item=NULL,item_at=? WHERE id IN (SELECT id FROM bulk_books WHERE g=?)", stamp(), generation)
-            for ((id,text) in searches) db.exec("UPDATE books SET search=? WHERE id=?", text, id)
+            val started = activeMs()
+            for ((index, row) in searches.withIndex()) {
+                db.exec("UPDATE books SET search=? WHERE id=?", row.second, row.first)
+                if ((index + 1) % 100 == 0 || index + 1 == searches.size) {
+                    measured("Publishing books", index + 1, searches.size, started)
+                    tick(87 + (index + 1) * 2 / searches.size)
+                }
+            }
             db.exec("DELETE FROM books WHERE id NOT IN (SELECT id FROM bulk_books WHERE g=?)", generation)
             // Copy old secondary contexts before the base becomes visible.
             old?.takeIf { it != generation }?.let { prior ->

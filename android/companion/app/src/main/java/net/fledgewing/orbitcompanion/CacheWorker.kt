@@ -507,9 +507,12 @@ class CacheWorker(
         var done = 0L; var total = 0L; var skipped = 0L; var requests = 0L; var pct = 0L; var estimate = 0L
         var covers = longArrayOf(0, 0, 0, 0) // ok, not modified, failed, bytes
         var coverTotal = 0L
+        var phase: String? = null; var phaseDone = 0L; var phaseTotal = 0L; var phaseEta: Long? = null
+        var baselineDone: Long? = null
         var startedMs = 0L; var batches = 0L; var writeMs = 0L; var writeMax = 0L
         var limitNote: Map<String, Any?>? = null
         var storageBlocked = false
+        var failureReason: String? = null
         var errors = 0L
         val changed = ArrayList<String>()
         val written = ArrayList<Map<String, Any?>>()
@@ -867,12 +870,15 @@ class CacheWorker(
     private fun status(r: Run, running: Boolean, why: String? = null): Map<String, Any?> {
         val left = maxOf(0L, r.total - r.done)
         val secs = maxOf(1L, (clockMs() - r.startedMs) / 1000)
-        val rate = r.done.toDouble() / secs
+        val bulk = r.plan.m["catalog"] is Map<*, *>
+        val baseline = r.baselineDone ?: r.done.also { r.baselineDone = it }
+        val rate = maxOf(0L, r.done - baseline).toDouble() / secs
         return sortedMapOf(
             "v" to 4L, "runner" to "companion", "engine" to (if (r.plan.m["catalog"] is Map<*, *>) "bulk" else "crawl"), "run" to r.plan.run, "running" to running.takeIf { it }, "beat" to now(),
             "op" to store.meta("run_op"), "at" to metaLong("full_at"), "lib_version" to store.meta("lib_version"),
             "done" to r.done, "total" to r.total, "left" to left, "pct" to r.pct, "rate" to Math.round(rate * 10) / 10.0,
-            "eta_s" to (if (rate > 0 && left > 0) (left / rate).toLong() else null), "skipped" to r.skipped, "errors" to r.errors,
+            "failure_reason" to r.failureReason, "phase" to r.phase, "phase_done" to r.phaseDone, "phase_total" to r.phaseTotal, "phase_eta_s" to r.phaseEta,
+            "eta_s" to (if (!bulk && rate > 0 && left > 0) (left / rate).toLong() else null), "skipped" to r.skipped, "errors" to r.errors,
             "covers" to sortedMapOf<String, Any?>("ok" to r.covers[0], "not_modified" to r.covers[1], "failed" to r.covers[2], "bytes" to r.covers[3]),
             "cover_total" to r.coverTotal, "limit_note" to r.limitNote, "revalidating" to (store.meta("run_op") == "revalidate" && running).takeIf { it },
             "bytes" to store.fileBytes(), "started_at" to metaLong("run_started"), "why" to why)
@@ -918,6 +924,11 @@ class CacheWorker(
         } catch (e: Exception) {
             log("mirror: run failed (${e.javaClass.simpleName}); checkpoints retained")
             r.errors++
+            r.failureReason = when (e) {
+                is android.database.sqlite.SQLiteDatabaseLockedException -> "database is busy"
+                is android.database.sqlite.SQLiteException -> "database transaction failed"
+                else -> "companion work failed"
+            }
             val state = try {
                 if (plan.m["catalog"] is Map<*, *>) {
                     r.total = 100
@@ -935,7 +946,7 @@ class CacheWorker(
                     "op" to if (plan.op == "resume") "full" else plan.op,
                     "done" to r.done, "total" to total, "left" to maxOf(0L, total - r.done), "pct" to r.pct) +
                     saved.orEmpty().entries.associate { it.key.toString() to it.value } + mapOf(
-                    "run" to plan.run, "running" to null, "beat" to now(), "why" to "failed", "errors" to r.errors)
+                    "run" to plan.run, "running" to null, "beat" to now(), "why" to "failed", "failure_reason" to r.failureReason, "errors" to r.errors)
             }
             write(File(mirrorDir, "status.lua"), LuaValue.encode(state))
             summary(plan, "failed", r, (state["done"] as? Number)?.toLong() ?: r.done, state = state)
@@ -974,7 +985,11 @@ class CacheWorker(
                 body.entries.associate { it.key.toString() to it.value } + ("_bulkBytes" to reply.body.size.toLong())
             }, { yieldTo(); checkpoint() }, { File(mirrorDir, "stop").isFile }, now, { pct ->
                 r.pct = pct.toLong(); r.done = pct.toLong(); writeStatus(r, true)
-            }, log, dataRoom={growth -> plan.limit==null || room(r,growth,false,st.fileBytes())})
+            }, log, dataRoom={growth -> plan.limit==null || room(r,growth,false,st.fileBytes())},
+                workProgress = { phase, done, total, eta ->
+                    r.phase = phase; r.phaseDone = done; r.phaseTotal = total; r.phaseEta = eta
+                    writeStatus(r, true)
+                }, failureReason = { r.failureReason = it })
             val why = fast.run()
             if (why == "storage limit") r.limitNote = mapOf("at" to now(), "limit" to plan.limit,
                 "text" to "Storage limit reached. Protected offline data is kept. Raise the limit in BookSync settings, then try Full refresh again.")

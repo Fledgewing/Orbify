@@ -37,11 +37,14 @@ function Badge.long(s, pct)
     local parts = { string.format(_("Full refresh · %d%%"), pct or 0) }
     if s.state == "queued" then table.insert(parts, _("Queued"))
     elseif s.state == "started" then table.insert(parts, _("Starting")) end
-    local total = math.max(tonumber(s.total) or 0, tonumber(s.done) or 0)
-    if total > 0 then table.insert(parts, string.format(_("%s of %s"), Cache.count(s.done or 0), Cache.count(total))) end
-    local eta = tonumber(s.eta_s)
+    local bulk = s.engine == "bulk"
+    local total = bulk and (tonumber(s.phase_total) or 0) or math.max(tonumber(s.total) or 0, tonumber(s.done) or 0)
+    if bulk and s.phase then table.insert(parts, s.phase) end
+    if total > 0 then table.insert(parts, string.format(_("%s of %s"), Cache.count(bulk and s.phase_done or s.done or 0), Cache.count(total))) end
+    local eta = bulk and tonumber(s.phase_eta_s) or (not bulk and tonumber(s.eta_s))
     if eta and eta > 0 then
-        table.insert(parts, eta < 90 and _("about 1 min left") or string.format(_("about %d min left"), math.floor(eta / 60 + 0.5)))
+        local text = eta < 90 and _("about 1 min left") or string.format(_("about %d min left"), math.floor(eta / 60 + 0.5))
+        table.insert(parts, bulk and (text .. _(" in this phase")) or text)
     end
     local errors = (tonumber(s.errors) or 0) + (tonumber(s.skipped) or 0)
     if errors > 0 then table.insert(parts, string.format(errors == 1 and _("%d error") or _("%d errors"), errors)) end
@@ -82,7 +85,7 @@ local function widgetClass()
         local sw, sh = Device.screen:getWidth(), Device.screen:getHeight()
         local face = Font:getFace("xx_smallinfofont")
         local inner
-        if self.expanded then
+        if self.expanded or self.wrap then
             inner = TextBoxWidget:new{ text = self.text, face = face, width = math.floor(sw * 0.6) }
         else
             inner = TextWidget:new{ text = self.text, face = face }
@@ -117,7 +120,7 @@ end
 
 -- Shows or changes the badge. -- gate: the Full refresh badge, the user's one exception (sqlite-cache.md "Progress display")
 function Badge.draw()
-    local text = Badge.expanded and Badge.long(Badge.status, Badge.pct) or Badge.text_now or Badge.short(Badge.pct, Badge.status)
+    local text = Badge.text_now or (Badge.expanded and Badge.long(Badge.status, Badge.pct) or Badge.short(Badge.pct, Badge.status))
     Badge.history = Badge.history or {}
     if Badge.widget and Badge.widget.text == text and Badge.widget.expanded == Badge.expanded then return end
     table.insert(Badge.history, text)
@@ -127,12 +130,12 @@ function Badge.draw()
     if Badge.widget then
         local w = Badge.widget
         local old = w.dimen
-        w.text, w.expanded = text, Badge.expanded
+        w.text, w.expanded, w.wrap = text, Badge.expanded, Badge.text_now ~= nil
         pcall(w.build, w)
         dirty(w, old)
         return
     end
-    local okn, w = pcall(W.new, W, { text = text, expanded = Badge.expanded })
+    local okn, w = pcall(W.new, W, { text = text, expanded = Badge.expanded, wrap = Badge.text_now ~= nil })
     if not okn or not w then return end
     Badge.widget = w
     UIManager:show(w, "fast") -- gate: the Full refresh badge, the user's one exception (sqlite-cache.md "Progress display")
