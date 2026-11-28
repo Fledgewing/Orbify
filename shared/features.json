@@ -1370,7 +1370,7 @@
       "platforms": {
         "android": {
           "status": "supported",
-          "note": "Owned Smart Home and companion-materialized local state Slice X1: signed-out local reading does not block Home; every KOReader Home recovery carries an explicit Home command. Opening the companion app retains its own visible task root. HOMEED: painted Home input/cover nodes survive unchanged publications after edit; placed Lists/Want to read retain empty states; editor controls reserve a bottom band. Header Settings gear is a review proposal pending maintainer approval.",
+          "note": "Owned Smart Home and companion-materialized local state Slice X1: signed-out local reading does not block Home; every KOReader Home recovery carries an explicit Home command. Opening the companion app retains its own visible task root. HOMEED: painted Home input/cover nodes survive unchanged publications after edit; placed Lists/Want to read retain empty states; editor controls reserve a bottom band. The maintainer-approved header Settings gear opens BookSync settings directly; More retains Browse library and Edit Home.",
           "reason": null,
           "evidence": [
             {

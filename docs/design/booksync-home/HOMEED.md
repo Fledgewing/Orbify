@@ -1,7 +1,7 @@
-# HOMEED review proposal
+# HOMEED: Home editing and settings access
 
-Status: fixes implemented on `fix/home-edit`; header gear awaits maintainer gallery approval.
-Base and proposed PR target: `feature/0.12.1`. No PR is opened for this design review.
+Status: header with the settings gear approved by the maintainer; fixes implemented on `fix/home-edit`.
+Base and PR target: `feature/0.12.1`. Latest target changes are merged before opening the PR.
 
 The M8C Home header keeps the approved title and freshness at the left. Search moves
 62 design units left to make room for a 52×52 circular gear between Search and More,
@@ -12,7 +12,7 @@ The existing approved header is the reference, with this explicitly requested ch
 
 | Platform | HOMEED outcome |
 |---|---|
-| KOReader Android | Keep painted Home nodes after unchanged publications; retain placed empty Lists and Want to read; separate editor control band; proposed header gear. |
+| KOReader Android | Keep painted Home nodes after unchanged publications; retain placed empty Lists and Want to read; separate editor control band; approved header gear. |
 | X4 Pro | Deferred under the Android-first Home ruling: native firmware host/editor and header integration remain on the roadmap. |
 | X4 | Deferred under the Android-first Home ruling: native firmware controls require their own implementation. |
 | X3 | Deferred under the Android-first Home ruling: retain the planned Settings-list editor fallback given flash limits. |
@@ -66,6 +66,8 @@ gear and the More sheet. Lua regression tests fail against the original host for
 the unchanged-tree, missing-empty-tile and settings-discovery cases.
 
 Gallery: scratchpad `fx/HOMEED/index.html`, beside the approved Home gallery.
+Reviewed comparison images and native receipts are also saved in
+[`docs/review/HOMEED`](../../review/HOMEED/README.md).
 Remaining visual differences are fixture content and data, native bundled fonts
-and rendering, and the intentional smaller edit grid / proposed added gear.
+and rendering, and the intentional smaller edit grid / approved added gear.
 No physical reader or external BookOrbit endpoint is used.

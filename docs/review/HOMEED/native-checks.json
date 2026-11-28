@@ -1,0 +1,18 @@
+{
+  "size": [
+    1404,
+    1872
+  ],
+  "dpi": 300,
+  "checks": [
+    "Done and Android Back release editor input",
+    "unchanged publication retains painted tree",
+    "covers ready before and after edit exit and unchanged publication",
+    "real Android Search tap after both exits",
+    "placed unavailable Lists and Want to read render empty",
+    "real Android gear tap opens settings",
+    "overflow omits BookSync settings"
+  ],
+  "server": "fake ServerAdapter",
+  "render": "native KOReader"
+}
