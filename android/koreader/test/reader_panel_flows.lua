@@ -22,8 +22,8 @@ return function(here, test, ok, eq, audit)
             onTapShowMenu=function(_,...) W.stock_taps=(W.stock_taps or 0)+1;W.tap_args=W.E.UIUtil.pack(...);return "native-tap" end,
             onSwipeShowMenu=function() W.stock_swipes=(W.stock_swipes or 0)+1;return "native-swipe" end}
         local Config={onShowConfigMenu=function() W.stock_config=true end,
-            onTapShowConfigMenu=function(self) return self:onShowConfigMenu() end,
-            onSwipeShowConfigMenu=function(self) return self:onShowConfigMenu() end}
+            onTapShowConfigMenu=function(self) if self.activation_menu~="swipe" then return self:onShowConfigMenu() end end,
+            onSwipeShowConfigMenu=function(self,ges) if self.activation_menu~="tap" and ges.direction=="north" then return self:onShowConfigMenu() end end}
         ui.config=setmetatable({ui=ui},{__index=Config})
         ui.menu=setmetatable({ui=ui},{__index=Menu})
         W.book={items={{key="opaque",title="The Moon",authors={"A"},progress=62,
@@ -99,6 +99,27 @@ return function(here, test, ok, eq, audit)
         end
         error("missing reader row "..text)
     end
+    test("bottom activation stays tap-only with native menus too",function()
+        local W,E=world();local ui=W.ui
+        ui.config.activation_menu="swipe";ui.menu.activation_menu="swipe"
+        E.Library.setReaderMenus(ui,false)
+        E.Library.installReaderMenus(ui)
+        eq(ui.config.activation_menu,"tap");eq(ui.menu.activation_menu,"swipe")
+    end)
+    test("bottom tap ignores swipe-only activation; bottom swipe never opens a menu",function()
+        local W,E=world();local ui=W.ui
+        ui.config.activation_menu="swipe"
+        E.Library.installReaderMenus(ui)
+        ui.config:onTapShowConfigMenu()
+        eq(E.ReaderPanel.sheet.screen,"reader-bottom-panel")
+        E.ReaderPanel.close()
+        ui.config:onSwipeShowConfigMenu({direction="north"})
+        eq(E.ReaderPanel.sheet,nil);eq(W.stock_config,nil)
+        eq(ui.config.activation_menu,"tap","only the live bottom configuration changes")
+        E.Library.setReaderMenus(ui,false)
+        ui.config:onSwipeShowConfigMenu({direction="north"});eq(W.stock_config,nil)
+        ui.config:onTapShowConfigMenu();ok(W.stock_config)
+    end)
     test("reader hooks: instance lifetime, repeated install, disable and third-party chain",function()
         local W,E=world();local ui=W.ui
         local first=ui.menu.onTapShowMenu

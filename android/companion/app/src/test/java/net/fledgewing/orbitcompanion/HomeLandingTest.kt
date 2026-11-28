@@ -32,6 +32,12 @@ class HomeLandingTest {
         EinkActivity.forgetPages()
         drain()
     }
+    @Test fun homeDispatcherHasItsOwnTaskAffinity() {
+        val pm=app.packageManager
+        val home=pm.getActivityInfo(android.content.ComponentName(app,HomeActivity::class.java),0)
+        val status=pm.getActivityInfo(android.content.ComponentName(app,StatusActivity::class.java),0)
+        assertNotEquals(status.taskAffinity,home.taskAffinity)
+    }
     @Test fun appIconKeepsItsCompanionTaskRootInFullMode() {
         val launch=app.packageManager.getLaunchIntentForPackage(app.packageName)!!
         assertEquals(StatusActivity::class.java.name,launch.component!!.className)

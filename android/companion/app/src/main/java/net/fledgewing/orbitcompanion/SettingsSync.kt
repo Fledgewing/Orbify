@@ -101,6 +101,7 @@ object SettingsSync {
     /** [s] normalised by the schema, or null when the schema refuses it (it is then ignored, never defaulted). */
     fun fromWire(d: SettingDef, s: String?): String? {
         if (s == null) return null
+        if (d.key == "home_button" && s in ServerAdapters.connector.retiredHomeModeKeys) return HomeButton.LIBRARY.key
         return when (d.type) {
             "bool" -> when (s) { "1", "true" -> "1"; "0", "false" -> "0"; else -> null }
             "choice" -> s.takeIf { v -> d.values.any { it.first == v } }

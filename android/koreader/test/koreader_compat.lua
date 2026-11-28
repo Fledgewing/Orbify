@@ -62,7 +62,7 @@ local NEEDS = {
     { "frontend/apps/reader/modules/readerbookmark.lua", { "onShowBookmark", "onToggleBookmark", "getBookmarkPageNumber", "getBookmarkPageString", "gotoBookmark" } },
     { "frontend/apps/reader/modules/readergoto.lua", { "onShowGotoDialog" } },
     { "frontend/apps/reader/modules/readersearch.lua", { "onShowFulltextSearchInput" } },
-    { "frontend/apps/reader/modules/readerconfig.lua", { "onShowConfigMenu", "onCloseConfigMenu", "onTapShowConfigMenu", "onSwipeShowConfigMenu" } },
+    { "frontend/apps/reader/modules/readerconfig.lua", { "onShowConfigMenu", "onCloseConfigMenu", "onTapShowConfigMenu", "onSwipeShowConfigMenu", { "activation_menu", T } } },
     { "frontend/apps/reader/modules/readerrolling.lua", { "onGotoPercent", "onGotoNextChapter", "onGotoPrevChapter", "onSetStatusLine", {"current_page", F} } },
     { "frontend/apps/reader/modules/readerpaging.lua", { "onGotoPercentage", "onGotoNextChapter", "onGotoPrevChapter" } },
     { "frontend/apps/reader/modules/readerfont.lua", { "onSetFontSize" } },

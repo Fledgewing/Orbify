@@ -254,7 +254,7 @@ end
 function W.companionCall(method, extras)
     local function answer(t) return { kind = "bundle", extras = t } end
     if method:match("%.call%.LIBRARY_BOOTSTRAP$") then
-        return answer({ok="1",body='{plugins={"bookorbit"},modules={"bookorbit_api"},settings_key="bookorbit",home_key="bookorbit",row_count=1}'})
+        return answer({ok="1",body='{plugins={"bookorbit"},modules={"bookorbit_api"},settings_key="bookorbit",home_key="booksync",retired_home_keys={"bookorbit"},row_count=1}'})
     end
     if method:match("%.call%.STATUS$") then
         W.last_status = extras

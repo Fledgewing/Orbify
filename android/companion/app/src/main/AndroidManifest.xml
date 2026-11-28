@@ -34,9 +34,11 @@
         android:supportsRtl="true"
         android:theme="@style/Orbit">
 
-        <!-- HOME: invisible; starts KOReader with "home", or shows the launcher page. -->
+        <!-- HOME owns a separate task: a retained Status/Launcher task root must never
+             satisfy a system Home press without delivering it to HomeDecider. -->
         <activity
             android:name=".HomeActivity"
+            android:taskAffinity="net.fledgewing.orbitcompanion.home"
             android:clearTaskOnLaunch="true"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|density|fontScale|uiMode"
             android:excludeFromRecents="true"

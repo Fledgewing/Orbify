@@ -71,7 +71,11 @@ end
 -- One additive Android 0.12 cutover; all other settings and ledgers stay untouched.
 -- No saved layout is rewritten: absent layouts use Layout.default() (M8C Home / Stats).
 function HomePlan.migrate012(settings)
-    if settings.home_012_migrated then return false end
+    local repaired=false
+    for _,key in ipairs(HomePlan.retiredHomeKeys or {}) do
+        if settings.home_button==key then settings.home_button=HomePlan.SERVER_HOME;repaired=true end
+    end
+    if settings.home_012_migrated then return repaired end
     local upgrade = next(settings) ~= nil
     settings.home_screen = "booksync"
     settings.news_012_pending = upgrade
