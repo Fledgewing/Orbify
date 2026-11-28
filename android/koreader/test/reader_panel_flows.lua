@@ -963,6 +963,45 @@ return function(here, test, ok, eq, audit)
         local m=E.Library.readerMetadata(ui);eq(m.total_pages,200);eq(m.description,"Native EPUB description")
     end)
 
+    test("Book info: embedded cover is loaded once per open and released once across rebuilds",function()
+        local W,E=world();local loads,frees=0,0
+        W.book.items[1].cover_path="/cache/library-cover.png"
+        local image
+        W.ui.document.getCoverPageImage=function()
+            loads=loads+1;image={free=function() frees=frees+1 end};return image
+        end
+        E.ReaderPanel.show(W.ui,"reader-top-panel");eq(loads,0)
+        E.ReaderPanel.show(W.ui,"book-info")
+        local s=E.ReaderPanel.sheet;eq(loads,1);eq(s.document_cover,image)
+        local borrowed=0
+        local function visit(w)
+            if type(w)~="table" then return end
+            if w.image==image then eq(w.image_disposable,false);borrowed=borrowed+1 end
+            for _,v in ipairs(w) do visit(v) end
+        end
+        visit(s);eq(borrowed,1,'the cover image replaces the text placeholder')
+        E.ReaderPanel.show(W.ui,"book-info",nil,s)
+        eq(loads,1);eq(frees,0);eq(s.document_cover,image)
+        s:free();s:onCloseWidget();eq(frees,1)
+        E.ReaderPanel.close()
+        E.ReaderPanel.show(W.ui,"book-info");eq(loads,2)
+        E.ReaderPanel.sheet:onCloseWidget();eq(frees,2)
+    end)
+    test("Book info: absent or unreadable embedded cover retains the library fallback",function()
+        for _,getter in ipairs({function() return nil end,function() error('invalid embedded image') end}) do
+            local W,E=world();W.book.items[1].cover_path="/cache/library-cover.png"
+            W.ui.document.getCoverPageImage=getter
+            E.ReaderPanel.show(W.ui,"book-info")
+            local s=E.ReaderPanel.sheet;eq(s.document_cover,nil)
+            local found=false
+            local function visit(w)
+                if type(w)~="table" then return end
+                if w.file=="/cache/library-cover.png" then found=true end
+                for _,v in ipairs(w) do visit(v) end
+            end
+            visit(s);ok(found)
+        end
+    end)
     test("reader panels: signed-out unindexed open book uses native scalars and cached pace",function()
         local W,E=world();W.caps={};W.book={items={{stats={reading_seconds=3900,pages_read=6,started="23 Nov 2026"}}}}
         local ui=W.ui

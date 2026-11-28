@@ -220,6 +220,13 @@ end
 -- Open-document scalars are authoritative, even before indexing or sign-in. These
 -- reads touch only native in-memory state; the worker still owns saved statistics
 -- and bounded marker projection.
+-- Explicit Book info action only; use the already open native document. The
+-- sheet owns this buffer, not a library/cache path or a renderer repaint.
+function Library.readerCover(ui)
+    if not (ui and ui.document and ui.document.getCoverPageImage) then return nil end
+    local ok,image=pcall(ui.document.getCoverPageImage,ui.document)
+    return ok and image or nil
+end
 function Library.readerMetadata(ui)
     local props={}
     for k,v in pairs(ui.doc_props or {}) do props[k]=v end

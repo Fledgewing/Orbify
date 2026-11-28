@@ -462,7 +462,11 @@ signed-out files outside indexed roots). Native totals and `started_date` (ISO)
 / `started` (display date) win; library values are fallbacks. The UI reads current
 document properties through `getProps()` and converts at most 4096 bytes of the
 description HTML with KOReader's own utility. It does not substitute session-only
-`book_read_time` for the database's lifetime total. Joins and SQLite aggregation
+`book_read_time` for the database's lifetime total. Book info also asks the already
+open document for its embedded cover once per user-opened sheet; the sheet owns
+that in-memory image through refreshes and releases it on close. A saved library
+cover or text placeholder is used when the native document has no cover. This
+adds no cover export, file write or background document open. Joins and SQLite aggregation
 run in the companion; no metadata file or statistics database is parsed by the reader UI. The
 `progress.syncCurrent` capability advertises the existing explicit Sync action
 through the companion’s sole sync owner (the legacy writer is retired). See

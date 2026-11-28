@@ -12,6 +12,7 @@ import sys
 import tempfile
 import time
 import zipfile
+from PIL import Image, ImageDraw, ImageFont
 sys.dont_write_bytecode=True
 from run import Emulator, ROOT, PACKAGE
 
@@ -45,6 +46,17 @@ def review(d,out):
                     text=data.decode().replace('<dc:title>'+html.escape(book['title'])+'</dc:title>','<dc:title>The Unindexed Notebook</dc:title>')
                     text=text.replace('</metadata>','<dc:description>'+html.escape('<p>A notebook found beside the orchard. A reader follows its <em>handwritten clues</em> & discovers why each ordinary day deserves to be remembered.</p>')+'</dc:description></metadata>')
                     data=text.encode()
+                if item.filename=='OEBPS/cover.png':
+                    cover=Image.new('RGB',(360,540),'#d0d0d0');draw=ImageDraw.Draw(cover)
+                    draw.rectangle((16,16,343,523),outline='black',width=4)
+                    for font_path in ['/System/Library/Fonts/Supplemental/Georgia.ttf','/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf']:
+                        try:face=ImageFont.truetype(font_path,32);break
+                        except OSError:pass
+                    else:face=ImageFont.load_default(size=32)
+                    for j,line in enumerate(['THE','UNINDEXED','NOTEBOOK']):draw.text((180,84+j*48),line,font=face,fill='black',anchor='mt')
+                    draw.rectangle((70,290,290,445),fill='#333333')
+                    for y in range(315,430,24):draw.line((94,y,266,y),fill='white',width=3)
+                    encoded=io.BytesIO();cover.save(encoded,format='PNG');data=encoded.getvalue()
                 result.writestr(item,data)
         d.shell('mkdir','-p','/sdcard/Documents');d.push(target,BOOK)
     d.command('Library.open({local_path='+json.dumps(BOOK)+'});return true')
@@ -68,14 +80,16 @@ def review(d,out):
     d.wait_driver();d.wait_companion()
     d.command('Library.companion.setupLater();Library.open({local_path='+json.dumps(BOOK)+'});return true')
     wait('local ui=liveUI();return ui and ui.document and ui.document.file=='+json.dumps(BOOK)+' and "ready" or "pending"')
-    d.command('ReaderPanel.show(liveUI(),"book-info");return true')
+    d.command('local doc=liveUI().document;doc._nitsCover=doc.getCoverPageImage;doc._nitsCoverCalls=0;doc.getCoverPageImage=function(self,...) self._nitsCoverCalls=self._nitsCoverCalls+1;return self:_nitsCover(...) end;ReaderPanel.show(liveUI(),"book-info");return true')
     wait('local s=ReaderPanel.sheet;return s and s.model.started and s.model.time=="1 h 05 m" and "ready" or "pending"')
-    actual=d.command('local s=ReaderPanel.sheet;assert(LibraryAdapter.owner()=="device-local");assert(not s.model.key,"book must remain outside the indexed library roots");assert(s.model.title=="The Unindexed Notebook");assert(s.model.started=="23 Nov 2026",s.model.started);assert(s.model.description=='+json.dumps(DESCRIPTION)+',s.model.description);return s.model.started.." / "..s.model.time.." / "..s.model.description')
+    actual=d.command('local s=ReaderPanel.sheet;assert(LibraryAdapter.owner()=="device-local");assert(not s.model.key,"book must remain outside the indexed library roots");assert(s.document_cover and s.document_cover:getWidth()==360,"embedded document cover");assert(liveUI().document._nitsCoverCalls==1,"cold rebuild must reuse the cover");assert(s.model.title=="The Unindexed Notebook");assert(s.model.started=="23 Nov 2026",s.model.started);assert(s.model.description=='+json.dumps(DESCRIPTION)+',s.model.description);return s.model.started.." / "..s.model.time.." / "..s.model.description')
     shot('book-info-signed-out-unindexed')
     d.command('ReaderPanel.close();liveUI().statistics.book_read_time=0;liveUI().statistics.book_read_pages=0;ReaderPanel.show(liveUI(),"book-info");return true')
     wait('return ReaderPanel.sheet.model.time=="1 h 05 m" and "ready" or "pending"')
+    d.command('assert(ReaderPanel.sheet.document_cover);assert(liveUI().document._nitsCoverCalls==2);return true')
     shot('book-info-zero-session-counter')
-    (out/'checks.json').write_text(json.dumps({'signed_out':True,'unindexed_path':BOOK,'library_key':None,'first_read':'2026-11-23','reading_seconds':3900,'description':DESCRIPTION,'zero_session_keeps_saved_total':True,'actual':actual},indent=2)+'\n')
+    d.command('local s=ReaderPanel.sheet;ReaderPanel.close();assert(not s.document_cover,"sheet must release its native image on close");return true')
+    (out/'checks.json').write_text(json.dumps({'signed_out':True,'unindexed_path':BOOK,'library_key':None,'first_read':'2026-11-23','reading_seconds':3900,'description':DESCRIPTION,'zero_session_keeps_saved_total':True,'embedded_cover':True,'one_cover_decode_per_open':True,'actual':actual},indent=2)+'\n')
 
 if __name__=='__main__':
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('--serial',required=True);p.add_argument('--out',type=Path,required=True)
