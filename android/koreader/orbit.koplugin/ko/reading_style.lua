@@ -350,6 +350,10 @@ function Library.withNativeMenus(ui,work)
 end
 function Library.installReaderMenus(ui)
     if not (ui and ui.document) then return false end
+    -- ReaderConfig copies the global activate_menu preference. Keep its bottom
+    -- zone tap-only for this reader instance, including native-menu mode, so
+    -- edge Home swipes never open a second menu. The saved/top-menu preference stays.
+    if ui.config then ui.config.activation_menu="tap" end
     local previous=ui.booksync_reader_menu_hooks
     if not Library.readerMenusEnabled() then Library.restoreReaderMenus(ui);return false end
     if previous and previous.active and previous.menu==ui.menu and previous.config==ui.config then return #previous.hooks>0 end

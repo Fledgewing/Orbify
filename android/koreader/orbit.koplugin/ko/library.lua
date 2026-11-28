@@ -288,6 +288,14 @@ function Library:read(op, args)
     assert(self.seen[request] or #self.pending < Budgets.MAX_BATCH, "Library paint request budget exceeded")
     local result, decoded = LibraryAdapter.read(request,op,args.bytes,self.screen)
     if type(result)~="table" then result=nil end
+    if op=="storage.summary" then
+        local saved=LibraryAdapter.storageSnapshot
+        if saved and saved.owner==LibraryAdapter.owner() and saved.root==Library.downloadRoot()
+            and (not result or result.pending or result.folder~=saved.data.folder) then
+            local size=#Cache.encode(saved.data)
+            if size<=args.bytes then result,decoded=saved.data,size end
+        end
+    end
     local function charge(n, size)
         local call = counts(); call.rows, call.bytes, call.snapshotBytes = n, size, size
         assert(Budgets.check(Budgets.libraryWindow, call))
@@ -515,12 +523,18 @@ end
 function Library.downloadRoot()
     return G_reader_settings:readSetting("download_dir") or G_reader_settings:readSetting("home_dir") or Device.home_dir or G_reader_settings:readSetting("lastdir")
 end
-function Library:storage() return self:read("storage.summary",{limit=1,exclude_path=storagePath(),current_folder=Library.downloadRoot()}) end
+function Library:storage()
+    local result=self:read("storage.summary",{limit=1,exclude_path=storagePath(),current_folder=Library.downloadRoot()})
+    local owner=LibraryAdapter.owner()
+    if not result.pending and not result.error then LibraryAdapter.storageSnapshot={owner=owner,root=Library.downloadRoot(),data=result} end
+    return result
+end
 function Library:collections(offset,limit) return self:read("collections",{offset=offset or 0,limit=limit or 6}) end
 function Library.storageCommand(op,args,done)
     args.exclude_path=storagePath(); args.owner=LibraryAdapter.owner()
     return command(op,function() return deviceCommand(op,args,function(result)
         if op=="storage.folder" and result and not result.error and result.download_path then
+            LibraryAdapter.storageSnapshot={owner=args.owner,root=result.download_path,data=result}
             G_reader_settings:saveSetting("download_dir",result.download_path)
         end
     end,done) end)

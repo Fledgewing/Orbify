@@ -89,6 +89,12 @@ object SettingsStore {
                 cleanup.forEach { it.commit() }
                 if (moved.isNotEmpty()) OLog.i("settings: moved ${moved.joinToString(" ")} into the schema store")
             }
+            // Repair installs which already completed the 0.12/shared-settings migration.
+            // Keep its timestamp: this renames a value, not the reader's choice.
+            val home = values.getString("home_button", null)
+            if (home in ServerAdapters.connector.retiredHomeModeKeys) {
+                if (!values.edit().putString("home_button", HomeButton.LIBRARY.key).commit()) return
+            }
             migrated = true
         }
     }
