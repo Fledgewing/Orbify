@@ -2,13 +2,15 @@ package net.fledgewing.orbitcompanion
 
 import java.io.File
 import java.sql.Connection
-import java.sql.DriverManager
 import java.sql.PreparedStatement
 import java.sql.Types
+import java.util.Properties
 
 /** [Sql] over JDBC (xerial sqlite-jdbc): the plain JVM tests' SQLite, rollback journal like [AndroidSql]. */
 class JdbcSql(file: File, busyMs: Int = 2500) : Sql {
-    private val c: Connection = DriverManager.getConnection("jdbc:sqlite:${file.path}")
+    // DriverManager's one-time service discovery can first run in a Robolectric sandbox.
+    // Open with this classloader's driver so plain JVM tests do not depend on test order.
+    private val c: Connection = org.sqlite.JDBC().connect("jdbc:sqlite:${file.path}", Properties())
 
     init {
         c.createStatement().use { it.execute("PRAGMA busy_timeout=$busyMs") }

@@ -95,16 +95,16 @@ reader_jobs = jobs_of(release_tests)
 gate = reader_jobs.get("reader-required", "")
 if not all(piece in gate for piece in ["needs: reader-startup", "always()", 'test "$READER_RESULT" = success']):
     errors.append("release-tests: required reader gate must reject skipped/failed startup flows")
-if '"android/koreader/**"' not in release_tests.split("  workflow_call:")[0]:
-    errors.append("release-tests: plugin PRs must run reader flows")
 if "grep -q ORBIT_REQUIRE_READER_FLOWS" not in reader_jobs.get("reader-startup", ""):
     errors.append("release-tests: old tags must not silently ignore the required-scenario flag")
-# Overlay patches form one ordered stack: changing 0055 can break 0056 even when
-# CrossInk's pin is unchanged. Exercise the whole stack for every overlay PR.
+# PR gates cover every base branch and path, including feature/*, companion-only
+# changes, and the entire ordered overlay stack. Do not silently narrow the trigger.
 pr_trigger = release_tests.split("  pull_request:\n", 1)[1].split("  workflow_call:", 1)[0]
-for path in ["xteink/overlay/**", "xteink/scripts/**", "tools/upstreams.lock"]:
-    if f'"{path}"' not in pr_trigger:
-        errors.append(f"release-tests: PRs touching {path} must exercise the overlay stack")
+if re.search(r"^\s+(?:branches(?:-ignore)?|paths(?:-ignore)?):", pr_trigger, re.M):
+    errors.append("release-tests: every PR, including feature/*, must run all release stages without branch/path filters")
+android_tests = reader_jobs.get("android", "")
+if "run: ./gradlew --no-daemon testDebugUnitTest </dev/null" not in android_tests or "inputs.platform || 'all'" not in android_tests:
+    errors.append("release-tests: PRs must run the full companion JVM suite, as releases do")
 simulator = reader_jobs.get("xteink", "")
 if "run: orbify/xteink/scripts/apply.sh upstream" not in simulator or "inputs.platform || 'all'" not in simulator:
     errors.append("release-tests: simulator PR jobs must apply the complete overlay")
