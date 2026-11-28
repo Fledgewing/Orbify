@@ -1,0 +1,11 @@
+{
+  "size": [
+    1404,
+    1872
+  ],
+  "dpi": 300,
+  "drafts": "native editor Back commits each field",
+  "submit": "native save button to fixture ServerAdapter",
+  "editor": "single visible line; field and Done above docked keyboard",
+  "upgrade": "native public-state rendering; encrypted import/idempotency/redaction verified by JVM tests"
+}

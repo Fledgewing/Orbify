@@ -13,6 +13,7 @@ return function(here, test, ok, eq, audit)
         function Widget:getSize() return {w=self.width or self.max_width or self.dimen and self.dimen.w or 20,h=self.height or self.dimen and self.dimen.h or 20} end
         function Widget:onShowKeyboard() end
         function Widget:getSize() return {w=self.width or self.dimen and self.dimen.w or math.min(self.max_width or 100,#(self.text or "")*7),h=self.height or self.dimen and self.dimen.h or 20} end
+        function Widget:getBaseline() return self.bold and 15 or 14 end
         function Widget:getText() return self.text or "" end
         function Widget:onCloseKeyboard() end
         function Widget:getInputText() return self.input or "" end
@@ -35,7 +36,7 @@ return function(here, test, ok, eq, audit)
         local E=setmetatable({now_s=function() return 1 end, log=function(s) W.logs[#W.logs+1]=s end,
             S={clean_menus=true}, G_reader_settings={readSetting=function() return nil end}, saveSettings=function() end,
             BatteryUI={show=function() W.battery_opened=true end},
-            state={}, OrbitAndroid={menuItems=function() return {} end,onCloseWidget=function() end},
+            state={}, OrbitAndroid={onReaderReady=function() end,menuItems=function() return {} end,onCloseWidget=function() end},
             LibraryAdapter={readerPosition=function() return W.native end,read=function(request)
                 local a=W.E.Cache.decode(request); W.reads[#W.reads+1]=a.op
                 if a.op=="reader" then W.native_input=a.native_progress end
@@ -57,12 +58,19 @@ return function(here, test, ok, eq, audit)
         E.require=function(name)
             if name=="device" then return {hasFrontlight=function() return W.hardware end,hasNaturalLight=function() return W.warmth_supported end,
                 getPowerDevice=function() return W.power end,screen={getWidth=function() return 600*(W.scale or 1) end,getHeight=function() return 800*(W.scale or 1) end,scaleBySize=function(_,n) return math.ceil(n*(W.scale or 1)) end}} end
-            if name=="document/credocument" then return {engineInit=function() return {getFontFaceFilenameAndFaceIndex=function(face) return face .. ".ttf",0 end} end} end
+            if name=="document/credocument" then return {engineInit=function() return {getFontFaces=function() return W.fonts or {} end,getFontFaceFilenameAndFaceIndex=function(face) if face==W.missing_font then return nil end;return face .. ".ttf",W.font_indexes and W.font_indexes[face] or 0 end} end} end
             if name=="ui/event" then return {new=function(_,name,...) return {name=name,...} end} end
             if name=="apps/reader/modules/readermenu" then return Menu end
             if name=="apps/reader/modules/readerconfig" then return Config end
             if name=="ui/geometry" or name=="ui/gesturerange" then return {new=function(_,t) return t end} end
-            if name=="ui/font" then return {getFace=function() return W.face end} end
+            if name=="ui/font" then return {getFace=function(_,path,size,index)
+                if path==W.broken_font then error("unrenderable font") end
+                if W.preview_fonts then
+                    W.font_requests=W.font_requests or {};W.font_requests[#W.font_requests+1]=path
+                    return setmetatable({path=path,size=size,index=index},{__index=W.face})
+                end
+                return W.face
+            end} end
             if name=="ffi/blitbuffer" then return {COLOR_BLACK=0,COLOR_WHITE=1,COLOR_LIGHT_GRAY=2,Color8=function(n) return n end} end
             if name:match("^ui/widget/") then return Widget end
             return require(name)
@@ -200,6 +208,15 @@ return function(here, test, ok, eq, audit)
         E.ReaderPanel.show(W.ui,"reader-top-panel")
         for _,r in ipairs(E.ReaderPanel.sheet:rows()) do ok(r.text~="Sync") end
         ok(row(E,"Battery estimate not available yet"))
+        local mark,gear,stock
+        for _,control in ipairs(E.ReaderPanel.sheet.focus_controls) do
+            if control.text=="Add bookmark" then mark=control elseif control.text=="BookSync settings" then gear=control
+            elseif control.text=="KOReader menu" then stock=control end
+        end
+        eq(mark.overlap_offset[1],math.floor(608*600/702+.5),"bookmark stays at right margin without Sync")
+        eq(gear.overlap_offset[1],math.floor(546*600/702+.5))
+        eq(stock[1].background,1,"native menu uses the same outline circle as its peers")
+
         W.caps={progress={syncCurrent=true}}
         E.ReaderPanel.show(W.ui,"reader-top-panel")
         local sync=row(E,"Sync"); sync.action()
@@ -212,8 +229,8 @@ return function(here, test, ok, eq, audit)
         E.ReaderPanel.close(); local shown=#W.shown; local dirty=W.dirty
         W.done(true,"Synced"); eq(#W.shown,shown); eq(W.dirty,dirty)
         W.missing=true; E.ReaderPanel.show(W.ui,"book-info")
-        ok(row(E,"Progress not saved yet")); ok(row(E,"Reading time: not saved yet"))
-        eq(E.ReaderPanel.sheet.model.progress,nil)
+        ok(row(E,"62% read")); ok(row(E,"Reading time: not saved yet"))
+        eq(E.ReaderPanel.sheet.model.progress,.62)
         local poll=W.poll; E.ReaderPanel.close(); shown=#W.shown
         poll(); eq(#W.shown,shown,"cold completion never reopens the book overlay")
         E.ReaderPanel.show(W.ui,"book-info"); local sheet=E.ReaderPanel.sheet
@@ -338,11 +355,11 @@ return function(here, test, ok, eq, audit)
         W.controls={items={{marked=true}}}; E.ReaderPanel.show(W.ui,"reader-top-panel")
         ok(row(E,"Remove bookmark"))
         W.controls={items={},pending=true}; E.ReaderPanel.show(W.ui,"reader-bottom-panel")
-        ok(row(E,"Position not available yet")); ok(row(E,"Chapters not available yet"))
+        ok(row(E,"p. 124 of 200 · 62%")); ok(E.ReaderPanel.sheet.native.chapter)
         local poll=W.poll; E.ReaderPanel.close(); local before=#W.shown; poll(); eq(#W.shown,before)
         E.ReaderPanel.show(W.ui,"reader-bottom-panel"); local sheet=E.ReaderPanel.sheet
         W.controls={items={{position="p. 1 of 200 · 1%",chapter="Chapter 1 of 6"}}}; W.poll()
-        eq(E.ReaderPanel.sheet,sheet); ok(row(E,"p. 1 of 200 · 1%"))
+        eq(E.ReaderPanel.sheet,sheet); ok(row(E,"p. 124 of 200 · 62%"))
         local b=E.Budgets.get("screens","reader-bottom-panel")
         eq(b.rows,2); eq(b.bytes,32768); eq(b.spawns,0); eq(b.network,0); eq(b.roundTrips,1)
         eq(E.ReaderPanelPlan.fontSize(27,1),16); eq(E.ReaderPanelPlan.fontSize(16,-1),27)
@@ -421,6 +438,39 @@ return function(here, test, ok, eq, audit)
             end
         end
     end)
+    test("reader quick controls: inline footer shares a baseline and light lanes share a centre",function()
+        for _,scale in ipairs({1,2.34}) do
+            local W,E=world();W.scale=scale;local ui=styleReader(W)
+            W.hardware=true;W.warmth_supported=true
+            W.power={frontlightIntensity=function() return 30 end,frontlightWarmth=function() return 40 end}
+            E.ReaderPanel.show(ui,"reader-bottom-panel")
+            local sheet=E.ReaderPanel.sheet;local texts,icons,sliders={},{},{}
+            local function walk(node,x,y)
+                if type(node)~="table" then return end
+                local offset=node.overlap_offset or {0,0};x=x+offset[1];y=y+offset[2]
+                if node.text and not node.callback then texts[node.text]={node=node,x=x,y=y} end
+                if node.file then icons[node.file:match("([^/]+)%.svg$")]={node=node,x=x,y=y} end
+                if node.onKitTap and node.text and node.text:match(" · [34]0$") then sliders[#sliders+1]={node=node,x=x,y=y} end
+                for _,child in ipairs(node) do walk(child,x,y) end
+            end
+            walk(sheet.frame[1],0,0)
+            local title=texts["More reading settings…"];local subtitle=texts["KOReader's style menu"];local edit=texts["Edit presets"]
+            local baseline=title.y+title.node:getBaseline()
+            eq(subtitle.y+subtitle.node:getBaseline(),baseline)
+            eq(edit.y+edit.node:getBaseline(),baseline)
+            eq(subtitle.node.bold,false);ok(subtitle.node.fgcolor~=title.node.fgcolor)
+            ok(subtitle.x>title.x+title.node:getSize().w,"subtitle follows measured title")
+            local p=E.BookSyncUI.new().px
+            eq(edit.x+edit.node:getSize().w,p(660),"Edit presets ends at right margin")
+            eq(#sliders,2)
+            for i,name in ipairs({"sun","moon"}) do
+                local cy=sliders[i].y+sliders[i].node:getSize().h/2
+                ok(math.abs(icons[name].y+icons[name].node:getSize().h/2-cy)<=1)
+                local value=texts[i==1 and "30" or "40"]
+                ok(math.abs(value.y+value.node:getSize().h/2-cy)<=1)
+            end
+        end
+    end)
     test("reader quick controls: hardware sliders, preset destination, size units and native bookmark",function()
         local W,E=world(); local ui=styleReader(W)
         W.hardware=true; W.warmth_supported=true
@@ -441,6 +491,16 @@ return function(here, test, ok, eq, audit)
         end
         eq(table.concat(headings,","),"Font,Size · 22 pt,Margins,Line spacing,Contrast,Status bar")
         eq(#controls,2); controls[1].set(60); eq(W.light,60); controls[2].set(70); eq(W.warmth,70)
+        -- Tap the full track away from the knob, including both endpoints.
+        local light
+        for _,control in ipairs(sheet.focus_controls) do if control.text==controls[1].text then light=control end end
+        ok(light);ok(light.dimen.h>=44*600/702,"light has a full finger-height hit area")
+        light.dimen.x=100
+        for _,fraction in ipairs({0,.25,.75,1}) do
+            light:onKitTap(nil,{pos={x=100+light.dimen.w*fraction,y=light.dimen.h/2}})
+            eq(W.light,math.floor(fraction*100+.5))
+        end
+
         E.state.module={showSettings=function(_,group) W.settings_group=group end}
         row(E,"Edit presets").action(); eq(W.settings_group,"reading"); eq(E.ReaderPanel.sheet,nil)
         ui.font.onSetFontSize=function(_,n) W.size=n; return true end
@@ -608,10 +668,75 @@ return function(here, test, ok, eq, audit)
         end
         ui.font.font_face="Fixture Serif"; local previous=E.Library.readingCopy(ui)
         E.CustomReading.open("font",ui)
-        local rows=E.CustomReading.editor:rows(); eq(#rows,12,"copied face fits the editor budget")
-        eq(rows[3].face,"Fixture Serif"); eq(rows[3].text,"● Fixture Serif (copied)")
+        local rows=E.CustomReading.editor:rows(); eq(#rows,13,"missing face fits the editor budget")
+        eq(rows[3].face,"Fixture Serif"); eq(rows[3].text,"● Fixture Serif (unavailable)")
         E.CustomReading.close(); E.Library.readingSave(previous,ui)
         eq(E.Library.readingCustom().face,nil); eq(E.Library.readingCustom().fontIndex,4,"Undo keeps the previous font index")
+    end)
+
+    test("Custom font labels: visible registered faces render in their own font; missing/broken faces use UI",function()
+        local W,E=world();W.preview_fonts=true
+        W.fonts={"Abel","Bookerly","Broken","Missing","Off-page"}
+        W.broken_font="Broken.ttf";W.missing_font="Missing";W.font_indexes={Bookerly=2}
+        E.CustomReading.open("font",nil)
+        local function label(node,text)
+            if type(node)~="table" then return end
+            if node.text==text and node.face then return node end
+            for _,child in ipairs(node) do local found=label(child,text);if found then return found end end
+        end
+        eq(label(E.CustomReading.editor,"Abel").face.path,"Abel.ttf")
+        eq(label(E.CustomReading.editor,"Bookerly").face.path,"Bookerly.ttf")
+        eq(label(E.CustomReading.editor,"Bookerly").face.index,2)
+        local fallback=E.BookSyncUI.new().tokens.face.ui
+        eq(label(E.CustomReading.editor,"Broken").face.path,fallback)
+        eq(label(E.CustomReading.editor,"Missing").face.path,fallback)
+        for _,path in ipairs(W.font_requests) do ok(path~="Off-page.ttf","no off-page font loading") end
+        E.CustomReading.close()
+    end)
+
+    test("Custom fonts: native list sorted and deduplicated, paged from settings and panel, selected by face",function()
+        local W,E=world(); local ui=styleReader(W)
+        W.fonts={"Zulu","Bookerly","alpha","Bookerly","Delta","Echo","Foxtrot","Gamma","Hotel","India","Juliet"}
+        local nativeFirst=W.fonts[1]
+        local list=E.Library.readingFonts()
+        eq(list[1],"alpha"); eq(list[2],"Bookerly"); eq(#list,10);eq(W.fonts[1],nativeFirst)
+        E.CustomReading.settingsRows(ui)[2].callback()
+        local function faceRow(face)
+            for _,r in ipairs(E.CustomReading.editor:rows()) do if r.face==face then return r end end
+        end
+        local function pageRow()
+            for _,r in ipairs(E.CustomReading.editor:rows()) do if r.kind=="font-page" then return r end end
+        end
+        eq(pageRow().text,"Installed fonts · 1 / 3");ok(faceRow("Bookerly"));ok(not faceRow("Zulu"))
+        faceRow("Bookerly").action();eq(E.Library.readingCustom().face,"Bookerly")
+        E.Library.readingApply(ui,"font","custom");eq(ui.font.font_face,"Bookerly");eq(W.setFontFace,"Bookerly")
+        eq(ui.typeset.configurable.embedded_fonts,0)
+        eq(E.CustomReading.panelRows(ui,function() end)[1].choices[3].font_name,"Bookerly")
+        E.ReaderPanel.show(ui,"reader-bottom-panel")
+        local function hasText(node,text)
+            if type(node)~="table" then return false end
+            if node.text==text then return true end
+            for _,child in ipairs(node) do if hasText(child,text) then return true end end
+            return false
+        end
+        ok(hasText(E.ReaderPanel.sheet,"Custom · Bookerly · weight +1"),"panel font caption names the chosen font")
+        ok(hasText(E.ReaderPanel.sheet,"Bookerly +1"),"Custom segment names the chosen font")
+        E.ReaderPanel.close()
+        pageRow().next();eq(pageRow().text,"Installed fonts · 2 / 3");ok(not faceRow("Bookerly"))
+        pageRow().next();ok(faceRow("Zulu"));pageRow().next();eq(E.CustomReading.editor.font_page,3)
+        pageRow().previous();eq(E.CustomReading.editor.font_page,2)
+        E.CustomReading.close()
+        E.CustomReading.panelRows(ui,function() end)[1].choices[3].callback()
+        eq(E.CustomReading.editor.font_page,1);eq(faceRow("Bookerly").text,"● Bookerly")
+        -- A reordered engine list cannot change a saved selection.
+        W.fonts={"Bookerly","A new font","Zulu"}
+        E.CustomReading.close();E.Library.readingRestore(ui);eq(W.setFontFace,"Bookerly")
+        E.CustomReading.open("font",ui);eq(faceRow("Bookerly").text,"● Bookerly")
+        for _,r in ipairs(E.CustomReading.editor:rows()) do
+            if r.fontIndex==2 and not r.face then r.action();break end
+        end
+        eq(E.Library.readingCustom().face,nil);eq(E.Library.readingCustom().fontIndex,2)
+        E.CustomReading.close()
     end)
 
     test("reader navigation: cached slices preserve hierarchy and labels without scanning distant entries",function()
@@ -826,6 +951,32 @@ return function(here, test, ok, eq, audit)
         E.Library.readerSearch(ui,"a+b",{},function(done) ok(done) end,true)
         ui.doc_props={description="Native EPUB description"}
         local m=E.Library.readerMetadata(ui);eq(m.total_pages,200);eq(m.description,"Native EPUB description")
+    end)
+
+    test("reader panels: signed-out unindexed open book uses native scalars and cached pace",function()
+        local W,E=world();W.missing=true;W.caps={};W.book={items={}}
+        local ui=W.ui
+        ui.doc_props={title="Local book",authors="Local author"}
+        ui.document.info.number_of_pages=462;ui.view.state.page=7
+        local loads=0
+        ui.toc={fillToc=function(self) loads=loads+1;self.toc={{page=1,title="Opening"},{page=15,title="The journey"}} end}
+        E.OrbitAndroid.onReaderReady({ui=ui});eq(loads,1)
+        ui.toc.fillToc=function() error("panel paint must never load TOC") end
+        ui.statistics={settings={is_enabled=true},avg_time=30,book_read_time=180,book_read_pages=6}
+        E.ReaderPanel.show(ui,"reader-top-panel")
+        local s=E.ReaderPanel.sheet
+        eq(s.model.title,"Local book");eq(s.model.author,"Local author")
+        eq(s.model.time,"3 min reading time");eq(s.model.pages,"6 pages read")
+        eq(s.model.progress,7/462);eq(s.native.chapter,"Chapter 1 of 2")
+        eq(s.native.time_left,"3 h 48 m left in book")
+        E.ReaderPanel.show(ui,"reader-bottom-panel")
+        s=E.ReaderPanel.sheet
+        eq(s.native.position,"p. 7 of 462 · 2%");eq(s.native.chapter_title,"1 · Opening")
+        eq(s.native.chapter_time_left,"4 m left in chapter")
+        -- A device with a warm driver but no saved warmth still gets a control.
+        W.hardware=true;W.warmth_supported=true
+        W.power={frontlightIntensity=function() return 30 end,frontlightWarmth=function() return nil end}
+        eq(E.Library.readerSettings(ui).warmth,0)
     end)
 
 end
