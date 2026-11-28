@@ -1,0 +1,61 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""SIGNIN native draft/submit proof on a disposable M8C-sized emulator."""
+import argparse
+import json
+from pathlib import Path
+import time
+from run import Emulator
+
+
+def review(device, out):
+    out.mkdir(parents=True, exist_ok=True)
+    device.wait_companion()
+    device.dismiss_color_notice()
+    device.command('Library.companion.setupLater();local w=top();if w and type(w.text)=="string" and w.text:find("setup steps",1,true) then click("Later") end;AccountView.open("account");return true')
+    def shot(name):
+        time.sleep(.4)
+        device.shot(out / (name + '.png'))
+    device.command('local v=AccountView.active;v.server="";v.username="";v.password=nil;v:paint();assert(v.dialog.covers_fullscreen);return true')
+    shot('empty-form')
+    for field, value in [('server', 'https://fixture.example.test'), ('username', 'reader'), ('password', 'wrong')]:
+        device.command('AccountView.active:edit(' + json.dumps(field) + ');top():setInputText(' + json.dumps(value) + ');return true')
+        shot('editing-' + field)
+        device.command('top():onCloseDialog();assert(AccountView.active.' + field + '==' + json.dumps(value) + ');return true')
+    shot('filled-form')
+    # Hold only the fixture completion callback so the real in-flight page can
+    # be captured deterministically; dispatch still calls the normal worker port.
+    device.command('local original=Library.accountCommand;Library.accountCommand=function(op,args,done) return original(op,args,function(result) AccountView.active.fixtureRelease=function() done(result) end end) end;local v=AccountView.active;assert(v.dialog:getButtonById("save").enabled);v.dialog:getButtonById("save").callback();Library.accountCommand=original;assert(v.busy);return true')
+    shot('signing-in')
+    deadline=time.monotonic()+20
+    while device.command('return AccountView.active.fixtureRelease and "ready" or "pending"') == 'pending':
+        if time.monotonic() > deadline: raise TimeoutError('fixture completion')
+        time.sleep(.2)
+    device.command('AccountView.active.fixtureRelease();AccountView.active.fixtureRelease=nil;return true')
+    deadline = time.monotonic()+20
+    while device.command('return AccountView.active.busy and "busy" or "done"') == 'busy':
+        if time.monotonic() > deadline: raise TimeoutError('sign-in completion')
+        time.sleep(.2)
+    device.command('assert(AccountView.active.error);return true')
+    shot('error')
+    device.command('AccountView.active:edit("password");top():setInputText("fixture");top():onCloseDialog();AccountView.active.dialog:getButtonById("save").callback();return true')
+    deadline=time.monotonic()+20
+    while device.command('return AccountView.active.busy and "busy" or "done"') == 'busy':
+        if time.monotonic() > deadline: raise TimeoutError('sign-in success')
+        time.sleep(.2)
+    device.command('assert(AccountView.active.state.signedIn);assert(AccountView.active.page=="result");return true')
+    shot('signed-in-result')
+    device.command('AccountView.active.dialog:getButtonById("done").callback();return true')
+    shot('signed-in')
+    # Native rendering of the adapter's public upgrade contract. JVM adoption tests
+    # establish the real encrypted import; this fixture must not invent account tokens.
+    device.command('local v=AccountView.active;v.state={signedIn=false,server="https://fixture.example.test/api/v1",username="reader",sync={set=true,available=true,origin="user"}};v:form("account");assert(v.password==nil);return true')
+    shot('adopted-sync-prefill')
+    (out/'checks.json').write_text(json.dumps({'size':[1404,1872],'dpi':300,'drafts':'native editor Back commits each field','submit':'native save button to fixture ServerAdapter','upgrade':'native public-state rendering; encrypted import/idempotency/redaction verified by JVM tests'},indent=2)+'\n')
+
+if __name__ == '__main__':
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument('--serial',required=True)
+    p.add_argument('--out',type=Path,required=True)
+    a=p.parse_args()
+    review(Emulator(a.serial),a.out)

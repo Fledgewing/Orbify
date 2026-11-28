@@ -281,3 +281,28 @@ probing it. User-entered sync and its statistics remain available after account
 sign-out. Catalog keys reuse `BookOrbitLibrary.key` with stable remote book identity;
 account-supplied logins retain their account namespace across re-sign-in, and
 expiring delivery locators stay private to the adapter.
+
+
+### SIGNIN repair (0.12.1)
+
+The maintainer's SIGNIN ruling replaces the account modal with a full page.
+Native KOReader fullscreen field editors reserve the keyboard area; Done, Enter
+and Back retain the draft, while Cancel discards only that edit. Values remain
+visible on the form and passwords are masked. Commands still use the Library
+account port and completion paints only the visible initiating page.
+
+The retired `bookorbit.userkey` is an independent connector credential, not an
+account access/refresh token. Existing one-time encrypted sync/OPDS adoption stays
+idempotent. The adapter publishes only the imported server and user name as account
+form defaults when no account identity exists. It does not claim “Signed in as”
+without an account session, exchange the key for account tokens, or probe an
+attested route. Full account sign-in still needs a password. The existing account
+protocol and pinned-source references above explain that distinction.
+
+The stacking cause is pinned KOReader commit
+`9192014d8bd82a91dc1012473be0f238dedfdb54`,
+`frontend/ui/uimanager.lua:168`: ordinary windows insert below modal windows.
+`frontend/ui/widget/inputdialog.lua:465` reserves the visible keyboard height,
+and `:737` routes native dismissal through `onCloseDialog`; the account editor
+uses that dismissal to retain a draft. This also explains why a nonmodal native
+input could sit behind the old modal account form.

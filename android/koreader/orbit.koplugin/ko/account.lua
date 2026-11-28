@@ -18,6 +18,7 @@ function AccountView.open(kind)
 end
 function AccountView:close()
     self.alive=false; self:retireCommand(); self.password=nil
+    if self.editor then UIManager:close(self.editor);self.editor=nil end
     if self.dialog then UIManager:close(self.dialog); self.dialog=nil end
     if self.backdrop then UIManager:close(self.backdrop);self.backdrop=nil end
     if AccountView.active==self then AccountView.active=nil end
@@ -26,7 +27,7 @@ function AccountView:close()
     if settings and settings.alive and UIManager:getTopmostVisibleWidget()==settings.dialog then settings:paint() end
 end
 function AccountView:form(kind)
-    self.kind=kind; self.page="form"; self.error=nil
+    self.kind=kind; self.page="form"; self.error=nil; self.edited={}
     local l=kind=="account" and self.state or AccountPlan.login(self.state,kind)
     self.server,self.username,self.password=l.server or "",l.username or "",nil
     self.focus="server"; self:paint()
@@ -71,22 +72,38 @@ end
 function AccountView:edit(field)
     if self.busy then return end
     local dialog
-    local function clear() dialog:setInputText(""); dialog.input=""; UIManager:close(dialog) end
+    local function clear()
+        dialog:setInputText(""); dialog.input=""; UIManager:close(dialog)
+        self.editor=nil
+    end
+    local function use()
+        local value=dialog:getInputText()
+        local max=field=="server" and 2048 or field=="username" and 100 or 1024
+        if #value<=max then self[field]=value; self.edited[field]=true; self.error=nil
+        else self.error={"That entry is too long","Shorten it and try again.",field} end
+        clear(); self.focus=field; self:paint(); return true
+    end
     dialog=require("ui/widget/inputdialog"):new{title=({server="Server",username="User name",password="Password"})[field],
         input=field=="password" and "" or self[field],text_type=field=="password" and "password" or nil,
-        buttons={{{text="Cancel",callback=clear},{text="Use",callback=function()
-            local value=dialog:getInputText()
-            local max=field=="server" and 2048 or field=="username" and 100 or 1024
-            if #value<=max then self[field]=value; self.error=nil
-            else self.error={"That entry is too long","Shorten it and try again.",field} end
-            clear(); self.focus=field; self:paint()
-        end}}}}
+        fullscreen=true, allow_newline=false, enter_callback=use,
+        buttons={{{text="Cancel",callback=function() clear();self:paint() end},{text="Done",callback=use}}}}
+    -- Native Back/outside dismissal is also a draft commit. Cancel alone discards.
+    dialog.onCloseDialog=use
+    self.editor=dialog
     UIManager:show(dialog) -- gate: user action (account keyboard)
     dialog:onShowKeyboard()
 end
 function AccountView:paint()
     if not self.alive then return end
-    if self.page=="summary" and self.state.pending then self.state=AccountView.read() end
+    if self.state.pending and (self.page=="summary" or self.page=="form") then
+        self.state=AccountView.read()
+        if self.page=="form" then
+            local l=self.kind=="account" and self.state or AccountPlan.login(self.state,self.kind)
+            for _,field in ipairs({"server","username"}) do
+                if not self.edited[field] then self[field]=l[field] or "" end
+            end
+        end
+    end
     local finish=Budgets.span("account." .. self.page .. ".paint",now_s,log)
     Budgets.get("screens","account-" .. self.page)
     local buttons={}
@@ -131,7 +148,7 @@ function AccountView:paint()
     else
         title=self.kind=="account" and "Sign in to your server" or AccountPlan.names[self.kind] .. " · " .. AccountPlan.status(AccountPlan.login(a,self.kind)) .. "\n" ..
             (self.kind=="sync" and "The sync login KOReader uses to send your place between devices." or "For catalog browsing and downloads.") .. " It works with or without your server account."
-        title=title .. "\nEach row opens the keyboard."
+        title=title .. "\nUse your server account, once. BookSync then sets up sync and OPDS for you."
         for _,f in ipairs({"server","username","password"}) do
             local label=({server="Server",username="User name",password="Password"})[f]
             local value=self[f]
@@ -166,11 +183,11 @@ function AccountView:paint()
         if b.info then display[i].callback=nil;display[i].enabled=true end
         if b.section then display[i].h=Device.screen:getWidth()/702*36 end
     end
-    local modal=self.page~="summary"
+    local hasActions=self.page~="summary"
     local heading,subtitle=title:match("^([^\n]+)\n(.*)$")
     if self.page=="summary" then heading="Your server" end
     local actions={}
-    if modal then
+    if hasActions then
         local keep={}
         for _,r in ipairs(display) do
             if r.id=="cancel" or r.id=="save" or r.id=="done" or r.id=="keep" or r.id=="confirm" then actions[#actions+1]=r
@@ -180,13 +197,16 @@ function AccountView:paint()
         for _,r in ipairs(display) do r.h=Device.screen:getWidth()/702*52 end
     end
     local scale=Device.screen:getWidth()/702
-    local dialog=SettingsPage.new{title=heading or title,subtitle=modal and self.page=="form" and (self.kind=="account" and "Use your server account, once. BookSync then sets up sync and OPDS for you." or subtitle) or (not modal and "BookSync settings" or nil),
-        modal=modal,fitContent=self.page=="result",startY=self.page=="form" and scale*86 or self.page=="result" and scale*64 or nil,w=modal and scale*580 or nil,intro=modal and self.page~="form" and subtitle or nil,h=modal and self.page~="result" and scale*(#display*52+194+(self.page~="form" and 170 or 0)+(self.error and 35 or 0)) or nil,rows=display,onBack=function() self:back() end,
+    local dialog=SettingsPage.new{title=self.page=="form" and "Your server" or heading or title,subtitle="BookSync settings",
+        modal=false,startY=self.page=="form" and scale*175 or nil,intro=self.page~="form" and subtitle or nil,rows=display,onBack=function() self:back() end,
         content=function(K,c,w,y,put)
-            if modal then
+            if hasActions then
                 local p=K.px
                 if self.page=="form" then
-                    K.label(c,self.error and self.error[1] or "Each row opens KOReader's keyboard.",p(24),y+p(7),w-p(48),"caption",{bold=self.error~=nil,muted=not self.error})
+                    K.label(c,heading or title,p(24),p(88),w-p(48),20,{serif=true,bold=true})
+                    K.label(c,"Use your server account, once.",p(24),p(120),w-p(48),"caption")
+                    K.label(c,"BookSync then sets up sync and OPDS for you.",p(24),p(140),w-p(48),"caption")
+                    K.label(c,self.error and self.error[1] or "Tap a field to edit it. Done or Back keeps your entry.",p(24),y+p(7),w-p(48),"caption",{bold=self.error~=nil,muted=not self.error})
                     if self.error then K.label(c,self.error[2],p(24),y+p(28),w-p(48),"caption") end
                 end
                 local aw=(w-p(48)-p(12)*(#actions-1)) / math.max(1,#actions)
@@ -200,16 +220,15 @@ function AccountView:paint()
         end}
     dialog.buttons=buttons
     dialog.focus=focus
-    if modal and self.drawnPage=="summary" then self.backdrop=self.dialog
-    elseif self.dialog then UIManager:close(self.dialog) end
-    if not modal and self.backdrop then UIManager:close(self.backdrop);self.backdrop=nil end
+    if self.dialog then UIManager:close(self.dialog) end
+    if self.backdrop then UIManager:close(self.backdrop);self.backdrop=nil end
     self.drawnPage=self.page
     self.dialog=dialog
     UIManager:show(dialog) -- gate: user action (account form; completion requires visible initiating form)
     if self.state.pending and (self.attempt or 0)<6 then
         self.attempt=(self.attempt or 0)+1
         UIManager:scheduleIn(0.5,function()
-            if self.alive and self.page=="summary" and UIManager:getTopmostVisibleWidget()==self.dialog then self:paint() end
+            if self.alive and (self.page=="summary" or self.page=="form") and UIManager:getTopmostVisibleWidget()==self.dialog then self:paint() end
         end)
     end
     finish()
