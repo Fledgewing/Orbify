@@ -1,0 +1,19 @@
+{
+  "base": "c6d69ff4",
+  "nativeCoversReadyBeforeRepaint": 8,
+  "unchangedBitmapsRetainedAcrossThreeRefreshes": 8,
+  "lua": {
+    "Home card": 5,
+    "Home cover": 1,
+    "Settings": 16,
+    "Reminders presentation": 1
+  },
+  "jvm": {
+    "net.fledgewing.orbitcompanion.server.bookorbit.FastCatalogTest": 20,
+    "net.fledgewing.orbitcompanion.server.bookorbit.LocalBookCoversTest": 4
+  },
+  "lintDebug": "passed",
+  "features": "4 passed",
+  "koreaderCompatibility": "pinned hooks passed",
+  "additionalAuthorColdGroup": "Timed out at the unchanged 20-second deadline before covers/groups published; a later read observed complete covered rows. No retry; no cold-group timing claim."
+}

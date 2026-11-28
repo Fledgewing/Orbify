@@ -40,12 +40,14 @@ def capture(d,out,phase,base):
     out.mkdir(parents=True,exist_ok=True)
     d.wait_projection()
     native_covers=None
+    retained_covers=None
     if phase=="after":
         native_covers=d.command('local h=assert(HomeHost.active);h:rebuild();local n=0;local function visit(w) if type(w)~="table" then return end;if w.coverExpected then n=n+1;assert(w.coverReady,"refresh blanked a published disk cover") end;for _,child in ipairs(w) do visit(child) end end;visit(h);assert(n>0,"fixture has no disk covers");return n')
+        retained_covers=d.command('local before={};for key,e in pairs(HomeWidgets.coverImages) do if e.refs>0 and e.image then before[key]=e.image end end;for i=1,3 do HomeHost.active:rebuild();for key,image in pairs(before) do assert(HomeWidgets.coverImages[key].image==image,"unchanged refresh replaced a bitmap") end end;local n=0;for _ in pairs(before) do n=n+1 end;return n')
     # Compare settled production screens; first-paint/refresh behavior has separate assertions.
     time.sleep(2)
     d.command('UI:forceRePaint();return true');d.shot(out/"home.png")
-    checks={"phase":phase,"base":base,"size":[1404,1872],"dpi":300,"server":"fake ServerAdapter","nativeCoversReadyBeforeRepaint":native_covers,"screens":{}}
+    checks={"phase":phase,"base":base,"size":[1404,1872],"dpi":300,"server":"fake ServerAdapter","nativeCoversReadyBeforeRepaint":native_covers,"unchangedBitmapsRetainedAcrossThreeRefreshes":retained_covers,"screens":{}}
     for name,group in (("settings",None),("sync","sync"),("reading","reading")):
         d.command('while SettingsView.active do local v=SettingsView.active;v.onBack=nil;v:close() end;plugin:showSettings('+ (json.dumps(group) if group else '')+');return true')
         time.sleep(.4);d.command('UI:forceRePaint();return true');d.shot(out/(name+".png"))
@@ -56,7 +58,7 @@ if __name__=="__main__":
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--serial",required=True);p.add_argument("--out",required=True,type=Path)
     p.add_argument("--phase",choices=("before","after"),required=True)
-    p.add_argument("--base",default="52a60933");p.add_argument("--seed",action="store_true")
+    p.add_argument("--base",default="c6d69ff4");p.add_argument("--seed",action="store_true")
     p.add_argument("--capture-only",action="store_true",help="Capture an already initialized fixture without restaging")
     a=p.parse_args()
     if a.capture_only:capture(Emulator(a.serial),a.out,a.phase,a.base)

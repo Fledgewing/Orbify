@@ -496,20 +496,24 @@
       "platforms": {
         "android": {
           "status": "supported",
-          "note": "Thumbnail cache and ETag-aware fetch",
+          "note": "Thumbnail cache and ETag-aware fetch. LOOK (0.12.1, unreleased): published disk thumbnails paint immediately; decoded Home covers survive refresh, failed replacements retain the old bitmap, and unchanged replies cause no cover repaint.",
           "reason": null,
           "evidence": [
             {
               "path": "android/companion/app/src/main/java/net/fledgewing/orbitcompanion/ThumbnailCache.kt",
               "line": 8
+            },
+            {
+              "path": "android/koreader/orbit.koplugin/ko/home_widgets.lua",
+              "line": 37
             }
           ],
           "version": "v0.11.3-rc.17"
         },
         "x4_pro": {
           "status": "supported",
-          "note": "Cache plus mirror",
-          "reason": null,
+          "note": "Cache plus mirror. LOOK changes the Android kit and native bitmap lifecycle; existing firmware presentation is retained.",
+          "reason": "Maintainer Android-first ruling: firmware UI has its own renderer; LOOK density, line weights and native cover lifecycle await firmware acceptance.",
           "evidence": [
             {
               "path": "xteink/orbify/Mirror.cpp",
@@ -524,8 +528,8 @@
         },
         "x4": {
           "status": "supported",
-          "note": "Cache plus mirror",
-          "reason": null,
+          "note": "Cache plus mirror. LOOK changes the Android kit and native bitmap lifecycle; existing firmware presentation is retained.",
+          "reason": "Maintainer Android-first ruling: firmware UI has its own renderer; LOOK density, line weights and native cover lifecycle await firmware acceptance.",
           "evidence": [
             {
               "path": "xteink/orbify/Mirror.cpp",
@@ -540,8 +544,8 @@
         },
         "x3": {
           "status": "partial",
-          "note": "Live catalog covers; no retained BookSync cache/repair",
-          "reason": "hardware: cached cover path cut for flash/PSRAM",
+          "note": "Live catalog covers; no retained BookSync cache/repair. LOOK changes the Android kit and native bitmap lifecycle; existing firmware presentation is retained.",
+          "reason": "hardware: cached cover path cut for flash/PSRAM. Maintainer Android-first ruling: firmware UI has its own renderer; LOOK density, line weights and native cover lifecycle await firmware acceptance.",
           "evidence": [
             {
               "path": "xteink/tailnet/tailnet_build.py",
@@ -2211,20 +2215,24 @@
       "platforms": {
         "android": {
           "status": "supported",
-          "note": "Eight sections with search",
+          "note": "Eight sections with search. LOOK (0.12.1, unreleased): owned KOReader lists use denser 9.48 mm M8C action rows and subtle full-width dividers; height-based paging reduces Sync from three pages to two.",
           "reason": null,
           "evidence": [
             {
               "path": "android/companion/app/src/main/java/net/fledgewing/orbitcompanion/SettingsPages.kt",
               "line": 219
+            },
+            {
+              "path": "android/koreader/orbit.koplugin/ko/settings_view.lua",
+              "line": 40
             }
           ],
           "version": "v0.11.3-rc.17"
         },
         "x4_pro": {
           "status": "partial",
-          "note": "Native categories and web settings; no shared-schema search UI",
-          "reason": "gap — no reason",
+          "note": "Native categories and web settings; no shared-schema search UI. LOOK changes the Android kit and native bitmap lifecycle; existing firmware presentation is retained.",
+          "reason": "deliberately deferred: Native firmware categories do not implement the shared-schema search UI. Maintainer Android-first ruling: firmware UI has its own renderer; LOOK density, line weights and native cover lifecycle await firmware acceptance.",
           "evidence": [
             {
               "path": "xteink/orbify/Settings.cpp",
@@ -2239,8 +2247,8 @@
         },
         "x4": {
           "status": "partial",
-          "note": "Native categories and web settings; no shared-schema search UI",
-          "reason": "gap — no reason",
+          "note": "Native categories and web settings; no shared-schema search UI. LOOK changes the Android kit and native bitmap lifecycle; existing firmware presentation is retained.",
+          "reason": "deliberately deferred: Native firmware categories do not implement the shared-schema search UI. Maintainer Android-first ruling: firmware UI has its own renderer; LOOK density, line weights and native cover lifecycle await firmware acceptance.",
           "evidence": [
             {
               "path": "xteink/orbify/Settings.cpp",
@@ -2255,8 +2263,8 @@
         },
         "x3": {
           "status": "partial",
-          "note": "Native categories and web settings; no shared-schema search UI",
-          "reason": "gap — no reason",
+          "note": "Native categories and web settings; no shared-schema search UI. LOOK changes the Android kit and native bitmap lifecycle; existing firmware presentation is retained.",
+          "reason": "deliberately deferred: Native firmware categories do not implement the shared-schema search UI. Maintainer Android-first ruling: firmware UI has its own renderer; LOOK density, line weights and native cover lifecycle await firmware acceptance.",
           "evidence": [
             {
               "path": "xteink/orbify/Settings.cpp",
@@ -5389,20 +5397,24 @@
       "platforms": {
         "android": {
           "status": "partial",
-          "note": "Implemented on feature/0.12: approved §4 Home and Stats defaults for M8C installs and upgrades; preserves saved layouts and sync settings, shows upgrade news once, and offers sign-in from empty first-run shelves; retains design-review Settings/Battery destinations, page titles/Back and minimum touch targets; local windows, stats and custom covers also work without a server owner Stats provenance clears measured title height on portrait tablets. Fresh same-version startup avoids stale mismatch caching; revealed Home resumes pending updates and hero covers clear measured headings. Slice X1: signed-out local reading does not block Home; every KOReader Home recovery carries an explicit Home command. Opening the companion app retains its own visible task root. V1 uses the shared native UI kit for the approved freshness/Search header, serif hero, two-row Also reading, icon-well Lists, counts, three-cover shelves and tab-dot footer. It consumes the published data unchanged. Review round 1 includes seeded/empty Stats proof, full-width measured labels, short Battery empty copy, owned charge/flame icons, streak dots and independent hourly bars.",
+          "note": "Implemented on feature/0.12: approved §4 Home and Stats defaults for M8C installs and upgrades; preserves saved layouts and sync settings, shows upgrade news once, and offers sign-in from empty first-run shelves; retains design-review Settings/Battery destinations, page titles/Back and minimum touch targets; local windows, stats and custom covers also work without a server owner Stats provenance clears measured title height on portrait tablets. Fresh same-version startup avoids stale mismatch caching; revealed Home resumes pending updates and hero covers clear measured headings. Slice X1: signed-out local reading does not block Home; every KOReader Home recovery carries an explicit Home command. Opening the companion app retains its own visible task root. V1 uses the shared native UI kit for the approved freshness/Search header, serif hero, two-row Also reading, icon-well Lists, counts, three-cover shelves and tab-dot footer. It consumes the published data unchanged. Review round 1 includes seeded/empty Stats proof, full-width measured labels, short Battery empty copy, owned charge/flame icons, streak dots and independent hourly bars. LOOK (0.12.1, unreleased): shared kit card outlines are solid black at four M8C pixels; Home list separators use black three-pixel rules.",
           "reason": "deliberately deferred: real-device acceptance; the Android native presentation is unreleased",
           "evidence": [
             {
               "path": "android/koreader/orbit.koplugin/ko/home_host.lua",
               "line": 1
+            },
+            {
+              "path": "android/koreader/orbit.koplugin/ko/ui/kit.lua",
+              "line": 99
             }
           ],
           "deferred": "Battery history, full widget library, cached covers and richer book actions"
         },
         "x4_pro": {
           "status": "missing",
-          "note": "Default Home cutover, upgrade news, device-specific default pages and filtered lists follow the Android build; device-local ownership follows in the firmware slice Android emulator review does not change this firmware implementation.; Slice X1 changes Android launcher/KOReader routing only V1 changes KOReader presentation only; the firmware clients use their owned renderers. This review changes KOReader presentation only; firmware uses its existing native UI.",
-          "reason": "deliberately deferred: maintainer authorised Android first on 2026-11-25; firmware follows later; this KOReader widget kit cannot run on ESP32 firmware, whose Home/editor implementation follows its own approved slices",
+          "note": "Default Home cutover, upgrade news, device-specific default pages and filtered lists follow the Android build; device-local ownership follows in the firmware slice Android emulator review does not change this firmware implementation.; Slice X1 changes Android launcher/KOReader routing only V1 changes KOReader presentation only; the firmware clients use their owned renderers. This review changes KOReader presentation only; firmware uses its existing native UI. LOOK changes the Android kit and native bitmap lifecycle; existing firmware presentation is retained.",
+          "reason": "deliberately deferred: maintainer authorised Android first on 2026-11-25; firmware follows later; this KOReader widget kit cannot run on ESP32 firmware, whose Home/editor implementation follows its own approved slices. Maintainer Android-first ruling: firmware UI has its own renderer; LOOK density, line weights and native cover lifecycle await firmware acceptance.",
           "evidence": [
             {
               "path": "docs/design/booksync-home/F12-J-NOTES.md",
@@ -5412,8 +5424,8 @@
         },
         "x4": {
           "status": "missing",
-          "note": "Default Home cutover, upgrade news, device-specific default pages and filtered lists follow the Android build; device-local ownership follows in the firmware slice Android emulator review does not change this firmware implementation.; Slice X1 changes Android launcher/KOReader routing only V1 changes KOReader presentation only; the firmware clients use their owned renderers. This review changes KOReader presentation only; firmware uses its existing native UI.",
-          "reason": "deliberately deferred: maintainer authorised Android first on 2026-11-25; firmware follows later; this KOReader widget kit cannot run on ESP32 firmware, whose Home/editor implementation follows its own approved slices",
+          "note": "Default Home cutover, upgrade news, device-specific default pages and filtered lists follow the Android build; device-local ownership follows in the firmware slice Android emulator review does not change this firmware implementation.; Slice X1 changes Android launcher/KOReader routing only V1 changes KOReader presentation only; the firmware clients use their owned renderers. This review changes KOReader presentation only; firmware uses its existing native UI. LOOK changes the Android kit and native bitmap lifecycle; existing firmware presentation is retained.",
+          "reason": "deliberately deferred: maintainer authorised Android first on 2026-11-25; firmware follows later; this KOReader widget kit cannot run on ESP32 firmware, whose Home/editor implementation follows its own approved slices. Maintainer Android-first ruling: firmware UI has its own renderer; LOOK density, line weights and native cover lifecycle await firmware acceptance.",
           "evidence": [
             {
               "path": "docs/design/booksync-home/F12-J-NOTES.md",
@@ -5423,8 +5435,8 @@
         },
         "x3": {
           "status": "missing",
-          "note": "Default Home cutover, upgrade news, device-specific default pages and filtered lists follow the Android build; device-local ownership follows in the firmware slice Android emulator review does not change this firmware implementation.; Slice X1 changes Android launcher/KOReader routing only V1 changes KOReader presentation only; the firmware clients use their owned renderers. This review changes KOReader presentation only; firmware uses its existing native UI.",
-          "reason": "deliberately deferred: maintainer authorised Android first on 2026-11-25; firmware follows later; this KOReader widget kit cannot run on ESP32 firmware, whose Home/editor implementation follows its own approved slices",
+          "note": "Default Home cutover, upgrade news, device-specific default pages and filtered lists follow the Android build; device-local ownership follows in the firmware slice Android emulator review does not change this firmware implementation.; Slice X1 changes Android launcher/KOReader routing only V1 changes KOReader presentation only; the firmware clients use their owned renderers. This review changes KOReader presentation only; firmware uses its existing native UI. LOOK changes the Android kit and native bitmap lifecycle; existing firmware presentation is retained.",
+          "reason": "deliberately deferred: maintainer authorised Android first on 2026-11-25; firmware follows later; this KOReader widget kit cannot run on ESP32 firmware, whose Home/editor implementation follows its own approved slices. Maintainer Android-first ruling: firmware UI has its own renderer; LOOK density, line weights and native cover lifecycle await firmware acceptance.",
           "evidence": [
             {
               "path": "docs/design/booksync-home/F12-J-NOTES.md",

@@ -86,9 +86,13 @@ function HomeWidgets.cover(canvas,book,x,y,w,h,ink)
     -- Failed replacements leave the previously decoded image intact.
     if book.cover_path then adopt(book.cover_path) end
     local placeholder=not entry.image and K.cover{w=w,h=h,title=book.title,author=book.authors and book.authors[1]} or nil
+    local paintedImage,pendingImage
     local holder=require("ui/widget/container/widgetcontainer"):new{dimen={w=w,h=h}}
     function holder:getSize() return {w=w,h=h} end
-    function holder:paintTo(bb,px,py) (entry.image or placeholder):paintTo(bb,px,py) end
+    function holder:paintTo(bb,px,py)
+        (entry.image or placeholder):paintTo(bb,px,py)
+        paintedImage=entry.image;pendingImage=nil
+    end
     function holder:free() end -- entry owns the bitmap, not any individual Home generation
     local node=u.Frame:new{coverExpected=type(book.cover_path)=="string",coverReady=entry.image~=nil,
         padding=0,margin=0,bordersize=ink and K.px(2) or 1,color=ink and K.white or K.black,radius=K.px(3),holder}
@@ -101,9 +105,14 @@ function HomeWidgets.cover(canvas,book,x,y,w,h,ink)
                 self.cancel=Library.prepareCardCover(book,function(path)
                     if self.released or HomeHost.active~=host or UIManager:getTopmostVisibleWidget()~=host then return end
                     local finish=Budgets.span("card.cover.decode",now_s,log)
-                    local changed=adopt(path)
+                    adopt(path)
                     self.coverReady=entry.image~=nil
-                    if changed then UIManager:setDirty(host,"ui",self.dimen) end
+                    -- Two visible tiles may share this decoded entry. Each tile still
+                    -- needs its own first image paint, even if its reply reused the bitmap.
+                    if entry.image and paintedImage~=entry.image and pendingImage~=entry.image then
+                        pendingImage=entry.image
+                        UIManager:setDirty(host,"ui",self.dimen)
+                    end
                     finish()
                 end,function() return not self.released and host and HomeHost.active==host and UIManager:getTopmostVisibleWidget()==host end)
             end

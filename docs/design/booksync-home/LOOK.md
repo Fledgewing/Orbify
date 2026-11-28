@@ -1,8 +1,9 @@
 # LOOK: e-ink Home lines and settings density
 
-Status: designing. This is an Android emulator review prototype for maintainer approval;
-no PR, merge or release is authorized at this checkpoint. The existing Home and settings
-mockups remain the visual reference. The proposed spacing and dividers require review.
+Status: approved by the maintainer; implementation and refreshed emulator evidence
+are ready for PR review. The thicker black Home lines, tighter settings rows and
+dividers retain the approved Home/settings component shapes. Physical device
+acceptance and release remain separate.
 
 The shared kit draws card outlines in black at two prototype units (four native M8C
 pixels). Home list separators use the kit's black rule at three native pixels. Text,
@@ -30,14 +31,19 @@ bitmap in place. Native KOReader replaces failed file decoding with a checkerboa
 `9192014d8bd82a91dc1012473be0f238dedfdb54`). We use its nullable decoder directly
 (`frontend/ui/renderimage.lua:28–36` at that commit), then pass a successful bitmap
 to ImageWidget; a failed replacement cannot replace the old image with that fallback.
-Identical path/size/mtime replies trigger no decoding or repaint.
+Identical path/size/mtime replies trigger no decoding or repaint once a tile has its
+image. Same-size tiles for one book share the decoded image, but each receives its
+own first repaint; duplicate replies before that paint coalesce.
 Unused cache entries are evicted once the cache reaches 24 entries; current visible
-nodes retain their images until released and may temporarily exceed that threshold. The companion republishes existing generated thumbnails in
+nodes retain their images until released and may temporarily exceed that threshold.
+The companion republishes existing generated thumbnails in
 catalog rows without extracting them again. Acquisition always uses the original
-sidecar, never a generated thumbnail as its extraction source. DeviceLibraryIndex owns first-seen dates
+sidecar, never a generated thumbnail as its extraction source. DeviceLibraryIndex
+owns first-seen dates
 and series counts; it does not invalidate covers and needs no change.
 
-The review gallery is `fx/LOOK/index.html`, with Settings main, Sync page 1, Reading
+The review gallery is [LOOK](../../review/LOOK/index.html), also emitted as
+`fx/LOOK/index.html`, with Settings main, Sync page 1, Reading
 page 1 and Home before/after captures plus approved references. The seeded fake
 ServerAdapter uses 59 synthetic books and disk covers; it makes no production server
 calls. Emulator timing is not physical e-ink timing. Android is the review platform;

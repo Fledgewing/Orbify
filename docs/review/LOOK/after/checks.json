@@ -1,0 +1,17 @@
+{
+  "phase": "after",
+  "base": "c6d69ff4",
+  "size": [
+    1404,
+    1872
+  ],
+  "dpi": 300,
+  "server": "fake ServerAdapter",
+  "nativeCoversReadyBeforeRepaint": "8",
+  "unchangedBitmapsRetainedAcrossThreeRefreshes": "8",
+  "screens": {
+    "settings": "Companion setup | Your server | Sync, Wi-Fi & power | Library & downloads | Reading | Home | Sleep screen | Updates | About & help | Back",
+    "sync": "Sync now | Balanced | What Balanced does | Wi-Fi: Just in time | Off after idle: 2 min | Sync while reading: Off | \u25cf Sync when the reader sleeps | Sleep sync limit: 20 s | \u25cf Sync when it wakes | \u25cf Let BookSync switch Wi-Fi for syncs | \u25cf Wake VPN for syncs | Reading position | Reading position: Furthest page wins | Back | \u2039 | 1 / 2 | \u203a",
+    "reading": "Font choices: Literary | Custom font: Baskerville \u00b7 weight +1 | Margin choices: Narrow and Wide | Custom margins: 46 px | Line spacing choices: Normal and Loose | Custom line spacing: 1.42 | Contrast choices: Normal and Dark | Custom contrast: Darker 0.2 | Use KOReader's current values | Reading statistics | Reminders | \u25cb BookSync reading menus | \u25cb Status bar: BookSync layout | Status bar size: Small | Back | \u2039 | 1 / 2 | \u203a"
+  }
+}

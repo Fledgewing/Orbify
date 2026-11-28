@@ -896,6 +896,21 @@ return function(test,eq,ok,E,W,Widget)
                 local rebuilt=E.HomeWidgets.cover(c,b,0,0,80,120)
                 ok(rebuilt.coverReady);rebuilt:paintTo({},0,0);eq(decoded,2);eq(paints[#paints],"new")
                 rebuilt:free()
+                -- Two same-size tiles can reference the same book on one Home page.
+                -- Sharing a decoded bitmap must not leave the second tile's placeholder.
+                local callbacks={}
+                E.Library.prepareCardCover=function(_,done) callbacks[#callbacks+1]=done;return function() end end
+                local duplicate={key="duplicate",title="Shared cover"}
+                local one=E.HomeWidgets.cover(c,duplicate,0,0,80,120)
+                local two=E.HomeWidgets.cover(c,duplicate,90,0,80,120)
+                one:paintTo({},0,0);two:paintTo({},90,0);eq(#callbacks,2)
+                callbacks[1]("shared");eq(decoded,3);eq(dirties,2)
+                one:paintTo({},0,0)
+                callbacks[2]("shared");eq(decoded,3);eq(dirties,3,"second tile needs its own first bitmap paint")
+                callbacks[2]("shared");eq(dirties,3,"duplicate delivery before paint coalesces")
+                two:paintTo({},90,0)
+                callbacks[1]("shared");callbacks[2]("shared");eq(dirties,3,"settled duplicates never repaint unchanged covers")
+                one:free();two:free()
             end)
             E.require,E.Library.prepareCardCover,E.UIManager.setDirty=originalRequire,prepare,dirty
             ok(success,why)
