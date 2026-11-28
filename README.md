@@ -47,7 +47,7 @@ Repository rename compatibility and rollout: [`docs/repository-rename.md`](docs/
 
 ## Credits
 
-BookSync is an independent project, not an official BookOrbit release, and does not include BookOrbit code.
+BookSync is an independent project and isn't affiliated with any of the book servers it works with.
 
 [That said, it wouldn't exist without BookOrbit.](https://github.com/bookorbit/bookorbit)
 
