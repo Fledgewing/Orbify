@@ -298,3 +298,9 @@ summary. Its upgrade image renders the adapter's public prefill contract;
 idempotency and secret redaction. It holds only the fixture completion callback
 for a deterministic in-flight capture. Approved/native pairs are under
 `docs/review/SIGNIN/`.
+
+Round 1 SIGNIN also asserts the compact field stays 52 kit units high and both
+field and Done fit above the docked keyboard. The gallery includes all four error
+messages and a kept/created setup rendering fixture alongside real adapter
+failure/success. Run the same `signin.py` command with a new output directory;
+round 1 approved/native comparisons are in `docs/review/SIGNIN-R1/`.
