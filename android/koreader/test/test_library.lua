@@ -12,6 +12,14 @@ return function(test, eq, ok, here, Cache)
         setfenv(assert(loadfile(root .. "ko/library.lua")),e)()
         eq(e.Library.fullRefresh(), true); eq(calls, 1)
     end)
+    test("library: cover cache scope follows the current owner without transport", function()
+        local owner="first"
+        local e=setmetatable({LibraryAdapter={owner=function() return owner end}}, {__index=_G})
+        setfenv(assert(loadfile(root.."ko/library.lua")),e)()
+        eq(e.Library.coverScope(),"first")
+        owner="second";eq(e.Library.coverScope(),"second")
+        owner=nil;eq(e.Library.coverScope(),"")
+    end)
     test("library: cover acquisition is explicit and paints read one local snapshot", function()
         local commands, reads, batches = 0, 0, 0
         local e=setmetatable({Cache=Cache,now_s=function() return 1 end,log=function() end,

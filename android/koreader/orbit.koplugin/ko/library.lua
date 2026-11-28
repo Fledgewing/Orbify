@@ -773,6 +773,8 @@ function Library.deferCardCover(task)
         end
     end
 end
+-- Opaque cache scope for presentation; only this interface reads the adapter.
+function Library.coverScope() return LibraryAdapter.owner() or "" end
 function Library.prepareCardCover(row,done,visible)
     local owner=LibraryAdapter.owner()
     local canceled=false

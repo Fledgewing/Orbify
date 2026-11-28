@@ -43,7 +43,7 @@ function HomeWidgets.cover(canvas,book,x,y,w,h,ink)
             or K.cover{w=w,h=h,title=book.title,author=book.authors and book.authors[1]}
         return HomeWidgets.put(canvas,u.Frame:new{padding=0,margin=0,bordersize=ink and K.px(2) or 1,color=ink and K.white or K.black,radius=K.px(3),child},x,y)
     end
-    local owner=LibraryAdapter.owner()
+    local owner=Library.coverScope()
     local key=owner..":"..tostring(book.key or book.local_path or book.cover_path)..":"..w.."x"..h
     local cache=HomeWidgets.coverImages
     local entry=cache[key]

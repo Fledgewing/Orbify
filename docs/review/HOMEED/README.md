@@ -28,7 +28,11 @@ real Search taps, empty placements and settings discovery. `baseline.json` recor
 the original host replacing its painted tree without dirty regions, leaving cover
 nodes unstarted and failing to deliver a real Android Search tap.
 
-Post-merge validation: 366 Lua flows passed; 285 Lua logic tests passed (plus
+Post-merge validation: 368 Lua flows passed; 286 Lua logic tests passed (plus
 12 auxiliary tests and 13 Home presentation assertions); 4 feature-matrix checks
 passed. `git diff --check` is clean. The only merge conflict was the shared roadmap
 insertion; both the HOMEED and FONTS outcomes are retained.
+
+The latest LOOK integration retains its owner-scoped decoded-cover cache. Its
+scope lookup now goes through `Library.coverScope()` so renderers respect the
+existing adapter boundary; the owner-change test and unsuppressed boundary guard pass.
