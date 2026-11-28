@@ -6,7 +6,6 @@
   "dpi": 300,
   "before_commit": "7c80ab51",
   "after_panel_commit": "47919ace",
-  "target_merged": "64b4ed2b",
   "signed_in": false,
   "library_reader_rows": 0,
   "open_file": "/storage/emulated/0/Documents/Panel unindexed.epub",
@@ -17,5 +16,7 @@
   ],
   "assertions": "signedIn==false and empty Library reader projection before top/bottom captures; native footer baselines equal; Edit presets right edge 1320; light icon/value/track centre deltas <=1 px",
   "hardware": "Actual brightness; supplemental warm-driver emulation only, no warm LEDs",
-  "fixture": "tools/e2e real EPUB, native 22-chapter TOC and MD5-linked statistics; no supplied panel display models"
+  "fixture": "tools/e2e real EPUB, native 22-chapter TOC and MD5-linked statistics; no supplied panel display models",
+  "capture_target_commit": "d27cdcc2",
+  "final_target_merged": "c6d69ff4"
 }

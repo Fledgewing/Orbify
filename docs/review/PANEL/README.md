@@ -17,7 +17,7 @@ The gallery's SVG conversion uses macOS `sips`. Test-only warm-driver support is
 the generic emulator has no warm LEDs. Brightness taps at 0%, 75%, 100% and a warm-driver tap at 65%
 are asserted against native power state. All shipping warmth calls use KOReader's capability and public power API.
 
-Validation: 360 Lua flow tests, 280 logic tests, UI and server boundary guards, platform matrix checks,
+Validation: 360 Lua flow tests, 281 logic tests, UI and server boundary guards, platform matrix checks,
 and pinned KOReader symbol compatibility (without koreader-base). No companion production source changed in PANEL; target merges preserve the other slices.
 The disposable companion fixture APK built successfully. No physical device was used.
 
