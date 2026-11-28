@@ -600,6 +600,9 @@ function Library.sleepAfter(ms, done)
     end,done) end)
 end
 
+-- Opaque account scope for presentation caches; adapter ownership stays here.
+function Library.coverScope() return LibraryAdapter.owner() end
+
 -- Explicit background acquisition; paints consume local references from their snapshots.
 function Library.acquireCover(key,done,wanted)
     return command("covers.acquire",function()

@@ -23,5 +23,10 @@
       "capture": "book-info-zero-session-counter",
       "sha256": "3e1ff14b661a634f19afa41968b0579fbc45e1802409e878d79b32fe7685b159"
     }
-  ]
+  ],
+  "lua_checks": {
+    "logic": 285,
+    "flows": 367,
+    "server_boundary": true
+  }
 }
