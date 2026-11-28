@@ -2,7 +2,7 @@
   "project": "BookOrbit",
   "url": "https://github.com/bookorbit/bookorbit",
   "paragraphs": [
-    "BookSync is an independent project, not an official BookOrbit release, and does not include BookOrbit code.",
+    "BookSync is an independent project and isn't affiliated with any of the book servers it works with.",
     "That said, it wouldn't exist without BookOrbit.",
     "Copyright (C) 2025-2026 neon. Additional copyright is held by the respective BookOrbit contributors.",
     "BookOrbit is licensed under the GNU AGPLv3 with additional terms.",

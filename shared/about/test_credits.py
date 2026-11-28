@@ -14,6 +14,13 @@ SOURCE = ROOT / 'shared/about/credits.json'
 class CreditsTest(unittest.TestCase):
     def test_readme_and_all_surfaces_use_the_shared_notice(self):
         credits = json.loads(SOURCE.read_text())
+        self.assertEqual(
+            "BookSync is an independent project and isn't affiliated with any of the book servers it works with.",
+            credits['paragraphs'][0],
+        )
+        # The independence statement and our licences sit outside the upstream box.
+        for text in (credits['paragraphs'][0], credits['paragraphs'][-1]):
+            self.assertNotIn(credits['project'], text)
         readme = (ROOT / 'README.md').read_text().split('## Credits\n', 1)[1]
         for text in [*credits['paragraphs'], credits['url']]:
             self.assertIn(text, readme)
