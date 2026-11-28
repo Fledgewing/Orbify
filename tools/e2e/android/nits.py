@@ -28,8 +28,6 @@ def review(d,out):
         while d.command(code)!='ready':
             if time.monotonic()>deadline:raise TimeoutError(code)
             time.sleep(.2)
-    def shot(name):
-        d.command('UI:forceRePaint();return true');time.sleep(.5);d.shot(out/(name+'.png'))
     d.command('Library.companion.setupLater();Library.settings.write("news_012_pending",false);AccountView.open();AccountView.active:command("account.signIn",{server="https://fixture.example.test",username="reader",password="fixture"});return true')
     wait('return AccountView.active.state.signedIn and "ready" or "pending"')
     d.command('AccountView.active:close();Library.open({local_path="/storage/emulated/0/Books/001 Seedfall.epub"});return true')
@@ -57,7 +55,7 @@ def review(d,out):
     d.wait_companion();d.dismiss_color_notice()
     d.command('Library.companion.setupLater();assert(HomeEditor.save(Layout.default()));Library.retry();HomeHost.show();HomeHost.active:turn(1);return true')
     d.wait_projection()
-    wait('for _,v in pairs(HomeHost.active.presentation) do if v.p.widget=="year-in-reading" and v.snapshot.data.year and v.snapshot.data.year.days_read==14 then return "ready" end end;return "pending"')
+    wait('for _,v in pairs(HomeHost.active.presentation) do if v.p.widget=="year-in-reading" and v.snapshot.data.year and v.snapshot.data.year.days_read==14 and v.snapshot.data.peak_hour==22 then return "ready" end end;return "pending"')
     capture(d,out)
 
 
@@ -68,7 +66,7 @@ def capture(d,out):
             if time.monotonic()>deadline:raise TimeoutError(code)
             time.sleep(.2)
     def shot(name):
-        d.command('UI:forceRePaint();return true');time.sleep(.5);d.shot(out/(name+'.png'))
+        d.command('UI:setDirty(top(),"ui");UI:forceRePaint();return true');time.sleep(.5);d.shot(out/(name+'.png'))
     result=d.command(r'''
 local data
 for _,v in pairs(HomeHost.active.presentation) do if v.p.widget=='year-in-reading' then data=v.snapshot.data end end
@@ -113,9 +111,9 @@ h:rebuild();return true
     shot('search-word-boundary')
     d.command('ReaderPanel.close();ReaderPanel.show(liveUI(),"book-info");return true')
     wait('return ReaderPanel.sheet and not ReaderPanel.sheet.model.pending and "ready" or "pending"')
-    d.command('local s=ReaderPanel.sheet;s.model.progress=.56;s.model.progress_text="56% read";s:build();local found=false;local function visit(w) if type(w)~="table" then return end;if w.text=="56%" then found=true end;assert(w.text~="56% read");for _,c in ipairs(w) do visit(c) end end;visit(s);assert(found);return true')
+    d.command('ReaderPanelPlan._nitsModel=ReaderPanelPlan.model;ReaderPanelPlan.model=function(...) local m=ReaderPanelPlan._nitsModel(...);m.progress=.56;m.progress_text="56% read";return m end;local s=ReaderPanel.sheet;s.model.progress=.56;s.model.progress_text="56% read";s:build();local found=false;local function visit(w) if type(w)~="table" then return end;if w.text=="56%" then found=true end;assert(w.text~="56% read");for _,c in ipairs(w) do visit(c) end end;visit(s);assert(found);return true')
     shot('book-info-read')
-    d.command('ReaderPanel.close();RemindersUI.open();return true')
+    d.command('ReaderPanelPlan.model=ReaderPanelPlan._nitsModel;ReaderPanelPlan._nitsModel=nil;ReaderPanel.close();RemindersUI.open();return true')
     wait('return SettingsView.active and #SettingsView.active.make()>1 and "ready" or "pending"')
     d.command('SettingsView.active.dialog.buttons[1][1].callback();SettingsView.active.dialog.buttons[2][1].callback();return true')
     shot('rest-eyes-interval')

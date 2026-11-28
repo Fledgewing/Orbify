@@ -67,7 +67,7 @@ function ReadingStatsWidgets.render(id, snapshot, placement)
     end
     -- Empty days are visible tiles, not white holes in the year. Keep all
     -- five levels distinct on the M8C's grayscale display, as in the mockup.
-    local colors={BB.Color8(0xec),BB.Color8(0xcf),BB.Color8(0x99),BB.Color8(0x55),BB.COLOR_BLACK}
+    local colors={BB.Color8(0xec),BB.Color8(0xcf),BB.Color8(0x8c),BB.Color8(0x55),BB.COLOR_BLACK}
     function widget:paintTo(bb,x,y)
         local done=Budgets.span(id..'.paint',now_s,log)
         bb:paintRect(x,y,self.dimen.w,self.dimen.h,BB.COLOR_WHITE)
