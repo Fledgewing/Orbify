@@ -1,12 +1,21 @@
 {
-  "serial": "emulator-5628",
+  "round": 1,
+  "serial": "emulator-5652",
   "avd": "booksync-PANEL",
   "resolution": "1404x1872",
   "dpi": 300,
-  "before_commit": "52a60933",
-  "after_commit": "65abf8bd",
+  "before_commit": "7c80ab51",
+  "after_panel_commit": "47919ace",
+  "target_merged": "64b4ed2b",
   "signed_in": false,
-  "fixture": "tools/e2e/android/reader_panels.py real EPUB and native MD5-linked statistics database; tools/e2e fake ServerAdapter",
-  "local_book": "EPUB copied outside seeded Books folder after catalog materialization; native Library reads do not require a catalog row",
-  "hardware": "Actual generic emulator brightness taps; supplemental warmth capture uses an explicitly emulated native power driver, no warm LEDs"
+  "library_reader_rows": 0,
+  "open_file": "/storage/emulated/0/Documents/Panel unindexed.epub",
+  "configured_library_folders": [
+    "Books",
+    "BookSync",
+    "Download"
+  ],
+  "assertions": "signedIn==false and empty Library reader projection before top/bottom captures; native footer baselines equal; Edit presets right edge 1320; light icon/value/track centre deltas <=1 px",
+  "hardware": "Actual brightness; supplemental warm-driver emulation only, no warm LEDs",
+  "fixture": "tools/e2e real EPUB, native 22-chapter TOC and MD5-linked statistics; no supplied panel display models"
 }
