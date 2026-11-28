@@ -28,9 +28,17 @@ object CompanionStyle {
     const val FORM_TARGET = 96
     const val FORM_FIELD_WIDTH = 120
     const val FORM_BUTTON_INSET = 24
-    const val HERO_TYPE = 38f
-    const val HERO_HEIGHT = 270
-    const val TILE_HEIGHT = 160
+    // Compact launcher roles from the approved Android launcher mockup.
+    const val LAUNCHER_INSET = 22
+    const val LAUNCHER_BORDER = 4
+    const val LAUNCHER_RADIUS = 13
+    const val LAUNCHER_HEADER_BOTTOM = 30
+    const val LAUNCHER_BODY = 26f
+    const val LAUNCHER_HINT = 26f
+    const val LAUNCHER_CARD_INSET = 24
+    const val HERO_TYPE = 36f
+    const val HERO_HEIGHT = 286
+    const val TILE_HEIGHT = 170
     const val TILE_TYPE = 24f
     const val TILE_ICON = 64
     const val STATUS_TYPE = 28f
@@ -66,6 +74,16 @@ object CompanionStyle {
                 c.drawPath(p, ink)
             }
             when (key) {
+                "apps" -> { for (x in listOf(6f,12f,18f)) c.drawCircle(x,12f,.8f,ink) }
+                "companion" -> {
+                    val gear=Path()
+                    for (i in 0..32) {
+                        val a=i*Math.PI/16;val r=if(i%4==1 || i%4==2) 9f else 7f
+                        val x=12f+r*kotlin.math.cos(a).toFloat();val y=12f+r*kotlin.math.sin(a).toFloat()
+                        if(i==0) gear.moveTo(x,y) else gear.lineTo(x,y)
+                    }
+                    gear.close();c.drawPath(gear,ink);c.drawCircle(12f,12f,3f,ink)
+                }
                 "sync" -> { c.drawArc(3f, 4f, 21f, 20f, 200f, 260f, false, ink); line(3f, 4f, 3f, 10f, 9f, 10f); line(21f, 20f, 21f, 14f, 15f, 14f) }
                 "library" -> { line(12f, 3f, 12f, 17f); line(7f, 12f, 12f, 17f, 17f, 12f); line(4f, 21f, 20f, 21f) }
                 "reading" -> { line(3f, 20f, 9f, 4f, 15f, 20f); line(5f, 14f, 13f, 14f); c.drawCircle(19f, 16f, 3f, ink); line(22f, 13f, 22f, 20f) }
