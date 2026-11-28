@@ -112,7 +112,9 @@ function Editor:build()
             choices[#choices+1]={text=r.text,h=p(42),size="caption",bold=false,rule=false}
         elseif r.fontIndex then
             local selected=r.text:find("^● ")~=nil
-            choices[#choices+1]={text=r.text:gsub("^● ",""):gsub("^○ ",""),radio=selected,bold=selected,callback=r.action,h=p(52),size="body",rule=true,serif=r.fontIndex~=4}
+            local installed=r.face and self.available_faces[r.face] and r.face
+            choices[#choices+1]={text=r.text:gsub("^● ",""):gsub("^○ ",""),radio=selected,bold=selected,callback=r.action,h=p(52),size="body",rule=true,serif=not r.face and r.fontIndex~=4,
+                face_func=installed and function(size) return Library.readingFontPreview(installed,size) end or nil}
         end
     end
     self[1]=SettingsPage.new{title=rows[1].text,subtitle="Used when you pick Custom in the reading panel. Changes apply straight away.",

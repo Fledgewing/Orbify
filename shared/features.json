@@ -5683,7 +5683,7 @@
       "platforms": {
         "android": {
           "status": "partial",
-          "note": "Font and weight, device-local margins, line spacing and contrast; editors, native-style copy with Undo, and clear sync labels. Custom font includes the alphabetical, paged KOReader registered list (bundled/user/enabled system fonts), remembered by face name; Literary, Classic and Clean remain presets. Device acceptance pending.",
+          "note": "Font and weight, device-local margins, line spacing and contrast; editors, native-style copy with Undo, and clear sync labels. Custom font includes the alphabetical, paged KOReader registered list (bundled/user/enabled system fonts), remembered by face name; visible installed-font names use their own cached faces with a UI-font fallback. Literary, Classic and Clean remain presets. Device acceptance pending.",
           "version": "0.12 (implemented; unreleased)",
           "evidence": [
             {

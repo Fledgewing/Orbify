@@ -3,6 +3,7 @@
   "size": "1404x1872",
   "dpi": 300,
   "installed_font": "Abel (SIL Open Font License), /sdcard/koreader/fonts/Abel-Regular.ttf",
+  "label_font": "Visible Abel label uses Abel-Regular.ttf (real widget face asserted)",
   "persistence": "Native document font_face and BookSync custom selection verified after close/reopen",
   "data": "tools/e2e fixture ServerAdapter and seeded 59-book library"
 }

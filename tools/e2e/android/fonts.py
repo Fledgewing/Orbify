@@ -23,6 +23,7 @@ def review(device, out):
     time.sleep(.5)
     device.shot(out / 'reading-settings.png')
     device.command('CustomReading.open("font",nil);assert(CustomReading.editor.available_faces.Abel,"Install Abel-Regular.ttf before starting KOReader");local face,path=Library.readingFace(1,"Abel");assert(face=="Abel" and path:find("Abel-Regular.ttf",1,true));return true')
+    device.command('local function find(node) if type(node)~="table" then return end;if node.text=="Abel" and node.face then return node.face.realname end;for _,child in ipairs(node) do local face=find(child);if face then return face end end end;local face=find(CustomReading.editor);assert(face and face:find("Abel-Regular.ttf",1,true),"font label must use the installed face");return true')
     time.sleep(.5)
     device.shot(out / 'installed-fonts.png')
     # Exercise the visible native row callback, rather than injecting saved style state.
@@ -57,6 +58,7 @@ def review(device, out):
     device.command('assert(liveUI().font.font_face=="Abel");assert(liveUI().doc_settings:readSetting("font_face")=="Abel");assert(Library.readingChoices(liveUI()).font=="custom");return true')
     (out / 'manifest.json').write_text(json.dumps(dict(serial=device.serial, size='1404x1872', dpi=300,
         installed_font='Abel (SIL Open Font License), /sdcard/koreader/fonts/Abel-Regular.ttf',
+        label_font='Visible Abel label uses Abel-Regular.ttf (real widget face asserted)',
         persistence='Native document font_face and BookSync custom selection verified after close/reopen',
         data='tools/e2e fixture ServerAdapter and seeded 59-book library'), indent=2) + '\n')
     pairs = [('reading-settings', 'm8c-r10-3-settings-reading.webp'),
@@ -78,7 +80,7 @@ def review(device, out):
         filename = 'pair-' + name + '.png'
         pair.save(out / filename, optimize=True)
         sections.append(f'<h2>{name}</h2><img src="{filename}">')
-    (out / 'index.html').write_text('<!doctype html><meta charset="utf-8"><title>FONTS</title><style>body{margin:24px;font:18px system-ui}img{width:100%}</style><h1>FONTS · 1404×1872 / 300 dpi</h1><p>Approved left; real KOReader right. The requested complete list adds four alphabetized registered fonts per page and Previous/Next to the approved radio editor, increasing its height. The presets, weight stepper, preview and Done retain the owned design. Abel substitutes for proprietary Bookerly. Native font metrics and synthetic book content differ. The panel uses the base branch layout; its broader redesign belongs to PANEL.</p>' + ''.join(sections))
+    (out / 'index.html').write_text('<!doctype html><meta charset="utf-8"><title>FONTS</title><style>body{margin:24px;font:18px system-ui}img{width:100%}</style><h1>FONTS · 1404×1872 / 300 dpi</h1><p>Approved left; real KOReader right. The requested complete list adds four alphabetized registered fonts per page and Previous/Next to the approved radio editor, increasing its height. Installed names render in their own cached font faces, falling back to the UI font if unavailable or unrenderable. The presets, weight stepper, preview and Done retain the owned design. Abel substitutes for proprietary Bookerly. Native font metrics and synthetic book content differ. The panel uses the base branch layout; its broader redesign belongs to PANEL.</p>' + ''.join(sections))
 
 
 if __name__ == '__main__':

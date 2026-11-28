@@ -57,12 +57,19 @@ return function(here, test, ok, eq, audit)
         E.require=function(name)
             if name=="device" then return {hasFrontlight=function() return W.hardware end,hasNaturalLight=function() return W.warmth_supported end,
                 getPowerDevice=function() return W.power end,screen={getWidth=function() return 600*(W.scale or 1) end,getHeight=function() return 800*(W.scale or 1) end,scaleBySize=function(_,n) return math.ceil(n*(W.scale or 1)) end}} end
-            if name=="document/credocument" then return {engineInit=function() return {getFontFaces=function() return W.fonts or {} end,getFontFaceFilenameAndFaceIndex=function(face) return face .. ".ttf",0 end} end} end
+            if name=="document/credocument" then return {engineInit=function() return {getFontFaces=function() return W.fonts or {} end,getFontFaceFilenameAndFaceIndex=function(face) if face==W.missing_font then return nil end;return face .. ".ttf",W.font_indexes and W.font_indexes[face] or 0 end} end} end
             if name=="ui/event" then return {new=function(_,name,...) return {name=name,...} end} end
             if name=="apps/reader/modules/readermenu" then return Menu end
             if name=="apps/reader/modules/readerconfig" then return Config end
             if name=="ui/geometry" or name=="ui/gesturerange" then return {new=function(_,t) return t end} end
-            if name=="ui/font" then return {getFace=function() return W.face end} end
+            if name=="ui/font" then return {getFace=function(_,path,size,index)
+                if path==W.broken_font then error("unrenderable font") end
+                if W.preview_fonts then
+                    W.font_requests=W.font_requests or {};W.font_requests[#W.font_requests+1]=path
+                    return setmetatable({path=path,size=size,index=index},{__index=W.face})
+                end
+                return W.face
+            end} end
             if name=="ffi/blitbuffer" then return {COLOR_BLACK=0,COLOR_WHITE=1,COLOR_LIGHT_GRAY=2,Color8=function(n) return n end} end
             if name:match("^ui/widget/") then return Widget end
             return require(name)
@@ -612,6 +619,26 @@ return function(here, test, ok, eq, audit)
         eq(rows[3].face,"Fixture Serif"); eq(rows[3].text,"● Fixture Serif (unavailable)")
         E.CustomReading.close(); E.Library.readingSave(previous,ui)
         eq(E.Library.readingCustom().face,nil); eq(E.Library.readingCustom().fontIndex,4,"Undo keeps the previous font index")
+    end)
+
+    test("Custom font labels: visible registered faces render in their own font; missing/broken faces use UI",function()
+        local W,E=world();W.preview_fonts=true
+        W.fonts={"Abel","Bookerly","Broken","Missing","Off-page"}
+        W.broken_font="Broken.ttf";W.missing_font="Missing";W.font_indexes={Bookerly=2}
+        E.CustomReading.open("font",nil)
+        local function label(node,text)
+            if type(node)~="table" then return end
+            if node.text==text and node.face then return node end
+            for _,child in ipairs(node) do local found=label(child,text);if found then return found end end
+        end
+        eq(label(E.CustomReading.editor,"Abel").face.path,"Abel.ttf")
+        eq(label(E.CustomReading.editor,"Bookerly").face.path,"Bookerly.ttf")
+        eq(label(E.CustomReading.editor,"Bookerly").face.index,2)
+        local fallback=E.BookSyncUI.new().tokens.face.ui
+        eq(label(E.CustomReading.editor,"Broken").face.path,fallback)
+        eq(label(E.CustomReading.editor,"Missing").face.path,fallback)
+        for _,path in ipairs(W.font_requests) do ok(path~="Off-page.ttf","no off-page font loading") end
+        E.CustomReading.close()
     end)
 
     test("Custom fonts: native list sorted and deduplicated, paged from settings and panel, selected by face",function()

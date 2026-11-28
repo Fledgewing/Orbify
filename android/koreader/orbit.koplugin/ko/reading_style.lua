@@ -35,6 +35,14 @@ end
 function Library.readingFonts()
     return ReadingStyle.fontChoices(require("document/credocument"):engineInit().getFontFaces())
 end
+-- Only query registered metadata for the four visible rows. Font:getFace caches
+-- the loaded FreeType face; an absent or unrenderable face uses the UI font.
+function Library.readingFontPreview(face, size)
+    local cre=require("document/credocument"):engineInit()
+    local path,index=cre.getFontFaceFilenameAndFaceIndex(face)
+    if not path then path,index=cre.getFontFaceFilenameAndFaceIndex(face,nil,true) end
+    if path then return require("ui/font"):getFace(path,size,index) end
+end
 function Library.readingFace(index, copied)
     local f=ReadingStyle.fonts[index]
     local cre=require("document/credocument"):engineInit()
