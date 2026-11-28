@@ -37,13 +37,13 @@ return function(test,eq,ok,here,Cache)
             function c:free() if self.text then frees=frees+1 end end
             return c
         end
-        local colors={COLOR_WHITE=0,COLOR_LIGHT_GRAY=1,COLOR_GRAY=2,COLOR_DARK_GRAY=3,COLOR_BLACK=4}
+        local colors={Color8=function(v) return v end,COLOR_WHITE=0,COLOR_LIGHT_GRAY=1,COLOR_GRAY=2,COLOR_DARK_GRAY=3,COLOR_BLACK=4}
         local modules={['ui/widget/widget']=class(),['ui/geometry']=class(),
             ['ui/font']={getFace=function() return {} end},['ui/widget/textwidget']=class(),['ui/widget/imagewidget']=class(),['ffi/blitbuffer']=colors}
         e.require=function(name) return assert(modules[name],name) end
         e.log=function() logs=logs+1 end
         local rects=0
-        local bb={paintBorder=function() end,paintRoundedRect=function() end,paintRect=function(_,x,y,w,h,color)
+        local bb={paintBorder=function() end,paintRoundedRect=function() rects=rects+1 end,paintRect=function(_,x,y,w,h,color)
             ok(w>=0 and h>=0 and x>=10 and y>=10 and x+w<=610 and y+h<=310)
             ok(color~=nil); rects=rects+1
         end}
@@ -86,7 +86,7 @@ return function(test,eq,ok,here,Cache)
             function c:free() end
             return c
         end
-        local colors={COLOR_WHITE=0,COLOR_LIGHT_GRAY=1,COLOR_GRAY=2,COLOR_DARK_GRAY=3,COLOR_BLACK=4}
+        local colors={Color8=function(v) return v end,COLOR_WHITE=0,COLOR_LIGHT_GRAY=1,COLOR_GRAY=2,COLOR_DARK_GRAY=3,COLOR_BLACK=4}
         local U={Font={getFace=function(_,name,size) return {size=size,name=name} end},BB=colors}
         for _,k in ipairs({'Text','Button','Frame','Progress','Overlap'}) do U[k]=class() end
         local modules={['ui/widget/widget']=class(),['ui/geometry']=class(),
@@ -147,6 +147,29 @@ return function(test,eq,ok,here,Cache)
         data.hour_levels=levels
         local records=e.ReadingStatsPlan.build('reading-records',data,330,292,3)
         eq(#records.dots,7);eq(records.icons[1].name,'flame')
+    end)
+    test('stats: M8C year keeps 365 distinct visible cells and exactly fourteen marked days',function()
+        local snapshot={state='ready',year={weekday=6,days_read=14,intensity={}},
+            display={months=setmetatable({},{__index={{day=0,label='Dec'},{day=31,label='Jan'}}})}}
+        for i=1,365 do snapshot.year.intensity[i]=i>351 and (i%4+1) or 0 end
+        local plan=e.ReadingStatsPlan.build('year-in-reading',snapshot,664,290,3)
+        local marked,positions=0,{}
+        for i=1,365 do
+            local r=plan.rects[i]
+            ok(r.w>=2 and r.h>=2,'day cell has visible area')
+            ok(r.x>=0 and r.y>=0 and r.x+r.w<=664 and r.y+r.h<=290)
+            local key=r.x..':'..r.y;ok(not positions[key]);positions[key]=true
+            if r.level>0 then marked=marked+1 end
+        end
+        eq(marked,14)
+        local months=0
+        for _,label in ipairs(plan.labels) do if label.text=='Dec' or label.text=='Jan' then months=months+1 end end
+        eq(months,2,'month headings survive Home read-only array proxies')
+        -- Non-monotonic hourly input must remain independent per-hour bars.
+        local hourly={state='ready',hour_levels={},hour_intensity={},display={}}
+        for i=1,24 do hourly.hour_levels[i]=i%2==0 and .25 or 1;hourly.hour_intensity[i]=2 end
+        local bars=e.ReadingStatsPlan.build('when-you-read',hourly,330,190,2)
+        for i=1,24 do eq(bars.rects[i].h,bars.rects[1].h*hourly.hour_levels[i]) end
     end)
     test('stats: measured plans, hour bars and short strip, immutable snapshot',function()
         local before=Cache.encode(data)

@@ -113,13 +113,18 @@ function ReadingStatsPlan.build(id, data, w, h, rows, headerTop, measure)
         local size=math.max(1,math.floor(math.min((w-16)/columns,(h-top-summary-36)/7)))
         local left=math.floor((w-columns*size)/2)
         local y0=math.max(top+summary,math.floor((top+summary+h-36-7*size)/2))
-        for _,m in ipairs(d.months or {}) do
+        -- Home wraps snapshot arrays in read-only proxies. LuaJIT ipairs
+        -- bypasses their __index; the rolling year has at most 13 month labels.
+        for i=1,13 do
+            local m=d.months and d.months[i]
+            if not m then break end
             label(left+math.floor((m.day+offset)/7)*size,y0-16,m.label,10)
         end
         for i=1,365 do
             local level=data.year.intensity[i]; assert(level>=0 and level<=4)
             rect(left+math.floor((i-1+offset)/7)*size,y0+((i-1+offset)%7)*size,
                 math.max(1,size-2),math.max(1,size-2),level,i==365)
+            p.rects[#p.rects].radius=2
         end
         local x=math.max(8,w-238)
         local legendY=h-8-textHeight('Less',11)

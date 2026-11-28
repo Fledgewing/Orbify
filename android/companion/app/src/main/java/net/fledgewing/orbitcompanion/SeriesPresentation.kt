@@ -44,12 +44,28 @@ object SeriesPresentation {
             .values.sortedWith(compareBy<List<Map<String, Any?>>> { series && it.first()["series_key"] == null }
                 .thenBy { LibraryFilter.group(it.first(), filter).let(LuaValue::utf8).lowercase(java.util.Locale.ROOT) }
                 .thenBy { it.first()["series_key"].toString() })
+        // Reserve the visible headings and one preview each before distributing
+        // remaining preview slots. A large first group must not evict later rows.
+        val pageSize = groupLimit.coerceIn(1, maxOf(1, limit / 2))
+        val window = grouped.drop(offset).take(pageSize).map { group ->
+            group.sortedWith(if (series && group.first()["series_key"] != null) order else LibraryFilter.comparator(filter + mapOf("group" to "none")))
+        }
+        val counts = IntArray(window.size) { 1 }
+        var remaining = limit - window.size * 2
+        while (remaining > 0) {
+            var added = false
+            for (i in window.indices) {
+                if (remaining == 0) break
+                if (counts[i] < minOf(preview.coerceIn(1, 9), window[i].size)) {
+                    counts[i]++; remaining--; added = true
+                }
+            }
+            if (!added) break
+        }
         var used = 0
         val rows = mutableListOf<Map<String, Any?>>()
-        for (group in grouped.drop(offset)) {
-            val ordered = group.sortedWith(if (series && group.first()["series_key"] != null) order else LibraryFilter.comparator(filter + mapOf("group" to "none")))
-            val count = minOf(preview.coerceIn(1, 9), ordered.size, limit-1)
-            if (used + 1 + count > limit || rows.size >= groupLimit) break
+        for ((index, ordered) in window.withIndex()) {
+            val count = counts[index]
             val first = ordered.first()
             val key = if (series) first["series_key"] else null
             val name = if (series && key == null) "Not in a series" else LibraryFilter.group(first, filter)
@@ -61,6 +77,6 @@ object SeriesPresentation {
             used += 1 + count
         }
         return mapOf("items" to rows, "row_count" to used, "total" to books.size, "group_total" to grouped.size,
-            "offset" to offset, "next" to (offset + rows.size).takeIf { rows.isNotEmpty() && it < grouped.size })
+            "group_limit" to pageSize, "offset" to offset, "next" to (offset + rows.size).takeIf { rows.isNotEmpty() && it < grouped.size })
     }
 }

@@ -65,15 +65,21 @@ function ReadingStatsWidgets.render(id, snapshot, placement)
     for _,v in ipairs(plan.icons or {}) do
         icons[#icons+1]={x=v.x*scale,y=v.y*scale,widget=require('ui/widget/imagewidget'):new{file=SOURCE_DIR..'/ko/ui/icons/'..v.name..'.svg',width=v.w*scale,height=v.w*scale,is_icon=true,alpha=true}}
     end
-    local colors={BB.COLOR_WHITE,BB.COLOR_LIGHT_GRAY,BB.COLOR_GRAY,BB.COLOR_DARK_GRAY,BB.COLOR_BLACK}
+    -- Empty days are visible tiles, not white holes in the year. Keep all
+    -- five levels distinct on the M8C's grayscale display, as in the mockup.
+    local colors={BB.Color8(0xec),BB.Color8(0xcf),BB.Color8(0x8c),BB.Color8(0x55),BB.COLOR_BLACK}
     function widget:paintTo(bb,x,y)
         local done=Budgets.span(id..'.paint',now_s,log)
         bb:paintRect(x,y,self.dimen.w,self.dimen.h,BB.COLOR_WHITE)
         if bb.paintBorder then bb:paintBorder(x,y,self.dimen.w,self.dimen.h,math.max(1,math.floor(scale)),BB.COLOR_DARK_GRAY,math.floor(16*scale),true) end
         for _,r in ipairs(plan.rects) do
-            bb:paintRect(x+math.floor(r.x*scale),y+math.floor(r.y*scale),math.max(0,math.min(math.floor(r.w*scale),placement.w-math.floor(r.x*scale))),math.max(0,math.min(math.floor(r.h*scale),placement.h-math.floor(r.y*scale))),colors[r.level+1])
-            if r.outline or r.level==0 and r.w>=1 and r.h>=1 then
-                local color=r.outline and BB.COLOR_BLACK or BB.COLOR_LIGHT_GRAY
+            local rx,ry=x+math.floor(r.x*scale),y+math.floor(r.y*scale)
+            local rw=math.max(0,math.min(math.floor(r.w*scale),placement.w-math.floor(r.x*scale)))
+            local rh=math.max(0,math.min(math.floor(r.h*scale),placement.h-math.floor(r.y*scale)))
+            if r.radius then bb:paintRoundedRect(rx,ry,rw,rh,colors[r.level+1],r.radius*scale)
+            else bb:paintRect(rx,ry,rw,rh,colors[r.level+1]) end
+            if r.outline or not r.radius and r.level==0 and r.w>=1 and r.h>=1 then
+                local color=r.outline and BB.COLOR_BLACK or colors[1]
                 local rx,ry,rw,rh=x+math.floor(r.x*scale),y+math.floor(r.y*scale),math.max(1,math.floor(r.w*scale)),math.max(1,math.floor(r.h*scale))
                 bb:paintRect(rx,ry,rw,1,color); bb:paintRect(rx,ry+rh-1,rw,1,color)
                 bb:paintRect(rx,ry,1,rh,color); bb:paintRect(rx+rw-1,ry,1,rh,color)

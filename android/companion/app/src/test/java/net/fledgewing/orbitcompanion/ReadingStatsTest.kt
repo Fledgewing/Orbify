@@ -39,6 +39,15 @@ class ReadingStatsTest {
         assertNull(records["books_this_year"])
         assertTrue(LuaValue.encode(v).size < LibraryReadModel.MAX_BYTES)
     }
+    @Test fun fourteenDaysReadHaveFourteenNonzeroYearCells() = fixture { db ->
+        val now=at("2026-11-28T13:00:00Z")
+        for (day in 0L..13L) db.exec("INSERT INTO page_stat_data VALUES(1,1,?,?)",now-day*86400-3600,if(day==0L) 3600 else 1)
+        val year=ReadingStats.aggregate(db,now,zone)["year"] as Map<*,*>
+        assertEquals(14,year["days_read"])
+        val cells=year["intensity"] as List<*>
+        assertEquals(365,cells.size)
+        assertEquals(14,cells.count { (it as Number).toInt()>0 })
+    }
     @Test fun emptyMissingInvalidAndLeapYearStayExplicit() = fixture { db ->
         val now=at("2024-03-01T00:00:00Z")
         assertEquals("empty",ReadingStats.aggregate(db,now,zone)["state"])
