@@ -32,6 +32,34 @@ return function(test, eq, ok, here, Cache)
         eq(e.Library.acquireCover("opaque",function(r) result=r end),true)
         eq(commands,1); eq(result.local_path,"/fixture/cover.jpg")
     end)
+    test("groups: next window warms in one batch and paints cached counts immediately", function()
+        local reads,batches,saved=0,0,{}
+        local e=setmetatable({Cache=Cache,now_s=function() return 1 end,log=function() end,
+            LibraryAdapter={read=function(request)
+                reads=reads+1
+                local q=Cache.decode(request);eq(q.projection,2)
+                return saved[request] or {items={{books={{key="one",cover_path="saved.jpg"}}}},total=59,next=4,row_count=2},128
+            end,request=function(batch)
+                batches=batches+1;eq(#batch,2)
+                local current,nextPage=Cache.decode(batch[1]),Cache.decode(batch[2])
+                eq(current.offset,0);eq(nextPage.offset,4);eq(nextPage.bytes,current.bytes);eq(nextPage.limit,24)
+                saved[batch[2]]={items={{books={{key="two",cover_path="saved-too.jpg"}}}},total=59,row_count=2}
+                return true
+            end}}, {__index=_G})
+        setfenv(assert(loadfile(root.."logic/budgets.lua")),e)()
+        setfenv(assert(loadfile(root.."ko/library.lua")),e)()
+        for _,group in ipairs({"author","series"}) do
+            local paint=e.Library.paint("library")
+            local first=paint:groups("all",{group=group},0,24,nil,9,4)
+            eq(first.total,59)
+            local metrics=paint:flush();eq(metrics.roundTrips,1);eq(metrics.rows,2)
+            local nextPaint=e.Library.paint("library")
+            local second=nextPaint:groups("all",{group=group},4,24,nil,9,4)
+            eq(second.pending,nil);eq(second.total,59);eq(second.items[1].books[1].cover_path,"saved-too.jpg")
+            nextPaint:flush(true)
+        end
+        eq(reads,4);eq(batches,2)
+    end)
     test("covers: cached references have zero round-trips and retain the one-row budget", function()
         local reads,exists,commands=0,true,0
         local e=setmetatable({Cache=Cache,now_s=function() return 1 end,log=function() end,
