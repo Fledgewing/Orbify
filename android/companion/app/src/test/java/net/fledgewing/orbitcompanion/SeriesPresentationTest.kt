@@ -59,6 +59,39 @@ class SeriesPresentationTest {
         val missing=(last["items"] as List<*>).single() as Map<*,*>
         assertEquals("Not in a series",missing["title"]); assertEquals("1 book",missing["count_text"])
     }
+    @Test fun fiveVisibleGroupsSharePreviewBudgetAndKeepStablePageCountsAtTenThousandBooks() {
+        val books=(0 until 10000).map { n ->
+            val group="Group ${('A'.code+n%12).toChar()}"
+            book(n)+mapOf("authors" to listOf(group),"series" to listOf(group),"series_key" to group)
+        }
+        for (field in listOf("author","series")) {
+            val seen=mutableListOf<String>()
+            for ((page, offset) in listOf(0,5,10).withIndex()) {
+                val result=SeriesPresentation.groups(books,mapOf("group" to field),offset,24,9,5)
+                val rows=(result["items"] as List<*>).map { it as Map<*,*> }
+                assertEquals(if(page<2) 5 else 2,rows.size)
+                assertEquals(12,result["group_total"])
+                assertEquals(5,result["group_limit"])
+                assertEquals(10000,result["total"])
+                assertEquals(if(page<2) offset+5 else null,result["next"])
+                assertEquals(if(page<2) 24 else 20,result["row_count"])
+                if(page<2) assertTrue(rows.all { (it["books"] as List<*>).size in 3..4 })
+                assertTrue(LuaValue.encode(result).size<=16384)
+                seen+=rows.map { it["title"] as String }
+            }
+            assertEquals(12,seen.distinct().size)
+        }
+    }
+    @Test fun smallGroupsReleaseUnusedPreviewSlotsWithoutEvictingLaterHeadings() {
+        val books=(1..20).map { book(it)+mapOf("authors" to listOf("A")) }+
+            (21..24).map { book(it)+mapOf("authors" to listOf("Author $it")) }
+        val result=SeriesPresentation.groups(books,mapOf("group" to "author"),0,24,9,5)
+        val rows=(result["items"] as List<*>).map { it as Map<*,*> }
+        assertEquals(5,rows.size)
+        assertEquals(listOf(9,1,1,1,1),rows.map { (it["books"] as List<*>).size })
+        assertEquals(18,result["row_count"])
+        assertNull(result["next"])
+    }
     @Test fun unassignedSeriesGroupPreservesSelectedListSort() {
         val books=(1..3).map { book(it)+mapOf("series_key" to null,"series" to emptyList<String>()) }
         val result=SeriesPresentation.groups(books,mapOf("group" to "series","sort" to "title","dir" to "desc"),0,8)
