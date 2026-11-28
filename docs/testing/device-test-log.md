@@ -9,8 +9,8 @@ cells (use `&#124;`). The extra Platform column avoids guessing hardware from de
 
 Run `tools/retest-plan <tag-or-ref>` before requesting tests; `--only-retest` prints the
 requestable tests. Source globs and plain-English steps live in [areas.json](areas.json).
-A latest pass or pass with notes carries only if its tag is an ancestor and no matching
-source path changed. Notes are printed on carried results. Any latest failure for a
+A latest pass or pass with notes carries only if the endpoint diff from its tag touches
+no matching source path, including across divergent release/feature branches. Notes are printed on carried results. Any latest failure for a
 recorded device blocks that platform/area until a new passing result for that device is
 appended. Unknown tags/history require a retest; fetch full history to recover evidence.
 New/unrecorded areas require testing. Platform evidence is never copied to another platform;

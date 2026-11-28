@@ -117,17 +117,11 @@ def plan(repo, target, config, rows, flags=()):
                 if version not in diffs:
                     try:
                         passed_sha = commit(repo, version)
-                        ancestor = subprocess.run(['git', '-C', str(repo), 'merge-base', '--is-ancestor',
-                                                   passed_sha, target_sha], capture_output=True)
-                        if ancestor.returncode == 1:
-                            diffs[version] = (None, 'pass is not an ancestor of target')
-                        elif ancestor.returncode:
-                            raise ValueError('cannot establish ancestry')
-                        else:
-                            # Disable rename detection so both removed and added paths invalidate.
-                            files = git(repo, 'diff', '--no-renames', '--name-only', '-z',
-                                        passed_sha + '..' + target_sha, '--').split('\0')
-                            diffs[version] = ([f for f in files if f], None)
+                        # Endpoint diff works across release/feature branches as well.
+                        # Disable rename detection so both removed and added paths invalidate.
+                        files = git(repo, 'diff', '--no-renames', '--name-only', '-z',
+                                    passed_sha + '..' + target_sha, '--').split('\0')
+                        diffs[version] = ([f for f in files if f], None)
                     except ValueError:
                         diffs[version] = (None, 'pass ref unavailable or unreadable (fetch tags/history)')
                 files, error = diffs[version]
