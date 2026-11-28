@@ -5742,8 +5742,8 @@
       "platforms": {
         "android": {
           "status": "partial",
-          "note": "Six widget sizes, Overview/Rates/Daily/Charges and Settings link. Short unknown-value copy, measured untruncated labels and the owned charge icon are verified at all six tablet sizes.",
-          "reason": "deliberately deferred: 0.12 Android source implementation is building, unreleased and awaiting device validation. Grouped rates, page/refresh efficiency and export/compare actions remain later work; missing evidence is labelled explicitly.",
+          "note": "Six widget sizes and kit Battery details: hero, grouped measured rates, daily bars, recent charges and mode estimates. Unmeasured detail rows are hidden.",
+          "reason": "deliberately deferred: page and widget are native; per-page/per-refresh measurements and reader-local Compare/Export actions are not exposed. Visual proof uses the disposable M8C-sized emulator, not physical device acceptance.",
           "evidence": [
             {
               "path": "docs/design/booksync-home/F12-O-NOTES.md",
@@ -5754,7 +5754,7 @@
         "x4_pro": {
           "status": "missing",
           "note": "Owned battery widget and page follow Android This review changes KOReader presentation only; firmware uses its existing native UI.",
-          "reason": "deliberately deferred: maintainer authorised Android first on 2026-11-25; implement the snapshot widget and page in the later Xteink slice.",
+          "reason": "deliberately deferred: the owned firmware battery page remains pending in the separate firmware implementation. This slice repairs the Android KOReader renderer; the firmware keeps its existing native battery UI and device-specific measurement limits.",
           "evidence": [
             {
               "path": "docs/design/booksync-home/F12-O-NOTES.md",
@@ -5765,7 +5765,7 @@
         "x4": {
           "status": "missing",
           "note": "Owned battery widget and page follow Android This review changes KOReader presentation only; firmware uses its existing native UI.",
-          "reason": "deliberately deferred: maintainer authorised Android first on 2026-11-25; implement the snapshot widget and page in the later Xteink slice.",
+          "reason": "deliberately deferred: the owned firmware battery page remains pending in the separate firmware implementation. This slice repairs the Android KOReader renderer; the firmware keeps its existing native battery UI and device-specific measurement limits.",
           "evidence": [
             {
               "path": "docs/design/booksync-home/F12-O-NOTES.md",
@@ -5776,7 +5776,7 @@
         "x3": {
           "status": "missing",
           "note": "Owned battery widget and page follow Android This review changes KOReader presentation only; firmware uses its existing native UI.",
-          "reason": "deliberately deferred: maintainer authorised Android first on 2026-11-25; implement the snapshot widget and page in the later Xteink slice. X3 also requires measured flash fit.",
+          "reason": "deliberately deferred: the owned firmware battery page remains pending in the separate firmware implementation. This slice repairs the Android KOReader renderer; the firmware keeps its existing native battery UI and device-specific measurement limits.",
           "evidence": [
             {
               "path": "docs/design/booksync-home/F12-O-NOTES.md",
