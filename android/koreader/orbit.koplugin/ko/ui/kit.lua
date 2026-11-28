@@ -25,7 +25,13 @@ function BookSyncUI.new(scale)
     function K.text(o)
         local size=type(o.size)=="number" and o.size or K.tokens.type[o.size or "body"]
         -- Font:getFace scales point sizes by DPI; our layout is already in pixels.
-        local face=Font:getFace(K.tokens.face[o.serif and "display" or "ui"],K.px(size)*1000/Device.screen:scaleBySize(1000))
+        local points=K.px(size)*1000/Device.screen:scaleBySize(1000)
+        local face
+        if o.face_func then
+            local ok,preview=pcall(o.face_func,points)
+            if ok then face=preview end
+        end
+        face=face or Font:getFace(K.tokens.face[o.serif and "display" or "ui"],points)
         return Text:new{text=tostring(o.text or ""),face=face,max_width=math.max(1,o.w),
             fgcolor=o.ink and K.white or o.muted and K.gray or K.black,bold=o.bold or false}
     end
