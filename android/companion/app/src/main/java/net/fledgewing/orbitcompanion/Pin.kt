@@ -371,18 +371,23 @@ class PinActivity : EinkActivity() {
     }
 
     private fun render() {
-        val root = page()
+        // The keypad belongs to the screen edge, independent of the prompt height.
+        @Suppress("DEPRECATION")
+        window.decorView.systemUiVisibility = android.view.View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+            android.view.View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+        val root = page(scroll = false)
+        root.setPadding(root.paddingLeft, 0, root.paddingRight, 0)
         root.addView(Ui.header(this, title(), "Cancel") { cancel() })
         root.addView(Ui.text(this, if (entered.isEmpty()) " " else "●".repeat(entered.length).toCharArray().joinToString(" "), 40f, bold = true).apply {
             gravity = Gravity.CENTER
         })
         root.addView(Ui.text(this, message ?: " ", 18f, color = Ui.MID).apply { gravity = Gravity.CENTER })
-        root.addView(Ui.gap(this, 8))
+        root.addView(android.view.View(this), LinearLayout.LayoutParams(1, 0, 1f))
         val keys = listOf(listOf("1", "2", "3"), listOf("4", "5", "6"), listOf("7", "8", "9"), listOf("⌫", "0", "OK"))
-        keys.forEach { row ->
+        keys.forEachIndexed { index, row ->
             val views = row.map { k -> Ui.button(this, k, solid = k == "OK", heightDp = 96, sp = 32f) { key(k) } }
             root.addView(Ui.weightRow(this, *views.toTypedArray()), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                bottomMargin = Ui.dp(this@PinActivity, 10)
+                bottomMargin = Ui.dp(this@PinActivity, if (index == keys.lastIndex) 8 else 10)
             })
         }
     }
