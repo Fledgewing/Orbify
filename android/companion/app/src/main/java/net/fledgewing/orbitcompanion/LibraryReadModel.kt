@@ -166,6 +166,25 @@ class LibraryReadModel(
         if(op=="covers.acquire") return projection.project(owner,mapOf("op" to "cover","key" to args["key"]))
         val result = if(op=="storage.refresh") mapOf("ok" to true) else DeviceStorage(store, projection).command(owner, op, args)
         if(op=="storage.remove.preview") return result
+        if(op=="storage.folder") {
+            // Only the destination changes. Retain catalog/count/page snapshots and
+            // replace every saved storage summary in one transaction before notifying.
+            store.transaction {
+                val rows=store.db().query("SELECT owner,request,body FROM library_views LIMIT 64") { Triple(it.text(0)!!,it.text(1)!!,it.bytes(2)!!) }
+                for((savedOwner,request,body) in rows) {
+                    val savedArgs=LuaValue.parse(request.toByteArray(Charsets.ISO_8859_1)) as? Map<*,*> ?: continue
+                    if(savedArgs["op"]=="storage.summary") {
+                        val previous=LuaValue.parse(body) as? Map<*,*> ?: continue
+                        val updated=previous.toMutableMap()
+                        for(key in listOf("folder","download_path","folder_label","folders")) updated[key]=result[key]
+                        store.db().exec("UPDATE library_views SET body=?,at=? WHERE owner=? AND request=?",
+                            LuaValue.encode(updated),clock(),savedOwner,request)
+                    }
+                }
+            }
+            notifyChanged(owner)
+            return result
+        }
         // Local files are shared, but each owner is projected independently with fresh batch context.
         refreshLocalFiles(owner)
         val other = if (owner == DeviceLibrary.OWNER) store.meta("owner") else DeviceLibrary.OWNER
