@@ -18,12 +18,16 @@ def review(d, out):
     assert d.shell("wm", "density").splitlines()[-1].endswith(": 300")
     d.wait_companion()
     d.dismiss_color_notice()
-    d.command('Library.companion.setupLater();Library.settings.write("news_012_pending",false);HomeHost.show();return true')
-    d.wait_projection()
-    d.command('AccountView.open();if not AccountView.active.state.signedIn then AccountView.active:command("account.signIn",{server="https://fixture.example.test",username="reader",password="fixture"}) end;return true')
-    d.wait_projection()
-    d.command('assert(AccountView.active.state.signedIn);AccountView.active:close();return true')
-    d.wait_projection()
+    # Reuse an already prepared fixture account/host. Reopening Account and
+    # replacing Home invalidates unrelated cached windows and queues Home work
+    # ahead of this grouped-navigation scenario.
+    d.command('Library.companion.setupLater();Library.settings.write("news_012_pending",false);if not HomeHost.active then HomeHost.show() end;return true')
+    signed_in=d.command('local p=Library.paint("account");local a=p:accountState();p:flush(true);return a.signedIn and "yes" or "no"')=="yes"
+    if not signed_in:
+        d.command('AccountView.open();AccountView.active:command("account.signIn",{server="https://fixture.example.test",username="reader",password="fixture"});return true')
+        d.wait_projection()
+        d.command('assert(AccountView.active.state.signedIn);AccountView.active:close();return true')
+        d.wait_projection()
     checks=[]
     for group in ("author", "series"):
         d.command('HomeHost.active:showList("Library","all",{group="'+group+'"});return true')
