@@ -401,7 +401,12 @@ function Library.readerWindow(ui,kind,offset,limit,current)
                 title=(item.prev_text or "").." "..(item.matched_text or "Match").." "..(item.next_text or "")
                 local before=item.prev_text or ""
                 local from=math.max(1,#before-27)
-                while from<=#before and before:byte(from)>=128 and before:byte(from)<192 do from=from+1 end
+                -- A byte-safe cut can still bisect a word ("…hapter"). Advance
+                -- to the next whitespace boundary whenever the prefix was cut.
+                if from>1 then
+                    local boundary=before:find("%s",from-1)
+                    from=boundary and boundary+1 or #before+1
+                end
                 display.before=navigationText(before:sub(from),28)
                 display.match=navigationText(item.matched_text or "Match",160)
                 display.after=navigationText(item.next_text,28)

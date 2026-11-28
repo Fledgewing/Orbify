@@ -408,7 +408,7 @@ function ReaderSurface.build(sheet)
             K.put(link,K.frame(K.canvas(text:getSize().w,p(1)),{w=text:getSize().w,h=p(1),ink=true}),p(22),p(27))
             put(track(K.hit(link,{w=p(480),h=p(36),text=m.series_line,callback=find("View series")})),170,161)
         end
-        local stats={{"PAGES",m.total_pages},{"READ",m.progress_text},{"STARTED",m.started},{"TIME READ",m.time}}
+        local stats={{"PAGES",m.total_pages},{"READ",m.progress_text and m.progress_text:gsub(" read$","")},{"STARTED",m.started},{"TIME READ",m.time}}
         for i,pair in ipairs(stats) do
             local x=170+((i-1)%2)*250;local y=198+math.floor((i-1)/2)*44
             local value=tostring(pair[2] or "Not saved yet")
