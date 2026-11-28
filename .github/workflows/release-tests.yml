@@ -15,20 +15,9 @@ on:
   push:
     branches: [main]
     paths: ["android/koreader/**", "xteink/overlay/**", "xteink/scripts/**", "tools/upstreams.lock", ".github/workflows/release-tests.yml", ".github/workflows/release.yml"]
+  # Every PR (including feature/* targets and companion-only changes) runs the
+  # same stages as a release. Path filters previously omitted companion-only PRs.
   pull_request:
-    paths:
-      - "android/koreader/**"
-      - ".github/workflows/release.yml"
-      - "tools/e2e/**"
-      - "shared/fixtures/e2e/**"
-      - "xteink/test/e2e/**"
-      - "xteink/tailnet/sim/**"
-      - "xteink/overlay/**"
-      - "xteink/scripts/**"
-      - "tools/upstreams.lock"
-      - ".github/workflows/release-tests.yml"
-      - ".github/actions/pio-setup/**"
-      - ".github/actions/android-setup/**"
   workflow_call:
     inputs:
       platform:

@@ -10,8 +10,6 @@ class ReadingStatsTest {
     private val zone = ZoneId.of("UTC")
     private fun at(s: String) = Instant.parse(s).epochSecond
     private fun fixture(block: (Sql) -> Unit) {
-        // Initialize in the plain test classloader even when a selected Robolectric test runs first.
-        Class.forName("org.sqlite.JDBC")
         val dir = Files.createTempDirectory("reading-fixture").toFile()
         try { JdbcSql(java.io.File(dir,"statistics.db")).use { db ->
             db.exec("CREATE TABLE page_stat_data(id_book INTEGER, page INTEGER, start_time INTEGER, duration INTEGER)")

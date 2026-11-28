@@ -27,8 +27,8 @@ import java.io.File
  * The M8C feedback of 2026-11-24 against Robolectric, at the M8C's size (1264 × 1680, xhdpi) and
  * a small phone's (360 × 640 dp): the header stays pinned, search clears with ✕, a row's text
  * never runs into its control, a page's title shows once, "Waiting for KOReader" has its own
- * line, single-row sections open their page directly, and the scrollable main view puts Setup right under
- * Other apps / Settings.
+ * line, single-row sections open their page directly, and the scrollable launcher keeps its compact Setup row
+ * below Other apps / Companion and the two-line status card (approved NAV Round 1).
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -236,36 +236,43 @@ class PageLayoutTest {
         assertEquals("Add-on: the helper switch is a second row", SettingsSectionActivity::class.java.name, shadowOf(b).nextStartedActivity.component?.className)
     }
 
-    private fun assertMainViewSetupUnderButtons(): LauncherActivity {
+    private fun assertMainViewSetupBelowStatus(): LauncherActivity {
         val a = open<LauncherActivity>()
         layout(a)
-        val settings = all(a.window.decorView).filterIsInstance<TextView>().first { it.text.toString().contains("Settings") }
-        val card = tagged(a, "status:setup")!!
-        var row: View = settings
-        val column = card.parent as ViewGroup
+        val companion = all(a.window.decorView).filterIsInstance<TextView>().first { it.text.toString() == "Companion" }
+        val status = tagged(a, "launcher:network")!!
+        val setup = tagged(a, "launcher:setup") as TextView
+        val column = setup.parent as ViewGroup
+        var row: View = companion
         while (row.parent !== column) row = row.parent as View
-        val after = (column.indexOfChild(row) + 1 until column.childCount).map { column.getChildAt(it) }.first { it.height > Ui.dp(a, 12) }
-        assertEquals("Setup comes right after Other apps / Settings", card, after)
-        assertFalse("no second \"setup steps need you\" line", texts(a).any { it.contains("setup step") })
+        fun nextContent(view: View) = (column.indexOfChild(view) + 1 until column.childCount)
+            .map { column.getChildAt(it) }.first { it is ViewGroup || it is TextView }
+        assertEquals("two-line status follows Other apps / Companion", status, nextContent(row))
+        assertEquals("compact Setup row follows status", setup, nextContent(status))
+        assertTrue("setup is one compact line", setup.text.startsWith("Setup: ") && setup.lineCount == 1)
+        assertTrue("setup stays compact", setup.height <= Ui.dp(a, 80))
+        assertFalse("no duplicate setup card", tagged(a, "status:setup") != null)
+        setup.performClick()
+        assertEquals("user can open setup", SetupActivity::class.java.name, shadowOf(a).nextStartedActivity.component?.className)
         return a
     }
 
     @Test
-    fun theMainViewKeepsSetupUnderTheButtonsAtReaderSize() {
-        val a = assertMainViewSetupUnderButtons()
+    fun theMainViewKeepsCompactSetupBelowStatusAtReaderSize() {
+        val a = assertMainViewSetupBelowStatus()
         shot(a, "main")
         val scroll = all(a.window.decorView).filterIsInstance<ScrollView>().first()
         val content = scroll.getChildAt(0)
         assertTrue("status content has a scroll viewport", scroll.height > 0 && content.height >= scroll.height)
-        assertTrue("setup remains inside scrollable content", onScreenY(tagged(a, "status:setup")!!) < onScreenY(content) + content.height)
+        assertTrue("setup remains inside scrollable content", onScreenY(tagged(a, "launcher:setup")!!) < onScreenY(content) + content.height)
     }
 
     @Test
     @Config(qualifiers = "w360dp-h640dp-port-xxhdpi")
-    fun theMainViewKeepsSetupUnderTheButtonsOnASmallPhone() {
-        val a = assertMainViewSetupUnderButtons()
+    fun theMainViewKeepsCompactSetupBelowStatusOnASmallPhone() {
+        val a = assertMainViewSetupBelowStatus()
         shot(a, "main")
-        val card = tagged(a, "status:setup")!!
+        val card = tagged(a, "launcher:setup")!!
         val scroll = all(a.window.decorView).filterIsInstance<ScrollView>().first()
         val content = scroll.getChildAt(0)
         assertTrue("Setup remains reachable by scrolling", onScreenY(card) + card.height <= onScreenY(content) + content.height)

@@ -786,6 +786,13 @@ function Library.deferCardCover(task)
 end
 -- Opaque cache scope for presentation; only this interface reads the adapter.
 function Library.coverScope() return LibraryAdapter.owner() or "" end
+-- Validate one published local thumbnail and expose only its opaque cache identity.
+function Library.cardCoverStamp(path)
+    if type(path)~="string" then return nil end
+    local attr=require("lfs").attributes(path)
+    if not attr or attr.mode~="file" or attr.size>Budgets.CARD_COVER_BYTES then return nil end
+    return path..":"..tostring(attr.size)..":"..tostring(attr.modification)
+end
 function Library.prepareCardCover(row,done,visible)
     local owner=LibraryAdapter.owner()
     local canceled=false
@@ -793,8 +800,7 @@ function Library.prepareCardCover(row,done,visible)
     local function valid() return not canceled and owner==LibraryAdapter.owner() and not reading() and (not visible or visible()) end
     local function deliver(path)
         if not valid() or type(path)~="string" then return end
-        local attr=require("lfs").attributes(path)
-        if attr and attr.mode=="file" and attr.size<=Budgets.CARD_COVER_BYTES then done(path); return true end
+        if Library.cardCoverStamp(path) then done(path); return true end
     end
     local task=function()
         if not valid() then return end
