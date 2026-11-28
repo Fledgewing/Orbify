@@ -1,0 +1,18 @@
+[
+  {
+    "group": "author",
+    "shared_cover_cache": true,
+    "cached_next_first_paint": true,
+    "cached_back_first_paint": true,
+    "groups_per_page": 5,
+    "pages": 2
+  },
+  {
+    "group": "series",
+    "shared_cover_cache": true,
+    "cached_next_first_paint": true,
+    "cached_back_first_paint": true,
+    "groups_per_page": 5,
+    "pages": 3
+  }
+]

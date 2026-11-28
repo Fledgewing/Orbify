@@ -58,12 +58,19 @@ return function(here, test, ok, eq, audit)
         E.require=function(name)
             if name=="device" then return {hasFrontlight=function() return W.hardware end,hasNaturalLight=function() return W.warmth_supported end,
                 getPowerDevice=function() return W.power end,screen={getWidth=function() return 600*(W.scale or 1) end,getHeight=function() return 800*(W.scale or 1) end,scaleBySize=function(_,n) return math.ceil(n*(W.scale or 1)) end}} end
-            if name=="document/credocument" then return {engineInit=function() return {getFontFaceFilenameAndFaceIndex=function(face) return face .. ".ttf",0 end} end} end
+            if name=="document/credocument" then return {engineInit=function() return {getFontFaces=function() return W.fonts or {} end,getFontFaceFilenameAndFaceIndex=function(face) if face==W.missing_font then return nil end;return face .. ".ttf",W.font_indexes and W.font_indexes[face] or 0 end} end} end
             if name=="ui/event" then return {new=function(_,name,...) return {name=name,...} end} end
             if name=="apps/reader/modules/readermenu" then return Menu end
             if name=="apps/reader/modules/readerconfig" then return Config end
             if name=="ui/geometry" or name=="ui/gesturerange" then return {new=function(_,t) return t end} end
-            if name=="ui/font" then return {getFace=function() return W.face end} end
+            if name=="ui/font" then return {getFace=function(_,path,size,index)
+                if path==W.broken_font then error("unrenderable font") end
+                if W.preview_fonts then
+                    W.font_requests=W.font_requests or {};W.font_requests[#W.font_requests+1]=path
+                    return setmetatable({path=path,size=size,index=index},{__index=W.face})
+                end
+                return W.face
+            end} end
             if name=="ffi/blitbuffer" then return {COLOR_BLACK=0,COLOR_WHITE=1,COLOR_LIGHT_GRAY=2,Color8=function(n) return n end} end
             if name:match("^ui/widget/") then return Widget end
             return require(name)
@@ -661,10 +668,75 @@ return function(here, test, ok, eq, audit)
         end
         ui.font.font_face="Fixture Serif"; local previous=E.Library.readingCopy(ui)
         E.CustomReading.open("font",ui)
-        local rows=E.CustomReading.editor:rows(); eq(#rows,12,"copied face fits the editor budget")
-        eq(rows[3].face,"Fixture Serif"); eq(rows[3].text,"● Fixture Serif (copied)")
+        local rows=E.CustomReading.editor:rows(); eq(#rows,13,"missing face fits the editor budget")
+        eq(rows[3].face,"Fixture Serif"); eq(rows[3].text,"● Fixture Serif (unavailable)")
         E.CustomReading.close(); E.Library.readingSave(previous,ui)
         eq(E.Library.readingCustom().face,nil); eq(E.Library.readingCustom().fontIndex,4,"Undo keeps the previous font index")
+    end)
+
+    test("Custom font labels: visible registered faces render in their own font; missing/broken faces use UI",function()
+        local W,E=world();W.preview_fonts=true
+        W.fonts={"Abel","Bookerly","Broken","Missing","Off-page"}
+        W.broken_font="Broken.ttf";W.missing_font="Missing";W.font_indexes={Bookerly=2}
+        E.CustomReading.open("font",nil)
+        local function label(node,text)
+            if type(node)~="table" then return end
+            if node.text==text and node.face then return node end
+            for _,child in ipairs(node) do local found=label(child,text);if found then return found end end
+        end
+        eq(label(E.CustomReading.editor,"Abel").face.path,"Abel.ttf")
+        eq(label(E.CustomReading.editor,"Bookerly").face.path,"Bookerly.ttf")
+        eq(label(E.CustomReading.editor,"Bookerly").face.index,2)
+        local fallback=E.BookSyncUI.new().tokens.face.ui
+        eq(label(E.CustomReading.editor,"Broken").face.path,fallback)
+        eq(label(E.CustomReading.editor,"Missing").face.path,fallback)
+        for _,path in ipairs(W.font_requests) do ok(path~="Off-page.ttf","no off-page font loading") end
+        E.CustomReading.close()
+    end)
+
+    test("Custom fonts: native list sorted and deduplicated, paged from settings and panel, selected by face",function()
+        local W,E=world(); local ui=styleReader(W)
+        W.fonts={"Zulu","Bookerly","alpha","Bookerly","Delta","Echo","Foxtrot","Gamma","Hotel","India","Juliet"}
+        local nativeFirst=W.fonts[1]
+        local list=E.Library.readingFonts()
+        eq(list[1],"alpha"); eq(list[2],"Bookerly"); eq(#list,10);eq(W.fonts[1],nativeFirst)
+        E.CustomReading.settingsRows(ui)[2].callback()
+        local function faceRow(face)
+            for _,r in ipairs(E.CustomReading.editor:rows()) do if r.face==face then return r end end
+        end
+        local function pageRow()
+            for _,r in ipairs(E.CustomReading.editor:rows()) do if r.kind=="font-page" then return r end end
+        end
+        eq(pageRow().text,"Installed fonts · 1 / 3");ok(faceRow("Bookerly"));ok(not faceRow("Zulu"))
+        faceRow("Bookerly").action();eq(E.Library.readingCustom().face,"Bookerly")
+        E.Library.readingApply(ui,"font","custom");eq(ui.font.font_face,"Bookerly");eq(W.setFontFace,"Bookerly")
+        eq(ui.typeset.configurable.embedded_fonts,0)
+        eq(E.CustomReading.panelRows(ui,function() end)[1].choices[3].font_name,"Bookerly")
+        E.ReaderPanel.show(ui,"reader-bottom-panel")
+        local function hasText(node,text)
+            if type(node)~="table" then return false end
+            if node.text==text then return true end
+            for _,child in ipairs(node) do if hasText(child,text) then return true end end
+            return false
+        end
+        ok(hasText(E.ReaderPanel.sheet,"Custom · Bookerly · weight +1"),"panel font caption names the chosen font")
+        ok(hasText(E.ReaderPanel.sheet,"Bookerly +1"),"Custom segment names the chosen font")
+        E.ReaderPanel.close()
+        pageRow().next();eq(pageRow().text,"Installed fonts · 2 / 3");ok(not faceRow("Bookerly"))
+        pageRow().next();ok(faceRow("Zulu"));pageRow().next();eq(E.CustomReading.editor.font_page,3)
+        pageRow().previous();eq(E.CustomReading.editor.font_page,2)
+        E.CustomReading.close()
+        E.CustomReading.panelRows(ui,function() end)[1].choices[3].callback()
+        eq(E.CustomReading.editor.font_page,1);eq(faceRow("Bookerly").text,"● Bookerly")
+        -- A reordered engine list cannot change a saved selection.
+        W.fonts={"Bookerly","A new font","Zulu"}
+        E.CustomReading.close();E.Library.readingRestore(ui);eq(W.setFontFace,"Bookerly")
+        E.CustomReading.open("font",ui);eq(faceRow("Bookerly").text,"● Bookerly")
+        for _,r in ipairs(E.CustomReading.editor:rows()) do
+            if r.fontIndex==2 and not r.face then r.action();break end
+        end
+        eq(E.Library.readingCustom().face,nil);eq(E.Library.readingCustom().fontIndex,2)
+        E.CustomReading.close()
     end)
 
     test("reader navigation: cached slices preserve hierarchy and labels without scanning distant entries",function()
@@ -790,6 +862,15 @@ return function(here, test, ok, eq, audit)
         result=E.Library.readerWindow(ui,"search",0,11)
         eq(result.items[1].before,"Before");eq(result.items[1].match,"word");eq(result.items[1].after,"after")
         ok(#E.UIUtil.encode(result)<16384)
+    end)
+    test("reader search: context starts on a whole word after the bounded suffix cut",function()
+        local W,E=world();local ui=W.ui
+        for _,before in ipairs({"An earlier sentence Chapter context", "An earlier sentence naïve context", "An earlier sentence 中文 context"}) do
+            ui.booksync_search={document=ui.document,file=ui.document.file,query="word",results={{prev_text=before,matched_text="word",next_text="after"}}}
+            local item=E.Library.readerWindow(ui,"search",0,11).items[1]
+            ok(#item.before<=28)
+            ok(before:find(" "..item.before,1,true),'suffix begins at a word boundary')
+        end
     end)
     test("reader owned keypad: valid page/percent, bounded entry and document lifetime",function()
         local W,E=world();local ui=W.ui

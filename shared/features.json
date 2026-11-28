@@ -3133,7 +3133,7 @@
       "platforms": {
         "android": {
           "status": "supported",
-          "note": "Single Android Home opens BookSync Home; double Home within two seconds opens the companion launcher from a book or Home. The HOME dispatcher has a separate task affinity; retired home values migrate idempotently to booksync on both sides.",
+          "note": "Single Android Home opens BookSync Home; double Home within two seconds opens the companion launcher from a book or Home. The HOME dispatcher has a separate task affinity; retired home values migrate idempotently to booksync on both sides. NAV Round 1: compact approved companion launcher with destination hero, Other apps / Companion tiles, Network / Last sleep sync card and a single needed-setup row; detailed status and Settings remain behind Companion.",
           "reason": null,
           "evidence": [
             {
@@ -3150,7 +3150,7 @@
         "x4_pro": {
           "status": "not_applicable",
           "note": "Android HOME dispatch and KOReader setting migration do not apply to native firmware navigation.",
-          "reason": "not applicable: this repair concerns Android launcher tasks and KOReader preferences; this reader runs native CrossInk firmware.",
+          "reason": "not applicable: this repair concerns Android launcher tasks and KOReader preferences; this reader runs native CrossInk firmware. NAV Round 1 changes the Android companion launcher presentation only.",
           "evidence": [
             {
               "path": "android/koreader/orbit.koplugin/ko/settings.lua",
@@ -3166,7 +3166,7 @@
         "x4": {
           "status": "not_applicable",
           "note": "Android HOME dispatch and KOReader setting migration do not apply to native firmware navigation.",
-          "reason": "not applicable: this repair concerns Android launcher tasks and KOReader preferences; this reader runs native CrossInk firmware.",
+          "reason": "not applicable: this repair concerns Android launcher tasks and KOReader preferences; this reader runs native CrossInk firmware. NAV Round 1 changes the Android companion launcher presentation only.",
           "evidence": [
             {
               "path": "android/koreader/orbit.koplugin/ko/settings.lua",
@@ -3182,7 +3182,7 @@
         "x3": {
           "status": "not_applicable",
           "note": "Android HOME dispatch and KOReader setting migration do not apply to native firmware navigation.",
-          "reason": "not applicable: this repair concerns Android launcher tasks and KOReader preferences; this reader runs native CrossInk firmware.",
+          "reason": "not applicable: this repair concerns Android launcher tasks and KOReader preferences; this reader runs native CrossInk firmware. NAV Round 1 changes the Android companion launcher presentation only.",
           "evidence": [
             {
               "path": "android/koreader/orbit.koplugin/ko/settings.lua",
@@ -5687,7 +5687,7 @@
       "platforms": {
         "android": {
           "status": "partial",
-          "note": "Font and weight, device-local margins, line spacing and contrast; editors, native-style copy with Undo, and clear sync labels. Device acceptance pending.",
+          "note": "Font and weight, device-local margins, line spacing and contrast; editors, native-style copy with Undo, and clear sync labels. Custom font includes the alphabetical, paged KOReader registered list (bundled/user/enabled system fonts), remembered by face name; visible installed-font names use their own cached faces with a UI-font fallback. Literary, Classic and Clean remain presets. Device acceptance pending.",
           "version": "0.12 (implemented; unreleased)",
           "evidence": [
             {
@@ -5703,8 +5703,8 @@
         },
         "x4_pro": {
           "status": "missing",
-          "note": "Custom style editors await the firmware slice; KOReader copy does not apply.",
-          "reason": "deliberately deferred: maintainer authorized Android first on 2026-11-25; firmware follows with device-specific margin ranges.",
+          "note": "Custom style editors await the firmware slice; KOReader font enumeration/copy do not apply. CrossInk native bundled/SD font choices remain available.",
+          "reason": "deliberately deferred: maintainer authorized Android first on 2026-11-25; firmware follows with device-specific margin ranges. FONTS repairs the Android KOReader adapter; these devices use CrossInk rather than FontList.",
           "deferred": "Implement approved DESIGN-NOTES §23; omit KOReader-only copy.",
           "evidence": [
             {
@@ -5715,8 +5715,8 @@
         },
         "x4": {
           "status": "missing",
-          "note": "Custom style editors await the firmware slice; KOReader copy does not apply.",
-          "reason": "deliberately deferred: maintainer authorized Android first on 2026-11-25; firmware follows with device-specific margin ranges.",
+          "note": "Custom style editors await the firmware slice; KOReader font enumeration/copy do not apply. CrossInk native bundled/SD font choices remain available.",
+          "reason": "deliberately deferred: maintainer authorized Android first on 2026-11-25; firmware follows with device-specific margin ranges. FONTS repairs the Android KOReader adapter; these devices use CrossInk rather than FontList.",
           "deferred": "Implement approved DESIGN-NOTES §23; omit KOReader-only copy.",
           "evidence": [
             {
@@ -5727,8 +5727,8 @@
         },
         "x3": {
           "status": "missing",
-          "note": "Custom style editors await the firmware slice; KOReader copy does not apply.",
-          "reason": "deliberately deferred: maintainer authorized Android first on 2026-11-25; firmware follows with device-specific margin ranges.",
+          "note": "Custom style editors await the firmware slice; KOReader font enumeration/copy do not apply. CrossInk native bundled/SD font choices remain available.",
+          "reason": "deliberately deferred: maintainer authorized Android first on 2026-11-25; firmware follows with device-specific margin ranges. FONTS repairs the Android KOReader adapter; these devices use CrossInk rather than FontList.",
           "deferred": "Implement approved DESIGN-NOTES §23; omit KOReader-only copy.",
           "evidence": [
             {

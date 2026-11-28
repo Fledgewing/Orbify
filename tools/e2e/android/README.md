@@ -299,6 +299,15 @@ idempotency and secret redaction. It holds only the fixture completion callback
 for a deterministic in-flight capture. Approved/native pairs are under
 `docs/review/SIGNIN/`.
 
+Compact launcher Round 1: after fixture setup, run `launcher_round1.py --serial
+emulator-N --out <evidence>`. It selects gestural emulator navigation, seeds only
+the local last-sleep display record, then uses real double Home from a book. It
+checks the compact page, Companion → Settings → Back, Other apps, the KOReader hero
+and both destination subtitles. `launcher_gallery.py --evidence <evidence>
+--publish <repo evidence directory>` pairs the native frames with the approved
+reference retained in NAV #273. Both tools operate only on the disposable emulator
+or local images; the driver refuses physical serials.
+
 Round 1 SIGNIN also asserts the compact field stays 52 kit units high and both
 field and Done fit above the docked keyboard. The gallery includes all four error
 messages and a kept/created setup rendering fixture alongside real adapter

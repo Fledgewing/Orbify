@@ -220,7 +220,7 @@ function ReaderSurface.build(sheet)
                     if active then selected=i end
                 end
                 if r.key=="font" and names[selected] then
-                    local value=K.text{text=names[selected]:gsub("\n.*$",""),w=p(160),size="caption",muted=true,bold=true}
+                    local value=K.text{text=r.choices[selected].font_name and names[selected]:gsub("\n"," · ") or names[selected]:gsub("\n.*$",""),w=p(240),size="caption",muted=true,bold=true}
                     put(value,x+groupWidth-value:getSize().w/K.scale,y)
                 end
                 -- Segment shape and selection are shared with Home; specimens and
@@ -232,7 +232,7 @@ function ReaderSurface.build(sheet)
                     local sub=K.canvas(p(cw),p(54))
                     if face then
                         local specimen=K.text{text="Aa",w=p(cw),size=19,serif=true,ink=i==selected}
-                        K.put(sub,specimen,(p(cw)-specimen:getSize().w)/2,p(8))
+                        K.put(sub,specimen,(p(cw)-specimen:getSize().w)/2,p(detail and 2 or 8))
                     end
                     local text=K.text{text=name,w=p(cw-8),size=face and 10 or 14,bold=true,ink=i==selected}
                     local textX=(p(cw)-text:getSize().w)/2
@@ -247,7 +247,11 @@ function ReaderSurface.build(sheet)
                         end
                         K.put(sub,icon,left,p(18));textX=left+iw+gap
                     end
-                    K.put(sub,text,textX,p(face and 31 or detail and 10 or 18))
+                    K.put(sub,text,textX,p(face and (detail and 24 or 31) or detail and 10 or 18))
+                    if detail and face then
+                        local value=K.text{text=detail:gsub(" · weight "," "),w=p(cw-8),size=9,bold=true,ink=i==selected}
+                        K.put(sub,value,(p(cw)-value:getSize().w)/2,p(39))
+                    end
                     if detail and not face then
                         local value=K.text{text=detail,w=p(cw-8),size=10,bold=true,ink=i==selected}
                         local editable=i==selected
@@ -425,7 +429,7 @@ function ReaderSurface.build(sheet)
             K.put(link,K.frame(K.canvas(text:getSize().w,p(1)),{w=text:getSize().w,h=p(1),ink=true}),p(22),p(27))
             put(track(K.hit(link,{w=p(480),h=p(36),text=m.series_line,callback=find("View series")})),170,161)
         end
-        local stats={{"PAGES",m.total_pages},{"READ",m.progress_text},{"STARTED",m.started},{"TIME READ",m.time}}
+        local stats={{"PAGES",m.total_pages},{"READ",m.progress_text and m.progress_text:gsub(" read$","")},{"STARTED",m.started},{"TIME READ",m.time}}
         for i,pair in ipairs(stats) do
             local x=170+((i-1)%2)*250;local y=198+math.floor((i-1)/2)*44
             local value=tostring(pair[2] or "Not saved yet")

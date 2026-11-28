@@ -28,11 +28,27 @@ end
 function Library.readingSupported(ui)
     return ui and ui.rolling and ui.font and ui.typeset and ui.document and ui.document.setFontFace ~= nil
 end
+-- Same registered face list as KOReader's native font menu. engineInit consumes
+-- FontList once; we do no independent directory scan or font registration.
+-- Pinned KOReader 9192014d frontend/document/credocument.lua:120-131;
+-- frontend/apps/reader/modules/readerfont.lua:67-70,278-280.
+function Library.readingFonts()
+    return ReadingStyle.fontChoices(require("document/credocument"):engineInit().getFontFaces())
+end
+-- Only query registered metadata for the four visible rows. Font:getFace caches
+-- the loaded FreeType face; an absent or unrenderable face uses the UI font.
+function Library.readingFontPreview(face, size)
+    local cre=require("document/credocument"):engineInit()
+    local path,index=cre.getFontFaceFilenameAndFaceIndex(face)
+    if not path then path,index=cre.getFontFaceFilenameAndFaceIndex(face,nil,true) end
+    if path then return require("ui/font"):getFace(path,size,index) end
+end
 function Library.readingFace(index, copied)
     local f=ReadingStyle.fonts[index]
     local cre=require("document/credocument"):engineInit()
     local face=copied or f.face
     local path, faceindex=cre.getFontFaceFilenameAndFaceIndex(face)
+    if not path then path,faceindex=cre.getFontFaceFilenameAndFaceIndex(face,nil,true) end
     if not path then face=f.fallback; path,faceindex=cre.getFontFaceFilenameAndFaceIndex(face) end
     return face, path or f.file, faceindex
 end
@@ -441,7 +457,12 @@ function Library.readerWindow(ui,kind,offset,limit,current)
                 title=(item.prev_text or "").." "..(item.matched_text or "Match").." "..(item.next_text or "")
                 local before=item.prev_text or ""
                 local from=math.max(1,#before-27)
-                while from<=#before and before:byte(from)>=128 and before:byte(from)<192 do from=from+1 end
+                -- A byte-safe cut can still bisect a word ("…hapter"). Advance
+                -- to the next whitespace boundary whenever the prefix was cut.
+                if from>1 then
+                    local boundary=before:find("%s",from-1)
+                    from=boundary and boundary+1 or #before+1
+                end
                 display.before=navigationText(before:sub(from),28)
                 display.match=navigationText(item.matched_text or "Match",160)
                 display.after=navigationText(item.next_text,28)

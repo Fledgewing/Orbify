@@ -99,6 +99,8 @@ def review(device,out):
     wait('return SettingsView.active and SettingsView.active.make()[1].text:find("Rest your eyes",1,true) and "ready" or "pending"')
     check('empty-and-eye-off')
     row(1);row(1);row(2);row(2)
+    check('interval-selection','assert(SettingsView.active.title=="Interval");assert(SettingsView.active.make()[2].checked_func());assert(SettingsView.active.dialog:getButtonById("setting-5"));return true')
+    row(5)
     wait('return SettingsView.active.title=="Rest your eyes" and "ready" or "pending"')
     check('interval-30-draft','local v=SettingsView.active;local save=v.dialog:getButtonById("setting-3");assert(save and save.dimen.y+save.dimen.h<=Device.screen:getHeight());assert(not v.dialog:getButtonById("next"));return true')
     row(3)

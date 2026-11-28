@@ -190,3 +190,6 @@ Budgets.screens["reminders-editor"] = budget(8,1024,50)
 Budgets.screens["reminders-editor"].roundTrips=0
 Budgets.screens["reminders-sheet"] = budget(1,1024,50)
 Budgets.screens["reminders-sheet"].roundTrips=0
+
+-- Four presets, four registered faces, page controls and the live editor.
+Budgets.screens["reading-custom-font"].rows = 17

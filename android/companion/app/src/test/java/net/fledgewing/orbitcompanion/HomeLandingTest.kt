@@ -32,6 +32,21 @@ class HomeLandingTest {
         EinkActivity.forgetPages()
         drain()
     }
+    @Test fun doubleHomeLauncherHasOnlyTheCompactApprovedSurface() {
+        val intent=Intent(app,LauncherActivity::class.java).putExtra("why","Home pressed twice.")
+        val controller=Robolectric.buildActivity(LauncherActivity::class.java,intent).setup()
+        val a=controller.get()
+        fun texts(v:android.view.View):List<String> =
+            (if(v is android.widget.TextView) listOf(v.text.toString()) else emptyList()) +
+                (if(v is android.view.ViewGroup) (0 until v.childCount).flatMap { texts(v.getChildAt(it)) } else emptyList())
+        val lines=texts(a.window.decorView)
+        assertTrue(lines.containsAll(listOf("Open KOReader","opens on BookSync Home")))
+        assertTrue(lines.containsAll(listOf("Other apps","Companion","Network","Last sleep sync")))
+        for (label in listOf("Settings","Wi-Fi","Tailscale","Service","Home pressed twice.")) assertFalse(label,lines.contains(label))
+        assertEquals(1,lines.count {it.startsWith("Setup:")})
+        assertFalse(lines.any {it.contains("tap to fix")})
+        controller.pause().stop().destroy()
+    }
     @Test fun homeDispatcherHasItsOwnTaskAffinity() {
         val pm=app.packageManager
         val home=pm.getActivityInfo(android.content.ComponentName(app,HomeActivity::class.java),0)

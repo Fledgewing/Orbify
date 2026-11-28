@@ -113,6 +113,13 @@ class CompanionTypeScaleTest {
                 prefs.homeApp = choice
                 val launcher = Robolectric.buildActivity(LauncherActivity::class.java).setup()
                 verifyTree(launcher.get())
+                fun checkSubtitle(v: View) {
+                    if(v is TextView && v.text.toString() in listOf("opens on BookSync Home","back to your book")) {
+                        assertTrue("launcher destination must be regular",!v.typeface.isBold)
+                    }
+                    if(v is ViewGroup) (0 until v.childCount).forEach { checkSubtitle(v.getChildAt(it)) }
+                }
+                checkSubtitle(launcher.get().window.decorView)
                 launcher.pause().stop().destroy()
             }
         } finally { prefs.homeApp = previous }
