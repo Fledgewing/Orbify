@@ -145,7 +145,7 @@ local NEEDS = {
     { "frontend/apps/reader/readerui.lua", { {"doc_props", T} } },
     -- V2 reader sheets: native input, dimmed book backdrop and contextual matches.
     { "frontend/ui/widget/container/alphacontainer.lua", { "paintTo", {"alpha", F} } },
-    { "frontend/ui/widget/inputtext.lua", { "getText", "onShowKeyboard", "onCloseKeyboard", {"show_password_toggle", F}, {"enter_callback", T}, {"parent", F} } },
+    { "frontend/ui/widget/inputtext.lua", { "getText", "setText", "onShowKeyboard", "onCloseKeyboard", {"show_password_toggle", F}, {"enter_callback", T}, {"parent", F} } },
     { "frontend/ui/widget/textboxwidget.lua", { {"PTF_HEADER", F}, {"PTF_BOLD_START", F}, {"PTF_BOLD_END", F}, {"height_overflow_show_ellipsis", F} } },
     -- Device-local Custom reading styles: quiet native setters and in-place Settings return.
     { "frontend/apps/reader/modules/readerfont.lua", { {"font_face", F}, {"font_base_weight", T}, {"line_spacing", T}, {"font_gamma", T} } },
