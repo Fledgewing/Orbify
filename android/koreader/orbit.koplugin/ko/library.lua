@@ -104,6 +104,13 @@ function LibraryAdapter.readerPosition(path)
     end
 end
 
+function LibraryAdapter.readerChecksum(path)
+    local ui=liveUI()
+    if ui and ui.document and ui.document.file==path and ui.doc_settings then
+        return ui.doc_settings:readSetting("partial_md5_checksum")
+    end
+end
+
 function LibraryAdapter.watch(enabled)
     LibraryAdapter.watching = enabled
     if enabled then LibraryAdapter.reset(); Library.watchEvents() end
@@ -274,7 +281,7 @@ function Library:read(op, args)
     -- A ready pre-upgrade view has no root counts/extended source vocabulary.
     -- A new cache identity materializes the changed neutral shape immediately.
     if (op=="window" or op=="counts" or op=="facets" or op=="groups") and args.source=="unopened" then local ui=liveUI();args.exclude_path=ui and ui.document and ui.document.file end
-    if op=="reader" or op=="reader.controls" then args.projection=2 elseif op=="library.summary" then args.projection=2 elseif op=="sources" then args.projection=6 elseif op=="groups" then args.projection=2 end
+    if op=="reader" then args.projection=3 elseif op=="reader.controls" then args.projection=2 elseif op=="library.summary" then args.projection=2 elseif op=="sources" then args.projection=6 elseif op=="groups" then args.projection=2 end
     local remainingRows=math.min(self.budget.rows-self.usage.rows,self.screen_budget.rows-self.metrics.rows)
     local remainingBytes=math.min(self.budget.bytes-self.usage.bytes,self.screen_budget.bytes-self.metrics.bytes)
     assert(remainingRows>=1 and remainingBytes>=1,"Library caller budget exhausted")
@@ -372,7 +379,8 @@ function Library:counts(source, query) return self:read("counts", {source=source
 -- Reader identity stays opaque to the UI; the worker joins the local file ledger.
 function Library:reader(path)
     local position = LibraryAdapter.readerPosition and LibraryAdapter.readerPosition(path)
-    return self:read("reader", {path=path, native_progress=position, limit=1})
+    return self:read("reader", {path=path, native_progress=position,
+        native_md5=LibraryAdapter.readerChecksum and LibraryAdapter.readerChecksum(path),limit=1})
 end
 -- An explicit user action, never invoked by paint/read.
 function Library.syncCurrent(done)

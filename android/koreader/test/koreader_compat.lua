@@ -118,6 +118,8 @@ local NEEDS = {
     -- Recommended settings (ko/recommended.lua): the stock gesture defaults, Gestures.default_settings.
     { "plugins/gestures.koplugin/main.lua", { "onFlushSettings", { "data", F }, { "updated", F }, { "default_settings", F } } },
     { "plugins/gestures.koplugin/defaults.lua", { { "gesture_reader", F } } },
+    { "frontend/util.lua", { "htmlToPlainText" } },
+    { "frontend/document/document.lua", { "getProps" } },
     { "frontend/docsettings.lua", { "open", { "LuaSettings:extend", T } } }, -- readSetting: LuaSettings'
     { "frontend/luasettings.lua", { "open", "readSetting", "saveSetting", "flush", "isTrue" } },
     { "datastorage.lua", { "getSettingsDir", "getDocSettingsHashDir" } },

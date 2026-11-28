@@ -107,7 +107,9 @@ class LibraryReadModel(
                     val key = row["key"] as? String
                     return (if (key == null) null else projection.project(owner, mapOf("op" to "cover", "key" to key))["local_path"]) ?: row["cover_path"]
                 }
-                val result = if (args["op"] == "window" && args["source"]!="unopened") {
+                val result = if(args["op"]=="reader") {
+                    ReaderBookStats.forReader(store.root,args["native_md5"],projected,clock())
+                } else if (args["op"] == "window" && args["source"]!="unopened") {
                     val seconds = ((localStats["year"] as? Map<*, *>)?.get("seconds") as? List<*>).orEmpty()
                     val daily = seconds.takeLast(14).sumOf { (it as? Number)?.toLong() ?: 0 } / 14
                     projected + mapOf("items" to (projected["items"] as? List<*>).orEmpty().map { raw ->
