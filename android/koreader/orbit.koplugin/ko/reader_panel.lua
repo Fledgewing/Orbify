@@ -3,6 +3,15 @@
 ReaderPanel = {}
 local ReaderSheet = EndSheet:extend{ name="booksync_reader_panel", is_always_active=true, min_button=50, alpha=.6 }
 
+function ReaderSheet:releaseCover()
+    if self.document_cover then self.document_cover:free();self.document_cover=nil end
+end
+function ReaderSheet:onCloseWidget() self:releaseCover() end
+function ReaderSheet:free(full)
+    if EndSheet.free then EndSheet.free(self,full) end
+    self:releaseCover()
+end
+
 function ReaderSheet:init()
     EndSheet.init(self)
     self.key_events={Close={{"Back"}},Select={{"Press"}},StepMore={{"Right"}},StepLess={{"Left"}}}
@@ -285,7 +294,8 @@ function ReaderPanel.show(ui, screen, key, reuse, attempt)
         UIManager:setDirty(sheet, "ui")
     else
         ReaderPanel.close()
-        sheet = ReaderSheet:new{ui=ui, screen=screen, model=m, display_rows=rows, native=native}
+        sheet = ReaderSheet:new{ui=ui, screen=screen, model=m, display_rows=rows, native=native,
+            document_cover=screen=="book-info" and Library.readerCover(ui) or nil}
         if sheet.too_small then
             if sheet.free then sheet:free() end
             if bottom then return ReaderPanel.stockConfig(ui.config) else return ReaderPanel.stockMenu(ui.menu) end

@@ -35,14 +35,34 @@ function SettingsView:paint(attempt)
     local finish=Budgets.span(self.screen .. ".draw",now_s,log)
     local items=self.make()
     assert(#items<=(Budgets.get("screens",self.screen).displayRows or Budgets.get("screens",self.screen).rows),"Settings display row budget exceeded")
-    -- Reserve the title/navigation and a tall mode card. Every action is at least 50 px.
     local screen=Device.screen
-    local pageSize=self.screen=="reminders-list" and 4 or self.screen=="reminders-editor" and 8 or self.screen=="settings" and 9 or self.screen=="settings-sync" and 8 or math.max(1,math.min(10,math.floor((screen:getHeight()-screen:getWidth()/702*160)/(screen:getWidth()/702*73))))
-    self.offset=math.min(self.offset,math.max(0,math.floor((#items-1)/pageSize)*pageSize))
+    local K=BookSyncUI.new();local scale=screen:getWidth()/702
+    local function rowHeight(row)
+        return scale*(row.card_text and K.settings.card or row.section and K.settings.section
+            or self.screen=="settings" and K.settings.root or K.settings.row)
+    end
+    -- Partition by actual height, including section headings and the mode card.
+    -- Keep headings with their first action, and reserve title + bottom paging controls.
+    local pages,used={1},0
+    local available=screen:getHeight()-scale*140
+    for i,row in ipairs(items) do
+        local height=rowHeight(row)
+        local reserve=row.section and items[i+1] and rowHeight(items[i+1]) or 0
+        local fixed=self.screen=="reminders-list" and 4 or self.screen=="reminders-editor" and 8
+        if (fixed and i>1 and (i-1)%fixed==0) or (not fixed and used>0 and used+height+reserve>available) then pages[#pages+1]=i;used=0 end
+        used=used+height
+    end
+    local pageIndex=1
+    for i,start in ipairs(pages) do if start<=self.offset+1 then pageIndex=i end end
+    local pageStart=pages[pageIndex]
+    local pageSize=(pages[pageIndex+1] or (#items+1))-pageStart
+    self.offset=pageStart-1
     if self.choiceFocus then
         self.choiceFocus=nil
         for i,row in ipairs(items) do if row.checked_func and row.checked_func() then
-            self.offset=math.floor((i-1)/pageSize)*pageSize; self.focus=i-self.offset; break
+            for n,start in ipairs(pages) do if start<=i then pageIndex=n end end
+            self.offset=pages[pageIndex]-1;pageSize=(pages[pageIndex+1] or (#items+1))-pages[pageIndex]
+            self.focus=i-self.offset; break
         end end
     end
     local buttons,pending,multiline={},false,{}
@@ -84,12 +104,12 @@ function SettingsView:paint(attempt)
         pending=pending or row.pending
     end
     local nav={{text=_("Back"),id="back",height=screen:scaleBySize(50),callback=function() self:back() end}}
-    if #items>pageSize then
+    if #pages>1 then
         nav[#nav+1]={text="‹",id="previous",height=screen:scaleBySize(50),enabled=self.offset>0,
-            callback=function() self.offset=math.max(0,self.offset-pageSize); self.focus=1; self:paint() end}
-        nav[#nav+1]={text=string.format("%d / %d",math.floor(self.offset/pageSize)+1,math.ceil(#items/pageSize)),enabled=false,height=screen:scaleBySize(50)}
+            callback=function() self.offset=pages[math.max(1,pageIndex-1)]-1; self.focus=1; self:paint() end}
+        nav[#nav+1]={text=string.format("%d / %d",pageIndex,#pages),enabled=false,height=screen:scaleBySize(50)}
         nav[#nav+1]={text="›",id="next",height=screen:scaleBySize(50),enabled=self.offset+pageSize<#items,
-            callback=function() self.offset=self.offset+pageSize; self.focus=1; self:paint() end}
+            callback=function() self.offset=pages[math.min(#pages,pageIndex+1)]-1; self.focus=1; self:paint() end}
     end
     buttons[#buttons+1]=nav
     local display={}
@@ -102,8 +122,7 @@ function SettingsView:paint(attempt)
             local head,sub=text:match("^([^\n]+)\n(.*)$")
             local name,value=(head or text):match("^(.-): (.+)$")
             display[#display+1]={id=b.id,text=name or head or text,sub=sub or (items[self.offset+#display+1] or {}).sub,icon=(items[self.offset+#display+1] or {}).icon,detail=value,
-                enabled=b.enabled,callback=b.callback,h=screen:getWidth()/702*(self.screen=="settings" and (#items>8 and 85 or 105) or 73)}
-            if self.screen=="settings" and #items<=8 and #display==1 then display[#display].h=screen:getWidth()/702*109.5 end
+                enabled=b.enabled,callback=b.callback,h=rowHeight(items[self.offset+#display+1])}
             local row=items[self.offset+#display]
             if row and not row.callback and not row.card_action and not row.sub_item_table and not row.sub_item_table_func then display[#display].callback=nil;display[#display].enabled=true end
             if row and row.detail then display[#display].detail=row.detail end
@@ -111,17 +130,17 @@ function SettingsView:paint(attempt)
             if row and row.checked_func and not row.radio then display[#display].toggle=row.checked_func();display[#display].text=(head or text):gsub("^● ",""):gsub("^○ ","") end
             if row and row.radio then display[#display].detail=row.checked_func() and "●" or "○" end
             if row and row.card_text then display[#display].card=true;display[#display].text="Mode";display[#display].h=screen:getWidth()/702*160;display[#display].cardChange=function(index) if b.enabled and row.sub_item_table[index] then row.sub_item_table[index].callback();self:paint() end end end
-            if row and row.section then display[#display].h=screen:getWidth()/702*42;display[#display].callback=nil end
+            if row and row.section then display[#display].h=scale*K.settings.section;display[#display].callback=nil end
         end
     end
     local pageOptions={title=self.title,subtitle=self.notice or (self.screen=="settings" and "Everything day to day, without the companion" or "BookSync settings"),
         root=self.screen=="settings",backText=self.screen=="settings" and "Home" or "Back",rows=display,onBack=function() self:back() end,
         content=function(K,c,w,y,put)
-            if #items>pageSize then
+            if #pages>1 then
                 local p=K.px
-                put(K.button{text="‹",w=p(52),variant="outline",enabled=self.offset>0,callback=nav[2].callback},w/2-p(100),screen:getHeight()-p(66),"previous")
-                K.label(c,string.format("Page %d of %d",math.floor(self.offset/pageSize)+1,math.ceil(#items/pageSize)),w/2-p(38),screen:getHeight()-p(48),p(98),"caption",{bold=true})
-                put(K.button{text="›",w=p(52),variant="outline",enabled=self.offset+pageSize<#items,callback=nav[4].callback},w/2+p(60),screen:getHeight()-p(66),"next")
+                put(K.button{text="‹",w=p(56),h=p(56),variant="outline",enabled=self.offset>0,callback=nav[2].callback},w/2-p(100),screen:getHeight()-p(66),"previous")
+                K.label(c,string.format("Page %d of %d",pageIndex,#pages),w/2-p(38),screen:getHeight()-p(48),p(98),"caption",{bold=true})
+                put(K.button{text="›",w=p(56),h=p(56),variant="outline",enabled=self.offset+pageSize<#items,callback=nav[4].callback},w/2+p(60),screen:getHeight()-p(66),"next")
             end
         end}
     local dialog=self.screen:match("^reminders") and RemindersUI.page(self,items,buttons,nav,pageSize) or SettingsPage.new(pageOptions)

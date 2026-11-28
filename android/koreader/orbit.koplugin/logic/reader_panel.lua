@@ -29,7 +29,7 @@ function ReaderPanelPlan.model(result, battery, native)
         end
     end
     return { key=b.key, time_left=b.time_left, chapter_time_left=b.chapter_time_left, cover_path=b.cover_path, description=native.description or b.description, series_line=series,
-        total_pages=native.total_pages or b.total_pages, started=b.started or (stats.started_days and (stats.started_days.." days ago")), stats=stats, title=native.title or b.title or "Book info not saved yet",
+        total_pages=native.total_pages or b.total_pages, started=stats.started or b.started or (stats.started_days and (stats.started_days.." days ago")), stats=stats, title=native.title or b.title or "Book info not saved yet",
         author=native.authors or table.concat(b.authors or {}, ", "), progress=pct and pct/100,
         progress_text=pct and (string.format("%d%% read", math.floor(pct+0.5))) or "Progress not saved yet",
         battery=battery_text, battery_short=ReaderPanelPlan.batteryLabel(battery_text),

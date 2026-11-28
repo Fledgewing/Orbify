@@ -455,8 +455,19 @@ normalized book row; optional `native_progress` is the native reader's cached
 saved catalog position) and `battery` (the measured local snapshot described above;
 time-left fields remain absent until its evidence thresholds are met). The `book` and `reader` rows include `stats` with
 `available`, optional `pages_read`, `reading_seconds`, and inclusive
-`days_start_to_finish`. Joins and SQLite aggregation run in the companion;
-no metadata file or statistics database is parsed by the reader UI. The
+`days_start_to_finish`. Reader projection 3 also accepts `native_md5`, the open
+KOReader document's in-memory partial checksum. The companion joins that identity
+to its read-only `statistics.sqlite3` even when the library has no row (including
+signed-out files outside indexed roots). Native totals and `started_date` (ISO)
+/ `started` (display date) win; library values are fallbacks. The UI reads current
+document properties through `getProps()` and converts at most 4096 bytes of the
+description HTML with KOReader's own utility. It does not substitute session-only
+`book_read_time` for the database's lifetime total. Book info also asks the already
+open document for its embedded cover once per user-opened sheet; the sheet owns
+that in-memory image through refreshes and releases it on close. A saved library
+cover or text placeholder is used when the native document has no cover. This
+adds no cover export, file write or background document open. Joins and SQLite aggregation
+run in the companion; no metadata file or statistics database is parsed by the reader UI. The
 `progress.syncCurrent` capability advertises the existing explicit Sync action
 through the companion’s sole sync owner (the legacy writer is retired). See
 [reader progress notes](../../docs/design/booksync-home/F12-H-NOTES.md).

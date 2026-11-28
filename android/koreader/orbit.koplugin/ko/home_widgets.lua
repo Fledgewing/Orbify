@@ -33,44 +33,97 @@ function HomeWidgets.button(canvas,text,x,y,w,h,callback,enabled)
     return HomeWidgets.put(canvas,HomeWidgets.ui().Button:new{text=text,width=w,height=h,padding=0,bordersize=0,
         text_font_size=16,avoid_text_truncation=false,callback=callback,enabled=enabled~=false},x,y)
 end
--- First paint is a placeholder. Native bitmap decoding is deferred and its resource
--- belongs to this node: freeing/rebuilding the host cancels late delivery.
+-- Keep a bounded, owner-scoped set of decoded thumbnails across host rebuilds.
+-- Native image decode is presentation work; extraction, scans and writes stay in Companion.
+HomeWidgets.coverImages={}
 function HomeWidgets.cover(canvas,book,x,y,w,h,ink)
-    local u=HomeWidgets.ui()
+    local u=HomeWidgets.ui();local K=HomeWidgets.kit()
     if HomeWidgets.preview then
-        local K=HomeWidgets.kit()
         local child=book.cover_path and require("ui/widget/imagewidget"):new{file=book.cover_path,width=w,height=h,scale_factor=0}
             or K.cover{w=w,h=h,title=book.title,author=book.authors and book.authors[1]}
-        return HomeWidgets.put(canvas,u.Frame:new{padding=0,margin=0,bordersize=ink and K.px(2) or 1,color=ink and u.BB.COLOR_WHITE or u.BB.COLOR_BLACK,radius=K.px(3),child},x,y)
+        return HomeWidgets.put(canvas,u.Frame:new{padding=0,margin=0,bordersize=ink and K.px(2) or 1,color=ink and K.white or K.black,radius=K.px(3),child},x,y)
     end
-    local placeholder=BookSyncUI.new().cover{w=w,h=h,title=book.title,author=book.authors and book.authors[1]}
-    local node=u.Frame:new{coverExpected=type(book.cover_path)=="string",padding=0,margin=0,bordersize=ink and HomeWidgets.kit().px(2) or 1,color=ink and u.BB.COLOR_WHITE or u.BB.COLOR_BLACK,radius=HomeWidgets.kit().px(3),placeholder}
+    local owner=Library.coverScope()
+    local key=owner..":"..tostring(book.key or book.local_path or book.cover_path)..":"..w.."x"..h
+    local cache=HomeWidgets.coverImages
+    local entry=cache[key]
+    if not entry then
+        -- Evict only unused entries; visible nodes retain their bitmap through a refresh.
+        local count=0;local oldest,oldestKey
+        for id,item in pairs(cache) do
+            count=count+1
+            if item.refs==0 and (not oldest or item.used<oldest.used) then oldest,oldestKey=item,id end
+        end
+        if count>=24 and oldest then if oldest.image then oldest.image:free() end;cache[oldestKey]=nil end
+        entry={refs=0,used=now_s()};cache[key]=entry
+    end
+    entry.refs=entry.refs+1;entry.used=now_s()
+    local function adopt(path)
+        if type(path)~="string" then return false end
+        local attr=require("lfs").attributes(path)
+        if not attr or attr.mode~="file" or attr.size>Budgets.CARD_COVER_BYTES then return false end
+        local stamp=path..":"..tostring(attr.size)..":"..tostring(attr.modification)
+        if stamp==entry.stamp then return false end
+        local image,bitmap
+        local ok=pcall(function()
+            -- ImageWidget's file loader substitutes a checkerboard on decode failure.
+            -- Decode explicitly so a corrupt replacement cannot erase a good cover.
+            bitmap=assert(require("ui/renderimage"):renderImageFile(path,false,w,h),"Cover decode failed")
+            image=require("ui/widget/imagewidget"):new{image=bitmap,image_disposable=true,file=path,width=w,height=h,scale_factor=0}
+            bitmap=nil -- ImageWidget now owns it, including when scaling frees the input.
+            image:_render()
+        end)
+        if not ok then
+            if image then image:free() elseif bitmap then bitmap:free() end
+            return false
+        end
+        local previous=entry.image
+        entry.image,entry.path,entry.stamp=image,path,stamp
+        if previous then previous:free() end
+        return true
+    end
+    -- An already-published disk thumbnail is ready before the first screen paint.
+    -- Failed replacements leave the previously decoded image intact.
+    if book.cover_path then adopt(book.cover_path) end
+    local placeholder=not entry.image and K.cover{w=w,h=h,title=book.title,author=book.authors and book.authors[1]} or nil
+    local paintedImage,pendingImage
+    local holder=require("ui/widget/container/widgetcontainer"):new{dimen={w=w,h=h}}
+    function holder:getSize() return {w=w,h=h} end
+    function holder:paintTo(bb,px,py)
+        (entry.image or placeholder):paintTo(bb,px,py)
+        paintedImage=entry.image;pendingImage=nil
+    end
+    function holder:free() end -- entry owns the bitmap, not any individual Home generation
+    local node=u.Frame:new{coverExpected=type(book.cover_path)=="string",coverReady=entry.image~=nil,
+        padding=0,margin=0,bordersize=ink and K.px(2) or 1,color=ink and K.white or K.black,radius=K.px(3),holder}
     local basePaint,baseFree=node.paintTo,node.free
     function node:paintTo(bb,px,py)
         if not self.started then
             self.started=true
-            local host=HomeHost.active
-            self.cancel=Library.prepareCardCover(book,function(path)
-                if self.released or HomeHost.active~=host or UIManager:getTopmostVisibleWidget()~=host then return end
-                local finish=Budgets.span("card.cover.decode",now_s,log)
-                local image
-                local ok=pcall(function()
-                    image=require("ui/widget/imagewidget"):new{file=path,width=w,height=h,scale_factor=0}
-                    image:_render()
-                end)
-                if ok then
-                    self[1]:free(); self[1]=image;self.coverReady=true
-                    UIManager:setDirty(host,"ui",self.dimen)
-                elseif image then image:free() end
-                finish()
-            end,function() return not self.released and host and HomeHost.active==host and UIManager:getTopmostVisibleWidget()==host end)
+            if not book.cover_path or entry.path~=book.cover_path then
+                local host=HomeHost.active
+                self.cancel=Library.prepareCardCover(book,function(path)
+                    if self.released or HomeHost.active~=host or UIManager:getTopmostVisibleWidget()~=host then return end
+                    local finish=Budgets.span("card.cover.decode",now_s,log)
+                    adopt(path)
+                    self.coverReady=entry.image~=nil
+                    -- Two visible tiles may share this decoded entry. Each tile still
+                    -- needs its own first image paint, even if its reply reused the bitmap.
+                    if entry.image and paintedImage~=entry.image and pendingImage~=entry.image then
+                        pendingImage=entry.image
+                        UIManager:setDirty(host,"ui",self.dimen)
+                    end
+                    finish()
+                end,function() return not self.released and host and HomeHost.active==host and UIManager:getTopmostVisibleWidget()==host end)
+            end
         end
         return basePaint(self,bb,px,py)
     end
     function node:free()
         if self.released then return end
-        self.released=true
-        if self.cancel then self.cancel(); self.cancel=nil end
+        self.released=true;entry.refs=entry.refs-1
+        if self.cancel then self.cancel();self.cancel=nil end
+        if placeholder then placeholder:free();placeholder=nil end
         if baseFree then baseFree(self) end
     end
     function node:onCloseWidget() self:free() end
@@ -261,7 +314,7 @@ function HomeWidgets.card(p,snapshot,dispatch,rect)
         K.put(c,K.button{text="⋯",w=px(52),h=px(52),variant="ghost",ink=true,callback=function() dispatch("more",b) end},w-pad-px(44),0)
         K.label(c,b.title or "Untitled",x,pad+px(22),tw,"heading",{serif=true,bold=true,ink=true})
         K.label(c,b.authors and b.authors[1] or "",x,pad+px(64),tw,"body",{ink=true}).fgcolor=K.light
-        if h>px(230) then K.label(c,b.series_line or "",x,pad+px(87),tw,"caption",{ink=true}).fgcolor=K.rule end
+        if h>px(230) then K.label(c,b.series_line or "",x,pad+px(87),tw,"caption",{ink=true}).fgcolor=K.light end
         local pct=tonumber(b.progress);if pct and pct~=pct then pct=nil end
         pct=pct and math.max(0,math.min(100,pct)) or nil
         local base=h-pad-px(134)
@@ -291,7 +344,7 @@ function HomeWidgets.card(p,snapshot,dispatch,rect)
             local row=K.row{text=b.title or b.name or "List",detail=b.count and tostring(b.count).."  ›" or "›",icon=icons[(i-1)%4+1],w=w-2*pad,h=rowH,callback=nil}
             K.put(c,row,pad,y)
             K.put(c,K.hit(K.canvas(w-2*pad,rowH),{w=w-2*pad,h=rowH,text=b.title,callback=function() dispatch("list",b) end}),pad,y+px(10))
-            if i<count then K.put(c,K.frame(K.canvas(w-2*pad,px(1)),{w=w-2*pad,h=px(1),background=K.light}),pad,y+rowH-px(4)) end
+            if i<count then K.put(c,K.divider(w-2*pad),pad,y+rowH-px(4)) end
         end
     elseif (settings.style or 0)==0 and h>=px(160) then
         local count=math.min(snapshot.count,p.w>=4 and 6 or 3)

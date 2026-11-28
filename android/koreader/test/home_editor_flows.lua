@@ -19,6 +19,49 @@ return function(test,eq,ok,E,W,Widget,withHost)
         E.HomeEditor.show(host)
         return W.shown[#W.shown],host
     end
+    test("Home editor: Done and Back retain Home input tree after unchanged publication",function()
+        withHost(function()
+            for _,exit in ipairs({"done","back"}) do
+                local e,h=editor()
+                e.model.selected="resume";e:rebuild();click(e,"Size")
+                if exit=="done" then ok(e:done()) else
+                    e:onClose();eq(e.model.selected,nil)
+                    e:onClose()
+                end
+                eq(W.shown[#W.shown],h,"editor releases input")
+                local tree=h[1];local taps=0
+                -- Native geometry and covers belong to these nodes. Their actual
+                -- paint/readiness and Android tap path are checked by home_edit.py.
+                local nextTick=E.UIManager.nextTick;local pending
+                E.UIManager.nextTick=function(_,fn) pending=fn end
+                h:invalidate()
+                E.UIManager.nextTick=nextTick
+                pending()
+                eq(#h.changed_rects,0)
+                eq(h[1],tree,"unchanged event retains laid-out input and covers")
+                local search=h.search;h.search=function() taps=taps+1 end
+                click(h,"Search");eq(taps,1,"Home receives taps after edit")
+                h.search=search
+            end
+        end)
+    end)
+    test("Home editor: control band leaves a bottom margin and clears the final widget tags",function()
+        withHost(function()
+            local e=editor()
+            for _,selected in ipairs({false,"resume","also"}) do
+                e.model.selected=selected or nil;e:rebuild()
+                local footer=e.dimen.h-72
+                for _,node in ipairs(e[1][1]) do
+                    local y=node.overlap_offset and node.overlap_offset[2]
+                    if y and node.callback then
+                        local height=node.height or node.dimen and node.dimen.h
+                        if y==footer then eq(y+height,e.dimen.h-20,"bottom margin")
+                        elseif height and y>76 then ok(y+height<=e.dimen.h-112,"grid stays above control band") end
+                    end
+                end
+            end
+        end)
+    end)
     test("Home editor: a changed query never borrows an unrelated cached preview",function()
         withHost(function(_,reads)
             local e,host=editor();local p=E.Layout.editorPage(e.model.document,1).placements[2]

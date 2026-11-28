@@ -220,14 +220,29 @@ end
 -- Open-document scalars are authoritative, even before indexing or sign-in. These
 -- reads touch only native in-memory state; the worker still owns saved statistics
 -- and bounded marker projection.
+-- Explicit Book info action only; use the already open native document. The
+-- sheet owns this buffer, not a library/cache path or a renderer repaint.
+function Library.readerCover(ui)
+    if not (ui and ui.document and ui.document.getCoverPageImage) then return nil end
+    local ok,image=pcall(ui.document.getCoverPageImage,ui.document)
+    return ok and image or nil
+end
 function Library.readerMetadata(ui)
-    local props=ui.doc_props or {}
+    local props={}
+    for k,v in pairs(ui.doc_props or {}) do props[k]=v end
+    if ui.document and ui.document.getProps then
+        local ok,current=pcall(ui.document.getProps,ui.document)
+        if ok and type(current)=="table" then
+            for k,v in pairs(current) do if v~=nil and v~="" then props[k]=v end end
+        end
+    end
     local input=Library.readerInput(ui,true)
-    local description=type(props.description)=="string" and props.description~="" and props.description:sub(1,4096) or nil
+    local description=type(props.description)=="string" and props.description~="" and
+        require("util").htmlToPlainText(props.description:sub(1,4096)) or nil
+    if description=="" then description=nil end
     local progress=type(input.page)=="number" and type(input.total)=="number" and input.total>0 and input.page/input.total*100 or nil
     return {title=type(props.title)=="string" and props.title:sub(1,512) or nil,
-        authors=type(props.authors)=="string" and props.authors:sub(1,512) or nil,total_pages=input.total,progress=progress,description=description,
-        stats=ui.statistics and {reading_seconds=ui.statistics.book_read_time,pages_read=ui.statistics.book_read_pages}}
+        authors=type(props.authors)=="string" and props.authors:sub(1,512) or nil,total_pages=input.total,progress=progress,description=description}
 end
 function Library:readerControls(ui)
     local input=Library.readerInput(ui)

@@ -118,6 +118,8 @@ local NEEDS = {
     -- Recommended settings (ko/recommended.lua): the stock gesture defaults, Gestures.default_settings.
     { "plugins/gestures.koplugin/main.lua", { "onFlushSettings", { "data", F }, { "updated", F }, { "default_settings", F } } },
     { "plugins/gestures.koplugin/defaults.lua", { { "gesture_reader", F } } },
+    { "frontend/util.lua", { "htmlToPlainText" } },
+    { "frontend/document/document.lua", { "getProps", "getCoverPageImage" } },
     { "frontend/docsettings.lua", { "open", { "LuaSettings:extend", T } } }, -- readSetting: LuaSettings'
     { "frontend/luasettings.lua", { "open", "readSetting", "saveSetting", "flush", "isTrue" } },
     { "datastorage.lua", { "getSettingsDir", "getDocSettingsHashDir" } },
@@ -163,7 +165,8 @@ local NEEDS = {
     { "frontend/document/document.lua", { "getPageCount" } },
     { "frontend/ui/widget/widget.lua", { "getSize" } },
     { "frontend/ui/widget/textwidget.lua", { "getSize", "getBaseline", "paintTo", "free", "setText", "isTruncated" } },
-    { "frontend/ui/widget/imagewidget.lua", { "_render", "paintTo", "free", {"rotation_angle", F} } },
+    { "frontend/ui/renderimage.lua", { "renderImageFile" } },
+    { "frontend/ui/widget/imagewidget.lua", { "_render", "paintTo", "free", {"rotation_angle", F}, {"image", F}, {"image_disposable", F} } },
     { "frontend/device/generic/device.lua", { "getPowerDevice" } },
     { "frontend/apps/reader/modules/readerdictionary.lua", { "onLookupWord" } },
     { "frontend/device/generic/powerd.lua", { "getCapacity", "isCharging" } },

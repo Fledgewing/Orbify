@@ -10,6 +10,7 @@ CrossInk 2.x only; 1.6 is retired).
 
 | Outcome | Platforms | Status | Design |
 |---|---|---|---|
+| Stronger Home outlines, covers present on first paint and retained through refresh, and denser settings with row dividers. | Android; X4 Pro/X4/X3 retain their firmware presentation pending firmware acceptance | building (LOOK design approved by maintainer; Android implemented, refreshed emulator acceptance and PR review pending) | [LOOK review](docs/design/booksync-home/LOOK.md) |
 | Withdraw broken releases through a signed Android feed and require reader opening flows before publication. | Android | building (W35 implementation requested) | [release safety](docs/design/release-safety.md) |
 | Caller-verified companion commands and one tested plugin–companion contract, with file operations confined to BookSync data. | Android | building (approved design; caller checks merged) | [security](docs/design/security.md), [contract](android/docs/INTERFACE.md) |
 
@@ -24,6 +25,7 @@ X4 Pro/X4/X3 deferred to firmware acceptance. Reproduction: [emulator review](do
 
 | Outcome | Platforms | Status |
 |---|---|---|
+| Home edit recovery, always-visible empty Lists/Want to read, separated edit bar and a header Settings gear. | Android; X4 Pro/X4/X3 retain firmware navigation under Android-first ruling | building for 0.12.1 (maintainer-approved header gear; HOMEED fixes and M8C emulator proof) |
 | Choose any KOReader bundled or installed font from an alphabetical, paged Custom font list in Settings and the reading panel, retaining named presets and native document persistence. | Android; X4 Pro, X4, X3 keep native firmware font choices (KOReader-only repair) | building for 0.12.1 (approved FONTS slice) |
 | Device-local bedtime and Rest your eyes reminders from Settings, with time-based or continuous-reading schedules, quiet in-book sheets, bedtime priority and a source-neutral Library seam for future family reminders. | Android, X4 Pro, X4, X3 | building for 0.12.1 (maintainer deferral from 0.12; Android implemented on feature/0.12.1; firmware and physical acceptance remain); [design](docs/design/reminders.md), [mockups](docs/design/reminders-mockups.html) |
 | Safe connection setup, slim 0.11 upgrade (retain Wi-Fi/sign-in/Tailscale pairing and native SD books/place; BookSync settings default, history/highlights/stats/matches re-pulled from BookOrbit), verified update recovery and retained device controls through Library, with local diagnostics and first-run guidance. | X4 Pro, X4, X3; Android keeps its approved Home and native system controls | designing ([firmware screen gallery](docs/design/booksync-firmware/mockups.html); B1/B3/B4/B5 approved 2026-11-27; revised B2 once-only Sync from BookOrbit now / Later notice NEEDS APPROVAL) |
@@ -97,6 +99,7 @@ design and mockup approval still apply.
 | Outcome | Platforms | Status | Design |
 |---|---|---|---|
 | BookSync on jailbroken Kindle (KOReader + companion port) | Kindle | designing | [Kindle study and proposed design](docs/design/kindle/DESIGN.md) — NEEDS APPROVAL |
+| **Remember each list's view**: the Library and every book list reopen the way you left them (grouped by author or series, sort, order and filters), per list. | Android, X4 Pro, X4, X3 | requested (maintainer 2026-11-28) | — |
 
 ## Planned: backend independence
 

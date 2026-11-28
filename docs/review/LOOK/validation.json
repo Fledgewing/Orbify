@@ -1,0 +1,26 @@
+{
+  "base": "fec53955",
+  "nativeCoversReadyBeforeRepaint": 8,
+  "unchangedBitmapsRetainedAcrossThreeRefreshes": 8,
+  "lua": {
+    "Home card": 5,
+    "Home cover": 1,
+    "Settings": 16,
+    "Reminders presentation": 1,
+    "Custom font": 3
+  },
+  "jvm": {
+    "net.fledgewing.orbitcompanion.server.bookorbit.FastCatalogTest": 20,
+    "net.fledgewing.orbitcompanion.server.bookorbit.LocalBookCoversTest": 4,
+    "net.fledgewing.orbitcompanion.SeriesPresentationTest": 9
+  },
+  "lintDebug": "passed",
+  "features": "4 passed",
+  "koreaderCompatibility": "pinned hooks passed",
+  "additionalAuthorColdGroup": "Timed out at the unchanged 20-second deadline before covers/groups published; a later read observed complete covered rows. No retry; no cold-group timing claim.",
+  "capturedSourceCommit": "cc1840a483b654420f1cbdc69e5d8566abc36468",
+  "additionalAuthorColdGroupRevision": "c6d69ff4",
+  "integratedTarget": "23569a90",
+  "koreaderPluginAndCoverSourcesIdenticalAfterLauncherMerge": true,
+  "postLauncherMergeChecks": "33 focused companion tests, lintDebug, 26 Lua checks, pinned hook compatibility and feature checks passed"
+}
