@@ -1,0 +1,145 @@
+[
+  {
+    "screen": "time-24h",
+    "bounds": [
+      491,
+      1703,
+      421,
+      132
+    ],
+    "lowest_pixel": 1834,
+    "bottom_gap": 37
+  },
+  {
+    "screen": "time-12h",
+    "bounds": [
+      491,
+      1703,
+      421,
+      132
+    ],
+    "lowest_pixel": 1834,
+    "bottom_gap": 37
+  },
+  {
+    "screen": "goal-off"
+  },
+  {
+    "screen": "goal-saved-12"
+  },
+  {
+    "screen": "goal-keyboard",
+    "bounds": [
+      0,
+      1123,
+      1404,
+      749
+    ],
+    "lowest_pixel": 1871,
+    "bottom_gap": 0
+  },
+  {
+    "screen": "goto-page",
+    "bounds": [
+      554,
+      1688,
+      300,
+      116
+    ],
+    "lowest_pixel": 1803,
+    "bottom_gap": 68
+  },
+  {
+    "screen": "goto-percent",
+    "bounds": [
+      554,
+      1688,
+      300,
+      116
+    ],
+    "lowest_pixel": 1803,
+    "bottom_gap": 68
+  },
+  {
+    "screen": "pin-set",
+    "bounds": [
+      491,
+      967,
+      421,
+      180
+    ],
+    "lowest_pixel": 1146,
+    "bottom_gap": 725
+  },
+  {
+    "screen": "pin-confirm",
+    "bounds": [
+      491,
+      967,
+      421,
+      180
+    ],
+    "lowest_pixel": 1146,
+    "bottom_gap": 725
+  },
+  {
+    "screen": "pin-unlock",
+    "bounds": [
+      491,
+      967,
+      421,
+      180
+    ],
+    "lowest_pixel": 1146,
+    "bottom_gap": 725
+  },
+  {
+    "screen": "pin-error",
+    "bounds": [
+      491,
+      967,
+      421,
+      180
+    ],
+    "lowest_pixel": 1146,
+    "bottom_gap": 725
+  },
+  {
+    "screen": "pin-guard",
+    "bounds": [
+      491,
+      967,
+      421,
+      180
+    ],
+    "lowest_pixel": 1146,
+    "bottom_gap": 725
+  },
+  {
+    "screen": "companion-goal-keyboard",
+    "bounds": [
+      400,
+      1660,
+      295,
+      130
+    ],
+    "lowest_pixel": 1763,
+    "bottom_gap": 108,
+    "method": "white native-IME key silhouette against tinted keyboard, excluding navigation"
+  },
+  {
+    "screen": "companion-goal-off",
+    "bounds": [
+      400,
+      1660,
+      295,
+      130
+    ],
+    "lowest_pixel": 1763,
+    "bottom_gap": 108,
+    "method": "white native-IME key silhouette against tinted keyboard, excluding navigation"
+  },
+  {
+    "screen": "companion-goal"
+  }
+]

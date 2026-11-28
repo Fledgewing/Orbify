@@ -16,7 +16,7 @@ class UiPagesTest {
         val optOuts = dir.listFiles { f -> f.extension == "kt" }!!.sortedBy { it.name }.flatMap { f ->
             f.readLines().filter { it.contains("page(scroll = false)") }.map { f.name }
         }
-        // Launcher.kt: "Other apps", paged by the measured height; Updater.kt: licenses, own ScrollView.
-        assertEquals(listOf("Launcher.kt", "Updater.kt"), optOuts)
+        // Pin.kt: fixed screen-edge keypad. Launcher.kt: "Other apps", paged by the measured height; Updater.kt: licenses, own ScrollView.
+        assertEquals(listOf("Launcher.kt", "Pin.kt", "Updater.kt"), optOuts)
     }
 }

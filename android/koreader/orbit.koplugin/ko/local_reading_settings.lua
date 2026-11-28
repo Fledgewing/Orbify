@@ -26,7 +26,7 @@ function LocalReadingSettings.open()
                     local errorLabel=K.label(c,"",p(30),p(450),w-p(60),"small")
                     K.label(c,tostring(snapshot.year or ""),p(30),p(100),w-p(60),"number",{serif=true,bold=true})
                     K.label(c,"Books to finish on this reader",p(30),p(178),w-p(60),"title")
-                    put(K.button{text=value,w=p(133),h=p(84),radius=0,size=20,bold=false,variant="outline",callback=function()
+                    put(K.button{text=value=="" and "Off" or value,w=p(133),h=p(84),radius=0,size=20,bold=false,variant="outline",callback=function()
                         local input
                         input=require("ui/widget/inputdialog"):new{title="Books to finish",input=value,input_type="number",buttons={{{text="Cancel",callback=function() UIManager:close(input) end},
                             {text="Use",callback=function() value=input:getInputText();UIManager:close(input);paint() end}}}}
