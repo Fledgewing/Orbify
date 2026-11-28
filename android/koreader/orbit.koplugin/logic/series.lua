@@ -14,7 +14,13 @@ function SeriesPlan.geometry(w,h,scale)
     local count=math.max(1,math.min(8,math.floor((h-scale(430)-bottom)/scale(92))))
     return {gap=scale(18),top=scale(430),bottom=bottom,row=scale(92),limit=count+4,
         covers=math.max(1,math.min(9,math.floor((w-2*scale(18)+scale(10))/scale(72)))),
-        groups=math.max(1,math.min(4,math.floor((h-scale(170)-bottom)/scale(168))))}
+        groups=SeriesPlan.groupGeometry(w,h,scale).groups}
+end
+function SeriesPlan.groupGeometry(w,h,scale)
+    local top,bottom,row=scale(150),scale(66),scale(144)
+    return {top=top,bottom=bottom,row=row,
+        groups=math.max(1,math.min(12,math.floor((h-top-bottom)/row))),
+        covers=math.max(1,math.min(9,math.floor((w-scale(48))/scale(72))))}
 end
 function SeriesPlan.groupQuery(query,row)
     local q=Layout.copy(query)

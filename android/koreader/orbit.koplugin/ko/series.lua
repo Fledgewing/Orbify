@@ -63,8 +63,8 @@ function SeriesUI.groups(host)
     local paint=Library.paint(host.filter.model.source=="search" and "search" or "library")
     host.caps=paint:capabilities()
     local settings=host.list_layout.pages[1].placements[1].settings
-    local count=math.max(1,math.min(4,math.floor((h-p(220))/p(154))))
-    local covers=math.max(1,math.min(9,math.floor((w-p(48))/p(72))))
+    local geometry=SeriesPlan.groupGeometry(w,h,p)
+    local count,covers=geometry.groups,geometry.covers
     local result=paint:groups(settings.source,settings.query,settings.offset,24,settings.exclude_current,covers,count)
     host.list_result,host.list_limit=result,#(result.items or {})
     local c=K.canvas(w,h);local edge=p(24);local f=host.filter:header(result.total)
@@ -78,7 +78,7 @@ function SeriesUI.groups(host)
     local state,label=SeriesPlan.state(result);host.catalog_state=state
     if label then K.label(c,label,edge,p(131),w-2*edge,"caption") end
     for i,row in ipairs(result.items or {}) do
-        local y=p(150)+(i-1)*p(154)
+        local y=geometry.top+(i-1)*geometry.row
         local go=function()
             if row.series_key then host:showSeries(row.series_key)
             else host:showList(row.title,settings.source,SeriesPlan.groupQuery(settings.query,row),settings.exclude_current) end
@@ -98,7 +98,7 @@ function SeriesUI.groups(host)
         for j=1,n do K.put(c,K.frame(K.progress{w=p(18),h=p(7),value=SeriesPlan.dot(dots[j])},{w=p(18),h=p(7),border=p(1),radius=p(3)}),w-p(216)+(j-1)*p(22),y+p(15)) end
         K.separator(c,edge,y+p(143),w-2*edge)
     end
-    K.pager(c,{w=w,h=h,offset=settings.offset or 0,limit=count,page=1+#(host.group_offsets or {}),forwardEnabled=result.next~=nil,
+    K.pager(c,{w=w,h=h,offset=settings.offset or 0,limit=result.group_limit or count,total=result.group_total,page=1+#(host.group_offsets or {}),forwardEnabled=result.next~=nil,
         previous=function() host:listPage(-1) end,next=function() host:listPage(1) end})
     CatalogUI.install(host,K,c,paint:flush());CatalogUI.refresh(host,result.pending)
 end

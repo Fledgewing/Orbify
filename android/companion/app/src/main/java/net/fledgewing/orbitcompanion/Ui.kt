@@ -186,10 +186,10 @@ abstract class EinkActivity : Activity() {
      * and its "‹ Back" stay at the top while the rows scroll (M8C feedback, 2026-11-24).
      */
     /** [dock] stays below the scrolling body, at the physical bottom of this window. */
-    fun page(scroll: Boolean = true, dock: View? = null): LinearLayout {
+    fun page(scroll: Boolean = true, dock: View? = null, inset: Int = CompanionStyle.PAGE_INSET): LinearLayout {
         val keepY = scrollView?.scrollY ?: 0
         scrollView = null
-        val p = Ui.dp(this, CompanionStyle.PAGE_INSET)
+        val p = Ui.dp(this, inset)
         val pinned = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(Ui.PAPER)
@@ -335,22 +335,52 @@ object Ui {
             clickable(this, onClick)
         }
 
+    /** Separate text roles keep the destination genuinely regular, rather than inheriting bold. */
+    fun launcherHero(ctx: Context, subtitle: String, primary: Boolean, onClick: () -> Unit): LinearLayout =
+        LinearLayout(ctx).apply {
+            orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER
+            minimumHeight=dp(ctx,if(primary) CompanionStyle.HERO_HEIGHT else 120)
+            val ink=if(primary) PAPER else INK
+            background=pressable(box(ctx,if(primary) INK else PAPER,strokeDp=CompanionStyle.LAUNCHER_BORDER,radiusDp=CompanionStyle.LAUNCHER_RADIUS),box(ctx,if(primary) MID else PRESSED,radiusDp=CompanionStyle.LAUNCHER_RADIUS))
+            addView(text(ctx,"Open KOReader",if(primary) CompanionStyle.HERO_TYPE else CompanionStyle.TILE_TYPE,bold=true,color=ink).apply { gravity=Gravity.CENTER })
+            addView(gap(ctx,10))
+            addView(text(ctx,subtitle,if(primary) CompanionStyle.LAUNCHER_HINT else CompanionStyle.TILE_TYPE,color=ink).apply { gravity=Gravity.CENTER })
+            tag="launcher:hero"
+            clickable(this,onClick)
+        }
+
     /** Launcher secondary tile: outlined circle above its label, as in the approved launcher. */
-    fun launcherTile(ctx: Context, symbol: String, label: String, onClick: () -> Unit): LinearLayout =
+    fun launcherTile(ctx: Context, icon: String, label: String, onClick: () -> Unit): LinearLayout =
         LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
             minimumHeight = dp(ctx, CompanionStyle.TILE_HEIGHT)
-            background = pressable(box(ctx, PAPER), box(ctx, PRESSED))
-            addView(text(ctx, symbol, 32f, bold = true).apply {
-                gravity = Gravity.CENTER
+            background = pressable(box(ctx,PAPER,strokeDp=CompanionStyle.LAUNCHER_BORDER,radiusDp=CompanionStyle.LAUNCHER_RADIUS),box(ctx,PRESSED,radiusDp=CompanionStyle.LAUNCHER_RADIUS))
+            addView(CompanionStyle.icon(ctx, icon).apply {
                 val size = dp(ctx, CompanionStyle.TILE_ICON)
                 layoutParams = LinearLayout.LayoutParams(size, size).apply { bottomMargin = dp(ctx, 6) }
-                background = box(ctx, PAPER, oval = true)
+                background = box(ctx,PAPER,strokeDp=CompanionStyle.LAUNCHER_BORDER,oval=true)
             })
             addView(text(ctx, label, CompanionStyle.TILE_TYPE).apply { gravity = Gravity.CENTER })
             clickable(this, onClick)
         }
+
+    /** The launcher's two-line status card, with the mockup's quiet labels and bold values. */
+    fun launcherStatus(ctx: Context, network: String, sleep: String): LinearLayout = card(ctx).apply {
+        background=box(ctx,PAPER,strokeDp=CompanionStyle.LAUNCHER_BORDER,radiusDp=CompanionStyle.LAUNCHER_RADIUS)
+        val inset=dp(ctx,CompanionStyle.LAUNCHER_CARD_INSET)
+        setPadding(inset,inset,inset,inset)
+        for ((index,pair) in listOf("Network" to network,"Last sleep sync" to sleep).withIndex()) {
+            if(index>0) addView(gap(ctx,16))
+            addView(LinearLayout(ctx).apply {
+                orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL
+                minimumHeight=dp(ctx,44)
+                addView(text(ctx,pair.first,CompanionStyle.LAUNCHER_BODY),LinearLayout.LayoutParams(0,ViewGroup.LayoutParams.WRAP_CONTENT,1f))
+                addView(value(ctx,pair.second,sp=CompanionStyle.LAUNCHER_BODY),LinearLayout.LayoutParams(0,ViewGroup.LayoutParams.WRAP_CONTENT,1.25f))
+            })
+        }
+        tag="launcher:network"
+    }
 
     /** Header: title on the left, an optional small button on the right. */
     fun header(ctx: Context, title: String, action: String? = null, onAction: (() -> Unit)? = null): LinearLayout =
