@@ -83,12 +83,19 @@ function OrbitAndroid:showAbout()
         end
     end
     assert(credits, "BookSync: shared About credits missing")
-    local lines = { "BookSync " .. PATCH_VERSION }
-    for i, text in ipairs(credits.paragraphs) do
-        table.insert(lines, text)
-        if i == 2 then table.insert(lines, credits.url) end
+    -- Escape the shared plain-text notice before handing it to KOReader's HTML viewer.
+    local function escape(text)
+        return (text:gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;"))
     end
-    UIManager:show(TextViewer:new{ title = _("About BookSync"), text = table.concat(lines, "\n\n") }) -- gate: user action (About menu)
+    local paragraphs = {}
+    for i, text in ipairs(credits.paragraphs) do paragraphs[i] = "<p>" .. escape(text) .. "</p>" end
+    local html = '<div style="font-family: sans-serif;">' .. "<p>BookSync " .. escape(PATCH_VERSION) .. "</p>"
+        .. paragraphs[1] .. paragraphs[5]
+        .. '<div style="border: 1px solid black; padding: 12px;">'
+        .. '<p><b>BookOrbit</b></p>' .. paragraphs[2]
+        .. '<p>' .. escape(credits.url) .. '</p>'
+        .. paragraphs[3] .. paragraphs[4] .. '</div></div>'
+    UIManager:show(TextViewer:new{ title = _("About BookSync"), text = html, text_format = "html" }) -- gate: user action (About menu)
 end
 
 function OrbitAndroid:statusText()
