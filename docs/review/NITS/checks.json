@@ -38,7 +38,7 @@
       "pair": "pairs/end-of-book.webp",
       "native": "end-empty.png",
       "note": "Pace is \u2014 when no measured data is available. Fixture metadata, rating and next-book content differ.",
-      "native_sha256": "2400677eb8c8f76be9b25ce3617ac7356adb203f79000ee61286a82b52ce83f0"
+      "native_sha256": "a54ca0dba62f56741251d4af28822f3e8983614d2122aa59e7aeee65b2d718f7"
     },
     {
       "item": "4 \u00b7 Compact local Series card",
@@ -59,7 +59,7 @@
       "pair": "pairs/book-info.webp",
       "native": "book-info-read.png",
       "note": "READ is 56%, without \u201cread\u201d. The 56% specimen uses the real model and renderer; other fixture metadata differs. Broader reader-panel composition remains the PANEL slice.",
-      "native_sha256": "300f2672809286c290a95fe3dc897189f6e1a2febccab830d1c89b24a69d14be"
+      "native_sha256": "95fe503b9f3c951bdc34ac7914d6e6da066811743538fdd51743854bcfe43270"
     },
     {
       "item": "6 \u00b7 Eye-rest interval",
@@ -68,5 +68,34 @@
       "note": "While reading, Selected and Done. Selecting remains in the picker; Done changes the draft; outer Save persists. Approval is cropped from the supplied tall reference; native capture is the complete M8C screen. The build footer retains the repository version.",
       "native_sha256": "55eea0d8cfa60d9fa6fab5490ecda027e2d3d9ed50d810ada1b9eebe3c916140"
     }
-  ]
+  ],
+  "reminder_checks": [
+    "empty-and-eye-off",
+    "interval-selection",
+    "interval-30-draft",
+    "back-discards-eye-draft",
+    "time-keyboard-docked",
+    "message-keyboard-docked",
+    "save-failure-retains-draft",
+    "bedtime-saved",
+    "bedtime-over-home",
+    "page-key-dismisses-home",
+    "bedtime-over-page",
+    "page-key-no-fallthrough",
+    "snooze-1",
+    "snooze-2",
+    "missed-60-minutes",
+    "missed-expired-silent",
+    "eye-rest-static-page",
+    "eye-rest-touch-done",
+    "five-minute-break-reset",
+    "bedtime-wins-same-threshold",
+    "turn-off-failure-stays-enabled",
+    "turn-off-durable",
+    "restart-retains-local-settings"
+  ],
+  "lua_checks": {
+    "logic": 284,
+    "flows": 363
+  }
 }

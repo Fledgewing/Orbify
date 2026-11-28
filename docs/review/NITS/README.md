@@ -10,4 +10,4 @@ The emulator uses the existing fake ServerAdapter, with no external BookOrbit ca
 
 Remaining differences are fixture book titles, covers, counts, source labels and unavailable metadata; the local-only Series state has no next-three download list. The interval approval is a crop of the supplied taller reference, while the native side keeps the complete M8C screen and repository version footer. Existing shared typography and broader in-book panel composition belong to the parallel FONTS/PANEL slices; NITS changes only the specified snippet and READ value there.
 
-Validation: Lua logic and flow suites; companion ReadingStatsTest and lintDebug; native nits.py and the updated reminders.py flow. [Checks and image hashes](checks.json).
+Validation: Lua logic and flow suites (284 and 363 passing); companion ReadingStatsTest and lintDebug; native nits.py and all 23 checks in the updated reminders.py flow. [Checks and image hashes](checks.json).
