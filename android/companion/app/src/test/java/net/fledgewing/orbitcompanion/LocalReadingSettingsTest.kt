@@ -38,6 +38,7 @@ class LocalReadingSettingsTest {
         texts(a).first {it.text.toString()=="Local reading goal"}.parent.parent.let { (it as View).performClick() }
         val input=views(a.window.decorView).filterIsInstance<EditText>().single()
         assertEquals(android.text.InputType.TYPE_CLASS_NUMBER,input.inputType)
+        assertEquals("Off", input.hint.toString())
         input.setText("12")
         // Approved form: compact input and adjacent actions, including on the smaller reader.
         val decor = a.window.decorView
@@ -50,12 +51,33 @@ class LocalReadingSettingsTest {
         assertEquals("form actions share one row", off.top, save.top)
         assertTrue("Save follows Off without overlap", save.left >= off.right)
         assertTrue("a three-digit goal remains a compact field", input.width < metrics.widthPixels / 2)
+        val zero = texts(a).single { it.text.toString() == "0" }
+        val keyPosition = IntArray(2).also { zero.getLocationInWindow(it) }
+        val content = a.findViewById<ViewGroup>(android.R.id.content)
+        val contentPosition = IntArray(2).also { content.getLocationInWindow(it) }
+        assertTrue("goal keys end at physical viewport bottom", contentPosition[1] + content.height - keyPosition[1] - zero.height in 0..24)
+        input.setSelection(1, 2)
+        texts(a).single { it.text.toString() == "9" }.performClick()
+        assertEquals("19", input.text.toString())
+        texts(a).single { it.text.toString() == "⌫" }.performClick()
+        assertEquals("1", input.text.toString())
+        texts(a).single { it.text.toString() == "Done" }.performClick()
+        assertFalse(texts(a).any { it.text.toString() == "Done" })
+        val retained = views(a.window.decorView).filterIsInstance<EditText>().single()
+        assertEquals("1", retained.text.toString())
+        retained.performClick()
+        val reopened = views(a.window.decorView).filterIsInstance<EditText>().single()
+        assertEquals(1, reopened.selectionStart)
+        assertFalse(reopened.showSoftInputOnFocus)
+        assertTrue(texts(a).any { it.text.toString() == "Done" })
+        reopened.setText("12")
         texts(a).first {it.text.toString()=="Save"}.performClick()
         waitFor(a,"12 books · This reader only")
         controller.pause().stop().destroy()
         val second=Robolectric.buildActivity(LocalReadingSettingsActivity::class.java).setup();val b=second.get()
         waitFor(b,"12 books · This reader only")
         texts(b).first {it.text.toString()=="Local reading goal"}.parent.parent.let { (it as View).performClick() }
+        assertEquals("12", views(b.window.decorView).filterIsInstance<EditText>().single().text.toString())
         texts(b).first {it.text.toString()=="Off"}.performClick()
         waitFor(b,"Off · This reader only")
         second.pause().stop().destroy()

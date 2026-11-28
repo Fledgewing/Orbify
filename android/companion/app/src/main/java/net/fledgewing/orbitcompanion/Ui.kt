@@ -185,7 +185,8 @@ abstract class EinkActivity : Activity() {
      * The page's header (Ui.header, a [HeaderBar]) is pinned above the scrolling part: the title
      * and its "‹ Back" stay at the top while the rows scroll (M8C feedback, 2026-11-24).
      */
-    fun page(scroll: Boolean = true): LinearLayout {
+    /** [dock] stays below the scrolling body, at the physical bottom of this window. */
+    fun page(scroll: Boolean = true, dock: View? = null): LinearLayout {
         val keepY = scrollView?.scrollY ?: 0
         scrollView = null
         val p = Ui.dp(this, CompanionStyle.PAGE_INSET)
@@ -217,6 +218,7 @@ abstract class EinkActivity : Activity() {
             }
         } else root
         frame.addView(body, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        dock?.let { frame.addView(it) }
         setContentView(frame)
         return root
     }
