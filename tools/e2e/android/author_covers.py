@@ -19,14 +19,24 @@ def review(d, out):
     d.wait_companion()
     d.dismiss_color_notice()
     d.command('Library.companion.setupLater();Library.settings.write("news_012_pending",false);HomeHost.show();return true')
-    d.command('AccountView.open();AccountView.active:command("account.signIn",{server="https://fixture.example.test",username="reader",password="fixture"});return true')
+    d.wait_projection()
+    d.command('AccountView.open();if not AccountView.active.state.signedIn then AccountView.active:command("account.signIn",{server="https://fixture.example.test",username="reader",password="fixture"}) end;return true')
     d.wait_projection()
     d.command('assert(AccountView.active.state.signedIn);AccountView.active:close();return true')
+    d.wait_projection()
     checks=[]
     for group in ("author", "series"):
         d.command('HomeHost.active:showList("Library","all",{group="'+group+'"});return true')
         d.wait_projection()
-        d.command('local h=HomeHost.active;assert(h.list_result.total==59);assert(h.metrics.rows<=32);assert(h.list_result.next);for _,r in ipairs(h.list_result.items) do for _,b in ipairs(r.books) do assert(b.cover_path and b.cover_path:find("local%-covers"),"group missed the shared extracted cover cache") end end;return true')
+        d.command('local h=HomeHost.active;assert(h.list_result.total==59);assert(h.metrics.rows<=32);for _,r in ipairs(h.list_result.items) do for _,b in ipairs(r.books) do assert(b.cover_path and b.cover_path:find("local%-covers"),"group missed the shared extracted cover cache") end end;return true')
+        has_next=d.command('return HomeHost.active.list_result.next and "yes" or "no"')=="yes"
+        # The stock fixture has four series groups, all fitting on one page.
+        if not has_next:
+            assert group=="series", "author fixture must exercise cached paging"
+            d.command('UI:forceRePaint();return true')
+            d.shot(out/(group+".png"))
+            checks.append({"group":group,"shared_cover_cache":True,"single_page":True})
+            continue
         # Wait on the exact adjacent saved window through the interface, without
         # navigating or repainting it. First navigation below must already be ready.
         deadline=time.monotonic()+20
