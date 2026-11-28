@@ -97,6 +97,7 @@ design and mockup approval still apply.
 | Outcome | Platforms | Status | Design |
 |---|---|---|---|
 | BookSync on jailbroken Kindle (KOReader + companion port) | Kindle | designing | [Kindle study and proposed design](docs/design/kindle/DESIGN.md) — NEEDS APPROVAL |
+| **Remember each list's view**: the Library and every book list reopen the way you left them (grouped by author or series, sort, order and filters), per list. | Android, X4 Pro, X4, X3 | requested (maintainer 2026-11-28) | — |
 
 ## Planned: backend independence
 
