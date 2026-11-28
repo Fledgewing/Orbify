@@ -26,6 +26,13 @@ at their initial coordinates and its cover nodes never began deferred loading.
 Leaving and reopening Home forced a paint, explaining the recovery. This path is
 independent of any modal or selection state remaining on the stack.
 
+At the pinned KOReader commit `9192014d8bd82a91dc1012473be0f238dedfdb54`,
+[`frontend/ui/widget/container/inputcontainer.lua:66`](https://github.com/koreader/koreader/blob/9192014d8bd82a91dc1012473be0f238dedfdb54/frontend/ui/widget/container/inputcontainer.lua#L66)
+updates input dimensions during painting, while
+[`frontend/ui/uimanager.lua:1254`](https://github.com/koreader/koreader/blob/9192014d8bd82a91dc1012473be0f238dedfdb54/frontend/ui/uimanager.lua#L1254)
+paints a window only when it or an exposed lower window is dirty. The native
+baseline probe confirms the unpainted replacement and failed Android tap directly.
+
 The host now retains the painted tree for an unchanged background publication and
 frees the unused replacement. Explicit rebuilds, including layout save, still replace
 the tree and request the existing full repaint. This change is confined to the host;
