@@ -279,16 +279,30 @@ function ReaderSurface.build(sheet)
         if lights then
             for i,r in ipairs(lights.controls) do
                 local x=i==1 and 18 or 350
-                label(r.name=="warmth" and "☾" or "☼",x,452,36,24)
+                put(K.icon{name=r.name=="warmth" and "moon" or "sun",w=p(24)},x,449)
                 put(track(readingSlider{w=p(218),light=true,value=r.value/100,text=r.text,onChange=function(v) r.set(math.floor(v*100+.5)) end}),x+42,435)
-                label(r.value,x+286,452,32,"small",{bold=true})
+                local value=K.text{text=r.value,w=p(32),size="small",bold=true}
+                K.put(c,value,p(x+286),p(461)-math.floor(value:getSize().h/2))
             end
         else label("Controlled by your reader's system light settings",18,452,620,"small",{muted=true}) end
         rule(501,16,646)
-        button("More reading settings…",18,506,252,actions.choices[1].callback,{icon="kmenu",variant="ghost",size="small",h=46})
-        label("KOReader's style menu",276,522,216,"small")
-        button("Edit presets",575,506,94,actions.choices[2].callback,{variant="ghost",size=13,h=46})
-        put(K.frame(K.canvas(p(77),p(1)),{w=p(77),h=p(1),ink=true}),583,536)
+        -- One inline text run, aligned by native font baselines rather than
+        -- separate button/label centering. Both actions retain full-height hits.
+        local footerW,footerH=p(642),p(46)
+        local title=K.text{text="More reading settings…",w=p(270),size="small",bold=true}
+        local subtitle=K.text{text="KOReader's style menu",w=p(240),size="small",muted=true}
+        local edit=K.text{text="Edit presets",w=p(110),size="small"}
+        local editX=footerW-edit:getSize().w
+        local leftW=editX-p(16)
+        local left=K.canvas(leftW,footerH)
+        K.put(left,K.icon{name="kmenu",w=p(18)},0,(footerH-p(18))/2)
+        K.put(left,title,p(27),p(24)-title:getBaseline())
+        K.put(left,subtitle,p(27)+title:getSize().w+p(10),p(24)-subtitle:getBaseline())
+        put(track(K.hit(left,{w=leftW,h=footerH,text="More reading settings…",callback=actions.choices[1].callback})),18,506)
+        local right=K.canvas(edit:getSize().w,footerH)
+        K.put(right,edit,0,p(24)-edit:getBaseline())
+        K.put(right,K.frame(K.canvas(edit:getSize().w,p(1)),{w=edit:getSize().w,h=p(1),ink=true}),0,p(27))
+        K.put(c,track(K.hit(right,{w=edit:getSize().w,h=footerH,text="Edit presets",callback=actions.choices[2].callback})),p(18)+editX,p(506))
     elseif gotoPage then
         header("Go to",sheet.go_error or (sheet.go_percent and "Percent 0 to 100" or "Page 1 to "..tostring(sheet.go_total or "—")))
         button("",552,14,52,function() close();Library.readerNativeAction(sheet.ui,"goto") end,{icon="more",variant="ghost"})

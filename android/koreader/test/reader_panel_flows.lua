@@ -13,6 +13,7 @@ return function(here, test, ok, eq, audit)
         function Widget:getSize() return {w=self.width or self.max_width or self.dimen and self.dimen.w or 20,h=self.height or self.dimen and self.dimen.h or 20} end
         function Widget:onShowKeyboard() end
         function Widget:getSize() return {w=self.width or self.dimen and self.dimen.w or math.min(self.max_width or 100,#(self.text or "")*7),h=self.height or self.dimen and self.dimen.h or 20} end
+        function Widget:getBaseline() return self.bold and 15 or 14 end
         function Widget:getText() return self.text or "" end
         function Widget:onCloseKeyboard() end
         function Widget:getInputText() return self.input or "" end
@@ -427,6 +428,39 @@ return function(here, test, ok, eq, audit)
             sheet=E.ReaderPanel.sheet; ok(sheet.plan.h<=sheet.screen_h)
             for _,item in ipairs(sheet.plan.items) do
                 if item.kind=="scrubber" or item.kind=="reader-actions" then ok(item.h>=math.ceil(50*factor)) end
+            end
+        end
+    end)
+    test("reader quick controls: inline footer shares a baseline and light lanes share a centre",function()
+        for _,scale in ipairs({1,2.34}) do
+            local W,E=world();W.scale=scale;local ui=styleReader(W)
+            W.hardware=true;W.warmth_supported=true
+            W.power={frontlightIntensity=function() return 30 end,frontlightWarmth=function() return 40 end}
+            E.ReaderPanel.show(ui,"reader-bottom-panel")
+            local sheet=E.ReaderPanel.sheet;local texts,icons,sliders={},{},{}
+            local function walk(node,x,y)
+                if type(node)~="table" then return end
+                local offset=node.overlap_offset or {0,0};x=x+offset[1];y=y+offset[2]
+                if node.text and not node.callback then texts[node.text]={node=node,x=x,y=y} end
+                if node.file then icons[node.file:match("([^/]+)%.svg$")]={node=node,x=x,y=y} end
+                if node.onKitTap and node.text and node.text:match(" · [34]0$") then sliders[#sliders+1]={node=node,x=x,y=y} end
+                for _,child in ipairs(node) do walk(child,x,y) end
+            end
+            walk(sheet.frame[1],0,0)
+            local title=texts["More reading settings…"];local subtitle=texts["KOReader's style menu"];local edit=texts["Edit presets"]
+            local baseline=title.y+title.node:getBaseline()
+            eq(subtitle.y+subtitle.node:getBaseline(),baseline)
+            eq(edit.y+edit.node:getBaseline(),baseline)
+            eq(subtitle.node.bold,false);ok(subtitle.node.fgcolor~=title.node.fgcolor)
+            ok(subtitle.x>title.x+title.node:getSize().w,"subtitle follows measured title")
+            local p=E.BookSyncUI.new().px
+            eq(edit.x+edit.node:getSize().w,p(660),"Edit presets ends at right margin")
+            eq(#sliders,2)
+            for i,name in ipairs({"sun","moon"}) do
+                local cy=sliders[i].y+sliders[i].node:getSize().h/2
+                ok(math.abs(icons[name].y+icons[name].node:getSize().h/2-cy)<=1)
+                local value=texts[i==1 and "30" or "40"]
+                ok(math.abs(value.y+value.node:getSize().h/2-cy)<=1)
             end
         end
     end)

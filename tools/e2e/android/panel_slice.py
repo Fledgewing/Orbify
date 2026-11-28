@@ -29,7 +29,7 @@ FILES = ['ko/reading_style.lua', 'ko/reader_panel.lua', 'ko/ui/reader_surface.lu
 
 
 def install(device, before, before_ref):
-    device.command('ReaderPanel.close();liveUI():onClose();return true')
+    device.command('ReaderPanel.close();local ui=liveUI();if ui and ui.document then ui:onClose() end;return true')
     device.shell('am', 'force-stop', 'org.koreader.launcher')
     with tempfile.TemporaryDirectory() as tmp:
         for name in FILES:
@@ -42,11 +42,12 @@ def install(device, before, before_ref):
 
 
 def capture(device, out, stage, page):
-    device.command('ReaderPanel.close();Library.open({local_path="/storage/emulated/0/Download/Panel unindexed.epub"});return true')
+    device.command('ReaderPanel.close();Library.open({local_path="/storage/emulated/0/Documents/Panel unindexed.epub"});return true')
     wait(device, 'return liveUI() and liveUI().document and liveUI().document.file:find("Panel unindexed",1,true) and "ready" or "pending"')
     style(device)
     # Production settings API and real native engine controls only.
     device.command('liveUI().rolling:onSetStatusLine(1);Library.settings.write("status_orbit_layout",true);Library.settings.write("status_orbit_size","small");ReadingStatus.disable();ReadingStatus.enable(liveUI());assert(Library.readerGo(liveUI(),"' + str(page) + '",false));Library.readerAction(liveUI(),"light",62);return true')
+    wait(device, 'assert(Library.cachedAccountState().signedIn==false);local p=Library.paint("reader-top-panel");local r=p:widget("reader-progress"):reader(liveUI().document.file);p:flush();if r.pending then return "pending" end;assert(#(r.items or {})==0,"open book must not have a library row");return "ready"')
     for name, screen in [('top','reader-top-panel'),('bottom','reader-bottom-panel')]:
         device.command('ReaderPanel.close();assert(ReaderPanel.show(liveUI(),"' + screen + '"));return true')
         time.sleep(3)
@@ -72,14 +73,16 @@ def capture(device, out, stage, page):
         device.command('ReaderPanel.navigation(liveUI(),"contents");return true')
         device.shot(out / 'after-contents.png')
         device.command('ReaderPanel.close();return true')
-        (out / 'native-evidence.txt').write_text(evidence + '\nLight taps: 75%, 0%, 100%; warm-driver contract tap: 65%.\n')
+        (out / 'native-evidence.txt').write_text(evidence + '\nSigned in: false. Library reader rows: 0 (asserted before both panels).\nLight taps: 75%, 0%, 100%; warm-driver contract tap: 65%.\n')
     else:
-        device.command('ReaderPanel.close();return true');device.shot(out / 'before-status.png')
+        device.command('Device.hasNaturalLight=function() return true end;local power=Device:getPowerDevice();power.fl_warmth=35;power.setWarmthHW=function() end;ReaderPanel.show(liveUI(),"reader-bottom-panel");return true')
+        device.shot(out / 'before-warmth-contract.png')
+        device.command('Device.hasNaturalLight=function() return false end;ReaderPanel.close();return true');device.shot(out / 'before-status.png')
 
 
 def gallery(out):
     specs=[('top','m8c-reader-top.webp',0,480),('bottom','m8c-r10-1-panel-custom.webp',720,1872),
-           ('status',None,0,1872)]
+           ('warmth-contract','m8c-r10-1-panel-custom.webp',720,1872),('status',None,0,1872)]
     sections=[]
     for name, reference, y, end in specs:
         if reference:
@@ -90,11 +93,11 @@ def gallery(out):
         images=[approved]
         images += [Image.open(out/f'{stage}-{name}.png').convert('RGB').crop((0,y,1404,end)) for stage in ['before','after']]
         pair=Image.new('RGB',(4244,end-y+42),'#eee');draw=ImageDraw.Draw(pair)
-        for i,(img,label) in enumerate(zip(images,['Approved mockup','Before · origin/feature/0.12.1','After · PANEL'])):
+        for i,(img,label) in enumerate(zip(images,['Approved mockup','Before · PANEL round 0 + merged target','After · PANEL round 1'])):
             pair.paste(img,(i*1420,42));draw.text((i*1420+12,12),label,fill='black')
         pair.save(out/f'pair-{name}.png',optimize=True)
         sections.append(f'<h2>{name}</h2>' + ('<p>Status reference is the approved conceptual SVG; Small weight follows the 0.11.4-rc.1 repair. Its sample text and proportions differ from M8C pagination.</p>' if name=='status' else '') + f'<img src="pair-{name}.png">')
-    (out/'index.html').write_text('<!doctype html><meta charset="utf-8"><title>PANEL · M8C visual proof</title><style>body{font:17px/1.5 system-ui;margin:24px;background:#eee}img{width:100%;height:auto}h2{margin-top:40px}</style><h1>PANEL · approved / before / after</h1><p>1404×1872 at 300 dpi. Real EPUB, native table of contents and native statistics database; signed out, open file outside indexed Books root. Local fake ServerAdapter uses the tools/e2e seeded library. Captures are native screenshots, with no supplied display models.</p><p>Remaining differences: synthetic pagination and narrative; native font/icon metrics; generic emulator has no warm-light hardware. Supplemental warmth-contract capture uses a clearly emulated native power driver; physical M8C acceptance remains required. Light knob and rail contrast are enlarged for e-ink touch targets.</p>'+''.join(sections)+'<h2>Supplemental warm-driver contract (emulated hardware)</h2><img style="max-width:702px" src="after-warmth-contract.png"><h2>Real native table of contents</h2><img style="max-width:702px" src="after-contents.png">')
+    (out/'index.html').write_text('<!doctype html><meta charset="utf-8"><title>PANEL · M8C visual proof</title><style>body{font:17px/1.5 system-ui;margin:24px;background:#eee}img{width:100%;height:auto}h2{margin-top:40px}</style><h1>PANEL · approved / before / after</h1><p>1404×1872 at 300 dpi. Real EPUB, native table of contents and native statistics database; signed out, open file under Documents, outside all configured library roots; Library reader result asserted empty. Local fake ServerAdapter uses the tools/e2e seeded library. Captures are native screenshots, with no supplied display models. Title, chapter, position and time remain populated despite the empty library result.</p><p>Remaining differences: synthetic pagination and narrative; native font/icon metrics; generic emulator has no warm-light hardware. Supplemental warmth-contract capture uses a clearly emulated native power driver; physical M8C acceptance remains required. Light knob and rail contrast are enlarged for e-ink touch targets.</p>'+''.join(sections)+'<h2>Supplemental warm-driver contract (emulated hardware)</h2><img style="max-width:702px" src="after-warmth-contract.png"><h2>Real native table of contents</h2><img style="max-width:702px" src="after-contents.png">')
 
 
 if __name__ == '__main__':
@@ -105,7 +108,7 @@ if __name__ == '__main__':
     args=parser.parse_args();d=Emulator(args.serial);out=args.out;out.mkdir(parents=True,exist_ok=True)
     fixture=json.loads((out/'fixture.json').read_text()) if args.prepared else prepare(d,out)
     (out/'fixture.json').write_text(json.dumps(fixture,indent=2))
-    d.shell('mkdir','-p','/sdcard/Download');d.push(out/'seed/060 The Lantern Room.epub','/sdcard/Download/Panel unindexed.epub')
+    d.shell('mkdir','-p','/sdcard/Documents');d.push(out/'seed/060 The Lantern Room.epub','/sdcard/Documents/Panel unindexed.epub')
     for stage in ['before','after']:
         install(d,stage=='before',args.before_ref);capture(d,out,stage,fixture['page'])
     gallery(out)
