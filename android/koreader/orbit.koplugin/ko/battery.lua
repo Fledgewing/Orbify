@@ -295,7 +295,7 @@ function BatteryUI.create()
         if BatteryUI.active==self then
             BatteryUI.active=nil
             Library.readingVisibilityChanged("battery-close")
-            Stats.send("battery-close")
+            Library.flushReadingStats("battery-close")
         end
         if self.refresh then UIManager:unschedule(self.refresh); self.refresh=nil end
     end
@@ -313,12 +313,12 @@ function BatteryUI.show()
     -- The user left the book for this page. Release the companion's work gate
     -- before asking for its refreshed battery projection, and close the current batch.
     Library.readingVisibilityChanged("battery")
-    Stats.send("battery")
+    Library.flushReadingStats("battery")
     Library.retry()
     local ok,page=pcall(BatteryUI.create)
     BatteryUI.opening=nil
     if not ok then
-        Library.readingVisibilityChanged("battery-error");Stats.send("battery-error")
+        Library.readingVisibilityChanged("battery-error");Library.flushReadingStats("battery-error")
         error(page)
     end
     BatteryUI.active=page

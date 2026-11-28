@@ -6,6 +6,7 @@ function Library.readingVisibilityChanged(reason)
     return Companion.send(Companion.ACTION.STATS,{reason=reason,
         visibility_only="1",open=ui and ui.document and "1" or "0",reading=reading() and "1" or "0"})
 end
+function Library.flushReadingStats(reason) return Stats.send(reason) end
 function Library.homeVisibilityChanged(visible) return Library.readingVisibilityChanged(visible and "home" or "home-close") end
 Library.settings={}
 function Library.settings.read(key)

@@ -20,6 +20,25 @@ return function(test, eq, ok, here, Cache)
         owner="second";eq(e.Library.coverScope(),"second")
         owner=nil;eq(e.Library.coverScope(),"")
     end)
+    test("library: thumbnail identity validates one bounded file and tracks replacements", function()
+        local attr,reads=nil,0
+        local e=setmetatable({require=function(name)
+            eq(name,"lfs")
+            return {attributes=function() reads=reads+1;return attr end}
+        end}, {__index=_G})
+        setfenv(assert(loadfile(root.."logic/budgets.lua")),e)()
+        setfenv(assert(loadfile(root.."ko/library.lua")),e)()
+        eq(e.Library.cardCoverStamp(nil),nil);eq(reads,0)
+        eq(e.Library.cardCoverStamp("cover.jpg"),nil);eq(reads,1)
+        attr={mode="directory",size=100};eq(e.Library.cardCoverStamp("cover.jpg"),nil)
+        attr={mode="file",size=e.Budgets.CARD_COVER_BYTES+1};eq(e.Library.cardCoverStamp("cover.jpg"),nil)
+        attr={mode="file",size=e.Budgets.CARD_COVER_BYTES,modification=1}
+        local first=e.Library.cardCoverStamp("cover.jpg");ok(first)
+        eq(e.Library.cardCoverStamp("cover.jpg"),first)
+        attr.modification=2;ok(e.Library.cardCoverStamp("cover.jpg")~=first)
+        attr.modification=1;attr.size=100;ok(e.Library.cardCoverStamp("cover.jpg")~=first)
+        eq(reads,7)
+    end)
     test("library: cover acquisition is explicit and paints read one local snapshot", function()
         local commands, reads, batches = 0, 0, 0
         local e=setmetatable({Cache=Cache,now_s=function() return 1 end,log=function() end,

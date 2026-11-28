@@ -59,10 +59,8 @@ function HomeWidgets.cover(canvas,book,x,y,w,h,ink)
     end
     entry.refs=entry.refs+1;entry.used=now_s()
     local function adopt(path)
-        if type(path)~="string" then return false end
-        local attr=require("lfs").attributes(path)
-        if not attr or attr.mode~="file" or attr.size>Budgets.CARD_COVER_BYTES then return false end
-        local stamp=path..":"..tostring(attr.size)..":"..tostring(attr.modification)
+        local stamp=Library.cardCoverStamp(path)
+        if not stamp then return false end
         if stamp==entry.stamp then return false end
         local image,bitmap
         local ok=pcall(function()
