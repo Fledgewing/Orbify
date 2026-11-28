@@ -52,7 +52,7 @@ class CarryForward(unittest.TestCase):
 
     def row(self, area, result='pass', version='v1', platform='Android', device='M8C'):
         return dict(date='2026-11-28', version=version, platform=platform, device=device,
-                    area=area, result=result, notes='approved caveat', issue='https://github.com/Fledgewing/Orbify/pull/134')
+                    area=area, result=result, notes='approved caveat', issue='https://github.com/Fledgewing/BookSync/pull/134')
 
     def results(self, **kwargs):
         return {(r['platform'], r['area']): r for r in P.plan(self.repo, 'HEAD', self.config, self.rows, **kwargs)}

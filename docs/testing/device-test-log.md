@@ -55,7 +55,7 @@ No inferred approvals have been added from those sources.
 | 2026-11-28 | v0.11.4-rc.2 | Android | M8C | setup | pass with notes | works but jumps around a lot; streamlining in progress | — |
 | 2026-11-28 | v0.11.4-rc.2 | Android | M8C | open-book | pass | KOReader opens into last book | — |
 | 2026-11-28 | v0.11.4-rc.2 | Android | M8C | reading-status-bar | pass | Reading status bar approved | — |
-| 2026-11-28 | v0.11.4-rc.2 | Android | M8C | refresh | fail | Refresh loops: nested-transaction SQLiteException, stuck 85%, bad estimate; fix in progress | [Related transaction/recovery fix #134](https://github.com/Fledgewing/Orbify/pull/134) |
+| 2026-11-28 | v0.11.4-rc.2 | Android | M8C | refresh | fail | Refresh loops: nested-transaction SQLiteException, stuck 85%, bad estimate; fix in progress | [Related transaction/recovery fix #134](https://github.com/Fledgewing/BookSync/pull/134) |
 | 2026-11-28 | v0.11.4-rc.2 | Android | M8C | storage-limits | pass | Storage limits approved | — |
 | 2026-11-28 | v0.11.4-rc.2 | Android | M8C | library-pickers | pass | Library pickers approved | — |
 | 2026-11-28 | v0.11.4-rc.2 | Android | M8C | update-channel | pass | Update channel approved | — |
