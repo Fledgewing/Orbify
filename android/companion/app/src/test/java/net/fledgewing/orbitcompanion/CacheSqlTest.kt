@@ -29,6 +29,22 @@ class CacheSqlTest {
         } finally { root.deleteRecursively() }
     }
 
+    @Test fun aStaleHandleCannotInvalidateTheReopenedConnection() {
+        val root = Files.createTempDirectory("cache-sql-stale").toFile()
+        try {
+            CacheStore(root, {}, ::JdbcSql).use { store ->
+                val old = store.db()
+                store.close()
+                val current = store.db()
+                try { old.transaction { fail("closed handle must not run") }; fail("expected closed connection") }
+                catch (_: java.sql.SQLException) { }
+                assertSame("failure belongs only to the old connection", current, store.db())
+                store.transaction { store.setMeta("next", "committed") }
+                assertEquals("committed", store.meta("next"))
+            }
+        } finally { root.deleteRecursively() }
+    }
+
     @Test fun anotherThreadCannotJoinOrWriteThroughAnOpenTransaction() {
         val root = Files.createTempDirectory("cache-sql-threads").toFile()
         val pool = Executors.newSingleThreadExecutor()

@@ -32,7 +32,7 @@ interface Sql : AutoCloseable {
  * another thread waits until the whole transaction ends, including reads and direct writes.
  * A failed nested scope poisons the outer transaction even if its caller catches the error.
  * [owner] is also the store's initialization/close monitor, so lock ordering cannot invert. */
-class CacheSql(private val delegate: Sql, private val owner: Any, private val invalidate: () -> Unit) : Sql {
+class CacheSql(private val delegate: Sql, private val owner: Any, private val invalidate: (Sql) -> Unit) : Sql {
     private var depth = 0
     private var failed = false
 
@@ -61,7 +61,7 @@ class CacheSql(private val delegate: Sql, private val owner: Any, private val in
             // Android unwinds SQLiteSession even when native COMMIT fails with SQLITE_BUSY.
             // That connection may still own a native transaction. Never return it to another
             // cache operation: dispose it and let the store reopen committed checkpoints.
-            invalidate()
+            invalidate(this)
             try { delegate.close() } catch (closing: Throwable) { e.addSuppressed(closing) }
             throw e
         }
