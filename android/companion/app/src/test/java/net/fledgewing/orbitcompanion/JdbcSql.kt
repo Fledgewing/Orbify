@@ -6,13 +6,13 @@ import java.sql.DriverManager
 import java.sql.PreparedStatement
 import java.sql.Types
 
-/** [Sql] over JDBC (xerial sqlite-jdbc): the plain JVM tests' SQLite, rollback journal like [AndroidSql]. */
+/** [Sql] over JDBC (xerial sqlite-jdbc): the plain JVM tests' SQLite, WAL like [AndroidSql]. */
 class JdbcSql(file: File, busyMs: Int = 2500) : Sql {
     private val c: Connection = DriverManager.getConnection("jdbc:sqlite:${file.path}")
 
     init {
         c.createStatement().use { it.execute("PRAGMA busy_timeout=$busyMs") }
-        pragma("journal_mode=TRUNCATE")
+        pragma("journal_mode=WAL")
     }
 
     private fun bind(st: PreparedStatement, args: Array<out Any?>) {

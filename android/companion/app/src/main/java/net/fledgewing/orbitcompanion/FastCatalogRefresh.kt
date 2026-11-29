@@ -375,19 +375,25 @@ class FastCatalogRefresh(
         val searches=allBooks().map { it["id"] to CacheStore.searchText(it) }
         val heads=old?.let { prior -> db.query("SELECT coalesce(sum(length(head)),0) FROM bulk_heads WHERE g=?",prior) {it.long(0)!!}.first() } ?: 0L
         check(dataRoom(searches.sumOf {it.second.toByteArray(Charsets.UTF_8).size.toLong()}*2+heads+16384)) { "storage limit" }
+        // Search rows are generation-independent staging data. Published list/detail reads
+        // still select bulk_active. Commit bounded batches before the atomic generation flip;
+        // no network or progress-file I/O runs while a write transaction is held.
+        for ((batchIndex, batch) in searches.chunked(100).withIndex()) {
+            boundary()
+            store.transaction {
+                for (row in batch) {
+                    db.exec("INSERT OR IGNORE INTO books(id) VALUES (?)", row.first)
+                    db.exec("UPDATE books SET search=? WHERE id=?", row.second, row.first)
+                }
+            }
+            val done = minOf(searches.size, (batchIndex + 1) * 100)
+            measured("Publishing books", done, searches.size, publishStart)
+            tick(87 + done * 2 / searches.size)
+        }
         store.transaction {
             // Previously fetched detail-only fields survive until observed metadata changes.
             db.exec("UPDATE books SET detail=NULL,detail_at=NULL WHERE id IN (SELECT n.id FROM bulk_books n JOIN bulk_books o ON o.id=n.id WHERE n.g=? AND o.g=? AND (n.manifest<>o.manifest OR n.updated<>o.updated))", generation, old ?: 0L)
-            db.exec("INSERT OR IGNORE INTO books(id) SELECT id FROM bulk_books WHERE g=?", generation)
             db.exec("UPDATE books SET item=NULL,item_at=? WHERE id IN (SELECT id FROM bulk_books WHERE g=?)", stamp(), generation)
-            val started = publishStart
-            for ((index, row) in searches.withIndex()) {
-                db.exec("UPDATE books SET search=? WHERE id=?", row.second, row.first)
-                if ((index + 1) % 100 == 0 || index + 1 == searches.size) {
-                    measured("Publishing books", index + 1, searches.size, started)
-                    tick(87 + (index + 1) * 2 / searches.size)
-                }
-            }
             db.exec("DELETE FROM books WHERE id NOT IN (SELECT id FROM bulk_books WHERE g=?)", generation)
             // Copy old secondary contexts before the base becomes visible.
             old?.takeIf { it != generation }?.let { prior ->

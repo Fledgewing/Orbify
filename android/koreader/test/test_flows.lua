@@ -5165,7 +5165,7 @@ test("mirror: Full refresh joins a stalled incremental job and warns even after 
             E.Mirror.poll(); run(9)
             eq(#notices, 0, "automatic work is silent")
             E.OC.fullRefresh(cat)
-            eq(notices[1], "Full refresh starting…", "joining responds immediately")
+            eq(notices[1], "Full refresh · 37%", "joining displays live status immediately")
             eq(E.Badge.pct, 37, "the active job's real progress is shown")
             ok(not E.Mirror.next and not E.OC.readFile(E.Mirror.stopFile()), "joining never stops the job")
             ok(E.Mirror.fullRunning(), "a joined bulk run owns subsequent taps")
@@ -5199,9 +5199,12 @@ test("mirror: an explicit resumed Full refresh shows immediate startup feedback 
             E.Mirror._status = { engine = "bulk", op = "full", done = 15, total = 100, left = 85, pct = 15 }
             E.Badge.close(); E.Badge.running = nil
             E.OC.fullRefresh(cat)
-            eq(notices[1], "Full refresh starting…", "the tap responds before any companion work")
+            eq(notices[1], "Full refresh · 15% · picking up where it left off", "the tap explains saved progress before any companion work")
             ok(E.Badge.running, "saved progress is visible")
             eq(E.Badge.pct, 15, "resumed progress is preserved")
+            E.Mirror.showProgress("second tap")
+            eq(notices[2], "Full refresh · 15%", "an active run reports live progress")
+            eq(#notices, 2, "resume explanation appears only once")
         end)
     end)
     E.orbitNote, E.Companion.send = note, send
@@ -6502,7 +6505,7 @@ test("bulk catalog: a 7000-book mirror decodes only the requested window within 
                 eq(#entry.body.items,12)
                 ok(decoded <= 13,"only 12 items and an optional header decoded: " .. decoded)
                 eq(entry.body.total,query:find("collectionId",1,true) and 3500 or 7000)
-                ok(queries <= 8,"query count stays fixed as the alphabet grows: " .. queries)
+                ok(queries <= 10,"includes explicit BEGIN/COMMIT; query count stays fixed as the alphabet grows: " .. queries)
                 if entry.body.buckets then
                     local rail=entry.body.buckets
                     if query:find("collectionId",1,true) then
@@ -6604,12 +6607,14 @@ test("sqlite cache: a replaced or busy database is reopened or missed, never an 
         RE.Db.close(dir .. "/orbit.db")
         ok(RE.Db.BUSY_MS <= 20, "UI busy timeout stays short")
         st.conn:exec("BEGIN EXCLUSIVE")
+        local logs = #W.logs
         local success, err = pcall(function()
             ok(RE.Store.read(DBFX.owner, "k", path, nil) ~= nil, "busy: cached fallback")
         end)
         sq3.open = open
         st.conn:exec("COMMIT")
         ok(success, err)
+        eq(#W.logs, logs, "cache contention silently uses saved data")
         eq(attempts, 1, "busy read opens once, without retries")
         eq(queries, 1, "one busy query, without retries")
         eq(busy_ms, RE.Db.BUSY_MS, "connection uses the bounded SQLite busy timeout")

@@ -246,7 +246,8 @@ function Mirror.showProgress(why)
     Mirror.manual = true
     Mirror.no_ack, Mirror.sent_at, Mirror.queried_at = nil, nowT(), nil
     log("mirror: Full refresh already running (" .. tostring(why) .. "); kept,", s.done or 0, "of", s.total or 0, "saved")
-    if not Badge.running then Badge.start(true, s) else Badge.update(s) end
+    if not Badge.running then Badge.start(false, s) else Badge.update(s) end
+    orbitNote(Badge.long(s, tonumber(s.pct) or tonumber(s.done) or 0), Badge.POPUP_S, true)
     Badge.expand()
 end
 
@@ -377,7 +378,7 @@ function Mirror.launch(op, reason, manualStart)
     UIManager:nextTick(advance)
     -- The progress: a Full refresh (or its run resumed) shows the badge; a Refresh's recheck doesn't.
     if Mirror.manual and op == "full" then Badge.start(true, Mirror._status)
-    elseif Mirror.manual and op == "resume" and Mirror.status().op == "full" and not Badge.running then Badge.start(manualStart == true, Mirror.status()) end
+    elseif Mirror.manual and op == "resume" and Mirror.status().op == "full" and (manualStart or not Badge.running) then Badge.start(manualStart == true, Mirror.status(), true) end
     return true
 end
 
