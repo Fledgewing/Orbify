@@ -588,3 +588,23 @@ a retry and after completion: the run and generation must be retained. Explicit
 Cancel preserves the published catalog; explicit Start over starts a new stage.
 Return to catalog lists, cross saved page boundaries in both directions and
 reopen them: no request/Loading on a saved window. No cache reset is required.
+
+Native simulator measurements at the build-801/main baseline and repaired code,
+with the same seeded SD replies and repeated root → All books → Back navigation:
+
+| Operation | Before | After |
+|---|---:|---:|
+| Cached catalog root load | 0–4 ms | 0–1 ms |
+| Cached book-list load, three opens | 6 / 7 / 8 ms | 7 / 5 / 6 ms |
+| First catalog activity paint | 4 ms (Loading, then saved content) | 5 ms (saved content directly) |
+| HTTP during cached reopens | 0 | 0 |
+
+The baseline therefore does not reproduce an alternating cache-eviction delay.
+Its first root probe misses the session file and paints Loading before reading
+the durable reply; the repaired probe reads that reply directly. In the device
+log the unsaved page-5 attempt spans 18,764 ms from the offline miss to the final
+request failure. A deliberately uncached simulator request delayed by the fault
+proxy takes 5,024 ms and logs a Loading paint before HTTP; that wait is expected
+and visible. Completing the catalog, rather than evicting/refetching cached
+screens on each open, addresses the missing-page path. These are native SD/load
+and paint timings, not measured hardware panel latency or live tailnet throughput.

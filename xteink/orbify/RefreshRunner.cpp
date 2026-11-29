@@ -38,7 +38,7 @@ constexpr const char* CHECKPOINT = "/.crosspoint/orbify/walk.state";
 constexpr const char* RESULT = "/.crosspoint/orbify/walk.result";
 constexpr const char* REQUEST = "/.crosspoint/orbify/mirror.request";
 std::atomic<bool> running{false}, stopping{false}, fresh{false}, sleeping{false}, terminalThisBoot{false};
-std::atomic<bool> incrementalRequested{false}, quiet{false};
+std::atomic<bool> incrementalRequested{false}, quiet{false}, cancelling{false};
 std::atomic<unsigned long> retryAt{0}, requestCount{0};
 std::atomic<TaskHandle_t> workerTask{nullptr};
 std::mutex stateMutex;
@@ -105,6 +105,7 @@ void publish(const std::string& result, bool paused = false, bool failed = false
   unsigned percent;
   {
     std::lock_guard<std::mutex> lock(stateMutex);
+    if (stopping.load()) return;
     state.active = !quiet.load(); state.paused = paused; state.result = result;
     state.failures = failed ? 1 : 0; percent = state.percent;
   }
@@ -146,6 +147,7 @@ bool readyForRequest() {
   const char* previous = nullptr;
   while (!interrupted() && millis()-began < 60000) {
     const bool route = routeReady();
+    if (interrupted()) return false;
     bool heap = false;
     if (route) {
 #ifdef SIMULATOR
@@ -220,6 +222,7 @@ void runTask() {
       unsigned percent;
       {
         std::lock_guard<std::mutex> lock(stateMutex);
+        if (interrupted()) return;
         state.active = !quiet.load(); state.percent = std::max(state.percent,p);
         state.paused = false; state.failures = 0; state.result = "Running";
         percent = state.percent;
@@ -268,16 +271,21 @@ void runTask() {
 }
 void task(void*) {
   runTask();
-  if (fresh.load()) {
-    // A user may press Start over just as the previous generation publishes.
-    // Retire that run first, then retain the explicit replacement request.
-    write(REQUEST, "1\n"); terminalThisBoot.store(false); retryAt.store(0);
-    std::lock_guard<std::mutex> lock(stateMutex);
-    state = Snapshot{}; state.active = true;
-  }
   workerTask.store(nullptr);
-  running.store(false);  // leave this scope first: FreeRTOS deletion does not unwind C++
-                         // locals
+  {
+    std::lock_guard<std::mutex> lock(stateMutex);
+    if (cancelling.exchange(false)) {
+      // Serialize the last result write with Cancel observing running=false.
+      // Transport/callbacks have drained; only one writer owns the SD temp file.
+      Storage.remove(REQUEST); write(RESULT, "Cancelled");
+      state.active = true; state.finished = true; state.paused = false; state.result = "Cancelled";
+    } else if (fresh.load()) {
+      // Start over can arrive just as the previous generation publishes.
+      write(REQUEST, "1\n"); terminalThisBoot.store(false); retryAt.store(0);
+      state = Snapshot{}; state.active = true;
+    }
+    running.store(false);  // All RAII work from runTask has unwound.
+  }
 #ifdef SIMULATOR
   vTaskDelete(nullptr);
 #else
@@ -364,17 +372,19 @@ std::string statusLine() {
   return s.result;
 }
 void cancel() {
+  cancelling.store(true);
   fresh.store(false);
   stopping.store(true);
-  Storage.remove(REQUEST);
   incrementalRequested.store(false); terminalThisBoot.store(true);
   std::lock_guard<std::mutex> lock(stateMutex);
+  Storage.remove(REQUEST);
   state.active = true; state.finished = true; state.paused = false;
   state.result = "Cancelled";
-  write(RESULT, "Cancelled");
+  if (!running.load()) { cancelling.store(false); write(RESULT, "Cancelled"); }
 }
 void freshRequest() {
-  write(REQUEST, "1\n");
+  cancelling.store(false);
+  { std::lock_guard<std::mutex> lock(stateMutex); write(REQUEST, "1\n"); }
   if (running.load()) { fresh.store(true); return; }
   attempt.complete();
   bootAttempt.complete();

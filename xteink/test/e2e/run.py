@@ -1062,7 +1062,7 @@ def catalog_loading_during_refresh(ctx: Context, tmp: Path) -> None:
                  "action": "delay", "ms": 5000}])
     run = ctx.sim.run(card, "loading-miss", timeout_s=26, quit_after_sync=False,
         script=f"3000:SWIPE:0.8,0.5,0.2,0.5,250;4500:TAP:{cx},{cy};6500:CONFIRM:100;18000:QUIT",
-        env={"ORBIFY_SIM_ROUTE_DELAY_MS": "60000"}, screenshots={8500: "loading", 15000: "loaded"})
+        env={"ORBIFY_SIM_ROUTE_DELAY_MS": "60000"}, screenshots={6500: "loading", 15000: "loaded"})
     after(run.output, "Full refresh state: Waiting for network")
     after(run.output, "Catalog blocking paint: Loading")
     assert any(e["query"].get("readStatus") == "reading" for e in ctx.requests()), "no real cache miss"

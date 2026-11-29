@@ -42,15 +42,18 @@ index 718e4804..9d30fe41 100644
    LiveLightSwipeState edgeLightSwipe;
    LiveLightSwipeState twoFingerLightSwipe;
 diff --git a/src/activities/browser/bookorbit/BookOrbitCatalogBrowserActivity.cpp b/src/activities/browser/bookorbit/BookOrbitCatalogBrowserActivity.cpp
-index 63935ea5..03dbee1e 100644
+index 63935ea5..3ed6c15c 100644
 --- a/src/activities/browser/bookorbit/BookOrbitCatalogBrowserActivity.cpp
 +++ b/src/activities/browser/bookorbit/BookOrbitCatalogBrowserActivity.cpp
-@@ -1,3 +1,4 @@
+@@ -1,3 +1,7 @@
++#ifdef SIMULATOR
++#include <HalDisplay.h>
++#endif
 +#include "activities/network/BookOrbitHomeRefreshActivity.h"
  #include "BookOrbitCatalogBrowserActivity.h"
  #include "orbify/Wifi.h"
  
-@@ -725,10 +726,14 @@ void BookOrbitCatalogBrowserActivity::openEntryViews() {
+@@ -725,19 +729,29 @@ void BookOrbitCatalogBrowserActivity::openEntryViews() {
    }
  }
  
@@ -68,7 +71,14 @@ index 63935ea5..03dbee1e 100644
    state = BrowserState::LOADING;
    statusMessage = tr(STR_LOADING);
    if (requestUpdateAndWait() != RequestUpdateResult::Rendered) {
-@@ -738,6 +743,7 @@ void BookOrbitCatalogBrowserActivity::showLoadingBeforeFetch() {
+     LOG_ERR("BookOrbit", "Loading screen could not be rendered before catalog fetch");
+     requestUpdate(true);
+   }
++#ifdef SIMULATOR
++  // SDL presents on the main thread. Flush the same Loading frame the real
++  // panel already received before this thread enters a blocking HTTP request.
++  display.presentIfNeeded();
++#endif
  }
  
  bool BookOrbitCatalogBrowserActivity::loadRoot(const bool allowNetwork) {
@@ -76,7 +86,7 @@ index 63935ea5..03dbee1e 100644
    navLevel = NavLevel::Root;
    // The On device list's files on the card belong to the listing being left.
    if (onDeviceListing) {
-@@ -969,6 +975,7 @@ bool BookOrbitCatalogBrowserActivity::loadOnDevicePage(const int page, const Pag
+@@ -969,6 +983,7 @@ bool BookOrbitCatalogBrowserActivity::loadOnDevicePage(const int page, const Pag
  
  bool BookOrbitCatalogBrowserActivity::loadFacetEntries(const std::string& sectionId, const std::string& title,
                                                         const int page, const PageLoad load, const bool allowNetwork) {
@@ -84,7 +94,7 @@ index 63935ea5..03dbee1e 100644
    BookOrbitFacetPage result;
    const bool cacheHit = BookOrbitCatalogListCache::loadFacetPage(sectionId, page, result);
    if (!cacheHit && !allowNetwork) {
-@@ -1036,6 +1043,7 @@ bool BookOrbitCatalogBrowserActivity::loadFacetEntries(const std::string& sectio
+@@ -1036,6 +1051,7 @@ bool BookOrbitCatalogBrowserActivity::loadFacetEntries(const std::string& sectio
  bool BookOrbitCatalogBrowserActivity::loadBooks(const BookOrbitBookQuery& query, const std::string& title,
                                                  const int page, const bool fromFacet, const PageLoad load,
                                                  const bool allowNetwork) {
@@ -92,7 +102,7 @@ index 63935ea5..03dbee1e 100644
    BookOrbitBookPage result;
    const bool cacheHit = BookOrbitCatalogListCache::loadBooksPage(query, page, result);
    if (!cacheHit && !allowNetwork) {
-@@ -2761,6 +2769,8 @@ std::string BookOrbitCatalogBrowserActivity::viewStamp() const {
+@@ -2761,6 +2777,8 @@ std::string BookOrbitCatalogBrowserActivity::viewStamp() const {
    if (regularRefresh) return tr(STR_ORBIFY_REFRESHING);
    if (mirrorShown.active) {
      if (mirrorShown.finished && OrbifyMirror::snapshot().stopped()) return "Stopped";
