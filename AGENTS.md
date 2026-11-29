@@ -210,6 +210,10 @@ that change the tests, or by hand from the Actions tab). Locally, with Docker:
   libssl-dev libwolfssl-dev pkg-config`.
 - Stage 2, Android: `./gradlew testDebugUnitTest` in `android/companion` (Robolectric included;
   every push runs it in `android.yml`).
+- Stage 3, Android emulator: `tools/e2e/android/release.py --tag release` runs the real
+  companion and pinned KOReader on an explicitly selected, QEMU-verified AVD against stage 0.
+  `release-tests.yml` caches its KVM x86_64 snapshot; JSONL/logcat assertions cover concurrent
+  Full refresh, companion-death resume, leave/return and fault-proxy network recovery.
 - A failing scenario is a bug in the firmware or in the test, never retried into green.
 
 ## Upstream projects
