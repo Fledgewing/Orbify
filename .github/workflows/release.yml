@@ -36,7 +36,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: release-${{ (github.event_name == 'workflow_dispatch' && !inputs.publish) && format('test-{0}', github.run_id) || (github.event.inputs.tag || github.ref_name) }}
+  group: release-${{ github.run_id }}
   cancel-in-progress: false
 
 env:
