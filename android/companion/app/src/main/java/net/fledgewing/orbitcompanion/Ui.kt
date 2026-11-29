@@ -388,7 +388,7 @@ object Ui {
         HeaderBar(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            val approvedTitle = ctx.javaClass == LauncherActivity::class.java ||
+            val approvedTitle = (ctx is LauncherActivity && Prefs(ctx).mode != OrbitMode.ADDON) ||
                 ctx is LocalReadingSettingsActivity || ctx is SetupDetailsActivity
             addView(text(ctx, title, if (approvedTitle) CompanionStyle.APPROVED_TITLE else CompanionStyle.TITLE, bold = true), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             if (action != null && onAction != null) {

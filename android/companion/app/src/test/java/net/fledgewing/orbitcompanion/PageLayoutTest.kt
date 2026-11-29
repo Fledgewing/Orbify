@@ -10,6 +10,7 @@ import android.widget.TextView
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -28,7 +29,7 @@ import java.io.File
  * a small phone's (360 × 640 dp): the header stays pinned, search clears with ✕, a row's text
  * never runs into its control, a page's title shows once, "Waiting for KOReader" has its own
  * line, single-row sections open their page directly, and the scrollable launcher keeps its compact Setup row
- * below Other apps / Companion and the two-line status card (approved NAV Round 1).
+ * above the full status list, below Other apps / Settings (maintainer consolidation).
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -236,46 +237,42 @@ class PageLayoutTest {
         assertEquals("Add-on: the helper switch is a second row", SettingsSectionActivity::class.java.name, shadowOf(b).nextStartedActivity.component?.className)
     }
 
-    private fun assertMainViewSetupBelowStatus(): LauncherActivity {
+    private fun assertMainViewSetupAboveStatus(): LauncherActivity {
         val a = open<LauncherActivity>()
         layout(a)
-        val companion = all(a.window.decorView).filterIsInstance<TextView>().first { it.text.toString() == "Companion" }
-        val status = tagged(a, "launcher:network")!!
-        val setup = tagged(a, "launcher:setup") as TextView
+        val settings = all(a.window.decorView).filterIsInstance<TextView>().first { it.text.toString() == "Settings" }
+        val setup = tagged(a, "status:setup")!!
+        val wifi = tagged(a, "status:wifi")!!
         val column = setup.parent as ViewGroup
-        var row: View = companion
+        var row: View = settings
         while (row.parent !== column) row = row.parent as View
-        fun nextContent(view: View) = (column.indexOfChild(view) + 1 until column.childCount)
-            .map { column.getChildAt(it) }.first { it is ViewGroup || it is TextView }
-        assertEquals("two-line status follows Other apps / Companion", status, nextContent(row))
-        assertEquals("compact Setup row follows status", setup, nextContent(status))
-        assertTrue("setup is one compact line", setup.text.startsWith("Setup: ") && setup.lineCount == 1)
-        assertTrue("setup stays compact", setup.height <= Ui.dp(a, 80))
-        assertFalse("no duplicate setup card", tagged(a, "status:setup") != null)
+        assertTrue("setup follows launcher tiles", column.indexOfChild(setup) > column.indexOfChild(row))
+        assertTrue("full status follows setup", column.indexOfChild(wifi) > column.indexOfChild(setup))
+        assertNotNull(tagged(a, "status:service"))
+        assertNull(tagged(a, "launcher:network"))
         setup.performClick()
-        assertEquals("user can open setup", SetupActivity::class.java.name, shadowOf(a).nextStartedActivity.component?.className)
+        assertEquals(SetupActivity::class.java.name, shadowOf(a).nextStartedActivity.component?.className)
         return a
     }
 
     @Test
-    fun theMainViewKeepsCompactSetupBelowStatusAtReaderSize() {
-        val a = assertMainViewSetupBelowStatus()
+    fun theMainViewKeepsSetupAndFullStatusAtReaderSize() {
+        val a = assertMainViewSetupAboveStatus()
         shot(a, "main")
         val scroll = all(a.window.decorView).filterIsInstance<ScrollView>().first()
-        val content = scroll.getChildAt(0)
-        assertTrue("status content has a scroll viewport", scroll.height > 0 && content.height >= scroll.height)
-        assertTrue("setup remains inside scrollable content", onScreenY(tagged(a, "launcher:setup")!!) < onScreenY(content) + content.height)
+        assertTrue("full page scrolls below the approved header", scroll.getChildAt(0).height > scroll.height)
     }
 
     @Test
     @Config(qualifiers = "w360dp-h640dp-port-xxhdpi")
-    fun theMainViewKeepsCompactSetupBelowStatusOnASmallPhone() {
-        val a = assertMainViewSetupBelowStatus()
+    fun theMainViewKeepsSetupAndFullStatusOnASmallPhone() {
+        val a = assertMainViewSetupAboveStatus()
         shot(a, "main")
-        val card = tagged(a, "launcher:setup")!!
         val scroll = all(a.window.decorView).filterIsInstance<ScrollView>().first()
-        val content = scroll.getChildAt(0)
-        assertTrue("Setup remains reachable by scrolling", onScreenY(card) + card.height <= onScreenY(content) + content.height)
+        val last = all(a.window.decorView).filterIsInstance<TextView>().first { it.text.toString()=="Wi-Fi turns off" }
+        scroll.scrollTo(0, scroll.getChildAt(0).height)
+        layout(a)
+        assertTrue("last status remains reachable", onScreenY(last) + last.height <= onScreenY(scroll) + scroll.height)
     }
     private fun aboutNoticeWraps(): AboutActivity {
         val a = open<AboutActivity>()

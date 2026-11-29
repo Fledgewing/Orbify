@@ -204,30 +204,8 @@ class StatusActivity : LauncherActivity() {
     }
 }
 
-/** The launcher Companion tile: status, recovery and Settings stay one tap away. */
-class CompanionActivity : EinkActivity() {
-    override fun onResume() {
-        super.onResume()
-        Updater.onPageResumed(this)
-        render()
-    }
-    private fun render() {
-        val root=page()
-        root.addView(Ui.header(this,"Companion","Settings") {
-            startActivity(Intent(this,SettingsActivity::class.java))
-        })
-        val wifiOn=Net.wifiEnabled(this)
-        root.addView(Ui.row(this,"Wi-Fi",if(wifiOn) "on · ${Prefs(this).wifiOwner.key}" else "off",Ui.toggle(this,wifiOn),onClick={
-            if(wifiOn) Net.setWifi(this,false,"companion Wi-Fi row")
-            else Net.setWifi(this,true,"companion Wi-Fi row",WifiOwner.MANUAL)
-            Handler(mainLooper).postDelayed({ if(!isFinishing) render() },800)
-        },compact=true))
-        StatusPanel.draw(this,root,wifiRow=false) { if(!isFinishing) render() }
-    }
-}
-
 /**
- * Status and info (docs/design/companion-settings.md §5.9): behind the Companion tile in Full mode,
+ * Status and info (docs/design/companion-settings.md §5.9): below the launcher header in Full mode,
  * on the main page in Add-on. What can be chosen lives in Settings; this only shows and installs.
  */
 object StatusPanel {

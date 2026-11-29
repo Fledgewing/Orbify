@@ -105,7 +105,7 @@ class CompanionTypeScaleTest {
             if (v is HeaderBar) {
                 val title = v.getChildAt(0) as TextView
                 assertEquals("${a.javaClass.simpleName}: page title does not use the common title role",
-                    (if (a.javaClass == LauncherActivity::class.java) 34f else 30f) * a.resources.displayMetrics.scaledDensity, title.textSize, 0.5f)
+                    (if (a is LauncherActivity && Prefs(a).mode != OrbitMode.ADDON) 34f else 30f) * a.resources.displayMetrics.scaledDensity, title.textSize, 0.5f)
             }
             if (v is TextView && (v.text.isNotEmpty() || !v.hint.isNullOrEmpty())) {
                 assertTrue("${a.javaClass.simpleName}: '${v.text.toString().ifEmpty { v.hint?.toString().orEmpty() }}' is too small",

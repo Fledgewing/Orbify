@@ -206,19 +206,19 @@ open class LauncherActivity : EinkActivity() {
         root.addView(Ui.gap(this,22))
         root.addView(Ui.weightRow(this,
             Ui.launcherTile(this,"apps","Other apps") { startActivity(Intent(this,AppsActivity::class.java)) },
-            Ui.launcherTile(this,"companion","Companion") { startActivity(Intent(this,CompanionActivity::class.java)) },
+            Ui.launcherTile(this,"companion","Settings") { startActivity(Intent(this,SettingsActivity::class.java)) },
             gapDp=20))
-        root.addView(Ui.gap(this,26))
-        root.addView(Ui.launcherStatus(this,Status.networkLine(this),Status.lastSleepSync(this)))
-        val summary=Setup.summary(this)
-        if (summary !is Checklist.Summary.AllSet) {
-            root.addView(Ui.gap(this,12))
-            root.addView(Ui.text(this,"Setup: ${Checklist.summaryTitle(summary)} ›",CompanionStyle.LAUNCHER_BODY).apply {
-                tag="launcher:setup";minHeight=Ui.dp(this@LauncherActivity,56)
-                gravity=Gravity.CENTER_VERTICAL
-                Ui.clickable(this, { startActivity(Intent(this@LauncherActivity,SetupActivity::class.java)) })
-            })
-        }
+        root.addView(Ui.gap(this, 12))
+        StatusPanel.setupCard(this, root)
+        val wifiOn = Net.wifiEnabled(this)
+        root.addView(Ui.row(this, "Wi-Fi", if (wifiOn) "on · ${Prefs(this).wifiOwner.key}" else "off",
+            Ui.toggle(this, wifiOn), onClick = {
+                if (wifiOn) Net.setWifi(this, false, "BookSync Wi-Fi row")
+                else Net.setWifi(this, true, "BookSync Wi-Fi row", WifiOwner.MANUAL)
+                android.os.Handler(mainLooper).postDelayed({ if (!isFinishing) render() }, 800)
+            }, compact = true).apply { tag = "status:wifi" })
+        StatusPanel.draw(this, root, wifiRow = false, setup = false) { if (!isFinishing) render() }
+
     }
 
     @Deprecated("Deprecated in Java")

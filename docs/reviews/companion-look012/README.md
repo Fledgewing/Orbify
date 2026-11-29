@@ -1,6 +1,6 @@
 # Companion 0.11 appearance restoration
 
-Status: ready for maintainer design review; no PR or release. Base: `37c580a1`
+Status: maintainer review corrections implemented; PR validation in progress. Base: `37c580a1`
 (`origin/feature/0.12.1`). This is an Android companion regression fix. X4 Pro,
 X4 and X3 have no Android View theme, SP conversion or companion app to restore.
 
@@ -101,10 +101,14 @@ references are marked absent, not substituted with KOReader screenshots. The
 late `m8c-012/cap2-144549.png` has the older compact inline-button launcher and
 is not evidence of the oversized morning launcher treatment.
 
-The approved compact launcher in PR #278 (`23569a90`) supersedes the oversized
-launcher in the supplied morning evidence. Its hero, Other apps/Companion tiles,
-regular destination subtitle, two-line network card and compact setup link stay.
+The approved launcher header in PR #278 (`23569a90`) supersedes the oversized
+launcher in the supplied morning evidence. The subsequent LOOK012 maintainer
+review consolidates it with the full status page: hero, Other apps / Settings,
+setup summary and all status rows, with no separate Companion activity.
 See `docs/reviews/nav-launcher-round1/README.md:3` and its approved reference.
+About comes directly from `origin/fix/about-bookorbit-r012`, including commits
+`e6e9ac57` and `ee7d88c4`; it is not reimplemented here. BookSync licences precede
+one outlined BookOrbit credit box, and the opening line is server-neutral.
 The 0.12 goal/crash form roles (36/30/37 sp, year 52 sp, heading 48 sp, 96 dp
 actions and square form corners) remain explicit rather than becoming defaults
 for ordinary settings. Their 25 dp form insets, 34 sp titles and form font metrics stay explicit, as does
@@ -138,3 +142,11 @@ Validation on this worktree:
 The review-only builder, capture script, PNGs, XML, colour/text-bound measurements
 and lossless comparison exports live next to the local gallery. Reproduction
 pins the before build to `37c580a1`; it does not follow the subsequently fixed HEAD.
+
+Maintainer review follow-up: the full companion suite passes again (1,065 tests,
+zero failures, four existing skips), including the consolidated-page layout and
+navigation tests. The reading-gate inventory removes only the two launch paths
+that were deleted with the compact setup link and separate Companion page; no
+new gate exemptions were added. Credits tests (3), feature checks (4) and emulator
+driver safety tests (18) pass. All eight comparison rows were recaptured, with
+`companion.png` now showing the same BookSync page scrolled to the full status list.
