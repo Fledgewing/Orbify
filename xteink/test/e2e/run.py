@@ -537,13 +537,21 @@ def full_refresh_marker_io_is_not_crash(ctx: Context, tmp: Path) -> None:
     bulk = card.crosspoint / "orbify-catalog/bulk"
     pointer = (bulk / "active").read_bytes()
     (folder / "mirror.request").write_text("1\n")
+    retry_deadline = None
     for boot in range(3):
         failed = ctx.sim.run(card, f"io-unavailable-{boot}", script="5000:QUIT", timeout_s=15,
                              boot_target=NetworkBootTarget.HOME_REFRESH,
                              env={**SDFAT, "ORBIFY_SIM_MARKER_IO_ERROR": "1"})
         assert failed.returncode == 0
         after(failed.output, "cannot save boot marker; request and saved catalog kept")
-        after(failed.output, "cannot save worker marker; request retained")
+        if boot == 0:
+            after(failed.output, "cannot save worker marker; request retained")
+            retry_deadline = int((folder / "refresh.retry").read_text())
+            assert retry_deadline > time.time(), "marker failure did not retain a retry deadline"
+        else:
+            assert "cannot save worker marker; request retained" not in failed.output, "reopen bypassed retry backoff"
+            assert int((folder / "refresh.retry").read_text()) == retry_deadline
+            assert retry_deadline > time.time(), "the scripted reopen outlasted its retry window"
         assert "crash breaker" not in failed.output
         assert (bulk / "active").read_bytes() == pointer
         assert (folder / "mirror.request").exists()
