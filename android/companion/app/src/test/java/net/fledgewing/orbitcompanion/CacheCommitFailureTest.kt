@@ -15,12 +15,12 @@ import java.nio.file.Files
 class CacheCommitFailureTest {
     @Test fun busyLegacyRetirementCannotPoisonTheNextStorageOrResume() {
         val root = Files.createTempDirectory("cache-busy-commit").toFile()
-        val worker = CacheWorker(root, { _, _, _, _ -> CacheWorker.Reply(0) }, log = {}, openSql = { AndroidSql(it) })
+        val worker = CacheWorker(root, { _, _, _, _ -> CacheWorker.Reply(0) }, log = {}, openSql = { AndroidSql(it, wal = false) })
         val store = worker.store
         try {
             store.setMeta("bulk_active", 1L)
             store.db().exec("INSERT INTO lists(identity,total) VALUES ('legacy',1)")
-            AndroidSql(store.file).use { reader ->
+            AndroidSql(store.file, wal = false).use { reader ->
                 reader.exec("/* snapshot */ BEGIN DEFERRED")
                 reader.query("SELECT count(*) FROM lists") { it.long(0) }
                 try {
