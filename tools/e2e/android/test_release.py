@@ -10,8 +10,24 @@ import xml.etree.ElementTree as ET
 from unittest.mock import patch, Mock
 from release import assert_clean, assert_no_pauses, Release, SCENARIOS
 from run import Emulator
+from snapshot import is_avd, wait_stopped
 
 class ReleaseTest(unittest.TestCase):
+    def test_snapshot_waits_for_qemu_to_close_its_files(self):
+        with patch('snapshot.running',side_effect=[True,True,False]) as running,patch('time.sleep'):
+            wait_stopped('booksync-release')
+        self.assertEqual(3,running.call_count)
+        self.assertTrue(is_avd(['/sdk/qemu-system-x86_64','-avd','booksync-release'],'booksync-release'))
+        self.assertFalse(is_avd(['/sdk/qemu-system-x86_64','-avd','another-avd'],'booksync-release'))
+        self.assertFalse(is_avd(['python3','-avd','booksync-release'],'booksync-release'))
+
+    def test_boot_ready_waits_for_android_services_after_the_property(self):
+        device=object.__new__(Emulator)
+        device.shell=Mock(side_effect=['1','Service input: not found',
+            '1','Service input: found','package:/system/framework/framework-res.apk','1'])
+        with patch('time.sleep'): device.wait_services()
+        self.assertEqual(6,device.shell.call_count)
+
     def test_departure_waits_for_the_initial_asynchronous_announcement(self):
         run=object.__new__(Release)
         run.call=Mock();run.logs=Mock(return_value='')
