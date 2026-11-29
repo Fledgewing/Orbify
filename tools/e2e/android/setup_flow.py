@@ -160,7 +160,9 @@ def review(d,apk,out):
         w.row_action('BookSync plugin')
         w.wait(lambda:'installed v' in d.shell('run-as',PACKAGE,'cat','shared_prefs/orbit.xml'),'Matching plugin worker')
         w.capture('Checklist · both plugins installed without reader launch')
-        w.row_action('Server account');w.wait(lambda:'Server address' in w.texts(),'Inline account form');w.capture('Checklist · one optional account form')
+        w.row_action('Server account');w.wait(lambda:'Server address' in w.texts(),'Inline account form')
+        assert 'Stop' in w.texts() and 'Start' not in w.texts(),'Inline account must keep setup navigation ownership'
+        w.capture('Checklist · one optional account form')
         for hint,value in [('Server address','https://fixture.example.test'),('Username','reader'),('Password','fixture')]:
             w.tap(hint);d.shell('input','text',value)
         d.shell('input','keyevent','BACK');w.tap('Sign in')

@@ -49,7 +49,6 @@ class SetupInline(private val activity: SetupActivity, private val redraw: () ->
         when (surface) {
             "account" -> {
                 a.window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-                root.addView(ChecklistUi.section(a, "Server account · optional"))
                 fun field(hint: String, type: Int) = Ui.input(a).apply {
                     this.hint = hint; inputType = type; isSaveEnabled = false; setSingleLine(); root.addView(this)
                 }

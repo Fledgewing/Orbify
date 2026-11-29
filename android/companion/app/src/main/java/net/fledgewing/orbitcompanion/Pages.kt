@@ -1011,8 +1011,10 @@ class SetupActivity : EinkActivity(), ChecklistUi.Actions {
         }
         val locked = Pin.locked(this)
         if (Checklist.count(items) == 0 && p.setupWelcome && session.ids.isEmpty()) p.setupWelcome = false
-        val index = session.ids.indexOf(session.current)
-        val walk = if (session.active && !session.saved && index >= 0) Triple(index + 1, session.ids.size, checks.firstOrNull { it.id.substringBefore(':') == session.current }?.let { if (session.current == "battery") "Battery" else it.label }.orEmpty()) else null
+        val index = session.currentIndex
+        val stepId = session.ids.getOrNull(index)
+        val label = if (inline.surface == "account") "Server account (optional)" else checks.firstOrNull { it.id.substringBefore(':') == stepId }?.let { if (stepId == "battery") "Battery" else it.label }.orEmpty()
+        val walk = if (session.active && !session.saved && index >= 0) Triple(index + 1, session.ids.size, label) else null
         val model = Checklist.page(items, firstRun = p.setupWelcome && !session.active, walk = walk, locked = locked)
         this.model = model
         val root = page(scroll = true)
@@ -1029,8 +1031,13 @@ class SetupActivity : EinkActivity(), ChecklistUi.Actions {
         )
         if ((p.setupWelcome || session.active) && !session.saved && !locked) {
             val summary = if (walk != null) Checklist.Summary.Walking(walk.first, walk.second, walk.third) else Checklist.Summary.FirstRun(session.ids.size)
-            root.addView(ChecklistUi.summaryCard(this, summary, onButton = ::summaryButton))
-            root.addView(ChecklistUi.section(this, "Steps"))
+            val line = when (inline.surface) {
+                "account" -> "Sign in once. You'll stay on this checklist."
+                "recommendations" -> "Choose here. KOReader applies the saved choices on first start."
+                else -> Checklist.summaryLine(summary)
+            }
+            root.addView(ChecklistUi.summaryCard(this, summary, line = line, onButton = ::summaryButton))
+            if (inline.surface == null) root.addView(ChecklistUi.section(this, "Steps"))
             if (inline.surface != null) {
                 val selected = if (inline.surface == "account") "server_account" else "recommended"
                 items.firstOrNull { it.id == selected }?.let { item -> root.addView(ChecklistUi.itemRow(this, item, locked, null, null)) }

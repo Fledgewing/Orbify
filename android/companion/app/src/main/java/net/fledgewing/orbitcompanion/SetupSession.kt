@@ -29,6 +29,7 @@ class SetupSession(ctx: Context) {
         check(store.edit().putString("reported_token", token).commit()); return true
     }
     val current: String get() = store.getString("current", "").orEmpty()
+    val currentIndex: Int get() = if (current == "server_account") ids.indexOf("recommended").coerceAtLeast(0) else ids.indexOf(current)
     val reviewSaved get() = store.getBoolean("review_saved", false)
     fun plan(rows: List<Check>, ignored: Set<String>): List<String> = rows.filter {
         !it.optional && !it.advisory && !it.info && it.id !in ignored && it.id !in SetupAttention.INFO_ONLY &&
