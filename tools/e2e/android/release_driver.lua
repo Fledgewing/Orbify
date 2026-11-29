@@ -12,6 +12,24 @@ local function event(kind,value)
     local f=assert(io.open('/sdcard/koreader/release-events.jsonl','a'))
     f:write(encode({kind=kind,value=value,at=os.time()}),'\n');f:close()
 end
+-- Observe completed cache reads after their production transaction has ended.
+-- Legacy catalog reads may run in forked children, so record them in JSONL too.
+local read_name=Store.library and 'library' or 'read'
+local read=Store[read_name]
+Store[read_name]=function(...)
+    local result,bytes=read(...)
+    local body=type(result)=='table' and (result.body or result)
+    if body and type(body.items)=='table' and #body.items>0 then
+        event('cache.read',{rows=#body.items})
+    end
+    return result,bytes
+end
+function E.mark(name) event('mark',name) end
+function E.cacheOnly(enabled)
+    -- Legacy UI already uses this shipping guard for cached-only navigation.
+    -- The companion's HTTP executor remains online throughout the stress run.
+    if OC then OC.cache_only=enabled and true or nil end
+end
 local start=Badge.start
 Badge.start=function(...) E.starts=E.starts+1;event('badge.start',E.starts);return start(...) end
 local finish=Badge.finish
@@ -21,6 +39,7 @@ Badge.finish=function(text,s,...)
     return finish(text,s,...)
 end
 function E.status()
+    assert(not E.loop_error,E.loop_error)
     local s
     if Library and Library.catalogSnapshot then s=Library.catalogSnapshot()
     else s=Mirror.status() end
@@ -51,6 +70,24 @@ function E.browse(n)
         else cat:loadBooks({sort='title',order='asc',page=1+n%4,size=25},'All books',false) end
     end
     E.browses=E.browses+1;event('browse',E.browses)
+end
+function E.loop(enabled)
+    E.cacheOnly(enabled)
+    E.loop_token=enabled and {} or nil
+    local token=E.loop_token
+    if not token then return end
+    local n=0
+    local function tick()
+        if E.loop_token~=token then return end
+        local ok,err=pcall(E.browse,n)
+        if not ok then
+            E.loop_error=tostring(err);E.loop_token=nil;event('loop.error',E.loop_error)
+            return
+        end
+        n=n+1
+        UI:scheduleIn(.05,tick)
+    end
+    UI:scheduleIn(.05,tick)
 end
 local method=plugin.onSuspend
 if type(method)=="table" then method=method.f end

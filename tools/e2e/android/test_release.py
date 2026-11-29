@@ -27,6 +27,7 @@ class ReleaseTest(unittest.TestCase):
         policy=ET.parse(root/'debug/res/xml/emulator_network_security.xml').getroot()
         self.assertEqual('false',policy.find('base-config').get('cleartextTrafficPermitted'))
         self.assertEqual({'localhost','127.0.0.1'},{d.text for d in policy.findall('domain-config/domain')})
+        self.assertTrue(all(d.get('includeSubdomains')=='false' for d in policy.findall('domain-config/domain')))
         self.assertNotIn('networkSecurityConfig',(root/'main/AndroidManifest.xml').read_text())
 
     def test_release_tag_selects_every_required_scenario(self):

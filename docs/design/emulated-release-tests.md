@@ -554,7 +554,10 @@ return, and fault-proxy network drop/recovery. `prepare.py` reuses stage 0's EPU
 generator, ingestion and server image with 420 standalones plus the existing series.
 The contention scenario warms the cache through the real worker, then requires at
 least two minutes and thirty concurrent browse operations. Resume keeps KOReader
-alive and verifies that the saved manifest is not fetched again.
+alive and verifies that the saved manifest is not fetched again. The native UI
+scheduler drives browsing and records populated cache reads, including forked legacy
+readers. Legacy browsing uses its existing cached-only navigation guard while the
+companion remains online; UI revalidation traffic cannot starve the bulk executor.
 Proxy latency supplies overlap without holding an artificial SQLite transaction.
 The later scenarios use lower latency; the whole stage targets fifteen minutes
 (20-minute hard job timeout includes cold dependency/image setup).

@@ -57,20 +57,22 @@ class Release:
 
     def wait(self, predicate, timeout=180, browse=False, allow_pause=False):
         deadline = time.monotonic()+timeout
-        n = 0
-        while time.monotonic() < deadline:
-            assert_clean(self.logs())
-            s = self.status()
-            if predicate(s):
-                return s
-            if not allow_pause:
-                assert not s.get('pause_label'), 'unexpected paused refresh: '+str(s)
-                assert (s.get('failures') or 0) == 0, 'unexpected refresh retries: '+str(s)
+        if browse:
+            self.call('ReleaseE2e.loop(true);return true')
+        try:
+            while time.monotonic() < deadline:
+                assert_clean(self.logs())
+                s = self.status()
+                if predicate(s):
+                    return s
+                if not allow_pause:
+                    assert not s.get('pause_label'), 'unexpected paused refresh: '+str(s)
+                    assert (s.get('failures') or 0) == 0, 'unexpected refresh retries: '+str(s)
+                time.sleep(.5)
+            raise TimeoutError(f'{self.name}: deadline expired; last status {s}')
+        finally:
             if browse:
-                self.call(f'ReleaseE2e.browse({n});return true')
-                n += 1
-            time.sleep(.5)
-        raise TimeoutError(f'{self.name}: deadline expired; last status {s}')
+                self.call('ReleaseE2e.loop(false);return true')
 
     def start(self):
         old = self.status().get('run')
@@ -97,11 +99,17 @@ class Release:
                 self.start();self.done(timeout=120)
                 before=self.status();self.before_finishes=before['finishes']
                 self.delays[0]['ms']=1800;self.proxy.state.set_rules(self.delays)
+                self.call('ReleaseE2e.cacheOnly(true);ReleaseE2e.mark("measured-contention");return true')
+                measured_at=time.monotonic()
             s = self.start()
             if name == 'full-refresh-contention':
                 self.done(browse=True)
                 assert self.status()['browses']-before['browses'] >= 30, 'insufficient concurrent Home/catalog reads'
-                assert time.monotonic()-started >= 120, 'stress run must overlap readers for at least two minutes'
+                assert time.monotonic()-measured_at >= 120, 'stress run must overlap readers for at least two minutes'
+                native=[json.loads(line) for line in self.device.shell('cat','/sdcard/koreader/release-events.jsonl').splitlines()]
+                marker=max(i for i,e in enumerate(native) if e['kind']=='mark' and e['value']=='measured-contention')
+                assert sum(e['kind']=='cache.read' for e in native[marker+1:])>=30, 'concurrent browse did not read populated cache rows'
+                self.call('ReleaseE2e.cacheOnly(false);return true')
             elif name == 'resume':
                 checkpoint = self.wait(lambda s: 15 <= (s.get('pct') or 0) < 85, browse=True)
                 manifests_before=sum(e['path'].endswith('/manifest') for e in self.proxy.state.entries)
@@ -173,7 +181,7 @@ def main():
     proxy = bofault.serve(int(kit.ENV['BOFAULT_PORT']), kit.SERVER, log=args.out/'proxy.jsonl')
     # Manifest + scope/order requests stay real. Latency makes the collision window
     # reproducible on fast KVM runners without sleeping inside either database process.
-    delays = [{'match': {'path': '^/api/v1/koreader/plugin/catalog'}, 'action': 'delay', 'ms': 1800}]
+    delays = [{'match': {'path': '^/api/v1/koreader/plugin/catalog(?!/books/[^/]+/thumbnail)'}, 'action': 'delay', 'ms': 1800}]
     proxy.state.set_rules(delays)
     device.adb('reverse', 'tcp:'+kit.ENV['BOFAULT_PORT'], 'tcp:'+kit.ENV['BOFAULT_PORT'])
     device.adb('logcat', '-c')
