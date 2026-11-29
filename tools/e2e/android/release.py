@@ -183,7 +183,7 @@ def main():
             if (ROOT/'android/koreader/orbit.koplugin/ko/library.lua').exists():
                 run.call('Library.companion.setupLater();AccountView.open("account");return true')
                 # These are stage-0 disposable credentials, never an account token.
-                run.call('AccountView.active:command("account.signIn",{server='+json.dumps(kit.PROXY)+',username='+json.dumps(kit.ENV['E2E_USER'])+',password='+json.dumps(kit.ENV['E2E_PASSWORD'])+'});return true')
+                run.call('AccountView.active:command("account.signIn",{server='+json.dumps(('http://localhost:'+kit.ENV['BOFAULT_PORT']))+',username='+json.dumps(kit.ENV['E2E_USER'])+',password='+json.dumps(kit.ENV['E2E_PASSWORD'])+'});return true')
                 deadline=time.monotonic()+30
                 while run.call('return AccountView.active.busy and "busy" or "done"')=='busy':
                     if time.monotonic()>deadline: raise TimeoutError('real server sign-in')
@@ -192,7 +192,7 @@ def main():
             else:
                 import hashlib
                 key=hashlib.md5(kit.ENV['E2E_KOSYNC_PASSWORD'].encode()).hexdigest()
-                run.call('local p=assert(bookorbit(liveUI()));p.settings.server_url='+json.dumps(kit.PROXY+'/api/v1')+';p.settings.username='+json.dumps(kit.ENV['E2E_KOSYNC_USER'])+';p.settings.userkey='+json.dumps(key)+';G_reader_settings:saveSetting("bookorbit",p.settings);G_reader_settings:flush();p:openCatalogBrowser(true);return true')
+                run.call('local p=assert(bookorbit(liveUI()));p.settings.server_url='+json.dumps(('http://localhost:'+kit.ENV['BOFAULT_PORT'])+'/api/v1')+';p.settings.username='+json.dumps(kit.ENV['E2E_KOSYNC_USER'])+';p.settings.userkey='+json.dumps(key)+';G_reader_settings:saveSetting("bookorbit",p.settings);G_reader_settings:flush();p:openCatalogBrowser(true);return true')
             run.attach()
             for name, tags in SCENARIOS.items():
                 if name!='full-refresh-contention':

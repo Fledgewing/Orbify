@@ -8,6 +8,11 @@ from release import assert_clean, SCENARIOS
 from run import Emulator
 
 class ReleaseTest(unittest.TestCase):
+    def test_native_shell_tolerates_non_utf8_stale_driver_output(self):
+        device=object.__new__(Emulator)
+        with patch.object(device,'adb',return_value=b'OK old\nFull refresh \xb7 15%'):
+            self.assertTrue(device.shell('cat','stale').startswith('OK old'))
+
     def test_both_process_lock_spellings_fail(self):
         for line in ('E SQLiteLog: (5) database is locked', 'OrbitAndroid: SQLITE_BUSY',
                      'SQLiteDatabaseLockedException', 'sqlite: database locked'):
