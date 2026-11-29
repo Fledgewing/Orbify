@@ -10,6 +10,8 @@ import java.util.UUID
 class SetupSession(ctx: Context) {
     private val store = ctx.applicationContext.getSharedPreferences("setup_session", Context.MODE_PRIVATE)
     val id: String get() = store.getString("id", "").orEmpty()
+    val taskId: Int get() = store.getInt("task_id", -1)
+    fun attach(taskId: Int) { if (this.taskId != taskId) check(store.edit().putInt("task_id", taskId).commit()) }
     val active: Boolean get() = store.getBoolean("active", false)
     val saved: Boolean get() = store.getBoolean("saved", false)
     val ids: List<String> get() = runCatching { JSONArray(store.getString("ids", "[]")).let { a -> (0 until a.length()).map { a.getString(it) } } }.getOrDefault(emptyList())
@@ -54,8 +56,20 @@ class SetupSession(ctx: Context) {
     companion object {
         fun owns(ctx: Context) = SetupSession(ctx).active
         fun returnHome(ctx: Context): Boolean {
-            if (!owns(ctx)) return false
-            ctx.startActivity(android.content.Intent(ctx, SetupActivity::class.java).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP or android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP))
+            val owner = SetupSession(ctx)
+            if (!owner.active) return false
+            val next = android.content.Intent(ctx, SetupActivity::class.java)
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP or android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            // HOME has a separate affinity; NEW_TASK would create a second checklist and
+            // leave Android's permission page over the original app-icon task.
+            val task = ctx.getSystemService(android.app.ActivityManager::class.java)?.appTasks.orEmpty()
+                .firstOrNull { runCatching { it.taskInfo.taskId == owner.taskId }.getOrDefault(false) }
+            if (task != null && runCatching { task.startActivity(ctx, next, null) }.isSuccess) return true
+            if (ctx !is android.app.Activity || ctx is HomeActivity) {
+                next.setClass(ctx, StatusActivity::class.java)
+                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            ctx.startActivity(next)
             return true
         }
     }

@@ -112,7 +112,7 @@ class Walk:
         if hasattr(self,'thread'):self.thread.join(timeout=5)
         receipt={'passed':self.passed,'source_head':subprocess.check_output(['git','rev-parse','HEAD'],cwd=Path(__file__).resolve().parents[3],text=True).strip(),'count_scope':'first numbered plan through deliberate launch and optional final inspection','size':'1404x1872','dpi':300,'frames':self.frames,'observed_contexts':self.contexts,
                  'context_switches':max(0,len(self.receipt())-1),'context_sequence':self.receipt(),
-                 'fixture':'Fresh Companion and KOReader; deterministic acquisition; connected Tailscale precondition; native Android grants and reader report'}
+                 'fixture':'Fresh Companion and KOReader; deterministic acquisition; connected Tailscale and preset KOReader storage-access preconditions; native Companion grants and reader report'}
         (self.out/'checks.json').write_text(json.dumps(receipt,indent=2)+'\n')
         cards=''.join(f'<figure><a href="{f["file"]}"><img loading="lazy" src="{f["file"]}"></a><figcaption>{html.escape(f["label"])}</figcaption></figure>' for f in self.frames)
         (self.out/'index.html').write_text('<!doctype html><meta charset="utf-8"><title>BookSync 0.12.1 · Setup</title><style>body{font:16px system-ui;margin:32px;background:#eee;color:#111}main{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:24px}figure{margin:0}img{width:100%;border:1px solid #999}figcaption{padding:12px}</style><h1>BookSync 0.12.1 · Setup</h1><p>Native emulator captures · 1404 × 1872 / 300 dpi · '+str(receipt['context_switches'])+' observed context switches, including deliberate reader launch and return. <a href="checks.json">Flow receipt and context ledger</a></p><p>'+html.escape(receipt['fixture'])+'</p><main>'+cards+'</main>')
@@ -135,6 +135,7 @@ def review(d,apk,out):
     w.wait(lambda:'Use Full' in w.texts(),'Mode choice')
     w.tap('Use Full');w.foreground('Setup')
     w.wait(lambda:'Start' in w.texts(),'Complete numbered plan')
+    initial_task=next(n.get('value') for n in w.prefs('setup_session') if n.get('name')=='task_id')
     w.capture('Whole plan · first screen')
     for part in range(1,7):
         if 'Details' in w.texts():break
@@ -181,7 +182,9 @@ def review(d,apk,out):
         w.tap('Save choices');w.capture('Checklist · choices prepared, not applied')
         w.row_action('Home app');w.wait(lambda:(w.sample() or '').startswith('Android:'),'Home settings')
         w.capture('Android · choose Home');w.tap('BookSync Companion')
-        w.foreground('Setup');w.capture('Checklist · Home returns here')
+        w.foreground('Setup')
+        assert next(n.get('value') for n in w.prefs('setup_session') if n.get('name')=='task_id')==initial_task,'Home must reuse the original checklist task'
+        w.capture('Checklist · Home returns here')
         # Android 14 notification settings; this may already be granted for a legacy-target app.
         session_ids=next(n.text for n in w.prefs('setup_session') if n.get('name')=='ids')
         if 'notifications' in json.loads(session_ids):
@@ -218,8 +221,11 @@ def review(d,apk,out):
         w.tap('Open KOReader');w.foreground('KOReader');d.wait_driver();d.wait_companion();d.dismiss_color_notice()
         w.capture('KOReader · first deliberate launch')
         d.shell('am','start','-W','-n',PACKAGE+'/.StatusActivity')
-        w.wait(lambda:any(t.startswith('Setup:') for t in w.texts()),'Setup summary on app entry')
-        w.tap(next(t for t in w.texts() if t.startswith('Setup:')));w.foreground('Setup')
+        w.wait(lambda:w.sample() in ('Setup','Companion:StatusActivity'),'App-icon return stays in the companion')
+        if w.sample()!='Setup':
+            w.wait(lambda:any(t.startswith('Setup:') for t in w.texts()),'Setup summary on app entry')
+            w.tap(next(t for t in w.texts() if t.startswith('Setup:')))
+        w.foreground('Setup')
         w.wait(lambda:'All set' in w.texts(),'Matching first reader report produces All set')
         w.capture('Checklist · confirmed All set')
         first_reader=next(i for i,c in enumerate(w.contexts) if c['context']=='KOReader')

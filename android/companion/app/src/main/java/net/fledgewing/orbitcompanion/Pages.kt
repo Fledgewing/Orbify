@@ -875,6 +875,7 @@ class SetupActivity : EinkActivity(), ChecklistUi.Actions {
 
     override fun onResume() {
         super.onResume()
+        session.attach(taskId)
         Mode.migrate(this, "setup page")
         if (!choiceShown && Prefs(this).mode == null) {
             choiceShown = true
@@ -890,6 +891,7 @@ class SetupActivity : EinkActivity(), ChecklistUi.Actions {
 
     private fun startWalk() {
         if (session.saved) { session.restartPlan(); session.prepare(Setup.checks(this), Prefs(this).setupIgnored) }
+        session.attach(taskId)
         session.start()
         Prefs(this).setupWelcome = false
         continueWalk()

@@ -335,4 +335,4 @@ opens KOReader deliberately. A matching runtime report must yield All set. Nativ
 foreground samples produce a context-switch ledger and an HTML/PNG gallery at
 1404×1872 / 300 dpi. Acquisition uses local fixture bytes, and connection starts
 with a simulated connected Tailscale precondition; production sources stay unchanged.
-The fixture alone permits screen capture of the otherwise secure account form.
+The fixture grants KOReader’s own storage access before its first launch; the receipt records this precondition. The fixture alone permits screen capture of the otherwise secure account form.
