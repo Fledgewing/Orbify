@@ -260,6 +260,14 @@ What it can and can't show:
   for a press*, or *a budget that isn't enforced*, reproduce exactly: the fault proxy stalls a reply
   for 90 s and the input script presses `POWER` at 10 s. The sleep-sync wake/budget bug (one step blocked 82 s)
   is that shape.
+- **Reader refresh work.** `full_refresh_while_reading` gates on three completed page
+  renders and zero catalog transport operations outside the `orb_catalog` task. Simulator
+  task receipts must match both the worker's operation count and the fault proxy's requests.
+  SDL `millis()` uses the host steady clock ([simulator `src/Arduino.h:18–21` at
+  `e9879b6`](https://github.com/uxjulia/crossink-simulator/blob/e9879b6d9c5f98f9db57c8c4c2dfee573f1585e8/src/Arduino.h#L18-L21)):
+  page/loop spans remain diagnostic logs, not a
+  100 ms ESP32 latency measurement. Device latency still needs device testing; this gate
+  proves background-work ownership rather than a host scheduling deadline.
 - **Heap.** The simulator can't show real heap or fragmentation: its README says neither the shims
   nor native TLS are "evidence of wolfSSL heap use or ESP32 certificate behavior".
 
