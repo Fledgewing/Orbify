@@ -507,7 +507,7 @@ class CacheWorker(
         var done = 0L; var total = 0L; var skipped = 0L; var requests = 0L; var pct = 0L; var estimate = 0L
         var covers = longArrayOf(0, 0, 0, 0) // ok, not modified, failed, bytes
         var coverTotal = 0L
-        var phase: String? = null; var phaseDone = 0L; var phaseTotal = 0L; var phaseEta: Long? = null
+        var phase: String? = null; var phaseDone = 0L; var phaseTotal = 0L; var phaseEta: Long? = null; var overallEta: Long? = null
         var baselineDone: Long? = null
         var startedMs = 0L; var batches = 0L; var writeMs = 0L; var writeMax = 0L
         var limitNote: Map<String, Any?>? = null
@@ -878,7 +878,7 @@ class CacheWorker(
             "op" to store.meta("run_op"), "at" to metaLong("full_at"), "lib_version" to store.meta("lib_version"),
             "done" to r.done, "total" to r.total, "left" to left, "pct" to r.pct, "rate" to Math.round(rate * 10) / 10.0,
             "failure_reason" to r.failureReason, "phase" to r.phase, "phase_done" to r.phaseDone, "phase_total" to r.phaseTotal, "phase_eta_s" to r.phaseEta,
-            "eta_s" to (if (!bulk && rate > 0 && left > 0) (left / rate).toLong() else null), "skipped" to r.skipped, "errors" to r.errors,
+            "eta_s" to (if (bulk) r.overallEta else if (rate > 0 && left > 0) (left / rate).toLong() else null), "skipped" to r.skipped, "errors" to r.errors,
             "covers" to sortedMapOf<String, Any?>("ok" to r.covers[0], "not_modified" to r.covers[1], "failed" to r.covers[2], "bytes" to r.covers[3]),
             "cover_total" to r.coverTotal, "limit_note" to r.limitNote, "revalidating" to (store.meta("run_op") == "revalidate" && running).takeIf { it },
             "bytes" to store.fileBytes(), "started_at" to metaLong("run_started"), "why" to why)
@@ -925,9 +925,10 @@ class CacheWorker(
             log("mirror: run failed (${e.javaClass.simpleName}); checkpoints retained")
             r.errors++
             r.failureReason = when (e) {
-                is android.database.sqlite.SQLiteDatabaseLockedException -> "database is busy"
-                is android.database.sqlite.SQLiteException -> "database transaction failed"
-                else -> "companion work failed"
+                is android.database.sqlite.SQLiteFullException -> "not enough space"
+                is android.database.sqlite.SQLiteDatabaseLockedException -> "busy saving your library"
+                is android.database.sqlite.SQLiteException -> "busy saving your library"
+                else -> "busy saving your library"
             }
             val state = try {
                 if (plan.m["catalog"] is Map<*, *>) {
@@ -986,8 +987,8 @@ class CacheWorker(
             }, { yieldTo(); checkpoint() }, { File(mirrorDir, "stop").isFile }, now, { pct ->
                 r.pct = pct.toLong(); r.done = pct.toLong(); writeStatus(r, true)
             }, log, dataRoom={growth -> plan.limit==null || room(r,growth,false,st.fileBytes())},
-                workProgress = { phase, done, total, eta ->
-                    r.phase = phase; r.phaseDone = done; r.phaseTotal = total; r.phaseEta = eta
+                workProgress = { phase, done, total, eta, overall ->
+                    r.phase = phase; r.phaseDone = done; r.phaseTotal = total; r.phaseEta = eta; r.overallEta = overall
                     writeStatus(r, true)
                 }, failureReason = { r.failureReason = it })
             val why = fast.run()

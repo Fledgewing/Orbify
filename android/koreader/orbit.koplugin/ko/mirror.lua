@@ -410,7 +410,7 @@ function Mirror.ran(r)
     if nxt then return Mirror.launch(nxt.op, nxt.reason, nxt.manual) end
     if s.limit_note and s.limit_note.at and nowT() - s.limit_note.at < 60 then
         -- The storage limit stopped it: the badge says so (no other note).
-        Badge.finish(s.limit_note.text, s)
+        Badge.finish(_("Refresh paused: not enough space. Hold ⟳ to try again"), s)
         Mirror.manual = nil
     end
     if r.why == "storage limit" then
@@ -440,8 +440,13 @@ function Mirror.retry(why)
     Mirror.retry_at = parked and math.huge or nowT() + wait
     Mirror.active, Mirror.notices = nil, nil
     Wifi.release("mirror")
-    Mirror.retry_text = string.format(parked and _("Refresh paused: %s. Hold ⟳ to try again")
-        or _("Refresh paused: %s, retrying"), why)
+    local reason
+    if why == "not enough space" or why == "storage limit" then reason = _("not enough space")
+    elseif why == "busy saving your library" or why:find("database", 1, true) or why == "companion work failed" then
+        reason = _("busy saving your library")
+    else reason = _("can't reach your server") end
+    Mirror.retry_text = parked and string.format(_("Refresh paused: %s. Hold ⟳ to try again"), reason)
+        or string.format(_("Refresh paused: %s. Trying again at %s"), reason, os.date("%H:%M", Mirror.retry_at))
     if Mirror.manual or Badge.running then
         if not Badge.running then Badge.start(false, Mirror.status()) end
         Badge.text_now = Mirror.retry_text

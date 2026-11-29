@@ -23,21 +23,27 @@ Home, wake and network events obey the deadline. An explicit action clears it.
 Navigation does not own, stop or replace the companion job.
 
 85% is a phase boundary before local indexing/publication, not 85% of elapsed time.
-Indexing now commits at most 50 books per batch and reports actual row counts through
-85–87%; publication reports rows through 87–89%. The bulk indicator estimates only
-remaining work in the measured phase, excluding time spent waiting at the reading
-gate. It does not extrapolate a restored percentage into a whole-run ETA. Unknown
-phase totals have no ETA. The crawl engine likewise subtracts restored work from its
-throughput sample.
+Indexing commits at most 50 books per batch and measures row throughput, excluding
+reading-gate waits. Like #289's 0.12.1 worker, an overall estimate combines measured
+remaining work with saved durations for all later stages of a same-size library.
+A cold run, changed library size or unknown future cost leaves the estimate off.
+Phase names, row counts and phase-only estimates stay internal. Readers see only
+`Full refresh · 87% · about 2 min left`, with the time omitted when unknown.
+The crawl engine likewise subtracts restored work from its throughput sample.
+
+Retry reasons use reader words: `can't reach your server`, `busy saving your library`
+and `not enough space`. Automatic retries show their actual local deadline, for
+example `Refresh paused: busy saving your library. Trying again at 16:52`.
+Exhaustion says `Refresh paused: busy saving your library. Hold ⟳ to try again`.
+Completion says `Full refresh done at 16:50`, using the actual local completion time.
 
 Validation is entirely host/emulated; no USB commands or physical readers are used.
 `test_flows.lua` covers retry exhaustion, silent automatic resume, retained run identity
-across leaving/returning and measured-phase presentation. `FastCatalogTest` covers
-row throughput with synthetic reading pauses. This change does not release a build.
+across leaving/returning and plain progress/retry/completion wording. `FastCatalogTest` covers
+row throughput with synthetic reading pauses, cold/mismatched timing history and
+overall estimates that include later stages. This change does not release a build.
 
-![Host presentation text captures](captures/refresh-status.png)
-
-These are text captures from the production `Mirror.retry`, `Badge.draw`,
-`Badge.long` and `Badge.finish` functions with host UI stubs. The image is a
-font/layout preview of those captured strings, not a KOReader/device screenshot.
-The [plain transcript](captures/refresh-status.txt) preserves the exact strings.
+Captures are kept outside the repository under the coordinator's requested
+`scratchpad/fx/REF-r011/` directory. They are host captures of production strings
+with a font/layout preview, not device screenshots. No review images or transcripts
+are committed in this PR.

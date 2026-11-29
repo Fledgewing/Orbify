@@ -226,7 +226,7 @@ class FastCatalogTest {
                 // Seed enough books for several indexing commits. Enumeration itself is not timed
                 // as indexing work; the injected clock advances only at a batch boundary.
                 val many = (1L..200L).map { mapOf("id" to it, "title" to "Book $it", "authors" to emptyList<String>(), "formats" to emptyList<String>()) }
-                val result = FastCatalogRefresh(store, plan(), { request ->
+                fun refresh() = FastCatalogRefresh(store, plan(), { request ->
                     val (endpoint, encoded) = MirrorLogic.splitPath(request)
                     val query = MirrorLogic.parseQuery(encoded)
                     when {
@@ -242,15 +242,24 @@ class FastCatalogTest {
                     }
                 }, { clock += 60_000 }, { false }, { 1000 }, {}, {},
                     clock = { clock.also { clock += 1000 } },
-                    workProgress = { name, done, total, eta ->
-                        if (name == "Indexing books") samples.add(listOf(done, total, eta))
+                    workProgress = { name, done, total, eta, overall ->
+                        if (name == "Indexing books") samples.add(listOf(done, total, eta, overall))
                     }).run()
-                assertEquals("finished", result)
+                assertEquals("finished", refresh())
+                assertTrue("a cold run has no invented tail cost", samples.all { it[3] == null })
                 assertEquals(listOf(50L, 100L, 150L, 200L), samples.map { it[0] })
                 assertTrue(samples.all { it[1] == 200L })
                 val firstEta = samples.first()[2] as Long
                 assertTrue("reading pauses must not inflate ETA: $firstEta", firstEta in 1..15)
                 assertNull(samples.last()[2])
+                samples.clear()
+                assertEquals("finished", refresh())
+                val forecast = samples.first { it[3] != null }
+                assertTrue("overall includes later stages", (forecast[3] as Long) >= (forecast[2] as Long))
+                store.setMeta("bulk_timing_books", 201L)
+                samples.clear()
+                assertEquals("finished", refresh())
+                assertTrue("a changed library invalidates timing history", samples.all { it[3] == null })
             }
         } finally { root.deleteRecursively() }
     }

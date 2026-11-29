@@ -1,4 +1,0 @@
-Automatic retry	Refresh paused: database is busy, retrying
-Retry limit reached	Refresh paused: database is busy. Hold ⟳ to try again
-Measured phase progress	Full refresh · 85% · Indexing books · 500 of 10,000 · about 2 min left in this phase
-Successful completion	Done

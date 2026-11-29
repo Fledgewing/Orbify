@@ -205,7 +205,7 @@
       "platforms": {
         "android": {
           "status": "supported",
-          "note": "Refresh tap always refreshes normally; hold offers Full refresh; companion owns queued/active progress and completion stamps without timer-only failure; explicit resumes show immediate startup feedback, missing acknowledgements warn once, and liveness queries back off; Full refresh joins an active incremental bulk run and displays its progress; firmware SD marker handling is independent of this companion worker; failed SQLite commits dispose the connection before another caller can reuse it; automatic failures keep one reasoned paused badge, back off from one to fifteen minutes and park after five retries; local indexing uses bounded batches and measured per-phase row throughput; screen navigation retains the refresh",
+          "note": "Refresh tap always refreshes normally; hold offers Full refresh; companion owns queued/active progress and completion stamps without timer-only failure; explicit resumes show immediate startup feedback, missing acknowledgements warn once, and liveness queries back off; Full refresh joins an active incremental bulk run and displays its progress; firmware SD marker handling is independent of this companion worker; failed SQLite commits dispose the connection before another caller can reuse it; automatic failures keep one reasoned paused badge, back off from one to fifteen minutes and park after five retries; local indexing uses bounded batches and measured throughput and an overall estimate only when later-stage timings are known; reader wording shows local retry/completion times and keeps phase details internal; screen navigation retains the refresh",
           "reason": null,
           "evidence": [
             {
@@ -217,7 +217,7 @@
         },
         "x4_pro": {
           "status": "supported",
-          "note": "Refreshed SD lists serve browser windows offline; live list, book and cover counts; finish-time BookSync stamp; runs in firmware without an Android companion or companion acknowledgement path; flash-safe internal worker stack; two unfinished attempts stop automatic resume once per incident, keeping books, settings and catalog generation bytes; the warning explains Full refresh recovery; explicit Full refresh resets both breakers and survives network boots, ordinary restarts and sleep sync; existing SD directories and marker I/O failures do not count as crashes; normal refresh can rebuild a quarantined catalog and clears the warning on success; Android SQLite commit recovery and phase ETA do not apply to this SD-backed firmware worker",
+          "note": "Refreshed SD lists serve browser windows offline; live list, book and cover counts; finish-time BookSync stamp; runs in firmware without an Android companion or companion acknowledgement path; flash-safe internal worker stack; two unfinished attempts stop automatic resume once per incident, keeping books, settings and catalog generation bytes; the warning explains Full refresh recovery; explicit Full refresh resets both breakers and survives network boots, ordinary restarts and sleep sync; existing SD directories and marker I/O failures do not count as crashes; normal refresh can rebuild a quarantined catalog and clears the warning on success; Android SQLite commit recovery and overall ETA and local-time notice wording do not apply to this SD-backed firmware worker",
           "reason": null,
           "evidence": [
             {
@@ -229,7 +229,7 @@
         },
         "x4": {
           "status": "supported",
-          "note": "Refreshed SD lists serve browser windows offline; live list, book and cover counts; finish-time BookSync stamp; runs in firmware without an Android companion or companion acknowledgement path; flash-safe internal worker stack; two unfinished attempts stop automatic resume once per incident, keeping books, settings and catalog generation bytes; the warning explains Full refresh recovery; explicit Full refresh resets both breakers and survives network boots, ordinary restarts and sleep sync; existing SD directories and marker I/O failures do not count as crashes; normal refresh can rebuild a quarantined catalog and clears the warning on success; Android SQLite commit recovery and phase ETA do not apply to this SD-backed firmware worker",
+          "note": "Refreshed SD lists serve browser windows offline; live list, book and cover counts; finish-time BookSync stamp; runs in firmware without an Android companion or companion acknowledgement path; flash-safe internal worker stack; two unfinished attempts stop automatic resume once per incident, keeping books, settings and catalog generation bytes; the warning explains Full refresh recovery; explicit Full refresh resets both breakers and survives network boots, ordinary restarts and sleep sync; existing SD directories and marker I/O failures do not count as crashes; normal refresh can rebuild a quarantined catalog and clears the warning on success; Android SQLite commit recovery and overall ETA and local-time notice wording do not apply to this SD-backed firmware worker",
           "reason": null,
           "evidence": [
             {
@@ -242,7 +242,7 @@
         "x3": {
           "status": "missing",
           "note": "X3 flash gate; no PSRAM",
-          "reason": "hardware: X3 flash gate and no PSRAM exclude the bulk catalog worker, its crash breakers and progress counts; Home sync keeps its finish-time stamp; Android companion acknowledgement and startup-repair recovery do not apply to firmware; the Android SQLite recovery and retry badge are companion/plugin paths",
+          "reason": "hardware: X3 flash gate and no PSRAM exclude the bulk catalog worker, its crash breakers and progress counts; Home sync keeps its finish-time stamp; Android companion acknowledgement and startup-repair recovery do not apply to firmware; the Android SQLite recovery and reader-worded retry/completion badge are companion/plugin paths",
           "evidence": [
             {
               "path": "xteink/tailnet/tailnet_build.py",

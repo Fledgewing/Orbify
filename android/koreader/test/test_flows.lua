@@ -5028,7 +5028,7 @@ test("mirror: failures retain one paused badge, back off and stop automatic retr
                 E.Mirror.retry("database is busy")
                 eq(E.Mirror.retry_count, i)
                 eq(E.Mirror.retry_at, math.floor(W.clock) + wait)
-                eq(E.Badge.text_now, "Refresh paused: database is busy, retrying")
+                eq(E.Badge.text_now, "Refresh paused: busy saving your library. Trying again at " .. os.date("%H:%M", E.Mirror.retry_at))
                 E.Mirror.tick("Home"); E.Mirror.tick("network up")
                 eq(launches, i - 1, "screen/network events cannot bypass backoff")
                 run(wait)
@@ -5045,7 +5045,7 @@ test("mirror: failures retain one paused badge, back off and stop automatic retr
             E.Badge.finish(nil, {done=100, total=100, pct=100})
             E.Mirror.manual = nil
             E.Mirror.retry("database is busy")
-            eq(E.Badge.text_now, "Done", "a failed background incremental cannot erase completion")
+            eq(E.Badge.text_now, "Full refresh done at " .. os.date("%H:%M", E.OC.now()), "a failed background incremental cannot erase completion")
             ok(not E.Badge.running, "background failure does not open a new badge")
         end)
     end)
@@ -5091,12 +5091,28 @@ test("mirror: an automatic resume has no startup popup; leaving and returning ke
     ok(success, err)
 end)
 
-test("badge: bulk ETA uses measured phase work, never restored percentages", function()
-    local text = E.Badge.long({engine="bulk", done=85, total=100, eta_s=1,
-        phase="Indexing books", phase_done=500, phase_total=10000, phase_eta_s=120}, 85)
-    ok(text:find("Indexing books · 500 of 10,000 · about 2 min left in this phase", 1, true), text)
-    text = E.Badge.long({engine="bulk", done=85, total=100, eta_s=1}, 85)
-    eq(text, "Full refresh · 85%", "unknown phase work has no guessed ETA or fake book count")
+test("badge: reader words show only overall ETA and real local times", function()
+    local text = E.Badge.long({engine="bulk", done=85, total=100, eta_s=120,
+        phase="Indexing books", phase_done=500, phase_total=10000, phase_eta_s=1, errors=4}, 87)
+    eq(text, "Full refresh · 87% · about 2 min left")
+    eq(E.Badge.long({engine="bulk", phase_eta_s=120}, 87), "Full refresh · 87%", "unknown overall time stays off")
+    eq(E.Badge.long({eta_s=10}, 87), "Full refresh · 87% · about 1 min left")
+    local _, Cat = cacheSetup()
+    E.Mirror._status_dir = E.Mirror.dir()
+    E.Mirror._status = {engine="bulk", op="full", done=87, total=100, left=13, pct=87}
+    E.Mirror.manual = true
+    for _, pair in ipairs({{"database transaction failed", "busy saving your library"},
+        {"companion stopped answering", "can't reach your server"}, {"storage limit", "not enough space"}}) do
+        E.Mirror.retry_count = nil
+        E.Mirror.retry(pair[1])
+        eq(E.Badge.text_now, "Refresh paused: " .. pair[2] .. ". Trying again at " .. os.date("%H:%M", E.OC.now() + 60))
+        E.Mirror.retry_count = 5
+        E.Mirror.retry(pair[1])
+        eq(E.Badge.text_now, "Refresh paused: " .. pair[2] .. ". Hold ⟳ to try again")
+    end
+    E.Badge.finish(nil)
+    eq(E.Badge.text_now, "Full refresh done at " .. os.date("%H:%M", E.OC.now()))
+    cacheTeardown()
 end)
 
 test("mirror: pressing Full refresh after a failed bulk run resumes saved progress", function()
@@ -5272,8 +5288,9 @@ test("mirror: Full refresh suppresses loading, errors, direct notices and queued
     Toast.loading("Loading EPUB delivery preference…"):close()
     Toast.loading("Updating Home…"):close()
     local detail = E.Badge.long({}, 0)
-    ok(detail:find("Loading book...", 1, true) and detail:find("Loading EPUB delivery preference…", 1, true)
-        and detail:find("Updating Home…", 1, true), "suppressed loading goes into badge details")
+    eq(detail, "Full refresh · 0%", "suppressed notices do not leak into the reader's progress line")
+    local captured = table.concat(E.Badge.notices or {}, " | ")
+    ok(captured:find("Loading book...", 1, true) and captured:find("Updating Home…", 1, true), "suppressed notices remain internal")
     ok(pill and pill.close, "loading keeps its close handle")
     pill:close()
     Toast.show("saved")
@@ -5320,7 +5337,7 @@ test("mirror: Full refresh saves every book's details, outside the cap; covers o
         ok((m.cover_total or 0) >= 4, "every book's cover queued: " .. tostring(m.cover_total))
         -- One number on screen: the badge's %, never a count per kind; no other note.
         local odd
-        for _, t in ipairs(E.Badge.history or {}) do if not (t:match("^%d+%%$") or t == "Done") then odd = t end end
+        for _, t in ipairs(E.Badge.history or {}) do if not (t:match("^%d+%%$") or t:match("^Full refresh done at %d%d:%d%d$")) then odd = t end end
         ok(not odd and #notes <= 1, "only the %: " .. tostring(odd) .. " | " .. table.concat(notes, " | "))
         local a, other = cache.dir .. "/covers/1_1.jpg", cache.dir .. "/covers/999_x.jpg"
         io.open(a, "w"):close(); io.open(other, "w"):close()
@@ -5530,12 +5547,13 @@ test("storage limit: it stops the every-cover pass, then the run, and the Full r
         local note = m.limit_note and m.limit_note.text or ""
         ok(note:find("^Storage limit reached: %d+ of %d+ covers saved%. No room for new data; protected covers are kept%. Raise the limit in BookSync settings%.$"), "the stop: " .. note)
         local shown
-        for _, t in ipairs(E.Badge.history or {}) do if t == note then shown = true end end
+        for _, t in ipairs(E.Badge.history or {}) do if t == "Refresh paused: not enough space. Hold ⟳ to try again" then shown = true end end
         ok(shown, "the badge says it: " .. table.concat(E.Badge.history or {}, " | "))
         local c = m.covers
         ok((c.ok or 0) + (c.not_modified or 0) + (c.failed or 0) == 2, "two covers, then the pass stopped")
         ok(m.left == 0 and m.at, "the lists and details went on to the end")
         ok(E.Mirror.savedText():find("storage limit reached", 1, true), "the menu line says so")
+        ok(table.concat(E.Badge.history or {}, " | "):find("Refresh paused: not enough space. Hold ⟳ to try again", 1, true), "the badge uses reader words for storage pressure")
         -- Lists and details alone fill it: the whole run stops.
         kept = 2 * MB
         notes = {}
@@ -5544,7 +5562,7 @@ test("storage limit: it stops the every-cover pass, then the run, and the Full r
         note = m.limit_note and m.limit_note.text or ""
         ok(note:find("^Storage limit reached: 0 of %d+ lists and books saved"), "the run stops: " .. note)
         local h = E.Badge.history or {}
-        ok(m.left == 0 and h[#h] == note, "shown: " .. table.concat(h, " | "))
+        ok(m.left == 0 and h[#h] == "Refresh paused: not enough space. Hold ⟳ to try again", "shown: " .. table.concat(h, " | "))
     end)
     FC.storageItems, FC.COVER_BATCH = items, batch
     E.S.mirror_covers, E.S.storage_limit_mb = nil, 250
@@ -5702,7 +5720,7 @@ test("mirror: the Full refresh badge: a popup at the start, then one % that only
                 last = p or last
             end
         end
-        ok(h[#h] == "Done", "Done at the end: " .. tostring(h[#h]))
+        ok(h[#h]:match("^Full refresh done at %d%d:%d%d$"), "Done at the end: " .. tostring(h[#h]))
         ok(shown == 1, "one badge, changed in place: " .. shown)
         for i = 2, #dirties do ok(dirties[i].at - dirties[i - 1].at >= E.Badge.EVERY_S or i == #dirties, "at most every 3 s") end
         ok(dirties[1] and dirties[1].region and dirties[1].region.w and dirties[1].region.w < 600, "only its rectangle redrawn")
@@ -5715,7 +5733,7 @@ test("mirror: the Full refresh badge: a popup at the start, then one % that only
     E.Badge.draw()
     E.Badge.toggle()
     local h = E.Badge.history
-    ok(h[#h] == "Full refresh · 40% · 400 of 1,000 · about 10 min left · 2 errors", "unfolded: " .. h[#h])
+    ok(h[#h] == "Full refresh · 40% · about 10 min left", "unfolded: " .. h[#h])
     E.Badge.toggle()
     ok(h[#h] == "40%", "folded")
     E.Badge.running = nil; E.Badge.close()

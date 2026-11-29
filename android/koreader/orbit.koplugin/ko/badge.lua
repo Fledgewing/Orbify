@@ -5,8 +5,8 @@
 
 -- The Full refresh's progress (docs/design/sqlite-cache.md "Progress display"): one popup when the
 -- reader starts it, then a small % in the bottom-left corner. One number, from the companion's
--- status (`pct`), that never goes down. A tap on it (outside a book) shows the full message: done
--- and total, time left, errors; another tap folds it. At the end "Done" for a few seconds.
+-- status (`pct`), that never goes down. A tap on it (outside a book) shows the percentage
+-- and the overall time left when known; another tap folds it. Completion shows its local time.
 -- E-ink: only the badge's own rectangle is redrawn, at most every EVERY_S and only when what it
 -- says changed. It is a toast (every tap goes on to what is under it) and never takes focus; in a
 -- book it is the one exception to the reading gate the user asked for, and passive there.
@@ -31,26 +31,14 @@ function Badge.short(pct, s)
     return string.format("%d%%", pct or 0)
 end
 
--- "Full refresh · 37% · 2,140 of 10,512 · about 3 min left · 2 errors".
+-- One reader-facing line; phase measurements stay inside the worker.
 function Badge.long(s, pct)
     s = s or {}
-    local parts = { string.format(_("Full refresh · %d%%"), pct or 0) }
-    if s.state == "queued" then table.insert(parts, _("Queued"))
-    elseif s.state == "started" then table.insert(parts, _("Starting")) end
-    local bulk = s.engine == "bulk"
-    local total = bulk and (tonumber(s.phase_total) or 0) or math.max(tonumber(s.total) or 0, tonumber(s.done) or 0)
-    if bulk and s.phase then table.insert(parts, s.phase) end
-    if total > 0 then table.insert(parts, string.format(_("%s of %s"), Cache.count(bulk and s.phase_done or s.done or 0), Cache.count(total))) end
-    local eta = bulk and tonumber(s.phase_eta_s) or (not bulk and tonumber(s.eta_s))
+    local line = string.format(_("Full refresh · %d%%"), pct or 0)
+    local eta = tonumber(s.eta_s)
     if eta and eta > 0 then
-        local text = eta < 90 and _("about 1 min left") or string.format(_("about %d min left"), math.floor(eta / 60 + 0.5))
-        table.insert(parts, bulk and (text .. _(" in this phase")) or text)
+        line = line .. string.format(_(" · about %d min left"), math.max(1, math.floor(eta / 60 + 0.5)))
     end
-    local errors = (tonumber(s.errors) or 0) + (tonumber(s.skipped) or 0)
-    if errors > 0 then table.insert(parts, string.format(errors == 1 and _("%d error") or _("%d errors"), errors)) end
-    if type(s.limit_note) == "table" and s.limit_note.text then table.insert(parts, s.limit_note.text) end
-    local line = table.concat(parts, " · ")
-    if Badge.notices and #Badge.notices > 0 then line = line .. "\n" .. table.concat(Badge.notices, "\n") end
     return line
 end
 
@@ -188,13 +176,13 @@ function Badge.toggle()
     Badge.draw()
 end
 
--- The run ended: "Done" (or why it stopped) for DONE_S, then the badge goes.
+-- The run ended: its local completion time (or why it stopped), then the badge goes.
 function Badge.finish(text, s)
     if not Badge.running then return end
     Badge.running = nil
     if s then Badge.status = s end
     if text == nil then Badge.pct = 100 end
-    Badge.text_now = text or _("Done")
+    Badge.text_now = text or string.format(_("Full refresh done at %s"), os.date("%H:%M", nowT()))
     Badge.expanded = nil
     Badge.draw()
     Badge.closing = function() Badge.closing = nil; Badge.close() end
