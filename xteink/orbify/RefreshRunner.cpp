@@ -571,8 +571,9 @@ void service() {
                                            MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
   if (created != pdPASS) {
     running.store(false);
-    retryLater("cannot start worker");
-    LOG_ERR("ORB", "Full refresh: couldn't start worker; request retained");
+    publish("Waiting for memory", true);
+    retryAt.store(millis()+1000);
+    LOG_ERR("ORB", "Full refresh: couldn't allocate worker; waiting for memory, request retained");
   }
 }
 void credentialsChanging() {
