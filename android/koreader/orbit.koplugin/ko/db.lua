@@ -5,8 +5,7 @@
 
 -- The offline cache's SQLite database (docs/design/sqlite-cache.md): one file the Orbit Companion
 -- writes; KOReader only reads it, through KOReader's own lua-ljsqlite3 (as its statistics plugin
--- does), opened read-only. Rollback journal: a read during the companion's commit waits (the busy
--- timeout) and never sees half of one.
+-- does), opened read-only. The companion selects WAL, so snapshots never block its commits.
 --
 -- A connection belongs to the process that opened it: SQLite connections must not cross fork(),
 -- the inherited one alone. A file replaced under us (the companion recreated it, or the swap
@@ -48,7 +47,8 @@ function Db.connect(path, mode, busy_ms)
     if not sq3 then return nil, "no lua-ljsqlite3" end
     local ok, conn = pcall(sq3.open, path, mode or "ro")
     if not ok then return nil, conn end
-    if (busy_ms or Db.BUSY_MS) > 0 then pcall(conn.set_busy_timeout, conn, busy_ms or Db.BUSY_MS) end
+    local okt, err = pcall(conn.set_busy_timeout, conn, busy_ms or Db.BUSY_MS)
+    if not okt then pcall(conn.close, conn); return nil, err end
     return conn
 end
 
