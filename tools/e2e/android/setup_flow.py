@@ -11,6 +11,7 @@ import html
 import json
 from pathlib import Path
 import re
+import struct
 import subprocess
 import threading
 import time
@@ -20,7 +21,7 @@ from run import Emulator, PACKAGE
 class Walk:
     def __init__(self,device,out):
         self.d=device;self.out=out;out.mkdir(parents=True,exist_ok=True)
-        self.frames=[];self.contexts=[];self.stop=threading.Event();self.error=None
+        self.frames=[];self.contexts=[];self.stop=threading.Event();self.error=None;self.lock=threading.Lock();self.passed=False
     def context(self):
         state=self.d.shell('dumpsys','window')
         line=next((line for line in state.splitlines() if 'mCurrentFocus=' in line),'')
@@ -31,10 +32,11 @@ class Walk:
         if package=='org.koreader.launcher':return 'KOReader'
         return 'Android:'+package
     def sample(self):
-        value=self.context()
-        if value and (not self.contexts or self.contexts[-1]['context']!=value):
-            self.contexts.append({'context':value,'at':time.monotonic()})
-        return value
+        with self.lock:
+            value=self.context()
+            if value and (not self.contexts or self.contexts[-1]['context']!=value):
+                self.contexts.append({'context':value,'at':time.monotonic()})
+            return value
     def monitor(self):
         while not self.stop.is_set():
             try:self.sample()
@@ -58,6 +60,7 @@ class Walk:
         assert not any('BookOrbit' in text for text in texts),texts
         name=f'{len(self.frames):02d}-{re.sub("[^a-z0-9]+","-",label.lower()).strip("-")}.png'
         self.d.shot(self.out/name)
+        assert struct.unpack('>II', (self.out/name).read_bytes()[16:24])==(1404,1872)
         (self.out/name.replace('.png','.xml')).write_bytes(ET.tostring(tree))
         self.frames.append({'label':label,'file':name,'context':self.sample()})
         return tree
@@ -89,8 +92,9 @@ class Walk:
         while row in parents:
             row=parents[row]
             buttons=[n for n in row.iter('node') if n.get('class')=='android.widget.Button' and n.get('enabled')=='true']
-            if buttons:self.tap_node(buttons[-1]);return
-        self.tap_node(node)
+            if len(buttons)>1:return False
+            if buttons:self.tap_node(buttons[0]);return True
+        return False
     def back(self):self.d.shell('input','keyevent','BACK');self.foreground('Setup')
     def prefs(self,name):
         return ET.fromstring(self.d.adb('shell','run-as',PACKAGE,'cat','shared_prefs/'+name+'.xml'))
@@ -105,7 +109,7 @@ class Walk:
     def finish(self):
         self.stop.set()
         if hasattr(self,'thread'):self.thread.join(timeout=5)
-        receipt={'size':'1404x1872','dpi':300,'frames':self.frames,'observed_contexts':self.contexts,
+        receipt={'passed':self.passed,'source_head':subprocess.check_output(['git','rev-parse','HEAD'],cwd=Path(__file__).resolve().parents[3],text=True).strip(),'count_scope':'first numbered plan through deliberate launch and optional final inspection','size':'1404x1872','dpi':300,'frames':self.frames,'observed_contexts':self.contexts,
                  'context_switches':max(0,len(self.receipt())-1),'context_sequence':self.receipt(),
                  'fixture':'Fresh Companion and KOReader; deterministic acquisition; connected Tailscale precondition; native Android grants and reader report'}
         (self.out/'checks.json').write_text(json.dumps(receipt,indent=2)+'\n')
@@ -188,7 +192,8 @@ def review(d,apk,out):
                 w.back()
         # Every actually restricted app is requested once, through the merged Battery row.
         for name in ['BookSync','KOReader']:
-            w.row_action('Battery')
+            if not w.row_action('Battery'):break
+            w.wait(lambda:(w.sample() or '').startswith('Android:'),'Battery permission')
             if w.sample()!='Setup':
                 w.capture('Android · battery '+name)
                 tree=w.ui();texts=w.texts(tree)
@@ -200,8 +205,8 @@ def review(d,apk,out):
         w.capture('Android · screen lock')
         tree=w.ui();label=next(t for t in w.texts(tree) if t.startswith('Activate this device admin'))
         w.tap(label);w.foreground('Setup');w.capture('Checklist · permissions complete')
-        if 'Open KOReader' not in w.texts():w.tap('Continue')
-        w.wait(lambda:'Open KOReader' in w.texts(),'Setup saved before reader launch')
+        w.wait(lambda:any(n.get('name')=='saved' and n.get('value')=='true' for n in w.prefs('setup_session')),'Configuration saved after the last grant')
+        w.top();w.wait(lambda:'Open KOReader' in w.texts(),'Setup saved before reader launch')
         w.top();w.capture('Setup saved · Checking, explicit Open KOReader')
         assert 'KOReader' not in w.receipt(),'Reader opened before configuration was saved'
         session=w.prefs('setup_session')
@@ -221,6 +226,7 @@ def review(d,apk,out):
         assert not any('AttentionActivity' in c['context'] for c in w.contexts),w.contexts
         assert w.receipt().count('KOReader')==1
         assert not w.error,w.error
+        w.passed=True
     finally:w.finish()
 
 if __name__=='__main__':

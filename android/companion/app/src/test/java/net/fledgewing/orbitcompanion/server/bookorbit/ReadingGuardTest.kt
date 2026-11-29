@@ -37,7 +37,7 @@ class ReadingGuardTest {
         Site("Pin.kt", "CATEGORY_HOME", 1, "the user cancelled the guard keypad: back Home"),
         Site("OrbitKeys.kt", "ACTION_INPUT_METHOD_SETTINGS", 1, "the user tapped the keyboard notification's Switch keyboard"),
         Site("UpdateReturn.kt", "ctx.startActivities(list", 1, "back to the pages where the user tapped Update, once the update replaced the app"),
-        Site("SetupSession.kt", "ctx.startActivity(android.content.Intent(ctx, SetupActivity", 1, "Home dispatcher only: return to the active user-started setup checklist; no background callback calls this"),
+        Site("SetupSession.kt", "ctx.startActivity(android.content.Intent(ctx, SetupActivity", 1, "Home/app-icon navigation or completion of a user-started update: return to the active setup checklist; installs never call this"),
         Site("Mode.kt", "SetupActivity::class.java", 2,"the user chose or switched mode on the Mode page"),
         Site("Ui.kt", "PinActivity.Mode.UNLOCK", 1, "a PIN-guarded page the user opened"),
         Site("Ui.kt", "override fun startActivity(", 1, "EinkActivity's own override (no animation)"),
