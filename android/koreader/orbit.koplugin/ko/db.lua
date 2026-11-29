@@ -5,8 +5,8 @@
 
 -- The offline cache's SQLite database (docs/design/sqlite-cache.md): one file the Orbit Companion
 -- writes; KOReader only reads it, through KOReader's own lua-ljsqlite3 (as its statistics plugin
--- does), opened read-only. Rollback journal: a read during the companion's commit waits (the busy
--- timeout) and never sees half of one.
+-- does), opened read-only. The writer selects WAL: readers keep a committed snapshot without
+-- blocking page commits. A short busy timeout bounds schema/recovery waits on the UI thread.
 --
 -- A connection belongs to the process that opened it: SQLite connections must not cross fork(),
 -- and the BookOrbit plugin reads its catalog in forked children. A child opens its own and leaves
@@ -49,7 +49,8 @@ function Db.connect(path, mode, busy_ms)
     if not sq3 then return nil, "no lua-ljsqlite3" end
     local ok, conn = pcall(sq3.open, path, mode or "ro")
     if not ok then return nil, conn end
-    if (busy_ms or Db.BUSY_MS) > 0 then pcall(conn.set_busy_timeout, conn, busy_ms or Db.BUSY_MS) end
+    local okt, err = pcall(conn.set_busy_timeout, conn, busy_ms or Db.BUSY_MS)
+    if not okt then pcall(conn.close, conn); return nil, err end
     return conn
 end
 
@@ -79,4 +80,27 @@ function Db.close(path)
     local c = Db._open[path]
     Db._open[path] = nil
     if c and c.pid == Db.pid() then pcall(c.conn.close, c.conn) end
+end
+
+-- Unlike the binding's rowexec/exec helpers, close even if bind/step throws. Blob values must
+-- be copied before the next step. This also prevents failed PRAGMAs from leaking read locks.
+function Db.rows(conn, sql, ...)
+    local st = conn:prepare(sql)
+    local args = { n = select("#", ...), ... }
+    local okr, result = pcall(function()
+        if args.n > 0 then st:bind(unpack(args, 1, args.n)) end
+        local out, ncol = {}, st:_ncol()
+        while true do
+            local r = st:step()
+            if not r then break end
+            local row = {}
+            for i = 1, ncol do row[i] = Db.value(r[i]) end
+            table.insert(out, row)
+        end
+        return out
+    end)
+    local okc, err = pcall(st.close, st)
+    if not okr then error(result, 0) end
+    if not okc then error(err, 0) end
+    return result
 end
