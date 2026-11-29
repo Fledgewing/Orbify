@@ -199,6 +199,21 @@ def full_refresh_route_heap_states(ctx: Context, tmp: Path) -> None:
 
 
 @scenario("x4-pro")
+def full_refresh_home_failure_state(ctx: Context, tmp: Path) -> None:
+    """Home repaints Waiting/Failed transitions even while percent stays zero."""
+    card = ctx.card(tmp)
+    card.theme(UI_THEME_BOOKORBIT)
+    folder = card.crosspoint / "orbify"
+    folder.mkdir(exist_ok=True)
+    (folder / "mirror.request").write_text("1\n")
+    ctx.faults([{"match": {"path": "/plugin/catalog/manifest"}, "action": "status", "status": 503, "times": 2}])
+    run = ctx.sim.run(card, "home-failed", script="12000:QUIT", timeout_s=20, screenshots={9000: "home-failed"})
+    after(run.output, "Full refresh state: Failed:")
+    after(run.output, "BookOrbit Home: Refresh failed; retrying in the header")
+    assert (folder / "mirror.request").exists()
+
+
+@scenario("x4-pro")
 def full_refresh_reopen_active(ctx: Context, tmp: Path) -> None:
     """Two Home holds attach to one waiting worker; Back never reboots it."""
     card = ctx.card(tmp)

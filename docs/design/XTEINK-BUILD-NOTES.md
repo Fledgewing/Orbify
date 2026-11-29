@@ -608,3 +608,11 @@ proxy takes 5,024 ms and logs a Loading paint before HTTP; that wait is expected
 and visible. Completing the catalog, rather than evicting/refetching cached
 screens on each open, addresses the missing-page path. These are native SD/load
 and paint timings, not measured hardware panel latency or live tailnet throughput.
+
+Home had a separate stale-header path: its main-loop scheduler watched only
+percent/completion, and its retained-frame shortcut then skipped rendering when
+the page and selection had not changed. The scheduler now notices phase changes,
+and the Home renderer compares the refresh label and clears/repaints just the
+header when needed. The cached page stays intact. Simulator scenario
+`full_refresh_home_failure_state` observes Waiting → Failed at 0% without any input;
+`full_refresh_reopen_active` still passes with that header cache enabled.
