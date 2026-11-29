@@ -3,11 +3,13 @@
 #include <CrossInkTailnetCuts.h>
 
 #include <cstddef>
+#include <cstdint>
 #include <string>
 namespace OrbifyMirror {
 struct Snapshot {
   bool active = false, finished = false, paused = false;
   unsigned percent = 0;
+  uint32_t retryAt = 0;
   size_t done = 0, total = 0, failures = 0;
   size_t books = 0;
   std::string result;
@@ -18,6 +20,8 @@ void bootBegin();
 void bootComplete();
 Snapshot snapshot();
 void freshRequest();
+void cancel();
+std::string statusLine();
 // Returns true when the bulk worker owns this normal refresh (including recovery).
 bool requestIncremental();
 bool recoveryPending();

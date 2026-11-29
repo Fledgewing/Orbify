@@ -21,6 +21,9 @@ void BookOrbitCatalogBrowserActivity::tickMirror() {
   // Full refresh is owned by the main-loop worker, wherever navigation goes.
   if (mirrorWalk.full()) {
     const auto status = OrbifyMirror::snapshot();
+    static std::string shownStatus;
+    const auto currentStatus = status.result;
+    if (shownStatus != currentStatus) { shownStatus = currentStatus; requestUpdate(); }
     const unsigned old = mirrorShown.percent;
     const bool wasFinished = mirrorShown.finished;
     syncMirrorShown();

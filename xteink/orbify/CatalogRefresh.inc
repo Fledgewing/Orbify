@@ -4,9 +4,15 @@
 void BookOrbitCatalogBrowserActivity::refreshView(const bool full) {
   const unsigned long began = millis();
   LOG_INF("BookOrbit", "Catalog: %s of view %d", full ? "Full refresh" : "Refresh", static_cast<int>(navLevel));
+  if (full && (OrbifyMirror::requested() || OrbifyMirror::snapshot().active || OrbifyMirror::saved())) {
+    auto status = makeUniqueNoThrow<BookOrbitHomeRefreshActivity>(renderer, mappedInput, true);
+    if (status) activityManager.pushActivity(std::move(status));
+    return;
+  }
   if (mirrorWalk.active() && !mirrorWalk.finished()) return;
   if (full) {
     mirrorWalk.begin(/*userStarted=*/true);
+    OrbifyMirror::takeStatusView();
     mirrorPopupUntil = millis() + orbify::mirror::START_POPUP_MS;
     mirrorPopupArmed = false; mirrorPopupLogged = false;
     syncMirrorShown(); requestUpdate();

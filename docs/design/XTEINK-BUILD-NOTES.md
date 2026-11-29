@@ -537,3 +537,54 @@ PlatformIO flash-gate measurements at the pinned rc3 are:
 | `x4-pro` | 6,375,685 | 97.29% | 145,247 bytes |
 | `x4-classic` | 6,218,742 | 94.89% | 302,190 bytes |
 | `default` | 6,514,417 | 99.40% | 6,515 bytes |
+
+## X4 Pro build 801 refresh repair
+
+Maintainer-requested repair of the shipped X4 mirror (X4 Pro and X4 Classic;
+X3 does not build it). The device log has 16 catalog heap refusals. The first
+bulk request runs immediately after Wi-Fi association while MicroLink is still
+connecting to its control plane. It fails before transferring any bytes. The
+S3 implementation of `tailnet_wait_ready` is a no-op; the worker's request floor
+also differs from the catalog's stricter 24 KiB internal floor.
+
+The worker resolves the configured server, proves a CGNAT server's tunnel is up,
+and waits for the catalog's internal free/largest-block floor before opening its
+session. Public/LAN servers use their ordinary resolved route. Each attempt waits
+up to 60 seconds (plus a bounded resolver/peer call already in progress), yields
+between probes, and retains the request with a 60-second retry backoff. The
+existing internal task stack and crash breaker remain. After admission, the
+worker uses the established transfer floor while TLS consumes the initial
+reserve; it does not demand the unused startup reserve throughout a transfer.
+
+Snapshots expose Waiting for network, Waiting for memory, Running N%, failure
+with retry time, Cancelled, and Done with completion time. A compact checkpoint
+retains the highest percent; batches publish updates within the data phase.
+Reopening attaches a status view to the same request, including after Done.
+Cancel and Start over are explicit buttons. Back leaves work running. Opening an
+active/completed view does not reboot or reset the plan. The ordinary crash
+recovery warning still requires an explicit recovery action.
+
+Root cache probes now consult the exact write-through reply after the per-session
+list files have been cleared, matching the existing book/facet cache probes.
+Probes never connect. A genuine miss paints Loading even while a Full refresh is
+active; the previous suppression hid unavoidable blocking work. Logs time every
+activity's first paint and each paint, plus root/book/facet loads and page turns.
+These native measurements do not predict physical e-ink panel time.
+
+The separate `booksync-firmware` main at `855789d5` has no production Full refresh
+entry point or legacy worker. `src/booksync/services/Library.cpp:178` exposes only
+the local index in its catalog summary; `:309` refreshes that local scan.
+`CatalogJobs.cpp:20` coalesces an active run and `:63` advances bounded batches;
+`system/Admission.cpp:35` checks internal free/largest blocks before activation.
+55 catalog job/surface/state-machine host tests pass on that head. No 0.12 code
+was changed: enabling its future network catalog requires its own route-ready
+integration and hardware memory acceptance, as `docs/booksync-admission.md`
+already records.
+
+Only a maintainer should verify on hardware: on X4 Pro with a tailnet server,
+open Full refresh during a fresh connection. Expect Waiting for network, then
+Running with increasing batch counts/percent and Done. Reopen it during the wait,
+a retry and after completion: the run and generation must be retained. Explicit
+Cancel preserves the published catalog; explicit Start over starts a new stage.
+Return to catalog lists, cross saved page boundaries in both directions and
+reopen them: no request/Loading on a saved window. No cache reset is required.

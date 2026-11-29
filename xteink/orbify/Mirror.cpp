@@ -159,9 +159,15 @@ bool requested() { return Storage.exists(REQUEST_PATH); }
 
 bool quietRestart() { return userRunThisBoot || (Storage.ready() && requested()); }
 
+bool takeStatusView() {
+  const bool view = Storage.exists("/.crosspoint/orbify/mirror.view");
+  Storage.remove("/.crosspoint/orbify/mirror.view");
+  return view;
+}
 void request() {
+  writeText("/.crosspoint/orbify/mirror.view", "1\n");
   userRunThisBoot = true;
-  if (busy()) return;
+  if (busy() || requested() || (!recoveryPending() && saved())) return;
   freshRequest();
   writeText(REQUEST_PATH, "1\n");
   LOG_INF(TAG, "Mirror: Full refresh asked for");
@@ -182,7 +188,7 @@ int pendingPercent() {
 }
 void Walk::begin(const bool userStarted) {
   if (userStarted) request();
-  if (!requested()) return;
+  if (!requested() && !snapshot().active && !saved()) return;
   viewOnly = false;
   started = true;
   connectionFailed = false;

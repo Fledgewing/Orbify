@@ -167,6 +167,70 @@ def mirror_urls(ctx: Context, tmp: Path) -> None:
 
 
 
+@scenario(*X4S)
+def full_refresh_route_heap_states(ctx: Context, tmp: Path) -> None:
+    """No request before a delayed route AND heap; batches, Done, and re-open are honest."""
+    card = ctx.card(tmp)
+    card.theme(UI_THEME_BOOKORBIT)
+    folder = card.crosspoint / "orbify"
+    folder.mkdir(exist_ok=True)
+    (folder / "mirror.request").write_text("1\n")
+    ctx.faults([{"match": {"path": "/plugin/catalog/"}, "action": "delay", "ms": 200}])
+    run = ctx.sim.run(card, "waiting-running-done", script="50000:QUIT", timeout_s=65,
+        boot_target=NetworkBootTarget.HOME_REFRESH,
+        env={"ORBIFY_SIM_ROUTE_DELAY_MS": "10000", "ORBIFY_SIM_HEAP_DELAY_MS": "16000"},
+        screenshots={6000: "waiting-network", 14000: "waiting-memory", 22000: "running", 45000: "done"})
+    network = after(run.output, "Full refresh state: Waiting for network")
+    after(network, "Full refresh state: Waiting for memory")
+    running = after(network, "Full refresh state: Running")
+    assert not re.search(r"\[HTTP\].*GET:", network[:network.index("Full refresh state: Running")]), "HTTP before readiness"
+    after(running, "Full refresh: Done")
+    pcts = [int(v) for v in re.findall(r"Full refresh progress: (\d+)%", run.output)]
+    assert pcts and pcts == sorted(pcts) and any(0 < p < 100 for p in pcts), pcts
+    before = len(ctx.requests())
+    # Reopen the same status view after completion: no new marker/generation/request.
+    (folder / "mirror.view").write_text("1\n")
+    done = ctx.sim.run(card, "reopen-done", script="7000:QUIT", timeout_s=12,
+        boot_target=NetworkBootTarget.HOME_REFRESH, screenshots={5000: "reopen-done"})
+    assert "Full refresh worker:" not in done.output
+    assert len(ctx.requests()) == before
+    assert not (folder / "mirror.request").exists()
+    assert "Done" in done.output
+
+
+@scenario(*X4S)
+def full_refresh_failure_retry_cancel(ctx: Context, tmp: Path) -> None:
+    """Transport failure names a retry time; reopening/canceling never creates a fresh run."""
+    card = ctx.card(tmp)
+    card.theme(UI_THEME_BOOKORBIT)
+    folder = card.crosspoint / "orbify"
+    folder.mkdir(exist_ok=True)
+    (folder / "mirror.request").write_text("1\n")
+    ctx.faults([{"match": {"path": "/plugin/catalog/manifest"}, "action": "status", "status": 503, "times": 2}])
+    run = ctx.sim.run(card, "failed-retrying", script="95000:QUIT", timeout_s=110,
+        boot_target=NetworkBootTarget.HOME_REFRESH,
+        screenshots={15000: "failed-retrying", 85000: "retry-done"})
+    failure = after(run.output, "Full refresh state: Failed:")
+    after(failure, "retrying at")
+    after(failure, "Full refresh: Done")
+    assert run.output.count("Full refresh worker:") == 2
+    # Explicit Cancel stops a waiting worker, retains the published generation.
+    generation = (card.crosspoint / "orbify-catalog/bulk/active").read_bytes()
+    (folder / "mirror.request").write_text("1\n")
+    canceled = ctx.sim.run(card, "cancel-wait", script="9000:CONFIRM:150;14000:QUIT", timeout_s=20,
+        boot_target=NetworkBootTarget.HOME_REFRESH,
+        env={"ORBIFY_SIM_ROUTE_DELAY_MS": "60000"}, screenshots={12000: "cancelled"})
+    assert not (folder / "mirror.request").exists()
+    assert (card.crosspoint / "orbify-catalog/bulk/active").read_bytes() == generation
+    assert (folder / "walk.result").read_text() == "Cancelled"
+    # Only the explicit Start over control creates another generation.
+    (folder / "mirror.view").write_text("1\n")
+    restarted = ctx.sim.run(card, "explicit-start-over", script="6000:RIGHT:150;25000:QUIT", timeout_s=32,
+        boot_target=NetworkBootTarget.HOME_REFRESH, screenshots={20000: "start-over-done"})
+    after(restarted.output, "Full refresh: Done")
+    assert not (folder / "mirror.request").exists()
+
+
 @scenario("x4-pro")
 def full_refresh_large_catalog(ctx: Context, tmp: Path) -> None:
     """Thousands of books through the real worker, HTTP parser and SD adapter.
@@ -950,6 +1014,27 @@ def home_refresh_completion_stamp(ctx: Context, tmp: Path) -> None:
 
 
 @scenario("x4-pro")
+def catalog_reopen_latency(ctx: Context, tmp: Path) -> None:
+    """Repeated root/list opens use SD even after the session-list files are cleared."""
+    card = ctx.card(tmp)
+    cx, cy, _, _ = open_catalog(ctx, card)
+    (card.crosspoint / "wifi.json").unlink(missing_ok=True)
+    ctx.faults("offline")
+    before = len(ctx.requests())
+    run = ctx.sim.run(card, "cached-reopens", timeout_s=26, quit_after_sync=False,
+        script=f"3000:SWIPE:0.8,0.5,0.2,0.5,250;4500:TAP:{cx},{cy};6000:DOWN:100;6500:CONFIRM:100;"
+               "8500:BACK:100;10500:CONFIRM:100;12500:BACK:100;14500:CONFIRM:100;18000:QUIT",
+        screenshots={7500: "cached-list", 9500: "cached-root", 15500: "cached-reopen"})
+    listing = after(run.output, "Listing page 1")
+    assert not ctx.requests()[before:], "cached reopen attempted HTTP"
+    assert "Catalog blocking paint:" not in listing, "cached reopen showed Loading"
+    times = [(name, int(ms)) for name, ms in re.findall(r"Screen open: (catalog root|books|facets) elapsedMs=(\d+)", run.output)]
+    assert len(times) >= 5, times
+    assert max(ms for _, ms in times) < 1000, times
+    (ctx.artifacts / "screen-open-times.json").write_text(json.dumps(times, indent=2))
+
+
+@scenario("x4-pro")
 def offline_cached_list_no_loading(ctx: Context, tmp: Path) -> None:
     """Ordinary refresh's 100-row SD sources, never-visited pages, both swipe directions.
 
@@ -1150,7 +1235,7 @@ def home_full_refresh_percent(ctx: Context, tmp: Path) -> None:
     card.theme(UI_THEME_BOOKORBIT)
     sx, sy = home_tile(ctx.sim.run(card, "home", script="3000:QUIT", timeout_s=10).output, "sync")
     ctx.faults([{"match": {"path": "/plugin/catalog/"}, "action": "delay", "ms": 400}])
-    run = ctx.sim.run(card, "hold", script=f"3000:TAP:{sx},{sy},1300", after_reboot="8000:TAP:240,700",
+    run = ctx.sim.run(card, "hold", script=f"3000:TAP:{sx},{sy},1300", after_reboot="8000:BACK:100",
                       timeout_s=140)
     after(run.output, "Full refresh: reboot notice suppressed")
     walk = after(run.output, "Home refresh: Full refresh popup: about")
