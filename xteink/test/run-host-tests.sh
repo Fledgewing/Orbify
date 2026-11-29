@@ -39,6 +39,17 @@ storage.write_text('  return ::mkdir(full.c_str(), 0777) == 0 || errno == EEXIST
 assert module.patch_storage(out)
 assert not module.patch_storage(out), "storage patch must be idempotent"
 assert storage.read_text().count("ORBIFY_SIM_SDFAT_MKDIR") == 1
+display = out / "HalDisplay.cpp"
+display.write_text('void HalDisplay::presentIfNeeded() {}\n' 'bool saveRendererBmp(const char*) {}\n')
+assert module.patch_loading_capture(out)
+assert not module.patch_loading_capture(out), "capture shim must be idempotent"
+display.write_text("// changed upstream display anchor\n")
+try:
+    module.patch_loading_capture(out)
+except RuntimeError:
+    pass
+else:
+    raise AssertionError("a changed display anchor must stop the build")
 storage.write_text("// changed upstream storage anchor\n")
 try:
     module.patch_storage(out)

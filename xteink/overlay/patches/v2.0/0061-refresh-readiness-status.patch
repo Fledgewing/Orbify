@@ -42,12 +42,12 @@ index 718e4804..9d30fe41 100644
    LiveLightSwipeState edgeLightSwipe;
    LiveLightSwipeState twoFingerLightSwipe;
 diff --git a/src/activities/browser/bookorbit/BookOrbitCatalogBrowserActivity.cpp b/src/activities/browser/bookorbit/BookOrbitCatalogBrowserActivity.cpp
-index 63935ea5..3ed6c15c 100644
+index 63935ea5..1e2e7af5 100644
 --- a/src/activities/browser/bookorbit/BookOrbitCatalogBrowserActivity.cpp
 +++ b/src/activities/browser/bookorbit/BookOrbitCatalogBrowserActivity.cpp
 @@ -1,3 +1,7 @@
 +#ifdef SIMULATOR
-+#include <HalDisplay.h>
++extern "C" void orbify_sim_capture_loading();
 +#endif
 +#include "activities/network/BookOrbitHomeRefreshActivity.h"
  #include "BookOrbitCatalogBrowserActivity.h"
@@ -77,7 +77,7 @@ index 63935ea5..3ed6c15c 100644
 +#ifdef SIMULATOR
 +  // SDL presents on the main thread. Flush the same Loading frame the real
 +  // panel already received before this thread enters a blocking HTTP request.
-+  display.presentIfNeeded();
++  orbify_sim_capture_loading();
 +#endif
  }
  
@@ -102,12 +102,13 @@ index 63935ea5..3ed6c15c 100644
    BookOrbitBookPage result;
    const bool cacheHit = BookOrbitCatalogListCache::loadBooksPage(query, page, result);
    if (!cacheHit && !allowNetwork) {
-@@ -2761,6 +2777,8 @@ std::string BookOrbitCatalogBrowserActivity::viewStamp() const {
+@@ -2761,6 +2777,9 @@ std::string BookOrbitCatalogBrowserActivity::viewStamp() const {
    if (regularRefresh) return tr(STR_ORBIFY_REFRESHING);
    if (mirrorShown.active) {
      if (mirrorShown.finished && OrbifyMirror::snapshot().stopped()) return "Stopped";
 +    const auto status = OrbifyMirror::snapshot();
 +    if (status.paused) return status.failures ? "Retrying" : status.result;
++    if (status.finished && status.result == "Cancelled") return "Cancelled";
      char badge[40];
      orbify::mirror::badgeText(mirrorShown.percent, mirrorShown.finished, mirrorShown.failures, badge, sizeof(badge));
      return badge;
@@ -156,7 +157,7 @@ index b268e718..fc118bf2 100644
      setSilentRestartMessage(tr(STR_ORBIFY_FULL_REFRESH));
      silentRestartToNetwork(NetworkBootTarget::BOOKORBIT_HOME_REFRESH);
 diff --git a/src/activities/network/BookOrbitHomeRefreshActivity.cpp b/src/activities/network/BookOrbitHomeRefreshActivity.cpp
-index 4ebc04bd..2671550c 100644
+index 4ebc04bd..42756d27 100644
 --- a/src/activities/network/BookOrbitHomeRefreshActivity.cpp
 +++ b/src/activities/network/BookOrbitHomeRefreshActivity.cpp
 @@ -46,8 +46,9 @@ void BookOrbitHomeRefreshActivity::onEnter() {
@@ -214,7 +215,7 @@ index 4ebc04bd..2671550c 100644
  #endif
    bool showSummary = false;
    size_t done = 0;
-@@ -457,12 +471,18 @@ void BookOrbitHomeRefreshActivity::render(RenderLock&&) {
+@@ -457,12 +471,19 @@ void BookOrbitHomeRefreshActivity::render(RenderLock&&) {
  #if CROSSINK_TAILNET_ORBIFY_MIRROR
    if (state == State::Mirroring) {
      UITheme::drawCenteredWrappedText(renderer, text, UI_10_FONT_ID, y,
@@ -229,8 +230,10 @@ index 4ebc04bd..2671550c 100644
 +    }
      // The one %: the content's top-right corner, under the header band.
      char badge[40];
-     if (OrbifyMirror::snapshot().stopped()) snprintf(badge, sizeof(badge), "Stopped");
+-    if (OrbifyMirror::snapshot().stopped()) snprintf(badge, sizeof(badge), "Stopped");
 -    else if (mirrorPaused) snprintf(badge, sizeof(badge), "Paused — no Wi-Fi");
++    if (OrbifyMirror::snapshot().result == "Cancelled") snprintf(badge, sizeof(badge), "Cancelled");
++    else if (OrbifyMirror::snapshot().stopped()) snprintf(badge, sizeof(badge), "Stopped");
 +    else if (mirrorPaused) snprintf(badge, sizeof(badge), "Waiting");
      else orbify::mirror::badgeText(mirrorPercent, mirrorFinished, mirrorFailures, badge, sizeof(badge));
      const int badgeW =
