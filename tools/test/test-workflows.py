@@ -83,6 +83,10 @@ for f in files:
     if f.parent.name != "workflows":
         continue
     top = text.split("\njobs:", 1)[0]
+    # Cover workflow and job concurrency, including non-PR-only workflows.
+    for group in re.findall(r"(?m)^ *concurrency:\n +group: (.+)$", text):
+        if not run_unique_non_pr_group(group):
+            errors.append(f"{rel}: every concurrency group must be run-unique for non-PR events")
     if "\n  pull_request:" in top:
         group = re.search(r"^concurrency:\n  group: (.+)$", top, re.M)
         if not group or not run_unique_non_pr_group(group.group(1)):
