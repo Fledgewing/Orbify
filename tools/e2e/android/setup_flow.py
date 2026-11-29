@@ -154,8 +154,6 @@ def review(d,apk,out):
         w.wait(lambda:(w.sample() or '').startswith('Android:com.google.android.packageinstaller'),'Native KOReader installer',60)
         w.capture('Android · KOReader installer');w.tap('Install',scroll=False)
         w.wait(lambda:'package:org.koreader.launcher' in d.shell('pm','list','packages','org.koreader.launcher'),'Installed KOReader',60)
-        if w.sample()!='Setup':
-            w.capture('Android · installed, choose Done');w.tap('Done',scroll=False)
         w.foreground('Setup');w.capture('Checklist · KOReader installed')
         w.row_action('Library plugin')
         w.wait(lambda:'installed library plugin' in d.shell('run-as',PACKAGE,'cat','shared_prefs/orbit.xml'),'Connector worker')
@@ -180,7 +178,6 @@ def review(d,apk,out):
         w.tap('Save choices');w.capture('Checklist · choices prepared, not applied')
         w.row_action('Home app');w.wait(lambda:(w.sample() or '').startswith('Android:'),'Home settings')
         w.capture('Android · choose Home');w.tap('BookSync Companion')
-        if w.sample()!='Setup':w.back()
         w.foreground('Setup');w.capture('Checklist · Home returns here')
         # Android 14 notification settings; this may already be granted for a legacy-target app.
         session_ids=next(n.text for n in w.prefs('setup_session') if n.get('name')=='ids')
