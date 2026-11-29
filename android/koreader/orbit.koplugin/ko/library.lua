@@ -932,7 +932,7 @@ function Library.refreshCatalog(action,manual)
         if LibraryAdapter.owner()~=owner or result.error then finish(); return end
         Library.catalog_status=result
         if manual and action=="full" and Library.catalogStarted then Library.catalogStarted() end
-        if manual and action=="full" and not Badge.running and not reading() then Badge.start(true,result) end
+        if manual and action=="full" and not reading() then Badge.start(true,result) end
         local function poll()
             if finished or Library.catalog_generation~=generation then return end
             if LibraryAdapter.owner()~=owner then finish(); return end

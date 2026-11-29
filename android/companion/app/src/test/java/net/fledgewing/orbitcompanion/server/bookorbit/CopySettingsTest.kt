@@ -35,7 +35,7 @@ class CopySettingsTest {
                 assertEquals(new, (LuaValue.parse(sidecar.readBytes()) as Map<*, *>)["partial_md5_checksum"])
                 assertEquals(15L, (LuaValue.parse(sidecar.readBytes()) as Map<*, *>)["copt_b_page_margin"])
             }
-            AndroidSql(File(root, "orbit.db")).use { cache -> assertEquals("truncate", cache.pragma("journal_mode")) }
+            AndroidSql(File(root, "orbit.db")).use { cache -> assertEquals("wal", cache.pragma("journal_mode")) }
             assertEquals("book", book.readText())
         } finally { base.deleteRecursively() }
     }

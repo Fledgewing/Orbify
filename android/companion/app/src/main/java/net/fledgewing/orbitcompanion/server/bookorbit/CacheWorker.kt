@@ -1234,7 +1234,8 @@ class CacheWorker(
                 // must never hold a writer transaction across an entire reading session.
                 for (l in batch) if (l.job.kind == "cover" && l.part == null && l.target?.isFile == true) thumbnail(l.target)
                 var allTransport = true
-                val databaseBytes = st.file.length()
+                // Committed pages can still reside in WAL; main-file length undercounts them.
+                val databaseBytes = st.fileBytes()
                 var batchGrowth = 0L
                 st.transaction {
                     for (l in batch) {

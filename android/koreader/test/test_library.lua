@@ -448,6 +448,21 @@ return function(test, eq, ok, here, Cache)
         eq(e.Library.catalogSnapshot().pct,42);eq(reads,1);eq(trips,0)
         eq(e.Budgets.screens["catalog-refresh"].roundTrips,0)
     end)
+    test("catalog: resumed native progress names saved work once then shows live status",function()
+        local e=setmetatable({_ = function(s) return s end, UIUtil={now=function() return 100 end},
+            UIManager={unschedule=function() end}}, {__index=_G})
+        setfenv(assert(loadfile(root.."ko/badge.lua")),e)()
+        local lines={}
+        e.Badge.draw=function() lines[#lines+1]=e.Badge.text_now or e.Badge.long(e.Badge.status,e.Badge.pct) end
+        e.Badge.start(true,{pct=85,resumed=true})
+        eq(lines[1],"Full refresh · 85% · picking up where it left off")
+        e.Badge.update({pct=85,notice_label="Full refresh · 85%"})
+        e.Badge.expand()
+        eq(lines[2],"Full refresh · 85%")
+        eq(lines[3],"Full refresh · 85%")
+        e.Badge.start(true,{pct=0})
+        eq(lines[4],"Full refresh · 0%")
+    end)
     test("catalog: full refresh dispatches only an action and owner and keeps a running run",function()
         local commands,expanded,started,finished,released=0,0,0,0,0
         local nextPoll,owner,status

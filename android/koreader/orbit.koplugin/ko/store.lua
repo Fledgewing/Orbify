@@ -86,8 +86,9 @@ local function within(owner, what, fn, user_surface)
         and not (Library and Library.catalog_opening) and not user_surface
     if while_reading and not Store.directoryReady() then return nil end
     local memo_key = Store.path() .. "|" .. tostring(owner) .. "|" .. what
+    local function contention(err) return Db.code(err) == "busy" or Db.code(err) == "locked" end
     local function fallback(err)
-        if Db.code(err) == "busy" or Db.code(err) == "locked" then
+        if contention(err) then
             local m = Store.memo[memo_key]
             if m then return m[1], m[2] end
         end
@@ -102,7 +103,7 @@ local function within(owner, what, fn, user_surface)
     end
     local conn, err = Store.conn(owner)
     if not conn then
-        if err ~= "missing" and Store.last_err ~= tostring(err) then log("store:", what, "not read:", tostring(err)) end
+        if err ~= "missing" and not contention(err) and Store.last_err ~= tostring(err) then log("store:", what, "not read:", tostring(err)) end
         Store.last_err = tostring(err)
         return fallback(err)
     end
@@ -121,7 +122,7 @@ local function within(owner, what, fn, user_surface)
         return fallback(end_err)
     end
     if not okf then
-        log("store:", what, "failed:", (tostring(r1):gsub("\n.*", "")))
+        if not contention(r1) then log("store:", what, "failed:", (tostring(r1):gsub("\n.*", ""))) end
         return fallback(r1)
     end
     Store.last_err = nil
