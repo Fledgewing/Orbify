@@ -11,6 +11,31 @@ index 6fe3318b..c058c7da 100644
      if (status.finished && status.result == "Cancelled") return "Cancelled";
      char badge[40];
      orbify::mirror::badgeText(mirrorShown.percent, mirrorShown.finished, mirrorShown.failures, badge, sizeof(badge));
+diff --git a/src/activities/network/BookOrbitHomeRefreshActivity.cpp b/src/activities/network/BookOrbitHomeRefreshActivity.cpp
+index a29c18fd..7b1754d8 100644
+--- a/src/activities/network/BookOrbitHomeRefreshActivity.cpp
++++ b/src/activities/network/BookOrbitHomeRefreshActivity.cpp
+@@ -49,6 +49,7 @@ void BookOrbitHomeRefreshActivity::onEnter() {
+ #if CROSSINK_TAILNET_ORBIFY_MIRROR
+   const bool showStatus = OrbifyMirror::takeStatusView();
+   userFullRefresh = statusOnly || OrbifyMirror::requested() || showStatus;
++  if(userFullRefresh)OrbifyMirror::statusViewOpened();
+   if (userFullRefresh && !statusOnly && !showStatus && !OrbifyMirror::snapshot().active) mirrorPopupUntil = millis() + orbify::mirror::START_POPUP_MS;
+ #endif
+   scanPending = true;
+@@ -307,10 +308,11 @@ void BookOrbitHomeRefreshActivity::tickMirror() {
+   if (shownStatus != status) { shownStatus = status; requestUpdate(); }
+
+   if (mappedInput.wasPressed(MappedInputManager::Button::Back) || mappedInput.wasTapInRect(safe.x+(columns-1)*buttonWidth, actionY, safe.width-(columns-1)*buttonWidth, 64)) {
+-    if (!done) {
++    if (!done && CROSSINK_TAILNET_TLS_PSRAM) {
+       LOG_INF("BookOrbit", "Home refresh: Full refresh continues in background at %u%% (%s)", mirrorPercent,
+               input ? "a press" : "no network");
+     }
++    OrbifyMirror::statusViewClosed();
+     mirrorWalk.end();
+     mirrorSession.reset();
+     if (statusOnly) activityManager.popActivity();
 diff --git a/src/components/themes/bookorbit/BookOrbitHomeUi.cpp b/src/components/themes/bookorbit/BookOrbitHomeUi.cpp
 index d6dbf05d..0a1ff671 100644
 --- a/src/components/themes/bookorbit/BookOrbitHomeUi.cpp

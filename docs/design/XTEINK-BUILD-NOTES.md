@@ -691,3 +691,13 @@ shows “Waiting to save your library”, and retries the same durable work. Onl
 continuous real route/server failure backs off and releases the hold. Network
 waiting retains “Waiting for your server”; the reader wording and state-specific
 controls from #294 remain in place.
+
+C3 display ownership: its physical tailnet boot parks the framebuffer. The idle
+screen fallback must count the asynchronous refresh worker (including memory
+waits) as busy, rather than disconnect after two seconds. The simulator now
+models that fallback decision too. C3 Back quiesces the worker, keeps its durable
+checkpoint, and releases the network for foreground use; reopening the same view
+resumes. Service never starts a C3 refresh while a book is open. The S3 boards
+retain background behavior and live paints. C3 physical progress paints remain
+limited by the parked framebuffer; native captures verify logical UI states,
+not physical C3 live repaint acceptance. The platform cells record this limit.

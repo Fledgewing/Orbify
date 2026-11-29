@@ -321,6 +321,11 @@ omitted. A real server failure pauses with its next retry time. Completion clear
 says “Full refresh done at 16:02”. Running, waiting and paused views offer Cancel,
 Start over and Back; Done and Cancelled offer Start over and Back.
 
+On C3 tailnet boots the framebuffer is parked: live status paints wait until the
+network is released. Back pauses and checkpoints the run for foreground use;
+reopening Full refresh resumes it. Pro and Classic keep live progress and continue
+in the background.
+
 Memory waits keep Wi-Fi and the tunnel held. They do not become server errors or
 cycle Wi-Fi. Refresh work yields to reading and resumes at the next permitted
 network opportunity; cancelled work stops. The normal refresh and automatic saved

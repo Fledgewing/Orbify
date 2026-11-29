@@ -177,7 +177,8 @@ def full_refresh_device_heap_budget(ctx: Context, tmp: Path) -> None:
     # Deliberately outlast the former 30-second memory deadline. Network remains held.
     run=ctx.sim.run(card,"memory-then-done",script="240000:QUIT",timeout_s=255,
         boot_target=NetworkBootTarget.HOME_REFRESH,
-        env={"ORBIFY_SIM_HEAP_DELAY_MS":"65000","ORBIFY_SIM_QUIT_BULK_DONE":"1"},
+        env={"ORBIFY_SIM_HEAP_DELAY_MS":"65000","ORBIFY_SIM_QUIT_BULK_DONE":"1",
+             **({"ORBIFY_SIM_C3_PARKED":"1"} if ctx.profile=="x3" else {})},
         screenshots={5000:"waiting",45000:"still-waiting",70000:"running"})
     after(run.output,"Full refresh state: Waiting for memory")
     after(run.output,"Refresh status: Waiting to save your library")
@@ -213,6 +214,34 @@ def full_refresh_device_heap_budget(ctx: Context, tmp: Path) -> None:
     after(saved.output,"Listing page 3 from cache")
     assert len(ctx.requests())==before, "completed catalog navigation attempted HTTP"
     assert "Catalog blocking paint: Loading" not in saved.output
+
+
+@scenario("x3")
+def full_refresh_c3_foreground_pause(ctx: Context, tmp: Path) -> None:
+    """Back releases C3's parked network for foreground use; reopening resumes the request."""
+    card=ctx.card(tmp);card.theme(UI_THEME_BOOKORBIT)
+    folder=card.crosspoint / "orbify";folder.mkdir(exist_ok=True)
+    (folder / "mirror.request").write_text("1\n")
+    paused=ctx.sim.run(card,"foreground-pause",boot_target=NetworkBootTarget.HOME_REFRESH,
+        script="5000:BACK:100;10000:QUIT",timeout_s=16,
+        env={"ORBIFY_SIM_HEAP_DELAY_MS":"65000","ORBIFY_SIM_C3_PARKED":"1"},
+        screenshots={8500:"foreground"})
+    after(paused.output,"C3 refresh: paused for foreground; checkpoint kept")
+    assert (folder / "mirror.request").exists()
+    assert not ctx.requests(),"memory waiting or paused foreground started HTTP"
+    assert "Full refresh: Done" not in paused.output
+    path=card.add_book(ctx.source("Standalone 03"))
+    card.open_book(path,asleep=True)
+    reading=ctx.sim.run(card,"reading-paused",wake=True,
+        script="3000:RIGHT:100;5000:RIGHT:100;8000:QUIT",timeout_s=14)
+    after(reading.output,"Entering activity: EpubReader")
+    assert "Full refresh worker:" not in reading.output and not ctx.requests()
+    assert (folder / "mirror.request").exists()
+    (folder / "mirror.view").write_text("1\n")
+    resumed=ctx.sim.run(card,"foreground-resume",boot_target=NetworkBootTarget.HOME_REFRESH,
+        script="180000:QUIT",timeout_s=195,env={"ORBIFY_SIM_QUIT_BULK_DONE":"1","ORBIFY_SIM_C3_PARKED":"1"})
+    after(resumed.output,"Full refresh: Done")
+    assert not (folder / "mirror.request").exists()
 
 
 @scenario(*X4S)

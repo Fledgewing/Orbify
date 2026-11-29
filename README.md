@@ -21,7 +21,7 @@ Generated support counts (settings included): ✅ supported, 🟡 partial, ❌ m
 | Android (M8C / Boox) | 75 | 1 | 1 | 3 |
 | X4 Pro | 55 | 12 | 1 | 12 |
 | X4 classic | 54 | 12 | 1 | 13 |
-| X3 | 25 | 18 | 24 | 13 |
+| X3 | 23 | 20 | 24 | 13 |
 <!-- feature-counts:end -->
 
 ## Releases

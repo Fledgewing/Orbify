@@ -240,9 +240,9 @@
           "version": "xteink-v2.0.0.373+bookorbit.1-rc3"
         },
         "x3": {
-          "status": "supported",
-          "note": "Resumable SD-journal Full refresh uses bounded normal catalog pages without PSRAM; true memory waits retain Wi-Fi; reader progress and terminal controls match S3",
-          "reason": null,
+          "status": "partial",
+          "note": "Bounded SD-journal Full refresh without PSRAM; memory waits retain the radio; Done and Cancelled have reader controls; reopening resumes retained work",
+          "reason": "hardware: the C3 parks its framebuffer while the tailnet runs, so live progress paints wait for network shutdown; host simulator captures show logical reader states, not physical C3 repaint acceptance",
           "evidence": [
             {
               "path": "xteink/orbify/SmallCatalog.inc",
@@ -350,9 +350,9 @@
           "version": "xteink-v2.0.0.373+bookorbit.1-rc3"
         },
         "x3": {
-          "status": "supported",
-          "note": "Separate flash-safe refresh worker; foreground saved pages remain available",
-          "reason": null,
+          "status": "partial",
+          "note": "Back pauses the C3 refresh and retains its checkpoint; reopening resumes it",
+          "reason": "hardware: without PSRAM the tailnet and reader framebuffer cannot share working RAM; S3 boards continue in the background",
           "evidence": [
             {
               "path": "xteink/orbify/SmallCatalog.inc",

@@ -30,6 +30,9 @@ bool recoveryPending();
 // Main-loop scheduling only: no network, parsing, scans, or waiting on the UI
 // task.
 void service();
+void statusViewOpened();
+void statusViewClosed();
+bool keepsParkedNetwork();
 void beforeRestart();
 void stopForSleep();
 void credentialsChanging();

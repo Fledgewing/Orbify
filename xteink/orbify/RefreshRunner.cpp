@@ -30,6 +30,7 @@
 #include "CopyRefresh.h"
 #include "HeapFloor.h"
 #include "Mirror.h"
+#include "Quiet.h"
 #include "RefreshJournal.h"
 #include "Wifi.h"
 #include "network/BookOrbitCatalogClient.h"
@@ -42,6 +43,7 @@ constexpr const char* RESULT = "/.crosspoint/orbify/walk.result";
 constexpr const char* REQUEST = "/.crosspoint/orbify/mirror.request";
 std::atomic<bool> running{false}, stopping{false}, fresh{false}, sleeping{false}, terminalThisBoot{false};
 std::atomic<bool> incrementalRequested{false}, quiet{false}, cancelling{false};
+std::atomic<bool> c3StatusOpen{false};
 std::atomic<unsigned long> retryAt{0}, requestCount{0};
 std::atomic<TaskHandle_t> workerTask{nullptr};
 std::mutex stateMutex;
@@ -448,7 +450,46 @@ void freshRequest() {
   state = Snapshot{};
   state.active = true;
 }
+void statusViewOpened() {
+#if !CROSSINK_TAILNET_TLS_PSRAM
+  c3StatusOpen.store(true);
+  sleeping.store(false);
+  stopping.store(false);
+#endif
+}
+void statusViewClosed() {
+#if !CROSSINK_TAILNET_TLS_PSRAM
+  if (!c3StatusOpen.exchange(false)) return;
+  // Quiesce SD/TLS and free the internal worker stack before foreground use.
+  stopForSleep();
+  OrbifyWifi::turnOff("C3 refresh foreground handoff", SavedWifiConnect::disconnect);
+  if (requested()) {
+    const std::string message = "Paused: open Full refresh to continue";
+    bool paused = false;
+    {
+      std::lock_guard<std::mutex> lock(stateMutex);
+      // Preserve a real server failure and its retry time across Back/reopen.
+      if (!state.finished && !state.failures) {
+        state.paused = true;
+        state.result = message;
+        paused = true;
+      }
+    }
+    if (paused) write("/.crosspoint/orbify/refresh.status", message);
+  }
+  LOG_INF("ORB", "C3 refresh: paused for foreground; checkpoint kept");
+#endif
+}
+bool keepsParkedNetwork() {
+  if (!c3StatusOpen.load()) return false;
+  if (busy()) return true;
+  std::lock_guard<std::mutex> lock(stateMutex);
+  return state.active && !state.finished && !state.failures;
+}
 void service() {
+#if !CROSSINK_TAILNET_TLS_PSRAM
+  if(OrbifyQuiet::reading())return;
+#endif
 #ifndef SIMULATOR
   reap();
   if (taskHandle) return;
@@ -464,7 +505,7 @@ void service() {
       state.active = true; state.result = read("/.crosspoint/orbify/refresh.status");
       state.percent = strtoul(read(CHECKPOINT).c_str(),nullptr,10);
       state.paused = state.result.find("Waiting") == 0 || state.result.find("Paused") == 0;
-      state.failures = state.result.find("Paused") == 0 ? 1 : 0;
+      state.failures = state.result.find("Paused: can't reach your server") == 0 ? 1 : 0;
     }
   }
   static bool recoveryChecked = false;
@@ -503,6 +544,9 @@ void service() {
     }
     return;
   }
+#if !CROSSINK_TAILNET_TLS_PSRAM
+  if(!c3StatusOpen.load())return;
+#endif
   if (fresh.load() && !requested()) write(REQUEST, "1\n");
   if (incrementalRequested.load() && !requested() && WiFi.status()!=WL_CONNECTED) return;
   if (!OrbifyHeap::roomForRequest("Full refresh worker")) {
@@ -571,4 +615,12 @@ void stopForSleep() {
   bootComplete();
 }
 }  // namespace OrbifyMirror
+#ifdef SIMULATOR
+extern "C" void orbify_sim_c3_park_tick() {
+  if(millis()>2000 && WiFi.status()==WL_CONNECTED && !OrbifyMirror::keepsParkedNetwork()) {
+    LOG_INF("ORB","SIMRESOURCE parked display idle fallback");
+    SavedWifiConnect::disconnect();
+  }
+}
+#endif
 #endif
