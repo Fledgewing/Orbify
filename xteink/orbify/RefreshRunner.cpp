@@ -1,3 +1,4 @@
+#include <CrossInkTailnetCuts.h>
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "RefreshRunner.h"
 #include "core/RefreshStatus.h"
@@ -13,6 +14,7 @@
 #ifndef SIMULATOR
 #include <esp_heap_caps.h>
 #endif
+#include <memory>
 #include <atomic>
 #include <cstdlib>
 #include <cstdio>
@@ -28,6 +30,7 @@
 #include "CopyRefresh.h"
 #include "HeapFloor.h"
 #include "Mirror.h"
+#include "Quiet.h"
 #include "RefreshJournal.h"
 #include "Wifi.h"
 #include "network/BookOrbitCatalogClient.h"
@@ -40,6 +43,7 @@ constexpr const char* RESULT = "/.crosspoint/orbify/walk.result";
 constexpr const char* REQUEST = "/.crosspoint/orbify/mirror.request";
 std::atomic<bool> running{false}, stopping{false}, fresh{false}, sleeping{false}, terminalThisBoot{false};
 std::atomic<bool> incrementalRequested{false}, quiet{false}, cancelling{false};
+std::atomic<bool> c3StatusOpen{false};
 std::atomic<unsigned long> retryAt{0}, requestCount{0};
 std::atomic<TaskHandle_t> workerTask{nullptr};
 std::mutex stateMutex;
@@ -96,7 +100,7 @@ std::string read(const char* path) {
   char text[512]{};Storage.readFileToBuffer(path,text,sizeof(text));return text;
 }
 bool interrupted() { return stopping.load() || fresh.load(); }
-bool stop() { return interrupted() || OrbifyHeap::starved(); }
+bool stop() { return interrupted(); }
 std::string clockText(time_t at) {
   if (at < 1700000000) return "";
   char text[24]; tm local{}; localtime_r(&at, &local);
@@ -149,30 +153,35 @@ bool routeReady() {
 }
 bool readyForRequest() {
   const auto began = millis();
-  const char* previous = nullptr;
-  while (!interrupted() && millis()-began < 60000) {
-    const bool route = routeReady();
+  unsigned long networkSince=millis();
+  const char* previous=nullptr;
+  while (!interrupted()) {
+    const bool route=routeReady();
     if (interrupted()) return false;
-    bool heap = false;
-    if (route) {
+    if(route) networkSince=millis();
+    bool heap=false;
+    if(route) {
 #ifdef SIMULATOR
-      const char* delay = std::getenv("ORBIFY_SIM_HEAP_DELAY_MS");
-      heap = (!delay || millis()-began >= strtoul(delay,nullptr,10)) && OrbifyHeap::roomForCatalog();
+      const char* wait=std::getenv("ORBIFY_SIM_HEAP_DELAY_MS");
+      heap=(!wait || millis()-began>=strtoul(wait,nullptr,10)) && OrbifyHeap::roomForBulk();
 #else
-      heap = OrbifyHeap::roomForCatalog();
+      heap=OrbifyHeap::roomForBulk();
 #endif
     }
-    if (route && heap) {
-      { std::lock_guard<std::mutex> lock(stateMutex); state.progressBegan = millis(); state.progressStart = state.percent; }
-      publish("Running"); return true;
+    if(route && heap) {
+      { std::lock_guard<std::mutex> lock(stateMutex);state.progressBegan=millis();state.progressStart=state.percent; }
+      publish("Running");return true;
     }
-    const char* message = route ? "Waiting for memory" : "Waiting for network";
-    if (message != previous) { publish(message, true); previous = message; }
+    const char* message=route?"Waiting for memory":"Waiting for network";
+    if(message!=previous) { publish(message,true);previous=message; }
+    // Memory pressure is not a failed server. Keep the radio/tunnel and the
+    // request alive; only a continuous real route failure has a deadline.
+    if(!route && millis()-networkSince>=60000) {retryLater("network unavailable");return false;}
     delay(250);
   }
-  if (!interrupted()) retryLater(previous && std::string(previous)=="Waiting for memory" ? "low memory" : "network unavailable");
   return false;
 }
+
 void runTask() {
   const unsigned long began = millis();
   // Survives power loss and panics, unlike an in-memory running flag. An ordinary
@@ -203,10 +212,12 @@ void runTask() {
     std::lock_guard<std::mutex> lock(stateMutex); state.percent = 0;
   }
   // Retire the previous exhaustive walk's queue, never its published catalog.
+#if CROSSINK_TAILNET_TLS_PSRAM
   if(Storage.exists("/.crosspoint/orbify/walk")) {
     RefreshJournal retired(true,&stop);
     if(!retired.good()||stop())return;
   }
+  #endif
   RefreshJournal::cleanup(&stop);
   if(stop())return;
   OrbifyCache::clearStorageStop();
@@ -217,15 +228,35 @@ void runTask() {
   }
   {
     OrbifyWifi::Hold radio(OrbifyWifi::Owner::Refresh);
+#if CROSSINK_TAILNET_TLS_ARENA
+    // The bounded C3 worker, not the boot/UI task, owns the application TLS arena.
+    tlsArenaArmForBoot(36);
+    struct ReleaseArena { ~ReleaseArena(){tlsArenaRelease();} } releaseArena;
+#endif
     publish("Waiting for network", true);
     if (!OrbifyWifi::connect("refresh", &interrupted)) {
       if (!interrupted()) retryLater("Wi-Fi unavailable");
       return;
     }
+#if CROSSINK_TAILNET_TLS_ARENA
+    // An already joined radio does not run SavedWifiConnect::joined again.
+    tlsArenaReserve();
+#endif
+#if defined(SIMULATOR) && !CROSSINK_TAILNET_TLS_PSRAM
+    // Model the C3 arena as a retained reservation, not a fresh free TLS buffer.
+    std::unique_ptr<uint8_t,void(*)(void*)> arena(static_cast<uint8_t*>(heap_caps_malloc(32768,MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT)),heap_caps_free);
+    OrbifyHeap::setBulkArenaReserved(bool(arena));
+    LOG_INF("ORB","SIMRESOURCE C3 TLS arena retained=%u",arena?32768u:0u);
+    struct ClearArena {~ClearArena(){OrbifyHeap::setBulkArenaReserved(false);}} clearArena;
+#endif
     if (!readyForRequest()) return;
     OrbifyCache::ScopedMode full(orbify::cache::Mode::Full);
     BookOrbitCatalogClient::Session session;
-    const bool ok = OrbifyBulk::refresh(reset,&stop,[](unsigned p) {
+    bool restart=reset;
+    bool ok=false;
+    do {
+    OrbifyHeap::resetBulkMemory();
+    ok = OrbifyBulk::refresh(restart,&stop,[](unsigned p) {
       if (interrupted()) return;
       unsigned percent;
       {
@@ -242,6 +273,14 @@ void runTask() {
         LOG_INF("ORB", "Full refresh progress: %u%%", percent);
       }
     }, !quiet.load());
+    restart=false;
+    if(!ok && !interrupted() && OrbifyHeap::bulkMemoryBlocked()) {
+      BookOrbitCatalogClient::closeBootSession("bulk memory wait");
+      publish("Waiting for memory",true);
+      delay(1000);
+      if(!readyForRequest()) return;
+    } else break;
+    } while(!interrupted());
     if (interrupted()) return;
     if(ok) {
       // A normal refresh can repair a quarantined catalog too. Retire the
@@ -267,7 +306,7 @@ void runTask() {
         LOG_INF("ORB","%s",result.c_str());
         std::lock_guard<std::mutex> lock(stateMutex);state.finished=true;state.result=result;state.failures=1;
       } else {
-        if (!interrupted()) retryLater(OrbifyHeap::starved() ? "low memory" : "network or server error");
+        if (!interrupted()) retryLater("network or server error");
       }
     }
     LOG_INF("ORB","Full refresh worker: ok=%d requests=%lu elapsedMs=%lu",ok,requestCount.load(),millis()-began);
@@ -378,6 +417,7 @@ std::string statusLine() {
   if (s.result == "Running" || (s.result.empty() && s.active))
     return orbify::refresh::running(s.percent, s.progressBegan ? millis()-s.progressBegan : 0,
                                     s.percent > s.progressStart ? s.percent-s.progressStart : 0);
+  if (s.result == "Waiting for memory") return "Waiting to save your library";
   if (s.result.find("Waiting") == 0) return "Waiting for your server";
   if (s.result.find("Stopped at ") == 0) return "Paused: not enough space. Start over when space is available";
   return s.result;
@@ -410,7 +450,46 @@ void freshRequest() {
   state = Snapshot{};
   state.active = true;
 }
+void statusViewOpened() {
+#if !CROSSINK_TAILNET_TLS_PSRAM
+  c3StatusOpen.store(true);
+  sleeping.store(false);
+  stopping.store(false);
+#endif
+}
+void statusViewClosed() {
+#if !CROSSINK_TAILNET_TLS_PSRAM
+  if (!c3StatusOpen.exchange(false)) return;
+  // Quiesce SD/TLS and free the internal worker stack before foreground use.
+  stopForSleep();
+  OrbifyWifi::turnOff("C3 refresh foreground handoff", SavedWifiConnect::disconnect);
+  if (requested()) {
+    const std::string message = "Paused: open Full refresh to continue";
+    bool paused = false;
+    {
+      std::lock_guard<std::mutex> lock(stateMutex);
+      // Preserve a real server failure and its retry time across Back/reopen.
+      if (!state.finished && !state.failures) {
+        state.paused = true;
+        state.result = message;
+        paused = true;
+      }
+    }
+    if (paused) write("/.crosspoint/orbify/refresh.status", message);
+  }
+  LOG_INF("ORB", "C3 refresh: paused for foreground; checkpoint kept");
+#endif
+}
+bool keepsParkedNetwork() {
+  if (!c3StatusOpen.load()) return false;
+  if (busy()) return true;
+  std::lock_guard<std::mutex> lock(stateMutex);
+  return state.active && !state.finished && !state.failures;
+}
 void service() {
+#if !CROSSINK_TAILNET_TLS_PSRAM
+  if(OrbifyQuiet::reading())return;
+#endif
 #ifndef SIMULATOR
   reap();
   if (taskHandle) return;
@@ -426,7 +505,7 @@ void service() {
       state.active = true; state.result = read("/.crosspoint/orbify/refresh.status");
       state.percent = strtoul(read(CHECKPOINT).c_str(),nullptr,10);
       state.paused = state.result.find("Waiting") == 0 || state.result.find("Paused") == 0;
-      state.failures = state.result.find("Paused") == 0 ? 1 : 0;
+      state.failures = state.result.find("Paused: can't reach your server") == 0 ? 1 : 0;
     }
   }
   static bool recoveryChecked = false;
@@ -465,6 +544,9 @@ void service() {
     }
     return;
   }
+#if !CROSSINK_TAILNET_TLS_PSRAM
+  if(!c3StatusOpen.load())return;
+#endif
   if (fresh.load() && !requested()) write(REQUEST, "1\n");
   if (incrementalRequested.load() && !requested() && WiFi.status()!=WL_CONNECTED) return;
   if (!OrbifyHeap::roomForRequest("Full refresh worker")) {
@@ -489,8 +571,9 @@ void service() {
                                            MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
   if (created != pdPASS) {
     running.store(false);
-    retryLater("cannot start worker");
-    LOG_ERR("ORB", "Full refresh: couldn't start worker; request retained");
+    publish("Waiting for memory", true);
+    retryAt.store(millis()+1000);
+    LOG_ERR("ORB", "Full refresh: couldn't allocate worker; waiting for memory, request retained");
   }
 }
 void credentialsChanging() {
@@ -502,6 +585,8 @@ void credentialsChanging() {
   Storage.remove(CRASHED);
   Storage.remove(REQUEST);
   Storage.remove(CHECKPOINT);
+  Storage.remove("/.crosspoint/orbify/small.state");
+  Storage.remove("/.crosspoint/orbify/small.state.tmp");
   Storage.remove(RESULT);
   Storage.remove("/.crosspoint/orbify/mirror.state");
   Storage.remove("/.crosspoint/orbify/refresh.status");
@@ -533,4 +618,12 @@ void stopForSleep() {
   bootComplete();
 }
 }  // namespace OrbifyMirror
+#ifdef SIMULATOR
+extern "C" void orbify_sim_c3_park_tick() {
+  if(millis()>2000 && WiFi.status()==WL_CONNECTED && !OrbifyMirror::keepsParkedNetwork()) {
+    LOG_INF("ORB","SIMRESOURCE parked display idle fallback");
+    SavedWifiConnect::disconnect();
+  }
+}
+#endif
 #endif

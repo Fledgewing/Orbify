@@ -36,13 +36,22 @@ bool roomForRequest(const char* what);
 bool starved();
 // Catalog browsing leaves headroom for the Wi-Fi PHY, even on an already joined radio.
 bool roomForCatalog();
+bool roomForBulk();
+bool bulkArenaReserved();
+#ifdef SIMULATOR
+void setBulkArenaReserved(bool reserved);
+#endif
+bool bulkTransferReady();
+bool bulkMemoryBlocked();
+void resetBulkMemory();
+void noteBulkMemoryFailure();
 bool roomForWifi();
 
-// The X4s: wolfSSL allocates from PSRAM (internal RAM when PSRAM has no room). Call once at boot,
+// The X4s: wolfSSL allocates strictly from PSRAM. Call once at boot,
 // before the first TLS session. No-op without PSRAM and on the simulator.
 void installTlsPsram();
 
-// For JsonDocument: PSRAM first on the X4s, the default heap elsewhere.
+// For JsonDocument: strict PSRAM on the S3 boards, explicit internal heap on C3.
 ArduinoJson::Allocator* jsonAllocator();
 
 // One line of the internal and PSRAM heap, for device measurements: "Heap <where>: ...".

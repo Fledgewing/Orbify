@@ -174,6 +174,10 @@ class Simulator:
         if self.program.parent.name in ("x4-pro-simulator", "x4-classic-simulator"):
             # X4 cache JSON allocates in PSRAM. A zero-sized simulator pool silently defeats it.
             e["CROSSINK_SIMULATOR_PSRAM_TOTAL"] = "8388608"
+            e["CROSSINK_SIMULATOR_PSRAM_FREE"] = "7663980"
+            e["CROSSINK_SIMULATOR_PSRAM_LARGEST"] = "7602164"
+        else:
+            e["CROSSINK_SIMULATOR_PSRAM_TOTAL"] = "0"
         if quit_after_sync:
             e["CROSSINK_SIM_BOOKORBIT_QUIT_AFTER_SYNC"] = "1"
         if after_reboot is not None:
@@ -184,6 +188,9 @@ class Simulator:
         if screenshots:
             shots_dir.mkdir(exist_ok=True)
             e["CROSSPOINT_SIM_SCREENSHOTS"] = ";".join(f"{ms}:{shots_dir / (n + '.bmp')}" for ms, n in screenshots.items())
+        e["ORBIFY_SIM_PROFILE_BUDGET"] = {"x4-pro-simulator":"x4-pro","x4-classic-simulator":"x4-classic","simulator-X3":"x3"}[self.program.parent.name]
+        e["CROSSINK_SIMULATOR_DEFAULT_PSRAM_THRESHOLD"]="4096"
+        e["ORBIFY_SIM_TLS_PEAK_BYTES"]="24576" if self.program.parent.name=="simulator-X3" else "65536"
         e.update(env or {})
         log_path = card.root / f"{name}.log"
         returncode = 0

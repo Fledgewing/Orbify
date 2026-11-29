@@ -1,0 +1,352 @@
+diff --git a/lib/BookOrbitSync/BookOrbitSyncClient.cpp b/lib/BookOrbitSync/BookOrbitSyncClient.cpp
+index 6b7a30ab..701075aa 100644
+--- a/lib/BookOrbitSync/BookOrbitSyncClient.cpp
++++ b/lib/BookOrbitSync/BookOrbitSyncClient.cpp
+@@ -218,11 +218,15 @@ constexpr uint32_t MIN_HEAP_FOR_TLS = 55000;
+ constexpr uint32_t MIN_HEAP_FOR_KEPT_SESSION = CROSSINK_TAILNET_SYNC_KEPT_FLOOR;
+
+ // True from the first completed request on the shared session until the Session ends.
+-// Never set on the simulator, which keeps the full floor. Blind spot: a server dropping
++// The simulator models the same scope and successful-request transition. A server dropping
+ // the keep-alive mid-session makes the next request re-handshake under the small floor;
+ // wolfSSL fails an unaffordable handshake cleanly, so that degrades to NETWORK_ERROR
+ // and a retry on the next sync rather than a crash.
+ bool s_sessionHandshakePaid = false;
++#ifdef SIMULATOR
++unsigned simSessionDepth=0;
++std::unique_ptr<freeink::SecureHttpClient> simSession;
++#endif
+
+ #if TAILNET_PROBE_CATALOG_LIVE
+ extern "C" void tailnet_probe_window_begin(const char* what);
+@@ -574,9 +578,13 @@ int sendBookOrbitRequest(const char* method, const std::string& url, const JsonB
+ }  // namespace
+
+ #ifdef SIMULATOR
+-BookOrbitSyncClient::Session::Session() {}
+-BookOrbitSyncClient::Session::~Session() {}
+-freeink::SecureHttpClient* BookOrbitSyncClient::sessionConnection() { return nullptr; }
++BookOrbitSyncClient::Session::Session() {
++  if(simSessionDepth++==0){s_sessionHandshakePaid=false;simSession=std::make_unique<freeink::SecureHttpClient>();}
++}
++BookOrbitSyncClient::Session::~Session() {
++  if(--simSessionDepth==0){s_sessionHandshakePaid=false;simSession.reset();}
++}
++freeink::SecureHttpClient* BookOrbitSyncClient::sessionConnection() { return simSession.get(); }
+ #else
+ freeink::SecureHttpClient* BookOrbitSyncClient::sessionConnection() { return s_session.get(); }
+
+@@ -633,6 +641,7 @@ BookOrbitSyncClient::Error BookOrbitSyncClient::authenticate() {
+   addAuthHeaders(http);
+
+   const int httpCode = http.GET();
++  if(simSessionDepth)s_sessionHandshakePaid=httpCode>0;
+   lastHttpCode = httpCode;
+   lastTransportError = (httpCode < 0) ? httpCode : 0;
+
+@@ -696,6 +705,7 @@ BookOrbitSyncClient::Error BookOrbitSyncClient::getProgress(const std::string& d
+   addAuthHeaders(http);
+
+   const int httpCode = http.GET();
++  if(simSessionDepth)s_sessionHandshakePaid=httpCode>0;
+   lastHttpCode = httpCode;
+   lastTransportError = (httpCode < 0) ? httpCode : 0;
+
+@@ -815,6 +825,7 @@ BookOrbitSyncClient::Error BookOrbitSyncClient::updateProgress(const KOReaderPro
+   http.addHeader("Content-Type", "application/json");
+
+   const int httpCode = http.PUT(body.c_str());
++  if(simSessionDepth)s_sessionHandshakePaid=httpCode>0;
+   lastHttpCode = httpCode;
+   lastTransportError = (httpCode < 0) ? httpCode : 0;
+   http.end();
+@@ -911,6 +922,7 @@ BookOrbitSyncClient::Error BookOrbitSyncClient::uploadPageStats(const std::strin
+   http.addHeader("Content-Type", "application/json");
+
+   const int httpCode = http.POST(body.c_str());
++  if(simSessionDepth)s_sessionHandshakePaid=httpCode>0;
+   lastHttpCode = httpCode;
+   lastTransportError = (httpCode < 0) ? httpCode : 0;
+   http.end();
+@@ -997,6 +1009,7 @@ BookOrbitSyncClient::Error BookOrbitSyncClient::matchCheck(const std::string& de
+   http.addHeader("Content-Type", "application/json");
+
+   const int httpCode = http.POST(body.c_str());
++  if(simSessionDepth)s_sessionHandshakePaid=httpCode>0;
+   std::string response = httpCode > 0 ? http.getString().c_str() : "";
+   http.end();
+ #else
+@@ -1089,6 +1102,7 @@ BookOrbitSyncClient::Error BookOrbitSyncClient::completeSweep(const std::string&
+   http.addHeader("Content-Type", "application/json");
+
+   const int httpCode = http.POST(body.c_str());
++  if(simSessionDepth)s_sessionHandshakePaid=httpCode>0;
+   lastHttpCode = httpCode;
+   lastTransportError = (httpCode < 0) ? httpCode : 0;
+   http.end();
+@@ -1210,6 +1224,7 @@ bool BookOrbitSyncClient::acceptsSidecarState() {
+   addAuthHeaders(http);
+
+   const int httpCode = http.GET();
++  if(simSessionDepth)s_sessionHandshakePaid=httpCode>0;
+   std::string body = httpCode == 200 ? http.getString().c_str() : "";
+   http.end();
+ #else
+@@ -1584,6 +1599,7 @@ BookOrbitSyncClient::Error BookOrbitSyncClient::exchangeAnnotations(
+   http.addHeader("Content-Type", "application/json");
+
+   const int httpCode = http.POST(body.c_str());
++  if(simSessionDepth)s_sessionHandshakePaid=httpCode>0;
+   if (httpCode > 0) {
+     const std::string response = http.getString().c_str();
+     reader->feed(reinterpret_cast<const uint8_t*>(response.data()), response.size());
+@@ -1696,6 +1712,7 @@ BookOrbitSyncClient::Error BookOrbitSyncClient::ackAnnotations(const std::string
+   addAuthHeaders(http);
+   http.addHeader("Content-Type", "application/json");
+   const int httpCode = http.POST(body.c_str());
++  if(simSessionDepth)s_sessionHandshakePaid=httpCode>0;
+   http.end();
+ #else
+   std::string response;
+@@ -1782,6 +1799,7 @@ BookOrbitSyncClient::Error BookOrbitSyncClient::exchangeBookmarks(
+   http.addHeader("Content-Type", "application/json");
+
+   const int httpCode = http.POST(body.c_str());
++  if(simSessionDepth)s_sessionHandshakePaid=httpCode>0;
+   std::string response = httpCode > 0 ? http.getString().c_str() : "";
+   http.end();
+ #else
+@@ -1922,6 +1940,7 @@ BookOrbitSyncClient::Error BookOrbitSyncClient::ackBookmarks(const std::string&
+   addAuthHeaders(http);
+   http.addHeader("Content-Type", "application/json");
+   const int httpCode = http.POST(body.c_str());
++  if(simSessionDepth)s_sessionHandshakePaid=httpCode>0;
+   http.end();
+ #else
+   std::string response;
+diff --git a/src/activities/browser/bookorbit/BookOrbitCatalogBrowserActivity.cpp b/src/activities/browser/bookorbit/BookOrbitCatalogBrowserActivity.cpp
+index 6fe3318b..c058c7da 100644
+--- a/src/activities/browser/bookorbit/BookOrbitCatalogBrowserActivity.cpp
++++ b/src/activities/browser/bookorbit/BookOrbitCatalogBrowserActivity.cpp
+@@ -2778,7 +2778,7 @@ std::string BookOrbitCatalogBrowserActivity::viewStamp() const {
+   if (mirrorShown.active) {
+     if (mirrorShown.finished && OrbifyMirror::snapshot().stopped()) return "Stopped";
+     const auto status = OrbifyMirror::snapshot();
+-    if (status.paused) return status.failures ? "Refresh paused" : "Waiting for your server";
++    if (status.paused) return status.failures ? "Refresh paused" : OrbifyMirror::statusLine();
+     if (status.finished && status.result == "Cancelled") return "Cancelled";
+     char badge[40];
+     orbify::mirror::badgeText(mirrorShown.percent, mirrorShown.finished, mirrorShown.failures, badge, sizeof(badge));
+diff --git a/src/activities/network/BookOrbitHomeRefreshActivity.cpp b/src/activities/network/BookOrbitHomeRefreshActivity.cpp
+index a29c18fd..7b1754d8 100644
+--- a/src/activities/network/BookOrbitHomeRefreshActivity.cpp
++++ b/src/activities/network/BookOrbitHomeRefreshActivity.cpp
+@@ -49,6 +49,7 @@ void BookOrbitHomeRefreshActivity::onEnter() {
+ #if CROSSINK_TAILNET_ORBIFY_MIRROR
+   const bool showStatus = OrbifyMirror::takeStatusView();
+   userFullRefresh = statusOnly || OrbifyMirror::requested() || showStatus;
++  if(userFullRefresh)OrbifyMirror::statusViewOpened();
+   if (userFullRefresh && !statusOnly && !showStatus && !OrbifyMirror::snapshot().active) mirrorPopupUntil = millis() + orbify::mirror::START_POPUP_MS;
+ #endif
+   scanPending = true;
+@@ -307,10 +308,11 @@ void BookOrbitHomeRefreshActivity::tickMirror() {
+   if (shownStatus != status) { shownStatus = status; requestUpdate(); }
+
+   if (mappedInput.wasPressed(MappedInputManager::Button::Back) || mappedInput.wasTapInRect(safe.x+(columns-1)*buttonWidth, actionY, safe.width-(columns-1)*buttonWidth, 64)) {
+-    if (!done) {
++    if (!done && CROSSINK_TAILNET_TLS_PSRAM) {
+       LOG_INF("BookOrbit", "Home refresh: Full refresh continues in background at %u%% (%s)", mirrorPercent,
+               input ? "a press" : "no network");
+     }
++    OrbifyMirror::statusViewClosed();
+     mirrorWalk.end();
+     mirrorSession.reset();
+     if (statusOnly) activityManager.popActivity();
+diff --git a/src/components/themes/bookorbit/BookOrbitHomeUi.cpp b/src/components/themes/bookorbit/BookOrbitHomeUi.cpp
+index d6dbf05d..0a1ff671 100644
+--- a/src/components/themes/bookorbit/BookOrbitHomeUi.cpp
++++ b/src/components/themes/bookorbit/BookOrbitHomeUi.cpp
+@@ -189,7 +189,7 @@ void BookOrbitHomeUi::drawTopBar() const {
+   const int pending = OrbifyMirror::pendingPercent();
+   if (pending >= 0) {
+     char text[40];
+-    if (refresh.paused) snprintf(text, sizeof(text), "%s", refresh.failures ? "Refresh paused; trying again" : "Waiting for your server");
++    if (refresh.paused) snprintf(text, sizeof(text), "%s", refresh.failures ? "Refresh paused; trying again" : OrbifyMirror::statusLine().c_str());
+     else snprintf(text, sizeof(text), "Full refresh %d%%", pending);
+     renderer.drawText(SMALL_FONT_ID, BookOrbitHomeLayout::kMargin, metrics.topPadding + 4, text);
+     static std::string logged;
+diff --git a/src/network/BookOrbitCatalogClient.cpp b/src/network/BookOrbitCatalogClient.cpp
+index 72b9651c..6fc423b2 100644
+--- a/src/network/BookOrbitCatalogClient.cpp
++++ b/src/network/BookOrbitCatalogClient.cpp
+@@ -1,3 +1,4 @@
++#include <esp_heap_caps.h>
+ #include "BookOrbitCatalogClient.h"
+ #include <mutex>
+ #include "orbify/Wifi.h"
+@@ -116,7 +117,7 @@ struct FileJsonReader {
+ std::unique_ptr<freeink::SecureHttpClient> s_catalogConnection;
+ std::atomic<unsigned> s_catalogUsers{0};
+ #endif
+-#if defined(FREEINK_NET_WOLFSSL)
++#if defined(FREEINK_NET_WOLFSSL) || defined(SIMULATOR)
+ // Patch 0037: a connection lent by BookOrbitCatalogClient::LentConnection (the sleep sync's).
+ freeink::SecureHttpClient* s_lentConnection = nullptr;
+ #endif
+@@ -131,13 +132,16 @@ uint32_t s_bootSessionRequests = 0;
+
+ // The connection a catalog request runs on: the Session's, or nullptr for a fresh one.
+ freeink::SecureHttpClient* catalogConnection() {
++#if CROSSINK_TAILNET_ORBIFY_MIRROR && defined(SIMULATOR)
++  if(OrbifyMirror::catalogTask())return nullptr; // never borrow another task's sync client
++#endif
+ #if CROSSINK_TAILNET_ORBIFY_MIRROR && CROSSINK_TAILNET_CATALOG_KEEPALIVE && defined(FREEINK_NET_WOLFSSL)
+   // The global refresh task never borrows a sync activity's directly-used socket.
+   if (OrbifyMirror::catalogTask()) return s_catalogConnection.get();
+ #endif
+ #if CROSSINK_TAILNET_CATALOG_KEEPALIVE && defined(FREEINK_NET_WOLFSSL)
+   return s_catalogConnection ? s_catalogConnection.get() : s_lentConnection;
+-#elif defined(FREEINK_NET_WOLFSSL)
++#elif defined(FREEINK_NET_WOLFSSL) || defined(SIMULATOR)
+   return s_lentConnection;
+ #else
+   return nullptr;
+@@ -150,12 +154,17 @@ freeink::SecureHttpClient* catalogConnection() {
+ // cannot accidentally use the sync's smaller floor.
+ std::atomic<TaskHandle_t> s_lendingTask{nullptr};
+ bool catalogHeapReady(bool transfer = false) {
+-  // The worker reserves the catalog's full PHY headroom before starting. Once
+-  // transferring, use the established transfer floor as TLS consumes that reserve.
++  // The worker checked the full startup reserve before building auth headers.
++  // Here those allocations already exist; S3 TLS/body/JSON are external, so
++  // retain only the DMA/transfer reserve rather than charging startup twice.
+   if (OrbifyMirror::catalogTask())
+-    return transfer ? !OrbifyHeap::starved() : OrbifyHeap::roomForCatalog();
++    return CROSSINK_TAILNET_TLS_PSRAM ? OrbifyHeap::bulkTransferReady() :
++        (transfer ? OrbifyHeap::bulkTransferReady() : OrbifyHeap::roomForBulk());
+   if (s_lendingTask.load() == xTaskGetCurrentTaskHandle())
+-    return transfer ? !OrbifyHeap::starved() : OrbifyHeap::roomForRequest("Lent catalog");
++    // Auth headers already exist here and the connection is already paid.
++    // PSRAM TLS/JSON need only the established DMA/transfer reserve now.
++    return CROSSINK_TAILNET_TLS_PSRAM ? OrbifyHeap::bulkTransferReady() :
++        (transfer ? !OrbifyHeap::starved() : OrbifyHeap::roomForRequest("Lent catalog"));
+   return OrbifyHeap::roomForCatalog();
+ }
+ using CatalogMutex = std::recursive_mutex;
+@@ -222,7 +231,21 @@ bool fetchJson(const std::string& url, const FilterBuilder& buildFilter, JsonDoc
+
+   // Two attempts: TLS on the C3 runs with a few KB of headroom, so a fetch can fail
+   // on a transient allocation race; a fresh connection usually succeeds.
++  // Bulk body storage is external on both S3 boards. The normal fallback
++  // keeps the SDK's stack buffer; no whole HTTP response lives in RAM.
++  std::unique_ptr<uint8_t,void(*)(void*)> bulkBody(nullptr,heap_caps_free);
++#if CROSSINK_TAILNET_ORBIFY_MIRROR
++  if(OrbifyMirror::catalogTask() && CROSSINK_TAILNET_TLS_PSRAM) {
++    bulkBody.reset(static_cast<uint8_t*>(heap_caps_malloc(2048,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT)));
++    if(!bulkBody){OrbifyHeap::noteBulkMemoryFailure();return false;}
++  }
++#endif
++#ifdef SIMULATOR
++  std::unique_ptr<uint8_t,void(*)(void*)> tlsWorking(nullptr,heap_caps_free);
++
++#endif
+   HttpDownloader::DownloadOptions options;
++  options.bodyBuffer=bulkBody.get();options.bodyBufferSize=bulkBody?2048:0;
+ #if CROSSINK_TAILNET_ORBIFY_MIRROR
+   options.shouldCancel = [] { return !catalogHeapReady(true) || OrbifyMirror::cancelCatalogRequest(); };
+ #endif
+@@ -251,6 +274,12 @@ bool fetchJson(const std::string& url, const FilterBuilder& buildFilter, JsonDoc
+     }
+ #endif
+     if (!OrbifyCache::roomForReply()) return false;
++#endif
++#ifdef SIMULATOR
++  if(OrbifyMirror::catalogTask() && !OrbifyHeap::bulkArenaReserved()) if(const char* bytes=std::getenv("ORBIFY_SIM_TLS_PEAK_BYTES")) {
++    tlsWorking.reset(static_cast<uint8_t*>(heap_caps_malloc(strtoul(bytes,nullptr,10),(CROSSINK_TAILNET_TLS_PSRAM?MALLOC_CAP_SPIRAM:MALLOC_CAP_INTERNAL)|MALLOC_CAP_8BIT)));
++    if(!tlsWorking){OrbifyHeap::noteBulkMemoryFailure();return false;}
++  }
+ #endif
+   HttpDownloader::DownloadError err = HttpDownloader::HTTP_ERROR;
+ #if TAILNET_PROBE_CATALOG_LIVE
+@@ -264,6 +293,9 @@ bool fetchJson(const std::string& url, const FilterBuilder& buildFilter, JsonDoc
+ #endif
+   for (int attempt = 0; attempt < 2; attempt++) {
+ #if CROSSINK_TAILNET_ORBIFY_MIRROR
++    // A memory/cancel abort is not a failed connection to retry immediately.
++    if(OrbifyMirror::catalogTask() && (OrbifyHeap::bulkMemoryBlocked() ||
++        OrbifyMirror::cancelCatalogRequest() || (attempt && !catalogHeapReady())))return false;
+     OrbifyMirror::countCatalogRequest();
+ #endif
+     err = HttpDownloader::downloadToFile(url, TMP_PATH, nullptr, nullptr, "", "", options);
+@@ -299,7 +331,7 @@ bool fetchJson(const std::string& url, const FilterBuilder& buildFilter, JsonDoc
+     }
+     LOG_ERR("BookOrbit", "Catalog request failed (err=%d, http=%d): %s", static_cast<int>(err), status, url.c_str());
+ #if CROSSINK_TAILNET_ORBIFY_CACHE
+-    if (cached.hasEntry) {
++    if (cached.hasEntry && !OrbifyMirror::catalogTask()) {
+       LOG_INF("BookOrbit", "Showing the saved reply");
+       OrbifyCache::markNotUpdated(cached);
+       parsePath = cached.path.c_str();
+@@ -311,6 +343,12 @@ bool fetchJson(const std::string& url, const FilterBuilder& buildFilter, JsonDoc
+   }
+ #endif
+
++#if CROSSINK_TAILNET_ORBIFY_MIRROR && !CROSSINK_TAILNET_TLS_PSRAM
++  if (OrbifyMirror::catalogTask()) BookOrbitCatalogClient::closeBootSession("C3 parse window");
++#endif
++#ifdef SIMULATOR
++  tlsWorking.reset();
++#endif
+   FsFile file;
+   if (!Storage.openFileForRead("BookOrbit", parsePath, file)) {
+     LOG_ERR("BookOrbit", "Failed to reopen catalog response");
+@@ -439,12 +477,14 @@ BookOrbitCatalogClient::LentConnection::~LentConnection() {
+ #endif
+ }
+ #else
+-BookOrbitCatalogClient::LentConnection::LentConnection(freeink::SecureHttpClient*) {
++BookOrbitCatalogClient::LentConnection::LentConnection(freeink::SecureHttpClient* connection) {
++  s_lentConnection=connection;
+ #if CROSSINK_TAILNET_ORBIFY_MIRROR
+   s_lendingTask.store(xTaskGetCurrentTaskHandle());
+ #endif
+ }
+ BookOrbitCatalogClient::LentConnection::~LentConnection() {
++  s_lentConnection=nullptr;
+ #if CROSSINK_TAILNET_ORBIFY_MIRROR
+   s_lendingTask.store(nullptr);
+ #endif
+@@ -885,7 +925,7 @@ bool BookOrbitCatalogClient::fetchSectionEntries(const std::string& sectionId, c
+ #if CROSSINK_TAILNET_ORBIFY_MIRROR
+   // Bound the transient page on X4 as the book lists do. The server defaults to
+   // 60 facet rows; smaller pages keep strings/vectors above the internal floor.
+-  const bool pagedFacet = sectionId == "authors" || sectionId == "series";
++  const bool pagedFacet = !CROSSINK_TAILNET_TLS_PSRAM || sectionId == "authors" || sectionId == "series";
+   if (pagedFacet) url += "?size=" + std::to_string(PAGE_SIZE);
+   if (page > 1) url += std::string(pagedFacet ? "&page=" : "?page=") + std::to_string(page);
+ #else
+diff --git a/src/network/HttpDownloader.cpp b/src/network/HttpDownloader.cpp
+index 01eadf28..0593c3ae 100644
+--- a/src/network/HttpDownloader.cpp
++++ b/src/network/HttpDownloader.cpp
+@@ -456,6 +456,7 @@ HttpDownloader::DownloadError runGetWolfSsl(const std::string& url, const std::s
+     auto& http = retained ? *retained : localHttp;
+     http.setReuse(retained != nullptr);
+     http.setTimeout(HTTP_TIMEOUT_MS);
++    http.setBodyBuffer(sink.options->bodyBuffer,sink.options->bodyBufferSize);
+ #if CROSSINK_TAILNET_TLS_ARENA
+     // The full-record buffer goes through wolfSSL's allocator: with the arena reserved
+     // (BookOrbit boots, catalog 35 above all) it would take the arena the handshake needs.
+diff --git a/src/network/HttpDownloader.h b/src/network/HttpDownloader.h
+index cecdc120..4e5d4a5c 100644
+--- a/src/network/HttpDownloader.h
++++ b/src/network/HttpDownloader.h
+@@ -149,6 +149,8 @@ class HttpDownloader {
+     // Opt in only for bulk WOLFSSL transfers. Reserve after request text is
+     // freed; other transports and SDK builds without retention ignore this.
+     bool reserveFullRecord = false;
++    uint8_t* bodyBuffer = nullptr;
++    size_t bodyBufferSize = 0;
+     // OPDS EPUBs only: choose the final response's safe Content-Disposition
+     // basename, falling back to destPath. Requires stageAsPart. A collision
+     // returns FILE_EXISTS before touching the partial or complete book.

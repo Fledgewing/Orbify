@@ -50,6 +50,15 @@ except RuntimeError:
     pass
 else:
     raise AssertionError("a changed display anchor must stop the build")
+lifecycle=out / "SimulatorLifecycle.cpp"
+lifecycle.write_text("  promoteAfterWakeValue(kInputScriptEnv, kInputScriptAfterRebootEnv);\n")
+assert module.patch_lifecycle(out)
+assert not module.patch_lifecycle(out)
+assert lifecycle.read_text().count("BookSync staged reboots")==1
+lifecycle.write_text("// changed upstream lifecycle anchor\n")
+try:module.patch_lifecycle(out)
+except RuntimeError:pass
+else:raise AssertionError("a changed reboot anchor must stop the build")
 storage.write_text("// changed upstream storage anchor\n")
 try:
     module.patch_storage(out)
@@ -67,6 +76,36 @@ else:
 PY
 "${CXX:-c++}" -std=c++17 -Wall -Wextra -I"$out" "$here/sim_input_clock_test.cpp" -o "$out/sim_input_clock_test"
 "$out/sim_input_clock_test"
+
+# Compile against the actual generated capability allocator, not a mock of its predicates.
+for sim_headers in "$up"/.pio/libdeps/*/simulator/src; do
+  if [ -f "$sim_headers/orbify_sim_alloc.h" ]; then break; fi
+done
+if [ -f "$sim_headers/orbify_sim_alloc.h" ]; then
+  "${CXX:-c++}" -std=c++17 -pthread -I"$sim_headers" "$here/sim_heap_budget_test.cpp" "$repo/xteink/tailnet/sim/Allocation.cpp" -o "$out/sim_heap_budget_test"
+  CROSSINK_SIMULATOR_DEFAULT_PSRAM_THRESHOLD=4096 ORBIFY_SIM_PROFILE_BUDGET=x4-pro CROSSINK_SIMULATOR_PSRAM_TOTAL=8388608 CROSSINK_SIMULATOR_PSRAM_FREE=7663980 CROSSINK_SIMULATOR_PSRAM_LARGEST=7602164 "$out/sim_heap_budget_test"
+  CROSSINK_SIMULATOR_DEFAULT_PSRAM_THRESHOLD=4096 ORBIFY_SIM_PROFILE_BUDGET=x3 CROSSINK_SIMULATOR_PSRAM_TOTAL=0 "$out/sim_heap_budget_test"
+fi
+
+python3 - "$repo/xteink/tailnet/sdk_package.py" "$up" "$out" <<'PYSDK'
+import importlib.util,sys
+from pathlib import Path
+spec=importlib.util.spec_from_file_location("sdk_package",sys.argv[1]);module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
+root=Path(sys.argv[3])/"sdk-patch-test"
+relative="freeink-sdk/libs/network/SecureNet/include/SecureHttpClient.h"
+# Read the pinned pristine header, not an already edited working copy.
+import subprocess
+header=subprocess.check_output(["git","show","HEAD:libs/network/SecureNet/include/SecureHttpClient.h"],cwd=Path(sys.argv[2])/"freeink-sdk",text=True)
+p=root/relative;p.parent.mkdir(parents=True);p.write_text(header)
+module.patch(root);first=p.read_text();module.patch(root);assert first==p.read_text()
+assert first.count("__attribute__((noinline))")==2
+assert "c.read(buf, capacity)" in first
+assert "BookSync bulk drains browser-only CSP" in first
+p.write_text("// upstream changed")
+try:module.patch(root)
+except RuntimeError:pass
+else:raise AssertionError("SDK drift must fail closed")
+PYSDK
 
 # The streaming JSON parser moved into the FreeInk SDK in CrossInk 2.x.
 "$here/upstream_line_test.sh"

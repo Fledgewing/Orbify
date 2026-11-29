@@ -167,6 +167,83 @@ def mirror_urls(ctx: Context, tmp: Path) -> None:
 
 
 
+@scenario(*ALL)
+def full_refresh_device_heap_budget(ctx: Context, tmp: Path) -> None:
+    """942's S3 21K/10K internal cap, or C3's 52K/47K, enforced on allocations."""
+    card=ctx.card(tmp);card.theme(UI_THEME_BOOKORBIT)
+    card.settings["libraryListExpanded"]=0;card.save()
+    folder=card.crosspoint / "orbify";folder.mkdir(exist_ok=True)
+    (folder / "mirror.request").write_text("1\n")
+    # Deliberately outlast the former 30-second memory deadline. Network remains held.
+    run=ctx.sim.run(card,"memory-then-done",script="240000:QUIT",timeout_s=255,
+        boot_target=NetworkBootTarget.HOME_REFRESH,
+        env={"ORBIFY_SIM_HEAP_DELAY_MS":"65000","ORBIFY_SIM_QUIT_BULK_DONE":"1",
+             **({"ORBIFY_SIM_C3_PARKED":"1"} if ctx.profile=="x3" else {})},
+        screenshots={5000:"waiting",45000:"still-waiting",70000:"running"})
+    after(run.output,"Full refresh state: Waiting for memory")
+    after(run.output,"Refresh status: Waiting to save your library")
+    after(run.output,"Full refresh: Done")
+    percentages=[int(n) for n in re.findall(r"Full refresh progress: (\d+)%",run.output)]
+    assert percentages==sorted(percentages) and any(0<n<100 for n in percentages),percentages
+    if ctx.profile=="x3":
+        # Discovery must also move, before the eager bounded detail lane starts.
+        detail=re.search(r"\[HTTP\] wolfSSL GET: .*?/books/\d+",run.output)
+        discovery=run.output[:detail.start()] if detail else run.output
+        assert any(int(n)>0 for n in re.findall(r"Full refresh progress: (\d+)%",discovery))
+        after(run.output,"SIMRESOURCE C3 TLS arena retained=32768")
+    held=run.output[:run.output.index("Full refresh: Done")]
+    assert "retry in" not in held and "Paused:" not in held, "memory became a network failure"
+    assert held.count("Wi-Fi hold + refresh")==1, "memory wait restarted the radio"
+    assert "Wi-Fi hold - refresh" not in held, "memory wait released the radio"
+    assert "SIMRESOURCE allocation denied" not in run.output
+    assert (folder / "walk.result").read_text()=="Done"
+    assert not (folder / "mirror.request").exists()
+    # Reopen the terminal screen separately so the capture includes Done after painting.
+    before=len(ctx.requests());(folder / "mirror.view").write_text("1\n")
+    done=ctx.sim.run(card,"done",script="5000:QUIT",timeout_s=12,
+        boot_target=NetworkBootTarget.HOME_REFRESH,screenshots={3500:"done"})
+    after(done.output,"Refresh status: Full refresh done")
+    after(done.output,"Refresh controls: Start over | Back")
+    assert "Refresh controls: Cancel" not in done.output
+    assert len(ctx.requests())==before, "reopening Done made HTTP requests"
+    later=";".join(f"{6500+i*200}:DOWN:100" for i in range(41))
+    saved=ctx.sim.run(card,"saved-navigation",boot_target=NetworkBootTarget.CATALOG,timeout_s=28,
+        script="5000:DOWN:100;5500:CONFIRM:100;"+later+
+               ";16000:BACK:100;17500:DOWN:100;18000:CONFIRM:100;22000:QUIT",
+        screenshots={15000:"saved-book-page-3",17000:"saved-root",20000:"saved-facets"})
+    after(saved.output,"Listing page 3 from cache")
+    assert len(ctx.requests())==before, "completed catalog navigation attempted HTTP"
+    assert "Catalog blocking paint: Loading" not in saved.output
+
+
+@scenario("x3")
+def full_refresh_c3_foreground_pause(ctx: Context, tmp: Path) -> None:
+    """Back releases C3's parked network for foreground use; reopening resumes the request."""
+    card=ctx.card(tmp);card.theme(UI_THEME_BOOKORBIT)
+    folder=card.crosspoint / "orbify";folder.mkdir(exist_ok=True)
+    (folder / "mirror.request").write_text("1\n")
+    paused=ctx.sim.run(card,"foreground-pause",boot_target=NetworkBootTarget.HOME_REFRESH,
+        script="5000:BACK:100;10000:QUIT",timeout_s=16,
+        env={"ORBIFY_SIM_HEAP_DELAY_MS":"65000","ORBIFY_SIM_C3_PARKED":"1"},
+        screenshots={8500:"foreground"})
+    after(paused.output,"C3 refresh: paused for foreground; checkpoint kept")
+    assert (folder / "mirror.request").exists()
+    assert not ctx.requests(),"memory waiting or paused foreground started HTTP"
+    assert "Full refresh: Done" not in paused.output
+    path=card.add_book(ctx.source("Standalone 03"))
+    card.open_book(path,asleep=True)
+    reading=ctx.sim.run(card,"reading-paused",wake=True,
+        script="3000:RIGHT:100;5000:RIGHT:100;8000:QUIT",timeout_s=14)
+    after(reading.output,"Entering activity: EpubReader")
+    assert "Full refresh worker:" not in reading.output and not ctx.requests()
+    assert (folder / "mirror.request").exists()
+    (folder / "mirror.view").write_text("1\n")
+    resumed=ctx.sim.run(card,"foreground-resume",boot_target=NetworkBootTarget.HOME_REFRESH,
+        script="180000:QUIT",timeout_s=195,env={"ORBIFY_SIM_QUIT_BULK_DONE":"1","ORBIFY_SIM_C3_PARKED":"1"})
+    after(resumed.output,"Full refresh: Done")
+    assert not (folder / "mirror.request").exists()
+
+
 @scenario(*X4S)
 def full_refresh_route_heap_states(ctx: Context, tmp: Path) -> None:
     """No request before a delayed route AND heap; batches, Done, and re-open are honest."""
@@ -498,7 +575,9 @@ def full_refresh_quarantine_settings_network(ctx: Context, tmp: Path) -> None:
 
 @scenario(*X4S)
 def full_refresh_network_restart_and_sleep(ctx: Context, tmp: Path) -> None:
-    card, folder, home, *_ = quarantined_refresh_card(ctx, tmp)
+    card, folder, home, path, *_ = quarantined_refresh_card(ctx, tmp)
+    card.open_book(path)
+    card.sync_on_sleep()
     # Begin real work, then cancel back to Home while its first manifest is
     # delayed. The orderly restart drains that worker. Low heap after Wi-Fi
     # keeps the request pending on Home and through the sleep-sync boot.
@@ -515,7 +594,7 @@ def full_refresh_network_restart_and_sleep(ctx: Context, tmp: Path) -> None:
     else:
         script = "3000:DOWN:120;4500:CONFIRM:1300"
     paused = ctx.sim.run(card, "requested-network-restart", script=script,
-                         after_reboot="1000:BACK:120", timeout_s=18, env=tight)
+                         timeout_s=45, env={**tight,"ORBIFY_SIM_REBOOT_SCRIPTS":"1000:BACK:120|2500:POWER:120"})
     after(paused.output, "Minimal network boot ready: target=36")
     after(paused.output, "Home refresh: Full refresh continues in background")
     after(after(paused.output, "Home refresh: Full refresh continues in background"), "Entering activity: Home")
@@ -524,15 +603,11 @@ def full_refresh_network_restart_and_sleep(ctx: Context, tmp: Path) -> None:
     assert (folder / "mirror.request").exists()
     assert not (folder / "mirror.request.crashed").exists()
     assert not (folder / "refresh-boot.inflight").exists()
-    # The resumed partial catalog can finish in under a second. Apply the
-    # floor from boot here so it stays pending until the sleep-sync target,
-    # rather than racing the worker against the scripted Power press.
-    slept = sleep_sync(ctx, card, "requested-sleep",
-                       env={**SDFAT, "ORBIFY_SIM_HEAP": "0:10000/6000"})
-    after(slept.output, "Minimal network boot ready: target=33")
-    assert slept.returncode == 0
-    assert (folder / "mirror.request").exists()
-    assert not (folder / "refresh-boot.inflight").exists()
+    # Power ends this activation through the real restart/sleep drain. A
+    # memory wait now stays alive; killing its process would be a real crash.
+    after(paused.output,"Restarting into the BookOrbit sleep sync")
+    after(paused.output,"Minimal network boot ready: target=33")
+    assert paused.returncode==0
     ctx.faults([{"match": {"path": "/plugin/catalog/"}, "action": "delay", "ms": 400}])
     resumed = ctx.sim.run(card, "resumed-home-network", boot_target=NetworkBootTarget.HOME_REFRESH,
                           timeout_s=100, env={**SDFAT, "ORBIFY_SIM_QUIT_BULK_DONE": "1"})
@@ -809,6 +884,7 @@ def full_refresh_while_reading(ctx: Context, tmp: Path) -> None:
     run = ctx.sim.run(card, "reading", script="3000:RIGHT:100;5000:RIGHT:100;90000:QUIT", timeout_s=105, wake=True)
     reader = after(run.output, "Entering activity: EpubReader")
     after(reader, "Full refresh: Done")
+    assert "Wi-Fi off:" not in reader[:reader.index("Full refresh: Done")], "reader-open refresh lost its radio hold"
     renders = [int(t) for t in re.findall(r"Page render ms: .* total=(\d+)", reader)]
     assert len(renders) >= 3 and max(renders) < 100, f"reader page renders during refresh: {renders}"
     assert "Full refresh popup" not in reader and "Entering activity: BookOrbitCatalogBrowser" not in reader
@@ -909,11 +985,24 @@ def heap_floor_waits(ctx: Context, tmp: Path) -> None:
     ctx.faults([{"match": {"path": "/plugin/catalog/manifest$"}, "action": "delay", "ms": 4000, "times": 1}])
     run = ctx.sim.run(card, "home-low-heap", script="9000:QUIT", timeout_s=15, env={"ORBIFY_SIM_HEAP": "w2000:10000/6000"})
     tail = after(run.output, "ORBIFY_SIM_HEAP t=w2000")
-    after(tail, "waiting for heap")
+    after(tail, "Full refresh state: Waiting for memory")
     root = ctx.requests("/plugin/catalog/manifest")
     assert root, "the mirror never started"
     later = [e for e in ctx.requests("/plugin/catalog/") if e["t"] > root[0]["t"]]
     assert not later, f"requests opened under the floor: {[e['path'] for e in later][:5]}"
+
+
+@scenario(*X4S)
+def sync_internal_reserve(ctx: Context, tmp: Path) -> None:
+    """Strict PSRAM TLS still rejects a sync below its internal request reserve."""
+    card=ctx.card(tmp)
+    path=card.add_book(ctx.source("eob_series_middle"))
+    card.open_book(path);card.progress(path,4,0,1)
+    run=ctx.sim.run(card,"below-sync-reserve",script="3000:POWER:120;9000:QUIT",
+        timeout_s=15,choice="upload",env={"ORBIFY_SIM_HEAP":"w0:11000/6000"})
+    after(run.output,"Insufficient heap for sync request:")
+    after(run.output,"need 12288")
+    assert not ctx.requests(),"sync opened HTTP below its internal reserve"
 
 
 @scenario(*X4S)
@@ -1959,9 +2048,7 @@ def main(argv: list[str]) -> int:
     for name in names:
         artifacts = out / args.profile / name
         ctx = Context(args.profile, Simulator(program, artifacts, args.verbose), proxy, manifest, artifacts)
-        proxy.state.set_rules([])
-        with proxy.state.lock:
-            proxy.state.entries.clear()
+        proxy.state.reset()
         started = time.monotonic()
         verdict, detail = "PASS", ""
         with tempfile.TemporaryDirectory(prefix=f"orbify-{name}-") as tmp:

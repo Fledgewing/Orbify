@@ -1,7 +1,13 @@
+#include <CrossInkTailnetCuts.h>
 #include "HeapFloor.h"
 #include "core/HeapBudget.h"
 
 #include <Arduino.h>
+#include <atomic>
+#ifndef SIMULATOR
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
+#endif
 #include <Logging.h>
 #include <esp_heap_caps.h>
 
@@ -19,25 +25,74 @@ namespace {
 constexpr uint32_t PSRAM_CAPS = MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT;
 constexpr uint32_t INTERNAL_CAPS = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
 
-#if defined(BOARD_HAS_PSRAM) && !defined(SIMULATOR)
-class PsramFirst final : public ArduinoJson::Allocator {
+class CatalogAllocator final : public ArduinoJson::Allocator {
  public:
-  void* allocate(size_t size) override { return heap_caps_malloc_prefer(size, 2, PSRAM_CAPS, INTERNAL_CAPS); }
+  void* allocate(size_t size) override { auto* p=heap_caps_malloc(size,(CROSSINK_TAILNET_TLS_PSRAM?PSRAM_CAPS:INTERNAL_CAPS));if(!p)noteBulkMemoryFailure();return p; }
   void deallocate(void* ptr) override { heap_caps_free(ptr); }
   void* reallocate(void* ptr, size_t size) override {
-    return heap_caps_realloc_prefer(ptr, size, 2, PSRAM_CAPS, INTERNAL_CAPS);
+    auto* result=heap_caps_realloc(ptr,size,(CROSSINK_TAILNET_TLS_PSRAM?PSRAM_CAPS:INTERNAL_CAPS));
+    if(!result && size)noteBulkMemoryFailure();
+    return result;
   }
 };
-PsramFirst s_psramFirst;
-#endif
+CatalogAllocator s_catalogAllocator;
 
 #if ORBIFY_TLS_PSRAM
-void* tlsMalloc(size_t size) { return heap_caps_malloc_prefer(size, 2, PSRAM_CAPS, INTERNAL_CAPS); }
-void tlsFree(void* ptr) { heap_caps_free(ptr); }
-void* tlsRealloc(void* ptr, size_t size) { return heap_caps_realloc_prefer(ptr, size, 2, PSRAM_CAPS, INTERNAL_CAPS); }
+std::atomic<size_t> tlsLive{0},tlsPeak{0};
+void trackTls(size_t bytes) {
+  const auto live=tlsLive.fetch_add(bytes)+bytes;
+  auto peak=tlsPeak.load();while(live>peak && !tlsPeak.compare_exchange_weak(peak,live)){}
+}
+void* tlsMalloc(size_t size) {
+  auto* p=heap_caps_malloc(size,PSRAM_CAPS);
+  if(p)trackTls(heap_caps_get_allocated_size(p));else noteBulkMemoryFailure();
+  return p;
+}
+void tlsFree(void* ptr) {
+  if(ptr)tlsLive.fetch_sub(heap_caps_get_allocated_size(ptr));
+  heap_caps_free(ptr);
+}
+void* tlsRealloc(void* ptr,size_t size) {
+  const size_t old=ptr?heap_caps_get_allocated_size(ptr):0;
+  auto* p=heap_caps_realloc(ptr,size,PSRAM_CAPS);
+  if(p || !size){tlsLive.fetch_sub(old);if(p)trackTls(heap_caps_get_allocated_size(p));}
+  else noteBulkMemoryFailure();
+  return p;
+}
 #endif
 }  // namespace
 
+namespace { std::atomic<bool> bulkBlocked{false}; }
+bool bulkMemoryBlocked() { return bulkBlocked.load(); }
+void resetBulkMemory() { bulkBlocked.store(false); }
+void noteBulkMemoryFailure() { bulkBlocked.store(true); }
+#ifdef SIMULATOR
+namespace { std::atomic<bool> simulatedArena{false}; }
+void setBulkArenaReserved(bool reserved){simulatedArena.store(reserved);}
+#endif
+bool bulkArenaReserved() {
+#if CROSSINK_TAILNET_TLS_ARENA
+  return tlsArenaActive();
+#elif defined(SIMULATOR)
+  return simulatedArena.load();
+#else
+  return false;
+#endif
+}
+bool roomForBulk() {
+  const bool psram = CROSSINK_TAILNET_TLS_PSRAM;
+  const auto free=heap_caps_get_free_size(INTERNAL_CAPS),block=heap_caps_get_largest_free_block(INTERNAL_CAPS);
+  const auto external=heap_caps_get_free_size(PSRAM_CAPS),externalBlock=heap_caps_get_largest_free_block(PSRAM_CAPS);
+  const bool reserved=bulkArenaReserved();
+  const bool fits=reserved ? (free>=8*1024 && block>=2048) : orbify::heap::bulkFits(free,block,external,externalBlock,psram);
+  if(!fits) noteBulkMemoryFailure();
+  return fits;
+}
+bool bulkTransferReady() {
+  const auto free=heap_caps_get_free_size(INTERNAL_CAPS),block=heap_caps_get_largest_free_block(INTERNAL_CAPS);
+  const bool ok=free>=8*1024 && block>=2048;
+  if(!ok){LOG_INF("ORB","Bulk transfer reserve: free=%u largest=%u",unsigned(free),unsigned(block));noteBulkMemoryFailure();}return ok;
+}
 bool roomForRequest(const char* what) {
   const uint32_t free = ESP.getFreeHeap();
   if (free >= KEPT_CONNECTION_MIN_FREE) return true;
@@ -57,7 +112,7 @@ bool roomForWifi() {
 bool roomForCatalog() {
   const auto free = heap_caps_get_free_size(INTERNAL_CAPS);
   const auto largest = heap_caps_get_largest_free_block(INTERNAL_CAPS);
-  if (orbify::heap::catalogFits(free, largest)) return true;
+  if (CROSSINK_TAILNET_TLS_PSRAM ? (free>=orbify::heap::BULK_FREE && largest>=orbify::heap::BULK_BLOCK) : orbify::heap::catalogFits(free, largest)) return true;
   LOG_ERR("ORB", "Catalog: waiting for heap (free=%u largest=%u); using saved data",
           static_cast<unsigned>(free), static_cast<unsigned>(largest));
   return false;
@@ -87,14 +142,15 @@ void installTlsPsram() {
 #endif
 }
 
-ArduinoJson::Allocator* jsonAllocator() {
-#if defined(BOARD_HAS_PSRAM) && !defined(SIMULATOR)
-  if (heap_caps_get_total_size(MALLOC_CAP_SPIRAM) > 0) return &s_psramFirst;
-#endif
-  return ArduinoJson::detail::DefaultAllocator::instance();
-}
+ArduinoJson::Allocator* jsonAllocator() { return &s_catalogAllocator; }
 
 void logHeap(const char* where) {
+#ifndef SIMULATOR
+  LOG_INF("ORB","Catalog task stack remaining=%u bytes",unsigned(uxTaskGetStackHighWaterMark(nullptr)));
+#endif
+#if ORBIFY_TLS_PSRAM
+  LOG_INF("ORB","TLS PSRAM live=%u peak=%u; internal TLS bytes=0",unsigned(tlsLive.load()),unsigned(tlsPeak.load()));
+#endif
   LOG_INF("ORB", "Heap %s: internal free=%u largest=%u, psram free=%u", where,
           static_cast<unsigned>(heap_caps_get_free_size(INTERNAL_CAPS)),
           static_cast<unsigned>(heap_caps_get_largest_free_block(INTERNAL_CAPS)),

@@ -299,34 +299,37 @@ Current** (BookOrbit Sync settings, on by default) replaces those copies while t
 
 The log shows `ORB Copy refresh: <n> queued` and, per book, `replaced: <old hash> -> <new hash>`.
 
-## Saved catalog replies (X4 Pro, X4 Classic)
+## Saved catalog replies (X4 Pro, X4 Classic, X3)
 
-The catalog keeps every reply it reads from BookOrbit in `/.crosspoint/bookorbit-cache/` (at most
-2 MB and 200 replies; the least recently used go first). A screen checked in the last minute, or
-opened without Wi-Fi, comes from the card; otherwise the reader asks BookOrbit, keeps the answer,
-and shows the saved one if BookOrbit does not answer. A finish or rating sent to BookOrbit updates
-the saved replies that list the book. Home covers keep BookOrbit's ETag, so a book whose details
-change but whose cover doesn't costs a short "not modified" reply instead of a new cover. Another
-server or account clears the folder. The X3 keeps today's catalog
-([design](../docs/design/write-through-cache.md)).
+Catalog screens read saved replies from SD immediately. Opening a saved screen does
+not revalidate it or evict another page; Refresh explicitly asks the server for new
+content. A finish or rating updates saved replies that contain the book. Account or
+server changes clear the account-scoped catalog. The shared storage budget includes
+the saved catalog and the refresh journal ([design](../docs/design/write-through-cache.md)).
 
-**Offline catalog.** Every catalog screen has a ⟳ at the top right, with when the screen was
-last updated beside it ("updated just now", "Offline, saved 3 h ago"). On the X4 Pro, tap it; on
-the X4, press Up on the first row to select it, then Confirm:
-- **Refresh** (tap, or Confirm) asks BookOrbit for this screen now.
-- **Full refresh** (hold, or a long press of Confirm) saves the catalog for offline use: its root,
-  the first page of each section and of the lists they lead to, and the details of the books on
-  the reader and the next books in their series. One popup says it started ("Full refresh in
-  progress · about 0% · you can keep reading and browsing"), then a small % in the header, where
-  the "updated" text was, shows how far it is; it only goes up, and ends on "Done" (or "Done with
-  N errors"). You keep browsing meanwhile; leave the catalog and it carries on while the reader
-  sleeps, or the next time you open the catalog. Home's header shows the % while one is unfinished.
+**Full refresh** saves the root, every browse list and facet page, and book data for
+offline navigation. Both ESP32-S3 boards (Pro and Classic) use PSRAM for the bulk
+catalog's TLS, JSON/indexes and HTTP body buffer. The C3/X3 uses bounded 20-row
+requests and an SD journal without PSRAM. Completed root/list pages require zero
+HTTP; search and downloads still need a connection.
 
-**Settings › BookOrbit › Home › Full refresh** does the same from settings; its value says when
-the catalog was last saved. The reader also refreshes the saved catalog by itself while asleep
-(with Wi-Fi in reach) every 7 days, or when the library changes. With a saved catalog, opening
-the catalog without Wi-Fi shows it from the card instead of giving up. Search and downloads still
-need a connection.
+Open Full refresh from Settings or hold the catalog's refresh control. Reopening
+shows the current run. It says “Waiting for your server” while connecting, “Waiting
+to save your library” when space in working RAM is temporarily unavailable, then
+“Full refresh · 20% · about 3 min left” as batches arrive. An unknown estimate is
+omitted. A real server failure pauses with its next retry time. Completion clearly
+says “Full refresh done at 16:02”. Running, waiting and paused views offer Cancel,
+Start over and Back; Done and Cancelled offer Start over and Back.
+
+On C3 tailnet boots the framebuffer is parked: live status paints wait until the
+network is released. Back pauses and checkpoints the run for foreground use;
+reopening Full refresh resumes it. Pro and Classic keep live progress and continue
+in the background.
+
+Memory waits keep Wi-Fi and the tunnel held. They do not become server errors or
+cycle Wi-Fi. Refresh work yields to reading and resumes at the next permitted
+network opportunity; cancelled work stops. The normal refresh and automatic saved
+catalog update paths remain separate from an explicit Full refresh.
 
 ## BookOrbit server certificate
 

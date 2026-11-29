@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "BulkCatalog.h"
 #if CROSSINK_TAILNET_ORBIFY_MIRROR
+#if !CROSSINK_TAILNET_TLS_PSRAM
+#include "SmallCatalog.inc"
+#else
 #include <HalStorage.h>
 #include <Logging.h>
 #include <WiFi.h>
@@ -39,13 +42,13 @@ class Arena final:public ArduinoJson::Allocator {
   size_t live=0,peak=0;
   void* allocate(size_t n) override {
     auto p=static_cast<Header*>(heap_caps_malloc(n+sizeof(Header),MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT));
-    if(!p)return nullptr;p->size=n;live+=n;peak=std::max(peak,live);return p+1;
+    if(!p){OrbifyHeap::noteBulkMemoryFailure();return nullptr;}p->size=n;live+=n;peak=std::max(peak,live);return p+1;
   }
   void deallocate(void* p) override {if(!p)return;auto base=static_cast<Header*>(p)-1;live-=base->size;heap_caps_free(base);}
   void* reallocate(void* p,size_t n) override {
     if(!p)return allocate(n);auto base=static_cast<Header*>(p)-1;const size_t old=base->size;
     auto result=static_cast<Header*>(heap_caps_realloc(base,n+sizeof(Header),MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT));
-    if(!result)return nullptr;result->size=n;live=live-old+n;peak=std::max(peak,live);return result+1;
+    if(!result){OrbifyHeap::noteBulkMemoryFailure();return nullptr;}result->size=n;live=live-old+n;peak=std::max(peak,live);return result+1;
   }
 };
 uint64_t treeBytes(const std::string& path) {
@@ -168,16 +171,17 @@ bool refresh(bool fresh,bool (*cancelled)(),const std::function<void(unsigned)>&
   catalog.observe=[](const orbify::bulk::Stats& s){OrbifyMirror::catalogProgress(s.listsDone,s.listsTotal,s.booksSaved);};
   const auto start=millis();
   const bool ok=catalog.refresh(owner(),[&](const std::string& path,JsonDocument& out){
-    if(!OrbifyHeap::roomForRequest("Full refresh"))return false;
+    if(!OrbifyHeap::roomForBulk())return false;
 #ifdef SIMULATOR
     // The simulator omits Tailscale. Inject its synchronous resolver-side
     // rememberServer/storePin NVS write, with ESP-IDF's cache-disabled stack rule.
     orbify_sim_flash::write();
 #endif
+    OrbifyHeap::logHeap("before bulk HTTP");
     fetching.store(xTaskGetCurrentTaskHandle());
     const bool result=BookOrbitCatalogClient::fetchBulk(path+(path.find("/manifest?")!=std::string::npos?"&deviceId="+orbify::bulk::encode(BookOrbitSyncClient::deviceId()):""),out);
-    fetching.store(nullptr);return result;
-  },[&]{return cancelled()||heap_caps_get_free_size(MALLOC_CAP_SPIRAM)<1024*1024;},progress,fresh,manual);
+    fetching.store(nullptr);OrbifyHeap::logHeap("after bulk HTTP and JSON");return result;
+  },[&]{if(heap_caps_get_free_size(MALLOC_CAP_SPIRAM)<1024*1024)OrbifyHeap::noteBulkMemoryFailure();return cancelled()||OrbifyHeap::bulkMemoryBlocked();},progress,fresh,manual);
   LOG_INF("ORB","Bulk catalog: ok=%d requests=%llu secondaryRequests=%llu bytes=%llu elapsedMs=%lu rows=%llu psramPeakBytes=%u bytesOnSD=%llu result=%s",ok,
     static_cast<unsigned long long>(catalog.stats.requests),static_cast<unsigned long long>(catalog.stats.seriesRequests),
     static_cast<unsigned long long>(catalog.stats.bytes),millis()-start,static_cast<unsigned long long>(catalog.stats.rows),
@@ -224,4 +228,5 @@ void patch(int64_t id,JsonObjectConst fields) {
 }
 void dropAll(){files.erase("bulk/");diskBytes.store(treeBytes(DIR));}
 }  // namespace OrbifyBulk
+#endif
 #endif

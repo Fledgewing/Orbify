@@ -37,6 +37,7 @@
 #include <CrossInkTailnetCuts.h>
 #include "network/SavedWifiConnect.h"
 #include "orbify/Quiet.h"
+#include "orbify/RefreshRunner.h"
 
 extern GfxRenderer renderer;  // main.cpp
 
@@ -287,6 +288,11 @@ extern "C" bool tailnet_display_render_gate(void) {
 
 extern "C" void tailnet_display_tick(void) {
   if (!s_parked.load()) return;
+#if CROSSINK_TAILNET_ORBIFY_MIRROR
+  // This asynchronous worker is busy even when the main/UI loop is idle.
+  // A memory wait must never trigger the parked-display Wi-Fi fallback.
+  if(OrbifyMirror::keepsParkedNetwork()){s_idle_since=millis();return;}
+#endif
   const uint32_t now = millis();
   if (now - s_last_tick > 250) s_idle_since = now;  // the main task was busy in between
   s_last_tick = now;

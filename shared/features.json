@@ -185,16 +185,16 @@
           "version": "xteink-v2.0.0.373+bookorbit.1-rc3"
         },
         "x3": {
-          "status": "missing",
-          "note": "Online catalog; no refreshed SD windows or BookSync offline paging",
-          "reason": "hardware: X3 flash gate; no PSRAM",
+          "status": "supported",
+          "note": "SD-backed exact 20-row pages and retained details, including every page saved by Full refresh",
+          "reason": null,
           "evidence": [
             {
-              "path": "xteink/tailnet/tailnet_build.py",
-              "line": 292
+              "path": "xteink/orbify/SmallCatalog.inc",
+              "line": 1
             }
           ],
-          "version": null
+          "version": "xteink-v2.0.0.373+bookorbit.1-rc3"
         }
       }
     },
@@ -205,7 +205,7 @@
       "platforms": {
         "android": {
           "status": "supported",
-          "note": "Refresh tap always refreshes normally; hold offers Full refresh; companion owns queued/active progress and completion stamps without timer-only failure; explicit resumes name saved progress once and repeated Full refresh taps show live status; the shared cache uses writer-selected WAL, bounded busy timeouts and prompt reader cleanup with silent saved-data fallback, missing acknowledgements warn once, and liveness queries back off; Full refresh joins an active incremental bulk run and displays its progress; firmware SD marker handling is independent of this companion worker; failed SQLite commits dispose the connection before another caller can reuse it; automatic failures keep one reasoned paused badge, back off from one to fifteen minutes and park after five retries; local indexing uses bounded batches and measured throughput and an overall estimate only when later-stage timings are known; reader wording shows local retry/completion times and keeps phase details internal; screen navigation retains the refresh; X4 route/heap readiness repair does not change the Android companion worker",
+          "note": "Refresh tap always refreshes normally; hold offers Full refresh; companion owns queued/active progress and completion stamps without timer-only failure; explicit resumes name saved progress once and repeated Full refresh taps show live status; the shared cache uses writer-selected WAL, bounded busy timeouts and prompt reader cleanup with silent saved-data fallback, missing acknowledgements warn once, and liveness queries back off; Full refresh joins an active incremental bulk run and displays its progress; firmware SD marker handling is independent of this companion worker; failed SQLite commits dispose the connection before another caller can reuse it; automatic failures keep one reasoned paused badge, back off from one to fifteen minutes and park after five retries; local indexing uses bounded batches and measured throughput and an overall estimate only when later-stage timings are known; reader wording shows local retry/completion times and keeps phase details internal; screen navigation retains the refresh; X4 route/heap readiness repair does not change the Android companion worker; build 942 memory allocation repair is firmware-only",
           "reason": null,
           "evidence": [
             {
@@ -217,7 +217,7 @@
         },
         "x4_pro": {
           "status": "supported",
-          "note": "Refreshed SD lists serve browser windows offline; live list, book and cover counts; finish-time BookSync stamp; runs in firmware without an Android companion or companion acknowledgement path; flash-safe internal worker stack; two unfinished attempts stop automatic resume once per incident, keeping books, settings and catalog generation bytes; the warning explains Full refresh recovery; explicit Full refresh resets both breakers and survives network boots, ordinary restarts and sleep sync; existing SD directories and marker I/O failures do not count as crashes; normal refresh can rebuild a quarantined catalog and clears the warning on success; worker waits for the server tunnel and catalog heap floor before requesting, uses reader wording with minutes-only estimates and completion/retry times, reopening attaches to the same run, terminal views offer only Start over/Back, and completed browse pages use saved indexes with zero HTTP",
+          "note": "Refreshed SD lists serve browser windows offline; live list, book and cover counts; finish-time BookSync stamp; runs in firmware without an Android companion or companion acknowledgement path; flash-safe internal worker stack; two unfinished attempts stop automatic resume once per incident, keeping books, settings and catalog generation bytes; the warning explains Full refresh recovery; explicit Full refresh resets both breakers and survives network boots, ordinary restarts and sleep sync; existing SD directories and marker I/O failures do not count as crashes; normal refresh can rebuild a quarantined catalog and clears the warning on success; worker waits for the server tunnel and catalog heap floor before requesting, uses reader wording with minutes-only estimates and completion/retry times, reopening attaches to the same run, terminal views offer only Start over/Back, and completed browse pages use saved indexes with zero HTTP; build 942 repair allocates TLS, JSON/indexes and bulk body buffer in PSRAM, gates on their actual pools, and keeps Wi-Fi during memory waits",
           "reason": "the shared SQLite WAL and resume-popup repair is Android-only: firmware uses the SD catalog, without a plugin/companion database",
           "evidence": [
             {
@@ -229,7 +229,7 @@
         },
         "x4": {
           "status": "supported",
-          "note": "Refreshed SD lists serve browser windows offline; live list, book and cover counts; finish-time BookSync stamp; runs in firmware without an Android companion or companion acknowledgement path; flash-safe internal worker stack; two unfinished attempts stop automatic resume once per incident, keeping books, settings and catalog generation bytes; the warning explains Full refresh recovery; explicit Full refresh resets both breakers and survives network boots, ordinary restarts and sleep sync; existing SD directories and marker I/O failures do not count as crashes; normal refresh can rebuild a quarantined catalog and clears the warning on success; worker waits for the server tunnel and catalog heap floor before requesting, uses reader wording with minutes-only estimates and completion/retry times, reopening attaches to the same run, terminal views offer only Start over/Back, and completed browse pages use saved indexes with zero HTTP",
+          "note": "Refreshed SD lists serve browser windows offline; live list, book and cover counts; finish-time BookSync stamp; runs in firmware without an Android companion or companion acknowledgement path; flash-safe internal worker stack; two unfinished attempts stop automatic resume once per incident, keeping books, settings and catalog generation bytes; the warning explains Full refresh recovery; explicit Full refresh resets both breakers and survives network boots, ordinary restarts and sleep sync; existing SD directories and marker I/O failures do not count as crashes; normal refresh can rebuild a quarantined catalog and clears the warning on success; worker waits for the server tunnel and catalog heap floor before requesting, uses reader wording with minutes-only estimates and completion/retry times, reopening attaches to the same run, terminal views offer only Start over/Back, and completed browse pages use saved indexes with zero HTTP; build 942 repair allocates TLS, JSON/indexes and bulk body buffer in PSRAM, gates on their actual pools, and keeps Wi-Fi during memory waits",
           "reason": "the shared SQLite WAL and resume-popup repair is Android-only: firmware uses the SD catalog, without a plugin/companion database",
           "evidence": [
             {
@@ -240,16 +240,16 @@
           "version": "xteink-v2.0.0.373+bookorbit.1-rc3"
         },
         "x3": {
-          "status": "missing",
-          "note": "X3 flash gate; no PSRAM",
-          "reason": "hardware: X3 flash gate and no PSRAM exclude the bulk catalog worker, its crash breakers and progress counts; Home sync keeps its finish-time stamp; Android companion acknowledgement and startup-repair recovery do not apply to firmware; the Android SQLite recovery and reader-worded retry/completion badge are companion/plugin paths; the route-wait/status repair applies to the bulk mirror, which this device does not build; the shared SQLite WAL and resume-popup repair is Android-only: firmware uses the SD catalog, without a plugin/companion database",
+          "status": "partial",
+          "note": "Bounded SD-journal Full refresh without PSRAM; memory waits retain the radio; Done and Cancelled have reader controls; reopening resumes retained work",
+          "reason": "hardware: the C3 parks its framebuffer while the tailnet runs, so live progress paints wait for network shutdown; host simulator captures show logical reader states, not physical C3 repaint acceptance; the shared SQLite WAL and resume-popup repair is Android-only: firmware uses the SD catalog, without a plugin/companion database",
           "evidence": [
             {
-              "path": "xteink/tailnet/tailnet_build.py",
-              "line": 295
+              "path": "xteink/orbify/SmallCatalog.inc",
+              "line": 1
             }
           ],
-          "version": null
+          "version": "xteink-v2.0.0.373+bookorbit.1-rc3"
         }
       }
     },
@@ -350,16 +350,16 @@
           "version": "xteink-v2.0.0.373+bookorbit.1-rc3"
         },
         "x3": {
-          "status": "missing",
-          "note": "X3 flash gate; no PSRAM",
-          "reason": "hardware: X3 flash gate; no PSRAM",
+          "status": "partial",
+          "note": "Back pauses the C3 refresh and retains its checkpoint; reopening resumes it",
+          "reason": "hardware: without PSRAM the tailnet and reader framebuffer cannot share working RAM; S3 boards continue in the background",
           "evidence": [
             {
-              "path": "xteink/tailnet/tailnet_build.py",
-              "line": 295
+              "path": "xteink/orbify/SmallCatalog.inc",
+              "line": 1
             }
           ],
-          "version": null
+          "version": "xteink-v2.0.0.373+bookorbit.1-rc3"
         }
       }
     },
@@ -417,16 +417,16 @@
           "version": "xteink-v2.0.0.373+bookorbit.1-rc3"
         },
         "x3": {
-          "status": "missing",
-          "note": "X3 flash gate; no PSRAM",
-          "reason": "hardware: X3 flash gate; no PSRAM",
+          "status": "partial",
+          "note": "Saved exact pages retained; explicit foreground refresh and Full refresh revalidate bounded pages",
+          "reason": "hardware: the C3 cannot keep its framebuffer beside the tailnet, so automatic background catalog work is not enabled while using foreground screens",
           "evidence": [
             {
-              "path": "xteink/tailnet/tailnet_build.py",
-              "line": 292
+              "path": "xteink/orbify/SmallCatalog.inc",
+              "line": 1
             }
           ],
-          "version": null
+          "version": "xteink-v2.0.0.373+bookorbit.1-rc3"
         }
       }
     },
@@ -484,16 +484,16 @@
           "version": "xteink-v2.0.0.373+bookorbit.1-rc3"
         },
         "x3": {
-          "status": "missing",
-          "note": "X3 flash gate; no PSRAM",
-          "reason": "hardware: X3 flash gate; no PSRAM",
+          "status": "supported",
+          "note": "Shared 64-bit SD budget includes replies and refresh journals",
+          "reason": null,
           "evidence": [
             {
-              "path": "xteink/tailnet/tailnet_build.py",
-              "line": 295
+              "path": "xteink/orbify/SmallCatalog.inc",
+              "line": 1
             }
           ],
-          "version": null
+          "version": "xteink-v2.0.0.373+bookorbit.1-rc3"
         }
       }
     },
@@ -548,8 +548,8 @@
         },
         "x3": {
           "status": "partial",
-          "note": "Live catalog covers; no retained BookSync cache/repair",
-          "reason": "hardware: cached cover path cut for flash/PSRAM",
+          "note": "Lazy cached cover path enabled with the SD cache; bounded Full refresh saves lists and details, not eager covers",
+          "reason": "deliberately deferred: Full refresh does not fetch every cover; covers remain lazy on all firmware profiles",
           "evidence": [
             {
               "path": "xteink/tailnet/tailnet_build.py",
@@ -4648,16 +4648,16 @@
           "version": "xteink-v2.0.0.373+bookorbit.1-rc3"
         },
         "x3": {
-          "status": "missing",
-          "note": "Matching BookSync setting compiled out for X3 flash/PSRAM profile",
-          "reason": "hardware: Matching BookSync setting compiled out for X3 flash/PSRAM profile",
+          "status": "partial",
+          "note": "Cache built in; no matching on/off control",
+          "reason": "gap — no reason",
           "evidence": [
             {
               "path": "xteink/tailnet/tailnet_build.py",
               "line": 295
             }
           ],
-          "version": null
+          "version": "xteink-v2.0.0.373+bookorbit.1-rc3"
         }
       },
       "settings_keys": [
@@ -4710,16 +4710,16 @@
           "version": "xteink-v2.0.0.373+bookorbit.1-rc3"
         },
         "x3": {
-          "status": "missing",
-          "note": "Matching BookSync setting compiled out for X3 flash/PSRAM profile",
-          "reason": "hardware: Matching BookSync setting compiled out for X3 flash/PSRAM profile",
+          "status": "partial",
+          "note": "Lazy covers; no matching save-every-cover toggle",
+          "reason": "gap — no reason",
           "evidence": [
             {
               "path": "xteink/tailnet/tailnet_build.py",
               "line": 295
             }
           ],
-          "version": null
+          "version": "xteink-v2.0.0.373+bookorbit.1-rc3"
         }
       },
       "settings_keys": [

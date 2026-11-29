@@ -95,7 +95,15 @@ bool tailnet_boot_runs_tailscale(void) { return false; }
 bool tailnet_prompt_dropped_network(void) { return false; }
 bool tailnet_download_progress_unpark(void) { return false; }
 bool tailnet_display_render_gate(void) { return true; }
-void tailnet_display_tick(void) {}
+#if CROSSINK_TAILNET_ORBIFY_MIRROR
+void orbify_sim_c3_park_tick(void);
+#endif
+void tailnet_display_tick(void) {
+#if CROSSINK_TAILNET_ORBIFY_MIRROR
+  if(std::getenv("ORBIFY_SIM_C3_PARKED"))orbify_sim_c3_park_tick();
+#endif
+}
+
 bool tailnet_display_ready(uint32_t) { return true; }
 void tailnet_catalog_connect(bool) {}
 int tailnet_catalog_result(void) { return TAILNET_CATALOG_REFUSED; }
