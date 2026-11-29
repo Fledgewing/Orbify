@@ -157,6 +157,11 @@ if re.search(r"^\s+(?:branches(?:-ignore)?|paths(?:-ignore)?):", pr_trigger, re.
 android_tests = reader_jobs.get("android", "")
 if "run: ./gradlew --no-daemon testDebugUnitTest </dev/null" not in android_tests or "inputs.platform || 'all'" not in android_tests:
     errors.append("release-tests: PRs must run the full companion JVM suite, as releases do")
+emulator = reader_jobs.get("android-emulator", "")
+if not all(piece in emulator for piece in ("name: stage 3 android emulator", "arch: x86_64", "api-level: 30", "--tag release", "--serial emulator-5554", "assembleDebug", "persist-credentials: false")):
+    errors.append("release-tests: real Android emulator stage must run every release scenario")
+if "android-emulator" not in reader_jobs.get("android-receipt", "").split("runs-on:")[0]:
+    errors.append("release-tests: passing Android receipts require the emulator stage")
 simulator = reader_jobs.get("xteink", "")
 if "run: orbify/xteink/scripts/apply.sh upstream" not in simulator or "inputs.platform || 'all'" not in simulator:
     errors.append("release-tests: simulator PR jobs must apply the complete overlay")

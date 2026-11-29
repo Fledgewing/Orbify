@@ -88,7 +88,7 @@ class Emulator:
         path.parent.mkdir(parents=True,exist_ok=True)
         path.write_bytes(self.adb("exec-out","screencap","-p"))
 
-def setup(device, apk, koreader, apksigner):
+def setup(device, apk, koreader, apksigner, *, release=False):
     # Reuse package.sh's version stamp, schema, credits and battery assets. This is the
     # debug counterpart of sideload-android.sh's APK install + whole plugin replacement.
     cert=subprocess.check_output([str(apksigner),"verify","--print-certs",str(apk)],text=True)
@@ -103,7 +103,7 @@ def setup(device, apk, koreader, apksigner):
     device.shell("am","force-stop","org.koreader.launcher")
     with tempfile.TemporaryDirectory() as directory:
         work=Path(directory)
-        subprocess.run(["bash",str(ROOT/"android/koreader/package.sh"),"shared",str(work/"plugin.zip")],check=True,capture_output=True)
+        subprocess.run(["bash",str(ROOT/"android/koreader/package.sh"), ("shared" if (ROOT/"shared/version.json").exists() else apk_version(apk)),str(work/"plugin.zip")],check=True,capture_output=True)
         with zipfile.ZipFile(work/"plugin.zip") as archive: archive.extractall(work)
         policy=work/"orbit.koplugin/ko/companion.lua"
         source=policy.read_text()
@@ -113,10 +113,10 @@ def setup(device, apk, koreader, apksigner):
         # The deterministic fixture clock must be shared by both halves of a grant.
         # Inject only into the staged emulator plugin; paint reads a memo, never a file.
         reminders=work/"orbit.koplugin/ko/library_reminders.lua"
-        text=reminders.read_text()
+        text=reminders.read_text() if reminders.exists() else ""
         text=text.replace("return (time.boottime and time.to_s(time.boottime()) or now_s())*1000", "return R.clockMemo or (time.boottime and time.to_s(time.boottime()) or now_s())*1000")
         text=text.replace('return Library.remindersCommand(op,args or {},done or function() end)', 'return Library.remindersCommand(op,args or {},function(result) R.clockMemo=result.clockElapsed or R.clockMemo;if done then done(result) end end)')
-        reminders.write_text(text)
+        if reminders.exists() and not release: reminders.write_text(text)
         device.shell("mkdir","-p","/sdcard/koreader/plugins","/sdcard/koreader/patches","/sdcard/Books")
         device.shell("rm","-rf","/sdcard/koreader/plugins/orbit.koplugin")
         device.push(work/"orbit.koplugin","/sdcard/koreader/plugins/")
@@ -135,6 +135,13 @@ def setup(device, apk, koreader, apksigner):
     device.push(Path(__file__).with_name("driver.lua"),"/sdcard/koreader/patches/2-booksync-e2e.lua")
     device.shell("settings","put","secure","immersive_mode_confirmations","confirmed")
     device.shell("am","start","-n","org.koreader.launcher/.MainActivity")
+
+def apk_version(apk):
+    # Main (0.11) predates shared/version.json; use the actual installed APK identity.
+    import os
+    aapt=Path(os.environ["ANDROID_HOME"])/"build-tools/34.0.0/aapt"
+    badging=subprocess.check_output([str(aapt),"dump","badging",str(apk)],text=True)
+    return re.search(r"versionName='([^']+)'",badging).group(1)
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
