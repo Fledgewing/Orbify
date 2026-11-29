@@ -2007,9 +2007,7 @@ def main(argv: list[str]) -> int:
     for name in names:
         artifacts = out / args.profile / name
         ctx = Context(args.profile, Simulator(program, artifacts, args.verbose), proxy, manifest, artifacts)
-        proxy.state.set_rules([])
-        with proxy.state.lock:
-            proxy.state.entries.clear()
+        proxy.state.reset()
         started = time.monotonic()
         verdict, detail = "PASS", ""
         with tempfile.TemporaryDirectory(prefix=f"orbify-{name}-") as tmp:

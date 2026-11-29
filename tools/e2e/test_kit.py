@@ -123,7 +123,13 @@ class ProxyTest(unittest.TestCase):
         self.assertEqual(get(f"{self.base}/__bofault/rules", method="POST", data=json.dumps(rules).encode())[0], 200)
 
     def entries(self):
-        return [json.loads(line) for line in get(f"{self.base}/__bofault/log")[1].decode().splitlines()]
+        # Reading the response body can beat the handler's final log write.
+        deadline = time.monotonic() + 2
+        while True:
+            entries = [json.loads(line) for line in get(f"{self.base}/__bofault/log")[1].decode().splitlines()]
+            if entries or time.monotonic() >= deadline:
+                return entries
+            time.sleep(0.005)
 
     def test_forwards_and_logs(self):
         status, body = get(f"{self.base}/api/v1/x?limit=50")
@@ -164,6 +170,15 @@ class ProxyTest(unittest.TestCase):
         get(f"{self.base}/__bofault/reset", method="POST", data=b"")
         self.assertEqual(get(f"{self.base}/x")[0], 200)
         self.assertEqual(len(self.entries()), 1)
+
+    def test_reset_discards_late_completion(self):
+        state = bofault.State(None)
+        _, old = state.pick("GET", "/old", {})
+        state.reset()
+        _, current = state.pick("GET", "/new", {})
+        state.record({"path": "/new"}, current)
+        state.record({"path": "/old"}, old)
+        self.assertEqual(state.entries, [{"path": "/new"}])
 
     def test_fault_fixtures_load(self):
         for path in sorted(FAULTS.glob("*.json")):

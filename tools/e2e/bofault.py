@@ -81,6 +81,7 @@ class State:
         self.lock = threading.Lock()
         self.rules: list[Rule] = []
         self.entries: list[dict] = []
+        self.generation = 0
         self.log_path = log_path
         if log_path:
             log_path.parent.mkdir(parents=True, exist_ok=True)
@@ -90,16 +91,24 @@ class State:
         with self.lock:
             self.rules = rules
 
-    def pick(self, method: str, path: str, query: dict[str, list[str]]) -> Rule | None:
+    def reset(self) -> None:
+        with self.lock:
+            self.generation += 1
+            self.rules = []
+            self.entries.clear()
+
+    def pick(self, method: str, path: str, query: dict[str, list[str]]) -> tuple[Rule | None, int]:
         with self.lock:
             for rule in self.rules:
                 if rule.matches(method, path, query) and rule.take():
-                    return rule
-        return None
+                    return rule, self.generation
+            return None, self.generation
 
-    def record(self, entry: dict) -> None:
+    def record(self, entry: dict, generation: int) -> None:
         line = json.dumps(entry, sort_keys=True)
         with self.lock:
+            if generation != self.generation:
+                return  # A completed response from before reset belongs to the old run.
             self.entries.append(entry)
             if self.log_path:
                 with self.log_path.open("a") as f:
@@ -134,9 +143,7 @@ def make_handler(state: State, upstream: urllib.parse.SplitResult):
                     text = "".join(json.dumps(e, sort_keys=True) + "\n" for e in state.entries)
                 return self._reply(200, text.encode(), "application/x-ndjson")
             if what == "reset" and self.command == "POST":
-                state.set_rules([])
-                with state.lock:
-                    state.entries.clear()
+                state.reset()
                 return self._reply(200, b'{"ok":true}')
             return self._reply(404, b'{"error":"unknown control request"}')
 
@@ -147,7 +154,7 @@ def make_handler(state: State, upstream: urllib.parse.SplitResult):
                 return self._control(body)
             parts = urllib.parse.urlsplit(self.path)
             query = urllib.parse.parse_qs(parts.query, keep_blank_values=True)
-            rule = state.pick(self.command, parts.path, query)
+            rule, generation = state.pick(self.command, parts.path, query)
             entry = {"t": round(time.time(), 3), "method": self.command, "path": parts.path,
                      "query": {k: v[0] if len(v) == 1 else v for k, v in query.items()},
                      "rule": rule.index if rule else None, "action": rule.action if rule else "forward"}
@@ -176,7 +183,7 @@ def make_handler(state: State, upstream: urllib.parse.SplitResult):
                 status, size = self._forward(body)
             finally:
                 entry.update(status=status, bytes=size, ms=round((time.monotonic() - started) * 1000))
-                state.record(entry)
+                state.record(entry, generation)
 
         def _forward(self, body: bytes) -> tuple[int, int]:
             conn = http.client.HTTPConnection(upstream.hostname, upstream.port or 80, timeout=600)
