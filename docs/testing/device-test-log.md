@@ -62,3 +62,10 @@ No inferred approvals have been added from those sources.
 | 2026-11-28 | v0.11.4-rc.2 | Android | M8C | booksync-naming | pass | BookSync naming approved | — |
 | 2026-11-28 | v0.11.4-rc.2 | Android | M8C | about-credit | pass with notes | BookOrbit credit should be boxed; in progress | — |
 | 2026-11-28 | v0.11.4-rc.2 | Android | M8C | sleep-wake | pass | Sleep/wake approved | — |
+| 2026-11-28 | xteink-v2.0.0.801+bookorbit.1 | X4 Pro | X4 Pro | x4-full-refresh | fail | No visible running/done state; reopening starts a new run; stuck at 0%; the bulk request fires before the tailnet is up and under heap pressure; fix in progress, worker fx-X4REF | [Fix #294](https://github.com/Fledgewing/BookSync/pull/294) |
+| 2026-11-28 | xteink-v2.0.0.801+bookorbit.1 | X4 Pro | X4 Pro | x4-lists-offline | fail | Lists/menus are very slow, and every second screen reloads without a Loading indicator; same fix in progress, worker fx-X4REF | [Fix #294](https://github.com/Fledgewing/BookSync/pull/294) |
+| 2026-11-28 | xteink-v2.0.0.801+bookorbit.1 | X4 Pro | X4 Pro | x4-normal-refresh | pass | Normal refresh approved; does not approve Full refresh | — |
+| 2026-11-28 | xteink-v2.0.0.801+bookorbit.1 | X4 Pro | X4 Pro | sleep-wake | pass | X4 sleep/wake approved | — |
+| 2026-11-28 | xteink-v2.0.0.801+bookorbit.1 | X4 Pro | X4 Pro | x4-position-sync | pass | X4 position sync approved | — |
+| 2026-11-28 | xteink-v2.0.0.801+bookorbit.1 | X4 Pro | X4 Pro | reading-status-bar | pass | X4 status strip approved | — |
+| 2026-11-28 | xteink-v2.0.0.801+bookorbit.1 | X4 Pro | X4 Pro | x4-update-channel | pass | X4 update channel approved | — |

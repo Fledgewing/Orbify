@@ -2270,7 +2270,7 @@
     },
     {
       "id": "x4-lists-offline",
-      "test": "On an X4 after Full refresh, turn Wi-Fi off and page Home/catalog/author/series lists forward and back. Cached pages draw immediately without a stuck Loading screen.",
+      "test": "On an X4 after Full refresh, turn Wi-Fi off and traverse/reopen Home, catalog, author and series lists and menus. Cached screens draw promptly without alternate-screen reloads; genuine cache misses show a visible Loading indicator instead of blocking without feedback.",
       "platforms": [
         "X4 Pro",
         "X4"
@@ -2298,7 +2298,9 @@
           "xteink/overlay/patches/v2.0/*home*",
           "xteink/orbify/Quiet*",
           "xteink/orbify/core/ReadingQuiet*",
-          "xteink/overlay/patches/v2.0/*integration*"
+          "xteink/overlay/patches/v2.0/*integration*",
+          "xteink/overlay/patches/v2.0/*menu*",
+          "xteink/overlay/patches/v2.0/*settings*"
         ],
         "X4": [
           "tools/upstreams.lock",
@@ -2322,7 +2324,9 @@
           "xteink/overlay/patches/v2.0/*home*",
           "xteink/orbify/Quiet*",
           "xteink/orbify/core/ReadingQuiet*",
-          "xteink/overlay/patches/v2.0/*integration*"
+          "xteink/overlay/patches/v2.0/*integration*",
+          "xteink/overlay/patches/v2.0/*menu*",
+          "xteink/overlay/patches/v2.0/*settings*"
         ]
       }
     },
@@ -2379,6 +2383,130 @@
           "tools/*feed*",
           "shared/release-signing.json",
           "shared/withdrawn*.json"
+        ]
+      }
+    },
+    {
+      "id": "x4-normal-refresh",
+      "test": "On an X4, use ordinary Refresh (not Full refresh), wait for completion and reopen the saved view. The view updates normally without a stuck run, reboot or loss of cached content.",
+      "platforms": [
+        "X4 Pro",
+        "X4"
+      ],
+      "paths": {
+        "X4 Pro": [
+          "tools/upstreams.lock",
+          "shared/settings/**",
+          "shared/settings*.json",
+          "xteink/scripts/apply.sh",
+          "xteink/overlay/platformio*.ini",
+          "xteink/tailnet/**",
+          "xteink/orbify/Settings*",
+          "xteink/firmware",
+          ".gitmodules",
+          "xteink/orbify/*Catalog*",
+          "xteink/orbify/Catalog*.inc",
+          "xteink/orbify/CacheStore*",
+          "xteink/orbify/core/*Catalog*",
+          "xteink/orbify/core/LocalFirst*",
+          "xteink/orbify/core/SeriesCard*",
+          "xteink/overlay/patches/v2.0/*catalog*",
+          "xteink/overlay/patches/v2.0/*cache*",
+          "xteink/overlay/patches/v2.0/*list*",
+          "xteink/orbify/*Refresh*",
+          "xteink/orbify/Refresh*.h",
+          "xteink/orbify/core/*Refresh*",
+          "xteink/overlay/patches/v2.0/*refresh*",
+          "xteink/orbify/Quiet*",
+          "xteink/orbify/core/ReadingQuiet*",
+          "xteink/overlay/patches/v2.0/*integration*"
+        ],
+        "X4": [
+          "tools/upstreams.lock",
+          "shared/settings/**",
+          "shared/settings*.json",
+          "xteink/scripts/apply.sh",
+          "xteink/overlay/platformio*.ini",
+          "xteink/tailnet/**",
+          "xteink/orbify/Settings*",
+          "xteink/firmware",
+          ".gitmodules",
+          "xteink/orbify/*Catalog*",
+          "xteink/orbify/Catalog*.inc",
+          "xteink/orbify/CacheStore*",
+          "xteink/orbify/core/*Catalog*",
+          "xteink/orbify/core/LocalFirst*",
+          "xteink/orbify/core/SeriesCard*",
+          "xteink/overlay/patches/v2.0/*catalog*",
+          "xteink/overlay/patches/v2.0/*cache*",
+          "xteink/overlay/patches/v2.0/*list*",
+          "xteink/orbify/*Refresh*",
+          "xteink/orbify/Refresh*.h",
+          "xteink/orbify/core/*Refresh*",
+          "xteink/overlay/patches/v2.0/*refresh*",
+          "xteink/orbify/Quiet*",
+          "xteink/orbify/core/ReadingQuiet*",
+          "xteink/overlay/patches/v2.0/*integration*"
+        ]
+      }
+    },
+    {
+      "id": "x4-position-sync",
+      "test": "On an X4, read forward, sleep and wake, then sync with another reader and reopen the book. The expected saved position is restored and progress syncs without an unsolicited reading interruption.",
+      "platforms": [
+        "X4 Pro",
+        "X4"
+      ],
+      "paths": {
+        "X4 Pro": [
+          "tools/upstreams.lock",
+          "shared/settings/**",
+          "shared/settings*.json",
+          "xteink/scripts/apply.sh",
+          "xteink/overlay/platformio*.ini",
+          "xteink/tailnet/**",
+          "xteink/orbify/Settings*",
+          "xteink/firmware",
+          ".gitmodules",
+          "xteink/orbify/Sleep*",
+          "xteink/orbify/Wifi*",
+          "xteink/overlay/patches/v2.0/*sleep*",
+          "xteink/overlay/patches/v2.0/*wake*",
+          "xteink/orbify/Quiet*",
+          "xteink/orbify/core/ReadingQuiet*",
+          "xteink/overlay/patches/v2.0/*integration*",
+          "xteink/orbify/OrbiSmartSync*",
+          "xteink/orbify/BookOrbitBackgroundSync*",
+          "xteink/orbify/core/OrbiSmart*",
+          "xteink/orbify/core/SleepSyncDeadline*",
+          "xteink/overlay/patches/v2.0/*sync*",
+          "xteink/overlay/patches/v2.0/*position*",
+          "xteink/overlay/patches/v2.0/*progress*"
+        ],
+        "X4": [
+          "tools/upstreams.lock",
+          "shared/settings/**",
+          "shared/settings*.json",
+          "xteink/scripts/apply.sh",
+          "xteink/overlay/platformio*.ini",
+          "xteink/tailnet/**",
+          "xteink/orbify/Settings*",
+          "xteink/firmware",
+          ".gitmodules",
+          "xteink/orbify/Sleep*",
+          "xteink/orbify/Wifi*",
+          "xteink/overlay/patches/v2.0/*sleep*",
+          "xteink/overlay/patches/v2.0/*wake*",
+          "xteink/orbify/Quiet*",
+          "xteink/orbify/core/ReadingQuiet*",
+          "xteink/overlay/patches/v2.0/*integration*",
+          "xteink/orbify/OrbiSmartSync*",
+          "xteink/orbify/BookOrbitBackgroundSync*",
+          "xteink/orbify/core/OrbiSmart*",
+          "xteink/orbify/core/SleepSyncDeadline*",
+          "xteink/overlay/patches/v2.0/*sync*",
+          "xteink/overlay/patches/v2.0/*position*",
+          "xteink/overlay/patches/v2.0/*progress*"
         ]
       }
     }
