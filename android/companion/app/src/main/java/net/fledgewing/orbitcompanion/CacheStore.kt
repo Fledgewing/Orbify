@@ -5,7 +5,7 @@ import java.io.File
 /**
  * The offline cache's database (docs/design/sqlite-cache.md): one SQLite file,
  * koreader/settings/orbit-cache/orbit.db, that the companion alone writes and the plugin reads
- * read-only (ko/store.lua). Rollback journal, never WAL. Lists reference books by id, so a book is
+ * read-only (ko/store.lua). WAL allows concurrent process readers. Lists reference books by id, so a book is
  * stored once however many lists name it. Values are the cache's Lua literal format
  * ([LuaValue.encode]), as blobs.
  *
@@ -25,7 +25,7 @@ class CacheStore(val root: File, private val log: (String) -> Unit = { OLog.i(it
         val v = s.pragma("user_version")?.toIntOrNull() ?: 0
         if (v != VERSION && v != 0) {
             s.close()
-            listOf(FILE, "$FILE-journal").forEach { File(root, it).delete() }
+            listOf(FILE, "$FILE-journal", "$FILE-wal", "$FILE-shm").forEach { File(root, it).delete() }
             s = CacheSql(open(file), this) { failed -> if (sql === failed) sql = null }
         }
         if (v != VERSION) {
@@ -268,7 +268,7 @@ class CacheStore(val root: File, private val log: (String) -> Unit = { OLog.i(it
 
     fun dropEntry(key: String) = db().exec("DELETE FROM entries WHERE key = ?", u(key))
 
-    /** Reusable SQLite pages and the transient rollback journal are not cache growth.
+    /** Reusable SQLite pages and the transient journal/WAL are not cache growth.
      * Charging them repeatedly prevented a smaller replacement generation from ever starting. */
     fun fileBytes(): Long {
         val pages = db().pragma("page_count")?.toLongOrNull() ?: 0L
@@ -278,12 +278,18 @@ class CacheStore(val root: File, private val log: (String) -> Unit = { OLog.i(it
     }
 
     fun reclaimStorage() {
-        val allocated = file.length()
+        // WAL may contain pages not yet reflected in the main file's length.
+        val allocated = (db().pragma("page_count")?.toLongOrNull() ?: 0L) *
+            (db().pragma("page_size")?.toLongOrNull() ?: 4096L)
         val live = fileBytes()
         log("storage: database allocated=$allocated live=$live reusable=${maxOf(0L, allocated-live)}")
         // Only the companion writer calls this, outside a transaction. Avoid rewriting
         // a healthy database on every count; native books are outside this database.
-        if (allocated - live >= maxOf(16L * 1024 * 1024, allocated / 4)) db().exec("VACUUM")
+        if (allocated - live >= maxOf(16L * 1024 * 1024, allocated / 4)) {
+            db().exec("VACUUM")
+            // Opportunistic only: never wait for plugin snapshots to release their WAL frames.
+            db().pragma("wal_checkpoint(PASSIVE)")
+        }
     }
 
     /** A complete bulk generation supersedes the old combinatorial list crawl. */

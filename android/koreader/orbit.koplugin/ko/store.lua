@@ -34,8 +34,9 @@ end
 function Store.conn(owner)
     local conn, err = Db.conn(Store.path())
     if not conn then return nil, err end
-    local okv, v = pcall(conn.rowexec, conn, "PRAGMA user_version")
+    local okv, v = pcall(Db.rows, conn, "PRAGMA user_version")
     if not okv then return nil, v end
+    v = v[1] and v[1][1]
     if tonumber(Db.value(v)) ~= Store.VERSION then return nil, "version " .. tostring(Db.value(v)) end
     if owner then
         local oko, o = pcall(Store.meta, conn, "owner")
@@ -50,8 +51,9 @@ local function within(owner, what, fn)
     local while_reading = Db.pid() == Store.ui_pid and not (OC and OC.child) and reading and reading()
     if while_reading and not OC._dir then return nil end
     local memo_key = Store.path() .. "|" .. tostring(owner) .. "|" .. what
+    local function contention(err) return Db.code(err) == "busy" or Db.code(err) == "locked" end
     local function fallback(err)
-        if Db.code(err) == "busy" or Db.code(err) == "locked" then
+        if contention(err) then
             local m = Store.memo[memo_key]
             if m then return m[1], m[2] end
         end
@@ -66,15 +68,22 @@ local function within(owner, what, fn)
     end
     local conn, err = Store.conn(owner)
     if not conn then
-        if err ~= "missing" and Store.last_err ~= tostring(err) then log("store:", what, "not read:", tostring(err)) end
+        if err ~= "missing" and not contention(err) and Store.last_err ~= tostring(err) then log("store:", what, "not read:", tostring(err)) end
         Store.last_err = tostring(err)
         return fallback(err)
     end
-    local okb = pcall(conn.exec, conn, "BEGIN")
+    local okb, begin_err = pcall(Db.rows, conn, "BEGIN")
+    if not okb then return fallback(begin_err) end
     local okf, r1, r2 = pcall(fn, conn)
-    if okb then pcall(conn.exec, conn, "COMMIT") end
+    local oke, end_err = pcall(Db.rows, conn, okf and "COMMIT" or "ROLLBACK")
+    if not oke then
+        -- Never carry a failed snapshot into the next UI event.
+        pcall(Db.rows, conn, "ROLLBACK")
+        Db.close(Store.path())
+        return fallback(end_err)
+    end
     if not okf then
-        log("store:", what, "failed:", (tostring(r1):gsub("\n.*", "")))
+        if not contention(r1) then log("store:", what, "failed:", (tostring(r1):gsub("\n.*", ""))) end
         return fallback(r1)
     end
     Store.last_err = nil
@@ -89,25 +98,7 @@ local function within(owner, what, fn)
 end
 
 -- Rows of a prepared query: { row, ... }, each { col1, col2, ... } as Lua values (blobs as strings).
-local function rows(conn, sql, ...)
-    local st = conn:prepare(sql)
-    local args = { n = select("#", ...), ... }
-    local okr, result = pcall(function()
-        if args.n > 0 then st:bind(unpack(args, 1, args.n)) end
-        local out, ncol = {}, st:_ncol()
-        while true do
-            local r = st:step()
-            if not r then break end
-            local row = {}
-            for i = 1, ncol do row[i] = txt(r[i]) end
-            table.insert(out, row)
-        end
-        return out
-    end)
-    st:close()
-    if not okr then error(result, 0) end
-    return result
-end
+local rows = Db.rows
 Store.rows = rows
 
 function Store.meta(conn, k)
