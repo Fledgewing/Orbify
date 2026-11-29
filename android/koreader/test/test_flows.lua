@@ -7152,6 +7152,15 @@ test("About: the locked menu shows every shared credit paragraph and the project
     f:close()
     for _, text in ipairs(credits.paragraphs) do ok(widget.text:find(text, 1, true), text) end
     ok(widget.text:find(credits.url, 1, true), "visible project URL")
+    eq(widget.text_format, "html", "native HTML viewer outlines the credit")
+    local box = assert(widget.text:match('<div style="border:.-</div>'))
+    ok(box:find("<b>BookOrbit</b>", 1, true), "named upstream credit")
+    for i = 2, 4 do ok(box:find(credits.paragraphs[i], 1, true), "upstream notice inside outline") end
+    ok(not box:find(credits.paragraphs[5], 1, true), "BookSync licence outside outline")
+    local outside = widget.text:gsub('<div style="border:.-</div>', "")
+    ok(outside:find("BookSync is an independent project and isn't affiliated with any of the book servers it works with.", 1, true), "server-neutral disclaimer")
+    ok(not outside:find("BookOrbit", 1, true), "BookOrbit named only inside its credit box")
+    ok(widget.text:find(credits.paragraphs[5], 1, true) < widget.text:find('<div style="border:', 1, true), "BookSync licence above outline")
     ok(not widget.text:lower():find("powered by", 1, true), "no misleading credit")
 end)
 

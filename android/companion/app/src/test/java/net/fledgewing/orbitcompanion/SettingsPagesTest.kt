@@ -69,6 +69,18 @@ class SettingsPagesTest {
         val paragraphs = credits.getJSONArray("paragraphs")
         for (i in 0 until paragraphs.length()) assertTrue(texts(about).contains(paragraphs.getString(i)))
         assertFalse(texts(about).any { it.contains("powered by", ignoreCase = true) })
+        val notice = tagged(about, "bookorbit-notice")!!
+        val noticeText = all(notice).filterIsInstance<TextView>().map { it.text.toString() }
+        assertTrue(noticeText.contains("BookOrbit"))
+        for (i in 1..3) assertTrue(noticeText.contains(paragraphs.getString(i)))
+        assertFalse(noticeText.contains(paragraphs.getString(4)))
+        val outsideText = all(about.window.decorView).filterIsInstance<TextView>()
+            .filterNot { it in all(notice) }.map { it.text.toString() }
+        assertTrue(outsideText.contains("BookSync is an independent project and isn't affiliated with any of the book servers it works with."))
+        assertFalse(outsideText.any { it.contains("BookOrbit") })
+        val parent = notice.parent as ViewGroup
+        val licence = all(parent).filterIsInstance<TextView>().first { it.text.toString() == paragraphs.getString(4) }
+        assertTrue(parent.indexOfChild(licence) < parent.indexOfChild(notice))
         tagged(about, "bookorbit-credit")!!.performClick()
         val link = shadowOf(about).nextStartedActivity
         assertEquals(Intent.ACTION_VIEW, link.action)

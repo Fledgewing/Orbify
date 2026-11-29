@@ -119,6 +119,8 @@ local NEEDS = {
     { "frontend/apps/reader/readerui.lua", { { "doc_props", F } } },
     { "frontend/ui/widget/inputdialog.lua", { "getInputText", "onShowKeyboard" } },
 }
+-- The About notice uses TextViewer's HTML mode for the outlined upstream credit.
+table.insert(NEEDS, { "frontend/ui/widget/textviewer.lua", { { "text_format", F }, { "html_text_formats", F } } })
 -- Widgets the plugin builds with: each module must still exist.
 for _, w in ipairs({ "infomessage", "textviewer", "confirmbox", "button", "container/bottomcontainer",
     "container/framecontainer", "horizontalgroup", "horizontalspan", "linewidget", "textboxwidget",
