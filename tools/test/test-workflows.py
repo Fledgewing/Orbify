@@ -175,6 +175,30 @@ for name, job in [("Android sign", release_jobs["sign"]), ("firmware dispatch", 
     if "!cancelled()" not in job:
         errors.append(name + ": cancellation must prevent publication")
 
+# Artifact-only unified builds must exercise the pinned owned source on the same SHA.
+owned = (root / '.github/workflows/firmware-012.yml').read_text()
+owned_jobs = jobs_of(owned)
+firmware_test = release_jobs.get('firmware-test', '')
+for required in ("!inputs.publish", "needs.plan.outputs.unified == 'true'",
+                 'uses: ./.github/workflows/firmware-012.yml',
+                 'ref: ${{ needs.plan.outputs.sha }}', 'test_run: ${{ github.run_number }}'):
+    if required not in firmware_test:
+        errors.append('release: unified test builds must call pinned owned firmware: ' + required)
+for required in ('workflow_call:', 'branches: [feature/0.12, feature/0.12.1]',
+                 'ref: ${{ inputs.ref || github.sha }}', 'submodules: recursive',
+                 'working-directory: xteink/firmware',
+                 'BOOKSYNC_VERSION_FILE: ${{ github.workspace }}/shared/version.json',
+                 'BOOKSYNC_TEST_RUN: ${{ inputs.test_run || github.run_number }}',
+                 'firmware-${{ matrix.environment }}-${{ steps.package.outputs.version }}',
+                 '"$bin.sha256"', '.parttable', 'FIRMWARE-COMMIT',
+                 'python3 test/simulator/boot.py "$BUILD_ENV"'):
+    if required not in owned:
+        errors.append('owned firmware: missing test-build contract: ' + required)
+if 'minimum_free_bytes' not in (root / 'tools/firmware/budgets.json').read_text():
+    errors.append('owned firmware: shared reserve must remain enforced')
+if 'tools/firmware/size_report.py' not in owned_jobs.get('build', ''):
+    errors.append('owned firmware: every device build must enforce shared size reserve')
+
 if errors:
     print("\n".join(errors), file=sys.stderr)
     sys.exit(1)

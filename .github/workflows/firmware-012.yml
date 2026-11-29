@@ -2,9 +2,20 @@ name: BookSync 0.12 firmware
 
 on:
   pull_request:
-    branches: [feature/0.12]
+    branches: [feature/0.12, feature/0.12.1]
   push:
-    branches: [feature/0.12]
+    branches: [feature/0.12, feature/0.12.1]
+
+  workflow_call:
+    inputs:
+      ref:
+        description: Immutable integration commit to build
+        required: true
+        type: string
+      test_run:
+        description: Parent run number for the nonpublishable firmware identity
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -35,6 +46,7 @@ jobs:
       - name: Check out BookSync and pinned firmware
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.ref || github.sha }}
           submodules: recursive
           persist-credentials: false
 
@@ -71,6 +83,8 @@ jobs:
         working-directory: xteink/firmware
         env:
           BUILD_ENV: ${{ matrix.environment }}
+          BOOKSYNC_VERSION_FILE: ${{ github.workspace }}/shared/version.json
+          BOOKSYNC_TEST_RUN: ${{ inputs.test_run || github.run_number }}
         run: |
           set -euo pipefail
           pio run -j 2 -e "$BUILD_ENV" 2>&1 | tee "$BUILD_ENV.log"
@@ -84,6 +98,46 @@ jobs:
             --bin "xteink/firmware/.pio/build/$BUILD_ENV/firmware.bin" \
             --log "xteink/firmware/$BUILD_ENV.log" --out "reports/$BUILD_ENV"
           cat "reports/$BUILD_ENV/size.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Run owned simulator acceptance
+        if: contains(matrix.environment, 'simulator')
+        working-directory: xteink/firmware
+        env:
+          BUILD_ENV: ${{ matrix.environment }}
+        run: python3 test/simulator/boot.py "$BUILD_ENV"
+
+      - name: Package device images for the sideload helper
+        id: package
+        if: matrix.environment == 'x4-pro' || matrix.environment == 'x4-classic' || matrix.environment == 'default'
+        env:
+          BUILD_ENV: ${{ matrix.environment }}
+          BOOKSYNC_TEST_RUN: ${{ inputs.test_run || github.run_number }}
+        run: |
+          set -euo pipefail
+          version="$(python3 tools/booksync-version.py version)"
+          version="${version%%-*}-0.test.$BOOKSYNC_TEST_RUN"
+          case "$BUILD_ENV" in
+            default) stem=firmware-x3-x4 ;;
+            *) stem="firmware-$BUILD_ENV" ;;
+          esac
+          build="xteink/firmware/.pio/build/$BUILD_ENV"
+          mkdir -p dist
+          bin="$stem-v$version.bin"
+          cp "$build/firmware.bin" "dist/$bin"
+          strings "dist/$bin" | grep -F "$version" > /dev/null
+          (cd dist && sha256sum "$bin" > "$bin.sha256")
+          cp "$build/partitions.bin" "dist/${bin%.bin}.parttable"
+          gzip -6 -c "$build/firmware.elf" > "dist/${bin%.bin}.elf.gz"
+          git rev-parse HEAD > dist/BOOKSYNC-COMMIT
+          git -C xteink/firmware rev-parse HEAD > dist/FIRMWARE-COMMIT
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.package.outcome == 'success'
+        with:
+          name: firmware-${{ matrix.environment }}-${{ steps.package.outputs.version }}
+          path: dist/
+          if-no-files-found: error
 
       - name: Upload build artifacts and size reports
         if: always()

@@ -26,7 +26,8 @@ INPUTS = {
 }
 for platform in FIRMWARE:
     INPUTS[platform] = ("xteink/", "tools/upstreams.lock", ".github/actions/pio-setup/",
-                        ".github/workflows/xteink.yml", "tools/xteink-feed.py")
+                        ".github/workflows/xteink.yml", ".github/workflows/firmware-012.yml",
+                        "tools/firmware/", "tools/xteink-feed.py")
 
 def fingerprints(root=ROOT):
     entries = subprocess.check_output(["git", "ls-files", "--stage", "-z"], cwd=root).split(b"\0")
