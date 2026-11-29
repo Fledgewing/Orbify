@@ -573,9 +573,9 @@ jobs:
   # The readers' update feed: the newest stable and the newest pre-release xteink-v release,
   # reduced to what the updater reads (tag, pre-release flag, assets with size and digest).
   feed:
-    # Give every refresh its own group so a pending feed job is never replaced.
+    # Serialize read/modify/write so a concurrent refresh cannot restore an old stable head.
     concurrency:
-      group: xteink-feed-${{ github.run_id }}
+      group: xteink-feed
       cancel-in-progress: false
     needs: [resolve, publish]
     if: ${{ always() && (needs.publish.result == 'success' || inputs.feed_only) }}

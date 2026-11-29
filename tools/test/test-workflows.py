@@ -65,6 +65,20 @@ for _unsafe_group in (
     assert not run_unique_non_pr_group(_unsafe_group), _unsafe_group
 
 
+# Existing release/feed mutexes and legacy CI blocks retain their base behavior.
+# They intentionally allow a newer pending run to replace an older one.
+PRESERVED_CONCURRENCY = {
+    ('android-feed.yml', ''): 'concurrency:\n  group: android-release-feed\n  cancel-in-progress: false\n',
+    ('release.yml', ''): "concurrency:\n  group: release-${{ (github.event_name == 'workflow_dispatch' && !inputs.publish) && format('test-{0}', github.run_id) || (github.event.inputs.tag || github.ref_name) }}\n  cancel-in-progress: false\n",
+    ('xteink.yml', 'feed'): '    concurrency:\n      group: xteink-feed\n      cancel-in-progress: false\n',
+}
+
+
+def concurrency_block(text):
+    match = re.search(r"(?m)^([ ]*)concurrency:\n(?:\1  .*\n)+", text)
+    return match.group() if match else None
+
+
 for f in files:
     rel = f.relative_to(root)
     text = f.read_text()
@@ -90,11 +104,14 @@ for f in files:
     if f.parent.name != "workflows":
         continue
     top = text.split("\njobs:", 1)[0]
-    # Cover workflow and job concurrency, including non-PR-only workflows.
-    for group in re.findall(r"(?m)^ *concurrency:\n +group: (.+)$", text):
-        if not run_unique_non_pr_group(group):
-            errors.append(f"{rel}: every concurrency group must be run-unique for non-PR events")
-    if "\n  pull_request:" in top:
+    scopes = {"": top + "\n", **jobs_of(text)}
+    for (workflow, job), expected in PRESERVED_CONCURRENCY.items():
+        if f.name == workflow and concurrency_block(scopes.get(job, "")) != expected:
+            errors.append(f"{rel}: existing concurrency for {job or 'workflow'} must stay serialized exactly as on base")
+    # Only newly added PR-check blocks use run-unique non-PR groups. Release/feed
+    # workflows and pre-existing CI blocks keep the mutexes pinned above.
+    if ("\n  pull_request:" in top and f.name not in {"release.yml", "android-feed.yml"}
+            and (f.name, "") not in PRESERVED_CONCURRENCY):
         group = re.search(r"^concurrency:\n  group: (.+)$", top, re.M)
         if not group or not run_unique_non_pr_group(group.group(1)):
             errors.append(f"{rel}: PR CI concurrency must use a run-unique group for non-PR events")
