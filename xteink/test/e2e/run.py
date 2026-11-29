@@ -575,7 +575,9 @@ def full_refresh_quarantine_settings_network(ctx: Context, tmp: Path) -> None:
 
 @scenario(*X4S)
 def full_refresh_network_restart_and_sleep(ctx: Context, tmp: Path) -> None:
-    card, folder, home, *_ = quarantined_refresh_card(ctx, tmp)
+    card, folder, home, path, *_ = quarantined_refresh_card(ctx, tmp)
+    card.open_book(path)
+    card.sync_on_sleep()
     # Begin real work, then cancel back to Home while its first manifest is
     # delayed. The orderly restart drains that worker. Low heap after Wi-Fi
     # keeps the request pending on Home and through the sleep-sync boot.
@@ -592,7 +594,7 @@ def full_refresh_network_restart_and_sleep(ctx: Context, tmp: Path) -> None:
     else:
         script = "3000:DOWN:120;4500:CONFIRM:1300"
     paused = ctx.sim.run(card, "requested-network-restart", script=script,
-                         after_reboot="1000:BACK:120", timeout_s=18, env=tight)
+                         timeout_s=45, env={**tight,"ORBIFY_SIM_REBOOT_SCRIPTS":"1000:BACK:120|2500:POWER:120"})
     after(paused.output, "Minimal network boot ready: target=36")
     after(paused.output, "Home refresh: Full refresh continues in background")
     after(after(paused.output, "Home refresh: Full refresh continues in background"), "Entering activity: Home")
@@ -601,15 +603,11 @@ def full_refresh_network_restart_and_sleep(ctx: Context, tmp: Path) -> None:
     assert (folder / "mirror.request").exists()
     assert not (folder / "mirror.request.crashed").exists()
     assert not (folder / "refresh-boot.inflight").exists()
-    # The resumed partial catalog can finish in under a second. Apply the
-    # floor from boot here so it stays pending until the sleep-sync target,
-    # rather than racing the worker against the scripted Power press.
-    slept = sleep_sync(ctx, card, "requested-sleep",
-                       env={**SDFAT, "ORBIFY_SIM_HEAP": "0:10000/6000"})
-    after(slept.output, "Minimal network boot ready: target=33")
-    assert slept.returncode == 0
-    assert (folder / "mirror.request").exists()
-    assert not (folder / "refresh-boot.inflight").exists()
+    # Power ends this activation through the real restart/sleep drain. A
+    # memory wait now stays alive; killing its process would be a real crash.
+    after(paused.output,"Restarting into the BookOrbit sleep sync")
+    after(paused.output,"Minimal network boot ready: target=33")
+    assert paused.returncode==0
     ctx.faults([{"match": {"path": "/plugin/catalog/"}, "action": "delay", "ms": 400}])
     resumed = ctx.sim.run(card, "resumed-home-network", boot_target=NetworkBootTarget.HOME_REFRESH,
                           timeout_s=100, env={**SDFAT, "ORBIFY_SIM_QUIT_BULK_DONE": "1"})
@@ -991,6 +989,19 @@ def heap_floor_waits(ctx: Context, tmp: Path) -> None:
     assert root, "the mirror never started"
     later = [e for e in ctx.requests("/plugin/catalog/") if e["t"] > root[0]["t"]]
     assert not later, f"requests opened under the floor: {[e['path'] for e in later][:5]}"
+
+
+@scenario(*X4S)
+def sync_internal_reserve(ctx: Context, tmp: Path) -> None:
+    """Strict PSRAM TLS still rejects a sync below its internal request reserve."""
+    card=ctx.card(tmp)
+    path=card.add_book(ctx.source("eob_series_middle"))
+    card.open_book(path);card.progress(path,4,0,1)
+    run=ctx.sim.run(card,"below-sync-reserve",script="3000:POWER:120;9000:QUIT",
+        timeout_s=15,choice="upload",env={"ORBIFY_SIM_HEAP":"w0:11000/6000"})
+    after(run.output,"Insufficient heap for sync request:")
+    after(run.output,"need 12288")
+    assert not ctx.requests(),"sync opened HTTP below its internal reserve"
 
 
 @scenario(*X4S)

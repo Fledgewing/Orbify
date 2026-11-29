@@ -189,9 +189,9 @@ SWITCHES = {
     "TAILNET_PARK_DURING_CONNECT":        (1,      0,      0),      # live catalog: cached start kept, else control parked + restart
     # --- CrossInk patches 0004 (memory cuts, include/CrossInkTailnetCuts.h) and 0005 (WiFi join).
     # BookOrbit sync: a new TLS session needs this much free heap (0 = upstream's 55000)...
-    # The X4s: 20000, their wolfSSL allocates from PSRAM (orbify/HeapFloor.h), so a
+    # The S3 boards: strict PSRAM TLS leaves only the measured request reserve; a
     # handshake needs internal RAM only for Wi-Fi and lwIP buffers.
-    "CROSSINK_TAILNET_SYNC_TLS_FLOOR":    (35000,  20000,  20000),
+    "CROSSINK_TAILNET_SYNC_TLS_FLOOR":    (35000,  12288,  12288),
     # ...and a largest free block this big (measured X3 handshake peaks: up to 24.0 KB). The X4s put
     # allocations over 4 KB in PSRAM, wolfSSL's buffers included: an 8 KB internal block is enough
     # there, and 24 KB refused the copy refresh's match check at 39 KB free. With wolfSSL in

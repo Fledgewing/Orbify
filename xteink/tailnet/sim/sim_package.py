@@ -13,9 +13,11 @@ a re-pinned simulator that changed the code shows.
    free with a 60000 B largest block; from 30 s, 20000/14000. A step written "w100:..." counts
    from the process's first WiFi.begin() instead: the heap a device has once its Wi-Fi driver
    (and Tailscale) took their share, which the firmware's own checks before starting Wi-Fi
-   must not see. Only what is reported changes:
-   allocations still follow the package's own model. The real numbers stay a device check
-   (docs/design/emulated-release-tests.md 6.2).
+   must not see. The profile cap now also rejects capability allocations and
+   C++ new beyond the remaining free/block budget. Allocator bookkeeping and
+   host-only screenshot pixel storage are excluded; application TLS is charged
+   explicitly because host curl does not execute device wolfSSL. See the
+   measured profile inputs in docs/design/XTEINK-BUILD-NOTES.md.
 """
 
 from pathlib import Path
@@ -154,6 +156,28 @@ extern "C" void orbify_sim_capture_loading() {
           lambda text: text + hook if "void HalDisplay::presentIfNeeded()" in text and
                                      "bool saveRendererBmp(" in text else text,
           changed, "Loading-frame capture")
+    return changed
+
+
+def patch_lifecycle(src_dir):
+    """Drive consecutive real firmware restarts without replaying an old script."""
+    changed=[]
+    anchor="  promoteAfterWakeValue(kInputScriptEnv, kInputScriptAfterRebootEnv);"
+    queued=r'''  // BookSync staged reboots: one input schedule per real firmware restart.
+  if(const char* scripts=std::getenv("ORBIFY_SIM_REBOOT_SCRIPTS")) {
+    const std::string queue(scripts);
+    const auto split=queue.find('|');
+    const auto current=queue.substr(0,split);
+    setenv(kInputScriptAfterRebootEnv,current.c_str(),1);
+    if(split==std::string::npos)unsetenv("ORBIFY_SIM_REBOOT_SCRIPTS");
+    else setenv("ORBIFY_SIM_REBOOT_SCRIPTS",queue.substr(split+1).c_str(),1);
+  }
+'''
+    _edit(Path(src_dir)/"SimulatorLifecycle.cpp","BookSync staged reboots",
+          lambda text:("#include <string>\n"+text).replace(anchor,queued+anchor) if anchor in text else text,changed,"staged reboot scripts")
+    path=Path(src_dir)/"SimulatorLifecycle.cpp"
+    text=path.read_text()
+    if "#include <string>" not in text:path.write_text("#include <string>\n"+text)
     return changed
 
 
@@ -363,7 +387,7 @@ def patch_budget(src_dir):
 def patch(src_dir):
     """Patch the package sources in src_dir (.pio/libdeps/<env>/simulator/src). Returns what changed."""
     heap = Path(src_dir) / "esp_heap_caps.h"
-    changed = patch_input(src_dir) + patch_flash(src_dir) + patch_storage(src_dir) + patch_loading_capture(src_dir)
+    changed = patch_input(src_dir) + patch_flash(src_dir) + patch_storage(src_dir) + patch_loading_capture(src_dir) + patch_lifecycle(src_dir)
     clock = Path(src_dir) / WIFI_CLOCK_HEADER
     if not clock.exists() or clock.read_text() != WIFI_CLOCK:
         clock.write_text(WIFI_CLOCK)

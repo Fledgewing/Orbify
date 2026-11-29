@@ -701,3 +701,15 @@ resumes. Service never starts a C3 refresh while a book is open. The S3 boards
 retain background behavior and live paints. C3 physical progress paints remain
 limited by the parked framebuffer; native captures verify logical UI states,
 not physical C3 live repaint acceptance. The platform cells record this limit.
+
+Enforcing application allocations also exposed two legacy simulator gaps: sync
+sessions were no-ops and catalog lending returned no connection. They now retain
+an actual logical client for the scope and mark a successful request as paid,
+matching device ownership. The fresh S3 sync gate uses the same 12 KiB internal
+request reserve now that wolfSSL allocation is strictly external; C3's fresh TLS
+reserve is unchanged. Lent S3 catalog requests check the 8 KiB remaining transfer
+reserve after their auth headers exist, rather than reserving those bytes twice.
+The existing 21 KiB/10 KiB budget remains enforced. A negative sync scenario
+rejects HTTP below the reserve. Restart/sleep coverage now drives successive
+real firmware restarts with separate scripts and drains the still-live memory
+wait through Power instead of killing it and treating that as an orderly exit.

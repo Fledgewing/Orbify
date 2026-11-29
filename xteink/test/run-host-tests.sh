@@ -50,6 +50,15 @@ except RuntimeError:
     pass
 else:
     raise AssertionError("a changed display anchor must stop the build")
+lifecycle=out / "SimulatorLifecycle.cpp"
+lifecycle.write_text("  promoteAfterWakeValue(kInputScriptEnv, kInputScriptAfterRebootEnv);\n")
+assert module.patch_lifecycle(out)
+assert not module.patch_lifecycle(out)
+assert lifecycle.read_text().count("BookSync staged reboots")==1
+lifecycle.write_text("// changed upstream lifecycle anchor\n")
+try:module.patch_lifecycle(out)
+except RuntimeError:pass
+else:raise AssertionError("a changed reboot anchor must stop the build")
 storage.write_text("// changed upstream storage anchor\n")
 try:
     module.patch_storage(out)
