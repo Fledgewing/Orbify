@@ -121,6 +121,23 @@ class CarryForward(unittest.TestCase):
         self.assertFalse(self.results()['Android', 'refresh']['retest'])
         self.assertIn('carried from side-pass', self.results()['Android', 'refresh']['detail'])
 
+    def test_x4_normal_refresh_pass_does_not_clear_full_refresh_or_offline_failures(self):
+        version = 'xteink-v2.0.0.801+bookorbit.1'
+        self.git('tag', version)
+        config = P.load_areas(ROOT / 'docs/testing/areas.json')
+        rows = P.load_log(ROOT / 'docs/testing/device-test-log.md', config)[:17]
+        results = {(r['platform'], r['area']): r
+                   for r in P.plan(self.repo, 'HEAD', config, rows)}
+        for area in ('x4-full-refresh', 'x4-lists-offline'):
+            self.assertIn('last result failed', results['X4 Pro', area]['detail'])
+            self.assertIn('/pull/294', results['X4 Pro', area]['detail'])
+        for area in ('x4-normal-refresh', 'sleep-wake', 'x4-position-sync',
+                     'reading-status-bar', 'x4-update-channel'):
+            self.assertFalse(results['X4 Pro', area]['retest'], area)
+            self.assertIn('carried from ' + version, results['X4 Pro', area]['detail'])
+            if area in ('x4-normal-refresh', 'x4-position-sync', 'x4-update-channel'):
+                self.assertTrue(results['X4', area]['retest'], area)
+
     def test_invalid_target_errors(self):
         with self.assertRaises(ValueError):
             P.plan(self.repo, '--help', self.config, self.rows)
@@ -152,9 +169,9 @@ class Catalog(unittest.TestCase):
         config = P.load_areas(ROOT / 'docs/testing/areas.json')
         self.assertEqual(config['platforms'], ['Android', 'X4 Pro', 'X4', 'X3'])
         rows = P.load_log(ROOT / 'docs/testing/device-test-log.md', config)
-        self.assertEqual(len(rows), 10)
-        self.assertEqual([r['area'] for r in rows if r['result'] == 'fail'], ['refresh'])
-        self.assertEqual(sum(r['result'] == 'pass with notes' for r in rows), 2)
+        self.assertGreaterEqual(len(rows), 17)
+        self.assertEqual([r['area'] for r in rows[:10] if r['result'] == 'fail'], ['refresh'])
+        self.assertEqual(sum(r['result'] == 'pass with notes' for r in rows[:10]), 2)
 
     def test_catalog_includes_logic_and_shared_credit_dependencies(self):
         config = P.load_areas(ROOT / 'docs/testing/areas.json')
