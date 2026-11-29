@@ -684,7 +684,8 @@ object Setup {
         val recPending = prepared && (rec.pending || (SetupSession(ctx).id.isNotEmpty() && !SetupSession(ctx).confirmed) || SettingsStore.get(ctx, "recommended_choice").isNotEmpty())
         list.add(Check("Recommended settings", (!rec.pending && rec.done) || recPending,
             when { prepared && rec.pending -> "Prepared for first start"; rec.pending -> "Review before first start"; rec.done -> "Reviewed"; else -> "${prefs.reportConflicts} of yours differ" },
-            pending = recPending, action = if (recPending) null else "Review", id = "recommended") { a ->
+            pending = recPending, action = if (recPending) null else "Review", id = "recommended",
+            short = if (prefs.reportRecommended == "reviewed") "recommended settings reviewed" else "recommended settings on") { a ->
             if (a is SetupActivity) a.recommendations() else a.startActivity(Intent(a, RecommendedReviewActivity::class.java))
         })
 

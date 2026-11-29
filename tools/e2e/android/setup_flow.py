@@ -140,6 +140,8 @@ def review(d,apk,out):
     for part in range(1,7):
         if 'Details' in w.texts():break
         w.d.shell('input','swipe','20','1550','20','480','250');w.capture('Whole plan · part '+str(part+1))
+    # Measure from the numbered checklist, excluding the preceding mode-choice return.
+    w.contexts.clear();assert w.sample()=='Setup'
     w.thread=threading.Thread(target=w.monitor,daemon=True);w.thread.start()
     try:
         w.top();w.tap('Start')
