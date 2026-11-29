@@ -31,6 +31,21 @@ class Emulator:
         return self.adb("shell",*args).decode(errors="replace").strip()
     def push(self,path,destination):
         self.adb("push",path,destination)
+    def wait_services(self,timeout=180):
+        deadline=time.monotonic()+timeout
+        while True:
+            try:
+                if (self.shell('getprop','sys.boot_completed')=='1'
+                    and self.shell('service','check','input').endswith(': found')
+                    and self.shell('cmd','package','path','android').startswith('package:')
+                    and self.shell('settings','get','global','boot_count')):
+                    return
+            except subprocess.CalledProcessError:
+                pass
+            if time.monotonic()>=deadline:
+                raise TimeoutError('Android input, package and settings services did not become ready')
+            time.sleep(.2)
+
     def wait_driver(self,timeout=20):
         # Reader -> FileManager retires one plugin instance before loading the
         # next. Wait for that lifecycle boundary without replaying any UI action.
@@ -142,10 +157,12 @@ def main():
     commands=parser.add_subparsers(dest="action",required=True)
     install=commands.add_parser("setup")
     for name in ("apk","koreader","apksigner"): install.add_argument("--"+name,type=Path,required=True)
+    commands.add_parser("ready")
     call=commands.add_parser("command");call.add_argument("code")
     shot=commands.add_parser("shot");shot.add_argument("path",type=Path)
     args=parser.parse_args();device=Emulator(args.serial)
     if args.action=="setup": setup(device,args.apk,args.koreader,args.apksigner)
+    elif args.action=="ready": device.wait_services()
     elif args.action=="command": print(device.command(args.code))
     else: device.shot(args.path)
 

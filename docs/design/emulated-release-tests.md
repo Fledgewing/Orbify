@@ -541,7 +541,10 @@ refresh duration still need a real-reader check.
 `release-tests.yml` now requires `stage 3 android emulator` before issuing Android
 release evidence. Ubuntu 24.04 provides KVM; an API 30 Google APIs x86_64 AVD has a
 cached clean boot snapshot, saved before installing test apps even when a later
-scenario fails. `tools/e2e/android/fetch.py` checks the pinned KOReader
+scenario fails. Warm-up checks Android input, package and settings services after
+the boot property; `snapshot.py` waits for QEMU to finish saving after the action
+accepts `emu kill`, before the cache archive reads those files.
+`tools/e2e/android/fetch.py` checks the pinned KOReader
 x86 APK SHA-256 and fetches the pinned BookOrbit connector for the legacy line.
 The companion is the ref's normal `assembleDebug`, with its production adapter.
 Only the staged plugin copy trusts that APK's debug certificate. A debug-only
