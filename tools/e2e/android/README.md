@@ -346,3 +346,7 @@ KOReader/connector inputs, then `release.py --serial emulator-N --apk <real-debu
 --tag release --out <evidence>`. The four scenarios are mandatory for release;
 `--scenario` exists only for diagnosis. See design §9 for the JSONL/logcat oracle,
 runtime target and artifact contents. Never use a physical reader.
+
+A restored AVD whose Android services remain unavailable for 30 seconds is rebooted
+once, after verifying `ro.kernel.qemu=1`, before app installation. This recovers
+stale cross-runner framework state; scenarios themselves are never retried.
