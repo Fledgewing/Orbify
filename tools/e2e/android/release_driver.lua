@@ -15,7 +15,11 @@ end
 local start=Badge.start
 Badge.start=function(...) E.starts=E.starts+1;event('badge.start',E.starts);return start(...) end
 local finish=Badge.finish
-Badge.finish=function(...) E.finishes=E.finishes+1;event('badge.finish',E.finishes);return finish(...) end
+Badge.finish=function(text,s,...)
+    if s and s.why=='finished' or text==nil then E.finishes=E.finishes+1 end
+    event('badge.finish',{done=E.finishes,why=s and s.why,text=text})
+    return finish(text,s,...)
+end
 function E.status()
     local s
     if Library and Library.catalogSnapshot then s=Library.catalogSnapshot()

@@ -544,7 +544,7 @@ cached clean boot snapshot. `tools/e2e/android/fetch.py` checks the pinned KORea
 x86 APK SHA-256 and fetches the pinned BookOrbit connector for the legacy line.
 The companion is the ref's normal `assembleDebug`, with its production adapter.
 Only the staged plugin copy trusts that APK's debug certificate. A debug-only
-network-security overlay permits HTTP to `localhost` through ADB reverse; release
+network-security overlay permits HTTP to the two loopback names through ADB reverse; release
 network policy retains its existing defaults.
 
 The existing `run.py` Emulator and `driver.lua` transport drive real native entry
@@ -552,7 +552,9 @@ points. `release.py --tag release` selects all four scenarios: concurrent Full
 refresh/Home/catalog browsing, killed-companion checkpoint resume, departure and
 return, and fault-proxy network drop/recovery. `prepare.py` reuses stage 0's EPUB
 generator, ingestion and server image with 420 standalones plus the existing series.
-The contention scenario requires at least two minutes and thirty browse operations.
+The contention scenario warms the cache through the real worker, then requires at
+least two minutes and thirty concurrent browse operations. Resume keeps KOReader
+alive and verifies that the saved manifest is not fetched again.
 Proxy latency supplies overlap without holding an artificial SQLite transaction.
 The later scenarios use lower latency; the whole stage targets fifteen minutes
 (20-minute hard job timeout includes cold dependency/image setup).
