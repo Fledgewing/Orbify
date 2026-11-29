@@ -10,8 +10,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: firmware-012-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: firmware-012-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 jobs:
   size-parser:
