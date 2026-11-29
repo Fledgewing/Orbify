@@ -417,9 +417,9 @@
           "version": "xteink-v2.0.0.373+bookorbit.1-rc3"
         },
         "x3": {
-          "status": "supported",
-          "note": "Saved exact pages retained; refresh worker revalidates them in bounded batches",
-          "reason": null,
+          "status": "partial",
+          "note": "Saved exact pages retained; explicit foreground refresh and Full refresh revalidate bounded pages",
+          "reason": "hardware: the C3 cannot keep its framebuffer beside the tailnet, so automatic background catalog work is not enabled while using foreground screens",
           "evidence": [
             {
               "path": "xteink/orbify/SmallCatalog.inc",
