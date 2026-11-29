@@ -62,8 +62,9 @@ class SetupSession(ctx: Context) {
                 .addFlags(android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP or android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP)
             // HOME has a separate affinity; NEW_TASK would create a second checklist and
             // leave Android's permission page over the original app-icon task.
+            @Suppress("DEPRECATION") // persistentId remains available on Android 8/9 too.
             val task = ctx.getSystemService(android.app.ActivityManager::class.java)?.appTasks.orEmpty()
-                .firstOrNull { runCatching { it.taskInfo.taskId == owner.taskId }.getOrDefault(false) }
+                .firstOrNull { runCatching { it.taskInfo.persistentId == owner.taskId }.getOrDefault(false) }
             if (task != null && runCatching { task.startActivity(ctx, next, null) }.isSuccess) return true
             if (ctx !is android.app.Activity || ctx is HomeActivity) {
                 next.setClass(ctx, StatusActivity::class.java)
