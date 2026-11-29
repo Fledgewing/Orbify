@@ -207,7 +207,7 @@ def full_refresh_route_heap_states(ctx: Context, tmp: Path) -> None:
     assert "Full refresh worker:" not in done.output
     assert len(ctx.requests()) == before
     assert not (folder / "mirror.request").exists()
-    assert "Done" in done.output
+    after(done.output,"Refresh status: Full refresh done")
 
 
 @scenario("x4-pro")
@@ -239,6 +239,7 @@ def full_refresh_reopen_active(ctx: Context, tmp: Path) -> None:
         env={"ORBIFY_SIM_ROUTE_DELAY_MS": "60000"},
         screenshots={6000: "active-first-open", 13000: "active-reopen", 18000: "active-cancelled"})
     assert run.output.count("Entering activity: BookOrbitHomeRefresh") == 2, "did not reopen the status view"
+    assert "Entering activity: Library" not in run.output,"account load raced Home tile actions"
     assert run.output.count("Wi-Fi hold + refresh") == 1, "reopen restarted the worker"
     assert "Full refresh: reboot notice suppressed" not in run.output, "reopen rebooted"
     assert not ctx.requests(), "waiting worker made an HTTP request"
@@ -1119,7 +1120,7 @@ def catalog_loading_during_refresh(ctx: Context, tmp: Path) -> None:
 
 @scenario("x4-pro")
 def full_refresh_saved_pages_zero_http(ctx: Context, tmp: Path) -> None:
-    """After Done, never-visited book page 5 and facet page 3 are SD-only, even online."""
+    """After Done, never-visited book page 5 and facet page 3 are SD-only with saved Wi-Fi available."""
     import importlib.util
     import threading
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer

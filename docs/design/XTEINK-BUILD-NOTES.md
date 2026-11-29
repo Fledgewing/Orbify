@@ -637,3 +637,13 @@ pages. Before the first successful completion, an absent saved page still needs
 a request and paints Loading… first. Typed Search and the explicit refresh
 control are new requests by design, not saved browse-page navigation (see
 `sqlite-cache.md`, “Typed searches remain online”).
+
+The active-reopen regression also exposed an account initialization race. At the
+CrossInk pin `0695f2e1456e2cfcaa7218027f1b3b71050a8f7b`,
+`lib/Serialization/PersistableStore.h:101` documents that the lazy-load attempt
+is marked before parsing; `:123` does so before filling the store. It is not a
+cross-task readiness barrier (`:46`). Home builds its account-dependent stop
+mapping from `src/components/themes/bookorbit/BookOrbitHomeModel.cpp:63`. The BookSync scheduler now forces that
+small store initialization on the main task before starting its worker, so Home
+cannot mistake a loading account for an absent one and route the sync tile to
+Library. No upstream store or account format is changed.

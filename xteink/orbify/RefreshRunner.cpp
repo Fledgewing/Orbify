@@ -470,6 +470,11 @@ void service() {
   if (!OrbifyHeap::roomForRequest("Full refresh worker")) {
     publish("Waiting for memory", true); retryAt.store(millis()+1000); return;
   }
+  // The upstream lazy store marks its load attempted before populating fields;
+  // it is not a cross-task initialization barrier. Load on the main task before
+  // the worker and Home can ask for the account concurrently. Otherwise Home
+  // can wire the sync tile as an account-less Library action until reopened.
+  (void)BOOKORBIT_STORE.hasCredentials();
   running.store(true);
   stopping.store(false);
   // This task can reach flash writes (Wi-Fi PHY / Tailscale peer NVS).
