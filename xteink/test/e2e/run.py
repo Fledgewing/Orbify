@@ -171,6 +171,7 @@ def mirror_urls(ctx: Context, tmp: Path) -> None:
 def full_refresh_device_heap_budget(ctx: Context, tmp: Path) -> None:
     """942's S3 21K/10K internal cap, or C3's 52K/47K, enforced on allocations."""
     card=ctx.card(tmp);card.theme(UI_THEME_BOOKORBIT)
+    card.settings["libraryListExpanded"]=0;card.save()
     folder=card.crosspoint / "orbify";folder.mkdir(exist_ok=True)
     (folder / "mirror.request").write_text("1\n")
     # Deliberately outlast the former 30-second memory deadline. Network remains held.
@@ -204,10 +205,12 @@ def full_refresh_device_heap_budget(ctx: Context, tmp: Path) -> None:
     after(done.output,"Refresh controls: Start over | Back")
     assert "Refresh controls: Cancel" not in done.output
     assert len(ctx.requests())==before, "reopening Done made HTTP requests"
-    saved=ctx.sim.run(card,"saved-navigation",boot_target=NetworkBootTarget.CATALOG,timeout_s=22,
-        script="5000:DOWN:100;5500:CONFIRM:100;9000:BACK:100;11000:DOWN:100;11500:CONFIRM:100;16000:QUIT",
-        screenshots={7500:"saved-list",10000:"saved-root",14000:"saved-reopen"})
-    after(saved.output,"Listing page 1 from cache")
+    later=";".join(f"{6500+i*200}:DOWN:100" for i in range(41))
+    saved=ctx.sim.run(card,"saved-navigation",boot_target=NetworkBootTarget.CATALOG,timeout_s=28,
+        script="5000:DOWN:100;5500:CONFIRM:100;"+later+
+               ";16000:BACK:100;17500:DOWN:100;18000:CONFIRM:100;22000:QUIT",
+        screenshots={15000:"saved-book-page-3",17000:"saved-root",20000:"saved-facets"})
+    after(saved.output,"Listing page 3 from cache")
     assert len(ctx.requests())==before, "completed catalog navigation attempted HTTP"
     assert "Catalog blocking paint: Loading" not in saved.output
 
