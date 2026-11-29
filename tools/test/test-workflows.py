@@ -156,12 +156,9 @@ if not all(piece in gate for piece in ["needs: reader-startup", "always()", 'tes
     errors.append("release-tests: required reader gate must reject skipped/failed startup flows")
 if "grep -q ORBIT_REQUIRE_READER_FLOWS" not in reader_jobs.get("reader-startup", ""):
     errors.append("release-tests: old tags must not silently ignore the required-scenario flag")
-# Overlay patches form one ordered stack: changing 0055 can break 0056 even when
-# CrossInk's pin is unchanged. Exercise the whole stack for every overlay PR.
+# PR gates cover every base branch and path, including feature/*, companion-only
+# changes, and the entire ordered overlay stack. Do not silently narrow the trigger.
 pr_trigger = release_tests.split("  pull_request:\n", 1)[1].split("  workflow_call:", 1)[0]
-for path in ["xteink/overlay/**", "xteink/scripts/**", "tools/upstreams.lock"]:
-    if f'"{path}"' not in pr_trigger:
-        errors.append(f"release-tests: PRs touching {path} must exercise the overlay stack")
 if re.search(r"^\s+(?:branches(?:-ignore)?|paths(?:-ignore)?):", pr_trigger, re.M):
     errors.append("release-tests: every PR, including feature/*, must run all release stages without branch/path filters")
 android_tests = reader_jobs.get("android", "")
@@ -172,3 +169,152 @@ if not all(piece in emulator for piece in ("name: stage 3 android emulator", "ar
     errors.append("release-tests: real Android emulator stage must run every release scenario")
 if "android-emulator" not in reader_jobs.get("android-receipt", "").split("runs-on:")[0]:
     errors.append("release-tests: passing Android receipts require the emulator stage")
+simulator = reader_jobs.get("xteink", "")
+if "run: orbify/xteink/scripts/apply.sh upstream" not in simulator or "inputs.platform || 'all'" not in simulator:
+    errors.append("release-tests: simulator PR jobs must apply the complete overlay")
+release_jobs = jobs_of((root / ".github/workflows/release.yml").read_text())
+if not re.search(r"needs:\s*(?:tests\b|\[[^\]\n]*\btests\b)", release_jobs["build"]) or "platform: android" not in release_jobs["tests"]:
+    errors.append("release: Android build must depend on the reusable reader gate")
+
+# Cache reuse permits an intentional skip, never cancellation or a missing gate.
+if "needs.plan.outputs.android_release_tests == 'false'" not in release_jobs["build"]:
+    errors.append("release: skipped tests require matching source evidence")
+xteink_jobs = jobs_of((root / ".github/workflows/xteink.yml").read_text())
+# The release must use the same checked-in upstream as PR CI, even if a newer tag
+# appears between runs. Execute the real lock step with a gh trap: no event may
+# resolve a tag online or write a replacement lock commit.
+lock_job = xteink_jobs["lock"]
+if "contents: write" in lock_job or "sha: ${{ steps.l.outputs.sha }}" not in lock_job:
+    errors.append("xteink: lock must be read-only and return the tested source commit")
+lock_script = textwrap.dedent(lock_job.split("        run: |\n", 1)[1])
+locked = next(line.split() for line in (root / "tools/upstreams.lock").read_text().splitlines()
+              if line.startswith("crossink-v2.0 "))
+with tempfile.TemporaryDirectory() as temp:
+    temp = pathlib.Path(temp)
+    trap = temp / "gh"
+    trap.write_text("#!/bin/sh\nexit 91\n")
+    trap.chmod(0o755)
+    for event in ["pull_request", "push", "schedule", "workflow_dispatch"]:
+        for requested in ["", locked[2], locked[3], "v2.99.0+untested"]:
+            output = temp / "output"
+            output.write_text("")
+            env = dict(os.environ, PATH=str(temp) + os.pathsep + os.environ["PATH"],
+                       GITHUB_EVENT_NAME=event, GITHUB_SHA="reviewed-source", INPUT_REF=requested,
+                       GITHUB_OUTPUT=str(output))
+            result = subprocess.run(["bash", "-c", lock_script], cwd=root, env=env,
+                                    capture_output=True, text=True)
+            rejected = requested == "v2.99.0+untested"
+            if (result.returncode != (1 if rejected else 0) or
+                    output.read_text() != ("" if rejected else "sha=reviewed-source\n")):
+                errors.append(f"xteink: {event} must build only the reviewed lock (input {requested!r})")
+
+# Execute the resolver's actual legacy-channel shell against a final upstream fixture.
+# No network or publication: gh returns synthetic release bodies only.
+resolve_step = xteink_jobs['resolve'].split('      - id: r\n', 1)[1].split('\n      - name:', 1)[0]
+resolve_script = textwrap.dedent(resolve_step.split('        run: |\n', 1)[1])
+with tempfile.TemporaryDirectory() as temp:
+    temp = pathlib.Path(temp)
+    fixture_tag = 'v2.0.0+bookorbit.1'
+    fixture_lock = temp / 'upstreams.lock'
+    fixture_lock.write_text('crossink-v2.0 ignored ' + fixture_tag + ' ' + 'a' * 40 + '\n')
+    script = resolve_script.replace('tools/upstreams.lock', str(fixture_lock)).replace(
+        '$(python3 tools/booksync-version.py unified)', 'false')
+    trap = temp / 'gh'
+    trap.write_text('#!/bin/sh\nprintf "upstream=' + fixture_tag + ' overlay-tree=' +
+                    subprocess.check_output(['git', 'rev-parse', 'HEAD:xteink'], cwd=root, text=True).strip() + '\n"\n')
+    trap.chmod(0o755)
+    for event, promote, test_build, want in [
+        ('workflow_dispatch', '', '', 'true'), ('push', '', '', 'true'),
+        ('schedule', '', '', 'true'), ('push', 'true', '', 'true'),
+        ('workflow_dispatch', 'true', '', 'false'),
+        ('workflow_dispatch', 'true', 'true', 'false')]:
+        output = temp / 'output'
+        output.write_text('')
+        env = dict(os.environ, PATH=str(temp) + os.pathsep + os.environ['PATH'],
+                   GITHUB_EVENT_NAME=event, PROMOTE_STABLE=promote, TEST_BUILD=test_build,
+                   FORCE='', GITHUB_RUN_NUMBER='900', RUN_BASE='100',
+                   GITHUB_REPOSITORY='example/booksync', GITHUB_OUTPUT=str(output))
+        result = subprocess.run(['bash', '-c', script], cwd=root, env=env,
+                                capture_output=True, text=True)
+        assert result.returncode == 0, result.stdout + result.stderr
+        outputs = dict(line.split('=', 1) for line in output.read_text().splitlines())
+        assert outputs['prerelease'] == want, (event, promote, outputs)
+        if event == 'push' or test_build:
+            assert outputs['publish'] == 'false', outputs
+        if event == 'workflow_dispatch' and promote and not test_build:
+            assert outputs['publish'] == 'true', outputs
+feed_job = xteink_jobs['feed']
+assert "needs: [resolve, publish]" in feed_job
+assert "--previous \"$RUNNER_TEMP/previous.json\"" in feed_job
+assert "--promote-stable \"$PROMOTE_STABLE\"" in feed_job
+assert "github.event_name == 'workflow_dispatch' && inputs.promote_stable && !inputs.test_build && !inputs.feed_only && needs.publish.result == 'success' && needs.resolve.outputs.prerelease == 'false'" in feed_job
+
+if "needs.resolve.outputs.firmware_release_tests == 'false'" not in xteink_jobs["publish"]:
+    errors.append("xteink: skipped emulated tests require matching source evidence")
+for name, job in [("Android sign", release_jobs["sign"]), ("firmware dispatch", release_jobs["firmware"]),
+                  ("Android feed", release_jobs["feed"]), ("firmware publish", xteink_jobs["publish"])]:
+    if "!cancelled()" not in job:
+        errors.append(name + ": cancellation must prevent publication")
+
+
+# Reproduce dispatch publication with the plan artifact present. Apply the workflow's
+# actual download selectors/paths, then execute its actual asset validation shell.
+def check_firmware_publish_downloads():
+    publish = xteink_jobs["publish"]
+    version = "2.0.0.532-bookorbit.1-rc3"
+    readers = {"x4-pro": "firmware-x4-pro", "x4-classic": "firmware-x4-classic",
+               "default": "firmware-x3-x4"}
+    artifacts = {"firmware-plan": {"release-plan.json": b'{}'},
+                 "source-archive": {"source-test.tar.gz": b'source'}}
+    for reader, firmware in readers.items():
+        stem = f"{firmware}-v{version}"
+        data = b"synthetic firmware"
+        artifacts[f"firmware-{reader}-{version}"] = {
+            stem + ".bin": data,
+            stem + ".bin.sha256": f"{hashlib.sha256(data).hexdigest()}  {stem}.bin\n".encode(),
+            stem + ".elf.gz": b"symbols", stem + ".parttable": b"partitions"}
+    with tempfile.TemporaryDirectory() as temp:
+        workspace = pathlib.Path(temp)
+        for step in re.split(r"^      - ", publish, flags=re.M):
+            if not step.startswith("uses: actions/download-artifact@"):
+                continue
+            fields = dict(re.findall(r"^          ([\w-]+): (.+)$", step, re.M))
+            destination = workspace / fields.get("path", ".")
+            selector = fields.get("pattern", fields.get("name"))
+            selector = selector.replace("${{ needs.resolve.outputs.asset_version }}", version)
+            for name, files in artifacts.items():
+                if not fnmatch.fnmatchcase(name, selector):
+                    continue
+                target = destination
+                if "pattern" in fields and fields.get("merge-multiple") != "true":
+                    target /= name
+                target.mkdir(parents=True, exist_ok=True)
+                for name, data in files.items():
+                    (target / name).write_bytes(data)
+        plan = workspace / "plan/release-plan.json"
+        assert plan.is_file(), "firmware plan must download separately for the notes steps"
+        assert not (workspace / "firmware/release-plan.json").exists(), "plan leaked into firmware assets"
+        for line in publish.splitlines():
+            if "--plan " in line:
+                assert "--plan plan/release-plan.json" in line, "plan consumer uses the wrong path"
+        block = publish.split("      - name: Check the built files\n", 1)[1].split("\n      - ", 1)[0]
+        script = textwrap.dedent(block.split("        run: |\n", 1)[1])
+        environment = dict(os.environ, ASSET_VERSION=version,
+                           MATRIX=json.dumps([{"firmware": fw} for fw in readers.values()]))
+        def check():
+            return subprocess.run(["bash", "-c", script], cwd=workspace / "firmware",
+                                  env=environment, text=True, capture_output=True)
+        result = check()
+        assert result.returncode == 0, result.stdout + result.stderr
+        # Keep the strict asset boundary: unrelated files still fail validation.
+        (workspace / "firmware/unexpected.json").write_text("{}")
+        result = check()
+        assert result.returncode != 0 and "unexpected files:" in result.stdout, result.stdout + result.stderr
+
+
+check_firmware_publish_downloads()
+
+if errors:
+    print("\n".join(errors), file=sys.stderr)
+    sys.exit(1)
+print(f"workflows: {len(files)} files pass the supply-chain rules")
