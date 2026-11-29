@@ -90,6 +90,13 @@ class Release:
         before = self.status()
         self.before_finishes = before['finishes']
         try:
+            if name == 'full-refresh-contention':
+                # An installed reader already has cached Home/catalog rows. Warm
+                # those through the real worker before measuring the next refresh.
+                self.delays[0]['ms']=150;self.proxy.state.set_rules(self.delays)
+                self.start();self.done(timeout=120)
+                before=self.status();self.before_finishes=before['finishes']
+                self.delays[0]['ms']=1800;self.proxy.state.set_rules(self.delays)
             s = self.start()
             if name == 'full-refresh-contention':
                 self.done(browse=True)
@@ -97,26 +104,27 @@ class Release:
                 assert time.monotonic()-started >= 120, 'stress run must overlap readers for at least two minutes'
             elif name == 'resume':
                 checkpoint = self.wait(lambda s: 15 <= (s.get('pct') or 0) < 85, browse=True)
+                manifests_before=sum(e['path'].endswith('/manifest') for e in self.proxy.state.entries)
+                resumes_before=self.logs().count('bulk: start op=resume')
+                self.events.write(json.dumps({'event':'kill-companion','checkpoint':checkpoint})+'\n');self.events.flush()
                 self.device.shell('am', 'force-stop', PACKAGE)
-                # The process really dies. Restart KOReader as well to retire its in-memory
-                # admission flag, exactly as returning after a companion/process death.
+                # Keep KOReader alive: retiring its in-memory admission would mask
+                # the very cross-process recovery path this scenario must exercise.
                 try:
                     self.device.shell('pidof', PACKAGE)
                 except subprocess.CalledProcessError:
                     pass
                 else:
                     raise AssertionError('companion survived force-stop')
-                self.device.shell('am', 'force-stop', 'org.koreader.launcher')
                 self.device.shell('am', 'start', '-W', '-n', PACKAGE+'/.LauncherActivity')
                 self.device.shell('am', 'start', '-n', 'org.koreader.launcher/.MainActivity')
                 self.device.wait_driver(30)
-                self.attach()
-                self.before_finishes = 0
-                self.call('ReleaseE2e.full();return true')
-                resumed = self.wait(lambda s: s.get('running') and (s.get('pct') or 0) >= checkpoint['pct'], 30)
+                self.call('ReleaseE2e.home();ReleaseE2e.full();return true')
+                resumed = self.wait(lambda s: s.get('running') and (s.get('pct') or 0) >= checkpoint['pct'], 120)
                 assert resumed['pct'] > 0, 'saved progress was discarded'
                 self.done(browse=True)
-                assert 'bulk: start op=resume' in self.logs(), 'worker did not resume durable checkpoint'
+                assert self.logs().count('bulk: start op=resume') > resumes_before, 'worker did not resume durable checkpoint'
+                assert sum(e['path'].endswith('/manifest') for e in self.proxy.state.entries)==manifests_before, 'resume fetched the saved manifest again'
             elif name == 'leave-return':
                 self.device.shell('input', 'keyevent', 'KEYCODE_HOME')
                 time.sleep(3)
@@ -168,6 +176,9 @@ def main():
     delays = [{'match': {'path': '^/api/v1/koreader/plugin/catalog'}, 'action': 'delay', 'ms': 1800}]
     proxy.state.set_rules(delays)
     device.adb('reverse', 'tcp:'+kit.ENV['BOFAULT_PORT'], 'tcp:'+kit.ENV['BOFAULT_PORT'])
+    device.adb('logcat', '-c')
+    device.shell('wm', 'size', '1200x1600')
+    device.shell('wm', 'density', '240')
     setup(device, args.apk, args.koreader, args.apksigner, release=True)
     device.shell('am', 'force-stop', 'org.koreader.launcher')
     # Main uses the pinned upstream plugin; 0.12 owns the client and retires it.

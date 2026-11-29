@@ -3,6 +3,8 @@
 """Regression checks for the release oracle and emulator-only boundary."""
 import subprocess
 import unittest
+from pathlib import Path
+import xml.etree.ElementTree as ET
 from unittest.mock import patch
 from release import assert_clean, SCENARIOS
 from run import Emulator
@@ -19,6 +21,13 @@ class ReleaseTest(unittest.TestCase):
             with self.subTest(line=line),self.assertRaisesRegex(AssertionError,'SQLITE_BUSY'):
                 assert_clean(line)
         assert_clean('bulk: finish result=finished\nFull refresh done')
+
+    def test_http_exception_is_debug_only_and_limited_to_loopback(self):
+        root=Path(__file__).resolve().parents[3]/'android/companion/app/src'
+        policy=ET.parse(root/'debug/res/xml/emulator_network_security.xml').getroot()
+        self.assertEqual('false',policy.find('base-config').get('cleartextTrafficPermitted'))
+        self.assertEqual({'localhost','127.0.0.1'},{d.text for d in policy.findall('domain-config/domain')})
+        self.assertNotIn('networkSecurityConfig',(root/'main/AndroidManifest.xml').read_text())
 
     def test_release_tag_selects_every_required_scenario(self):
         self.assertEqual({'full-refresh-contention','resume','leave-return','network-drop'},set(SCENARIOS))
