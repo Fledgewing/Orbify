@@ -10,6 +10,12 @@ class RecommendationPlanTest {
     private fun obs(value:Any?=null,default:Any?=null,available:Boolean=true)=mapOf("available" to available,"current" to value,"default" to default)
     private fun plan(observations:Map<String,Any?>,record:Any?=null,backup:Any?=null,choices:Any?=null,lost:Boolean=false)=
         RecommendationPlan.evaluate(items,mapOf("observations" to observations,"record" to record,"backup" to backup,"choices" to choices,"lost" to lost))
+    @Test fun stagedFirstStartChoicesUseActualValuesAndKeepBackups() {
+        val result=plan(mapOf("local" to obs("ignore"),"gesture" to obs(mapOf("custom" to true))), choices=mapOf("local" to "ours","gesture" to "mine"))
+        assertEquals(1,(result["writes"] as List<*>).size)
+        assertEquals("ignore",((result["backup"] as Map<*,*>)["local"] as Map<*,*>)["prior"])
+        assertEquals("kept",((result["record"] as Map<*,*>)["items"] as Map<*,*>)["gesture"])
+    }
     @Test fun defaultsAreAppliedWithBackupAndCustomValuesBecomeConflicts() {
         val result=plan(mapOf("local" to obs("prompt"),"gesture" to obs(mapOf("other" to true))))
         assertEquals(1,(result["writes"] as List<*>).size)

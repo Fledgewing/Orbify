@@ -136,7 +136,7 @@ object ChecklistUi {
         }
 
     /** The summary card: 2 dp black border, glyph and title, a line, the full-width button. */
-    fun summaryCard(ctx: Context, s: Checklist.Summary, line: String = Checklist.summaryLine(s), onButton: (() -> Unit)?): LinearLayout =
+    fun summaryCard(ctx: Context, s: Checklist.Summary, line: String = Checklist.summaryLine(s), onButton: (() -> Unit)?, buttonLabel: String? = Checklist.summaryButton(s)): LinearLayout =
         LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             background = Ui.box(ctx, Ui.PAPER, strokeDp = 2, radiusDp = 6)
@@ -150,7 +150,7 @@ object ChecklistUi {
             }
             addView(title)
             addView(Ui.text(ctx, line, 17f, color = Ui.MID).apply { setPadding(0, Ui.dp(ctx, 2), 0, 0) })
-            val b = Checklist.summaryButton(s)
+            val b = buttonLabel
             if (b != null && onButton != null) {
                 addView(Ui.gap(ctx, 8))
                 addView(Ui.button(ctx, b, solid = s !is Checklist.Summary.Walking, heightDp = VERB_DP, sp = 20f) { onButton() },
@@ -170,8 +170,11 @@ object ChecklistUi {
     }
 
     /** The whole page below the header (§3.1). */
-    fun render(ctx: Context, root: LinearLayout, page: Checklist.Page, frame: Frame, act: Actions) {
-        root.addView(summaryCard(ctx, page.summary, onButton = if (Checklist.summaryButton(page.summary) != null) act::summaryButton else null))
+    fun render(ctx: Context, root: LinearLayout, page: Checklist.Page, frame: Frame, act: Actions, showSummary: Boolean = true, summaryLine: String? = null, summaryAction: (() -> Unit)? = null) {
+        if (showSummary) root.addView(summaryCard(ctx, page.summary,
+            line = summaryLine ?: Checklist.summaryLine(page.summary),
+            onButton = summaryAction ?: if (Checklist.summaryButton(page.summary) != null) act::summaryButton else null,
+            buttonLabel = if (summaryAction != null) "Open KOReader" else Checklist.summaryButton(page.summary)))
         // D16: Managed explains other failures, so it stays visible under the summary.
         frame.managed?.let { m ->
             root.addView(Ui.gap(ctx, 8))

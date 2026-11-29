@@ -147,7 +147,9 @@ object UpdateReturn {
      * [reuse]: when the reopened page's task is still there (Home covered it), bring it forward.
      */
     fun open(ctx: Context, pages: List<Intent>, why: String, reuse: Boolean = false): Boolean = try {
-        if (reuse) {
+        if (SetupSession.owns(ctx)) {
+            SetupSession.returnHome(ctx)
+        } else if (reuse) {
             // startActivities was already dispatched by onReplaced. A Home relaunch may race
             // its first resume, before appTasks exposes the top page: never dispatch it twice.
             val moved = bringToFront(ctx, pages)

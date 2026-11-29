@@ -70,6 +70,7 @@ class HomeActivity : Activity() {
     }
 
     private fun decide(press: Boolean) {
+        if (SetupSession.returnHome(this)) return
         // Just after an update started from one of our pages: that page, not KOReader (UpdateReturn).
         UpdateReturn.forHome()?.let { if (UpdateReturn.open(this, it, "home after the update", reuse = true)) return }
         // Home is navigation, including for offline readers without a server account.

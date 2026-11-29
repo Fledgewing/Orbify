@@ -621,7 +621,7 @@ class PatchFileTest {
         assertTrue(PatchFile.needsInstall("0.2.0", "0.2.2"))
         assertTrue(PatchFile.needsInstall("0.0.0-dev", "0.2.2"))
         assertFalse(PatchFile.needsInstall("0.2.2", "0.2.2"))
-        assertFalse(PatchFile.needsInstall("0.3.0", "0.2.2"))
+        assertTrue(PatchFile.needsInstall("0.3.0", "0.2.2"))
     }
 }
 
@@ -731,8 +731,8 @@ class PatchRowTest {
         assertEquals(PatchRowState.RESTART, PatchRow.state("0.3.1", "0.3.0", "0.3.1"))
         assertEquals(PatchRowState.CURRENT, PatchRow.state("0.3.1", "0.3.1", "0.3.1"))
         assertEquals("running unknown", PatchRowState.CURRENT, PatchRow.state("0.3.1", null, "0.3.1"))
-        assertEquals("file unreadable: the running version stands in", PatchRowState.CURRENT, PatchRow.state(null, "0.3.1", "0.3.1"))
-        assertEquals(PatchRowState.OUTDATED, PatchRow.state(null, "0.2.4", "0.3.1"))
+        assertEquals("file unreadable needs repair", PatchRowState.MISSING, PatchRow.state(null, "0.3.1", "0.3.1"))
+        assertEquals(PatchRowState.MISSING, PatchRow.state(null, "0.2.4", "0.3.1"))
     }
 
     @Test
@@ -901,7 +901,7 @@ class UpdateFlowTest {
     fun patchFollowsTheAppUpdateOnlyOverAnOlderFile() {
         assertTrue(UpdateFlow.patchAfterUpdate("0.4.9", "0.5.0"))
         assertFalse("already current", UpdateFlow.patchAfterUpdate("0.5.0", "0.5.0"))
-        assertFalse("a newer patch-only update is never downgraded", UpdateFlow.patchAfterUpdate("0.5.1", "0.5.0"))
+        assertTrue("a retained newer plugin must match the app", UpdateFlow.patchAfterUpdate("0.5.1", "0.5.0"))
         assertFalse("a first install is Setup's step", UpdateFlow.patchAfterUpdate(null, "0.5.0"))
         assertFalse("a dev build", UpdateFlow.patchAfterUpdate("0.4.9", "dev"))
     }

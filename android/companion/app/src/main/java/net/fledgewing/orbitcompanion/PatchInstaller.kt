@@ -63,6 +63,7 @@ object PatchInstaller {
     /** Asks for storage first if needed; the activity calls [install] again on the grant. */
     fun installFrom(a: Activity, done: (String) -> Unit) {
         if (!hasPermission(a)) {
+            if (SetupSession.owns(a)) { done("Allow Files access first"); return }
             log("asking for storage permission")
             a.requestPermissions(arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE), REQUEST_CODE)
             return
@@ -76,6 +77,7 @@ object PatchInstaller {
     fun install(ctx: Context, userStarted: Boolean = false, done: (String) -> Unit) {
         if (busy) return
         busy = true
+        val duringSetup = SetupSession.owns(ctx)
         val app = ctx.applicationContext
         thread(name = "orbit-patch-install", isDaemon = true) {
             var turnedOn = false
@@ -94,13 +96,13 @@ object PatchInstaller {
             val stamped = installedVersion()
             if (result.startsWith("installed") && stamped != null) {
                 p.patchAwaitVersion = stamped
-                p.patchRestartNow = if (userStarted) stamped else ""
-                Updater.status(app, UpdateFlow.installedLine(stamped, now = userStarted))
+                p.patchRestartNow = if (userStarted && !duringSetup) stamped else ""
+                Updater.status(app, UpdateFlow.installedLine(stamped, now = userStarted && !duringSetup))
             }
             busy = false
             if (result.startsWith("installed")) main.post {
                 onPatchSeen(app, p.patchVersionSeen.ifEmpty { null })
-                follow(app, "patch installed")
+                if (!duringSetup) follow(app, "patch installed")
             }
             main.post { done(result) }
         }
@@ -179,6 +181,7 @@ object PatchInstaller {
      * The patch (0.5.0+) also restarts itself for a newer file; the two are one restart.
      */
     fun follow(ctx: Context, why: String, screenOff: Boolean = false): Boolean {
+        if (SetupSession.owns(ctx)) return false
         val p = Prefs(ctx)
         val want = p.patchAwaitVersion
         val book = when (p.koreaderBook) { "1" -> true; "0" -> false; else -> null }
@@ -363,6 +366,10 @@ object PatchInstaller {
         if (stamped == null) {
             staging.deleteRecursively()
             return "${rel.tag}: the plugin has no main.lua version; not installed"
+        }
+        if (!dev && stamped != v) {
+            staging.deleteRecursively()
+            return "plugin version differs from this app; not installed"
         }
         // Swap: old aside, new in, old gone.
         val live = pluginDir()

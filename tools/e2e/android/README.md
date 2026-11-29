@@ -323,3 +323,16 @@ the disposable emulator's observation tables; no display adapter is replaced. Th
 flow checks a ready cached Battery opened over a real book, its eventual visible
 publication, exact book return, post-close events and powered screen time. No
 fixture receiver or reset capability is packaged in the shipping APK.
+
+Setup 0.12.1: create a dedicated disposable AVD, then build with
+`setup_build.py --out <external build> --koreader <official APK> --apksigner <tool>`
+and run `setup_flow.py --serial emulator-N --apk <fixture APK> --out <gallery>`.
+The flow removes prior Companion/KOReader profiles and shared reader files on the
+verified emulator, chooses Full, walks the stable itinerary, grants Android file
+access once, installs through native PackageInstaller, signs in inline, stages
+recommendations, selects Home, grants battery/screen lock, saves configuration and
+opens KOReader deliberately. A matching runtime report must yield All set. Native
+foreground samples produce a context-switch ledger and an HTML/PNG gallery at
+1404×1872 / 300 dpi. Acquisition uses local fixture bytes, and connection starts
+with a simulated connected Tailscale precondition; production sources stay unchanged.
+The fixture alone permits screen capture of the otherwise secure account form.

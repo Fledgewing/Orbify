@@ -73,9 +73,9 @@ class ChecklistLogicTest {
     }
 
     @Test
-    fun restartPendingWithAButtonIsReadyNowNotChecking() {
+    fun restartPendingKeepsTheSummaryCheckingUntilAMatchingReport() {
         val its = items(full(pending = setOf("patch")).map { if (it.id == "patch") it.copy(verb = "Restart KOReader") else it })
-        assertEquals(Summary.AllSet(false), Checklist.summary(its))
+        assertEquals(Summary.Checking, Checklist.summary(its))
         assertEquals(listOf("patch"), Checklist.page(its).ready.map { it.id })
     }
 

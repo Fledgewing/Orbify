@@ -28,6 +28,7 @@ object Checklist {
         "sharp_covers" to Group.LIBRARY,
         "home" to Group.PERMISSIONS,
         "install_updates" to Group.PERMISSIONS,
+        "files" to Group.PERMISSIONS,
         "notifications" to Group.PERMISSIONS,
         "battery" to Group.PERMISSIONS,
         "admin" to Group.PERMISSIONS,
@@ -44,7 +45,7 @@ object Checklist {
 
     /** Needs you order (§3.1): what blocks the most first (a frozen app, installs, sign-in), then group order. */
     val NEED_ORDER = listOf(
-        "disabled", "install_updates", "koreader", "koreader_trust", "plugin", "patch", "signed_in", "recommended", "sharp_covers",
+        "disabled", "install_updates", "files", "koreader", "koreader_trust", "plugin", "patch", "signed_in", "recommended", "sharp_covers",
         "home", "notifications", "battery", "admin", "clicker", "keyboard", "tailscale", "wifi_test",
     )
 
@@ -55,6 +56,7 @@ object Checklist {
      */
     val LOSS: Map<String, String> = mapOf(
         "disabled" to "it can't start, sync or update.",
+        "files" to "plugins cannot be installed.",
         "koreader" to "nothing to read with.",
         "koreader_trust" to "BookSync ignores KOReader: no sync help, no covers saved, no updates through BookSync.",
         "plugin" to "no library, no sync.",
@@ -206,7 +208,7 @@ object Checklist {
             n > 0 && locked -> Summary.NeedsGrownUp(n)
             n > 0 && firstRun -> Summary.FirstRun(n)
             n > 0 -> Summary.NeedsYou(n)
-            items.any { it.state == State.CHECKING && !it.ready } -> Summary.Checking
+            items.any { it.state == State.CHECKING } -> Summary.Checking
             else -> Summary.AllSet(optionalBelow = items.any { it.state == State.OFF })
         }
     }
@@ -227,7 +229,7 @@ object Checklist {
         is Summary.NeedsYou -> "Goes through each one and comes back here."
         is Summary.NeedsGrownUp -> "Asks for the Settings PIN."
         Summary.Checking -> "Waiting for KOReader to report. Open KOReader once."
-        is Summary.FirstRun -> "${s.steps} step${if (s.steps == 1) "" else "s"}. Each opens a page, and Back returns here."
+        is Summary.FirstRun -> "${s.steps} step${if (s.steps == 1) "" else "s"}. We'll come back here after each permission."
         is Summary.Walking -> "Do this step, then press Back to come here for the next one."
     }
 

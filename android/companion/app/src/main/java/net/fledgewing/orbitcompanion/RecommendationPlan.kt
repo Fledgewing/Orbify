@@ -34,12 +34,12 @@ object RecommendationPlan {
                 backup[id]=mapOf("had" to obs.containsKey("current"),"prior" to current,"ours" to ours)
                 writes.add(mapOf("id" to id,"expected" to current,"value" to ours,"guard_untouched" to (item["untouched_only"]==true && !explicit)));next="applied"
             }
-            if(choice=="mine" && status=="conflict") next="kept"
+            if(choice=="mine" && status in setOf(null,"conflict","unavailable")) next="kept"
             else if(choice=="undo" && status=="applied" || args["lost"]==true && !available && status=="applied") {
                 val saved=backup[id] as? Map<*,*>
                 if(saved!=null && current==saved["ours"]) writes.add(mapOf("id" to id,"expected" to current,"value" to saved["prior"]))
                 backup.remove(id);next=if(args["lost"]==true) "unavailable" else "kept"
-            } else if(available && choice=="ours" && status in setOf("kept","conflict")) apply(true)
+            } else if(available && choice=="ours" && status in setOf(null,"unavailable","kept","conflict")) apply(true)
             else if(args["ack"]!=true && (status==null || status=="unavailable")) {
                 next=when {
                     !available -> "unavailable"

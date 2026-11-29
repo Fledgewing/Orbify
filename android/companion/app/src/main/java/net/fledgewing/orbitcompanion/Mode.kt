@@ -269,6 +269,7 @@ class ModeActivity : EinkActivity() {
             Prefs(this).mode = OrbitMode.FULL
             OrbitService.start(this)
             StatusFile.write(this, "first-run choice")
+            startActivity(Intent(this, SetupActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP))
             finish()
             return
         }

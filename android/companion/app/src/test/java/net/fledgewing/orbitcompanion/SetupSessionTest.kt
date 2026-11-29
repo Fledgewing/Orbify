@@ -1,0 +1,53 @@
+// SPDX-License-Identifier: MIT
+package net.fledgewing.orbitcompanion
+
+import android.content.Context
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class SetupSessionTest {
+    @Test fun permissionAttemptAndOwnershipSurviveProcessRecreationWithoutSecrets() {
+        val app = RuntimeEnvironment.getApplication()
+        app.getSharedPreferences("setup_session", Context.MODE_PRIVATE).edit().clear().commit()
+        val session = SetupSession(app)
+        fun row(id: String, pending: Boolean = false) = Check(id, false, "", pending = pending, id = id) {}
+        session.prepare(listOf(row("admin"), row("recommended", true), row("files"), row("home")), emptySet())
+        val expected = listOf("files", "recommended", "home", "admin")
+        assertEquals(expected, session.ids)
+        session.start(); session.request("files")
+        val restored = SetupSession(app)
+        assertTrue(restored.active); assertEquals(session.id, restored.id)
+        assertEquals(expected, restored.ids); assertEquals(setOf("files"), restored.attempted)
+        restored.prepare(listOf(row("notifications")), emptySet())
+        assertEquals(expected + "notifications", restored.ids)
+        restored.save(); assertTrue(SetupSession(app).saved)
+        restored.leave(); assertFalse(SetupSession.owns(app))
+    }
+    @Test fun coldSetupIncludesRecommendationReviewBeforeAnyReaderReport() {
+        val app=RuntimeEnvironment.getApplication()
+        SettingsStore.useSchema(SettingsSchema.parse(java.io.File("../../../shared/settings/schema.json").readText()))
+        app.getSharedPreferences("setup_session", Context.MODE_PRIVATE).edit().clear().commit()
+        Prefs(app).mode=OrbitMode.FULL
+        Prefs(app).patchVersionSeen=""
+        Prefs(app).reportRecommended=""
+        val rows=Setup.checks(app)
+        val review=rows.single { it.id=="recommended" }
+        assertFalse(review.done);assertFalse(review.pending)
+        assertTrue("review is known before first start", "recommended" in SetupSession(app).plan(rows, emptySet()))
+        assertEquals(1,rows.count { it.id=="server_account" })
+        assertFalse(rows.any { it.id=="signed_in" })
+    }
+    @Test fun exactBundleIdentityCoversBothDirectionsAndMissingFiles() {
+        assertEquals(PatchRowState.OUTDATED, PatchRow.state("0.13.0", "0.13.0", "0.12.1"))
+        assertEquals(PatchRowState.RESTART, PatchRow.state("0.12.1", "0.13.0", "0.12.1"))
+        assertEquals(PatchRowState.RESTART, PatchRow.state("0.12.1", "0.11.4", "0.12.1"))
+        assertEquals(PatchRowState.MISSING, PatchRow.state(null, "0.12.1", "0.12.1"))
+        assertEquals(PatchRowState.CURRENT, PatchRow.state("0.12.1", "0.12.1", "0.12.1"))
+    }
+}

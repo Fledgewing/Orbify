@@ -24,6 +24,7 @@ function Library.initializePlugin(self)
         log("start: KOReader started (treated as a wake)", in_reader and "in reader" or "in file browser")
         UIManager:scheduleIn(0.8, function()
             Shared.refresh("start")
+            Recommendations.start()
             Shared.push("start") -- the companion shows the patch's Sync while reading
             Wifi.applySettings("start")
             self:maybeSetupPrompt("start")
