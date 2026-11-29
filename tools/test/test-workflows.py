@@ -33,6 +33,45 @@ def jobs_of(text):
     return {parts[i]: parts[i + 1] for i in range(1, len(parts) - 1, 2)}
 
 
+# Even cancel-in-progress: false replaces a pending run in the same group.
+# Restrict the accepted forms so the non-PR branch must be the run's own ID.
+def run_unique_non_pr_group(group):
+    return re.fullmatch(
+        r"[A-Za-z0-9_-]+-\$\{\{ (?:github\.run_id|"
+        r"github\.event_name == 'pull_request' && "
+        r"format\('pr-\{0\}', github\.event\.pull_request\.number\) \|\| github\.run_id) \}\}",
+        group,
+    ) is not None
+
+
+# Regression probes exercise the validator, including misleading uses of run_id.
+_pr_group = "check-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}"
+assert run_unique_non_pr_group(_pr_group)
+assert run_unique_non_pr_group("check-${{ github.run_id }}")
+for _unsafe_group in (
+    "check-${{ github.event.pull_request.number || github.ref }}",
+    "check-${{ github.ref }}",
+    "check-${{ github.event_name == 'pull_request' && github.run_id || github.ref }}",
+    "check-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.ref }}",
+    "check",
+):
+    assert not run_unique_non_pr_group(_unsafe_group), _unsafe_group
+
+
+# Existing release/feed mutexes and legacy CI blocks retain their base behavior.
+# They intentionally allow a newer pending run to replace an older one.
+PRESERVED_CONCURRENCY = {
+    ('android-feed.yml', ''): 'concurrency:\n  group: android-release-feed\n  cancel-in-progress: false\n',
+    ('firmware-012.yml', ''): 'concurrency:\n  group: firmware-012-${{ github.event.pull_request.number || github.ref }}\n  cancel-in-progress: true\n',
+    ('release.yml', ''): "concurrency:\n  group: release-${{ (github.event_name == 'workflow_dispatch' && !inputs.publish) && format('test-{0}', github.run_id) || (github.event.inputs.tag || github.ref_name) }}\n  cancel-in-progress: false\n",
+}
+
+
+def concurrency_block(text):
+    match = re.search(r"(?m)^([ ]*)concurrency:\n(?:\1  .*\n)+", text)
+    return match.group() if match else None
+
+
 for f in files:
     rel = f.relative_to(root)
     text = f.read_text()
@@ -58,6 +97,19 @@ for f in files:
     if f.parent.name != "workflows":
         continue
     top = text.split("\njobs:", 1)[0]
+    scopes = {"": top + "\n", **jobs_of(text)}
+    for (workflow, job), expected in PRESERVED_CONCURRENCY.items():
+        if f.name == workflow and concurrency_block(scopes.get(job, "")) != expected:
+            errors.append(f"{rel}: existing concurrency for {job or 'workflow'} must stay serialized exactly as on base")
+    # Only newly added PR-check blocks use run-unique non-PR groups. Release/feed
+    # workflows and pre-existing CI blocks keep the mutexes pinned above.
+    if ("\n  pull_request:" in top and f.name not in {"release.yml", "android-feed.yml"}
+            and (f.name, "") not in PRESERVED_CONCURRENCY):
+        group = re.search(r"^concurrency:\n  group: (.+)$", top, re.M)
+        if not group or not run_unique_non_pr_group(group.group(1)):
+            errors.append(f"{rel}: PR CI concurrency must use a run-unique group for non-PR events")
+        if "  cancel-in-progress: ${{ github.event_name == 'pull_request' }}" not in top:
+            errors.append(f"{rel}: CI cancellation must be limited to pull_request events")
     top_perms = re.search(r"^permissions:\n((?:  .*\n)+)", top + "\n", re.M)
     if top_perms and WRITE.search(top_perms.group(1)):
         errors.append(f"{rel}: workflow-level permissions grant write; grant it per job")
