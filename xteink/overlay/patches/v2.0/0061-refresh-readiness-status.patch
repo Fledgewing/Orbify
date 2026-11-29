@@ -158,7 +158,7 @@ index b268e718..fc118bf2 100644
      setSilentRestartMessage(tr(STR_ORBIFY_FULL_REFRESH));
      silentRestartToNetwork(NetworkBootTarget::BOOKORBIT_HOME_REFRESH);
 diff --git a/src/activities/network/BookOrbitHomeRefreshActivity.cpp b/src/activities/network/BookOrbitHomeRefreshActivity.cpp
-index 4ebc04bd..10f621e5 100644
+index 4ebc04bd..a29c18fd 100644
 --- a/src/activities/network/BookOrbitHomeRefreshActivity.cpp
 +++ b/src/activities/network/BookOrbitHomeRefreshActivity.cpp
 @@ -14,6 +14,7 @@
@@ -177,7 +177,7 @@ index 4ebc04bd..10f621e5 100644
 -  if (userFullRefresh) mirrorPopupUntil = millis() + orbify::mirror::START_POPUP_MS;
 +  const bool showStatus = OrbifyMirror::takeStatusView();
 +  userFullRefresh = statusOnly || OrbifyMirror::requested() || showStatus;
-+  if (userFullRefresh && !OrbifyMirror::snapshot().active) mirrorPopupUntil = millis() + orbify::mirror::START_POPUP_MS;
++  if (userFullRefresh && !statusOnly && !showStatus && !OrbifyMirror::snapshot().active) mirrorPopupUntil = millis() + orbify::mirror::START_POPUP_MS;
  #endif
    scanPending = true;
    requestUpdate();
@@ -263,7 +263,7 @@ index 4ebc04bd..10f621e5 100644
      LOG_INF("ORB","Refresh progress: lists=%u/%u books=%u covers=%u",unsigned(refreshLists),unsigned(refreshTotal),unsigned(refreshBooks),unsigned(refreshCovers));
    }
    if (total > 0) {
-@@ -456,17 +488,26 @@ void BookOrbitHomeRefreshActivity::render(RenderLock&&) {
+@@ -456,17 +488,27 @@ void BookOrbitHomeRefreshActivity::render(RenderLock&&) {
    }
  #if CROSSINK_TAILNET_ORBIFY_MIRROR
    if (state == State::Mirroring) {
@@ -272,7 +272,7 @@ index 4ebc04bd..10f621e5 100644
 -                                     "Press any button to go back: Full refresh continues on Home, in the catalog and while you read",
 -                                     3);
 -    // The one %: the content's top-right corner, under the header band.
-+        terminal ? "Confirm: Start over   Back: Back" : "Confirm: Cancel   Right: Start over   Back: Back", 3);
++        terminal ? "Confirm: Start over · Back" : "Confirm: Cancel · Right: Start over · Back", 3);
 +    const int actionY = screen.y + screen.height - 64;
 +    const int columns=terminal?2:3;
 +    for (int i=0; i<columns; ++i) {
@@ -282,6 +282,7 @@ index 4ebc04bd..10f621e5 100644
 +      UITheme::drawCenteredText(renderer,button,UI_10_FONT_ID,actionY+20,label);
 +    }
 +    LOG_INF("ORB","Refresh controls: %s",terminal?"Start over | Back":"Cancel | Start over | Back");
++    if (!OrbifyMirror::snapshot().finished) {
      char badge[40];
 -    if (OrbifyMirror::snapshot().stopped()) snprintf(badge, sizeof(badge), "Stopped");
 -    else if (mirrorPaused) snprintf(badge, sizeof(badge), "Paused — no Wi-Fi");
@@ -299,6 +300,16 @@ index 4ebc04bd..10f621e5 100644
      mirrorBadgeX = screen.x + screen.width - metrics.contentSidePadding - badgeW;
      mirrorBadgeY = screen.y + metrics.topPadding + metrics.headerHeight + gap;
      mirrorBadgeW = mirrorFinished ? 0 : badgeW;
+@@ -475,7 +517,8 @@ void BookOrbitHomeRefreshActivity::render(RenderLock&&) {
+     mirrorBadgeAt = millis();
+     LOG_INF("BookOrbit", "Home refresh: Full refresh badge '%s' at %d,%d %dx%d", badge, mirrorBadgeX, mirrorBadgeY,
+             badgeW, mirrorBadgeH);
+-    if (mirrorPopupUntil != 0) {
++    } else mirrorBadgeW=0;
++    if (mirrorPopupUntil != 0 && !OrbifyMirror::snapshot().finished) {
+       OrbifyRefreshBadge::drawStartPopup(renderer, mirrorPercent);
+       LOG_INF("BookOrbit", "Home refresh: Full refresh popup: about %u%%", mirrorPercent);
+     }
 diff --git a/src/activities/network/BookOrbitHomeRefreshActivity.h b/src/activities/network/BookOrbitHomeRefreshActivity.h
 index 900baa30..e6a2bb11 100644
 --- a/src/activities/network/BookOrbitHomeRefreshActivity.h

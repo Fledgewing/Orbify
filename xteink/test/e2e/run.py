@@ -192,6 +192,7 @@ def full_refresh_route_heap_states(ctx: Context, tmp: Path) -> None:
     terminal=after(run.output,"Refresh status: Full refresh done")
     after(terminal,"Refresh controls: Start over | Back")
     assert "Refresh controls: Cancel" not in terminal
+    assert dark_pixels((card.root / "shots/done.bmp").read_bytes(),20,110,430,90)==0,"terminal badge/popup repeats Done"
     counts=re.findall(r"Refresh counts: (.*)",run.output)
     assert counts and all(re.fullmatch(r"\d+ of \d+ lists · \d+ books saved",v) for v in counts),counts
     statuses=re.findall(r"Refresh status: (.*)",run.output)
@@ -263,10 +264,10 @@ def full_refresh_cancel_transfer(ctx: Context, tmp: Path) -> None:
     (folder / "mirror.view").write_text("1\n")
     reopened = ctx.sim.run(card, "cancelled-reopen", script="6000:QUIT", timeout_s=12,
         boot_target=NetworkBootTarget.HOME_REFRESH, screenshots={4000: "cancelled-reopen"})
-    after(reopened.output, "Full refresh badge 'Cancelled'")
     terminal=after(reopened.output,"Refresh status: Cancelled")
     after(terminal,"Refresh controls: Start over | Back")
     assert "Refresh controls: Cancel" not in terminal
+    assert dark_pixels((card.root / "shots/cancelled-reopen.bmp").read_bytes(),20,110,430,90)==0,"terminal badge/popup repeats Cancelled"
     assert len(ctx.requests()) == before and not (folder / "mirror.request").exists()
 
 
@@ -1149,12 +1150,14 @@ def full_refresh_saved_pages_zero_http(ctx: Context, tmp: Path) -> None:
         downs=lambda at,n:";".join(f"{at+i*240}:DOWN:100" for i in range(n))
         run=ctx.sim.run(card,"saved-pages-online",boot_target=NetworkBootTarget.CATALOG,timeout_s=55,
             script="6000:DOWN:100;6500:CONFIRM:100;"+downs(7500,89)+
-                   ";30000:BACK:100;32000:DOWN:100;32500:CONFIRM:100;"+downs(34000,49)+";48000:QUIT",
+                   ";30000:BACK:100;31500:DOWN:100;32000:DOWN:100;32500:CONFIRM:100;"+downs(34000,49)+";48000:QUIT",
             screenshots={28500:"saved-book-page-5",31000:"saved-root",46500:"saved-facet-page-3"})
         after(run.output,"Listing page 5 from cache")
         after(run.output,"Listing page 3 from cache")
         assert len(catalog.requests)==before,"a completed catalog page attempted HTTP"
-        assert "Catalog blocking paint:" not in run.output,"saved page showed Loading"
+        # This deliberately forced network boot may say Checking WiFi before opening
+        # the saved root. It must never paint a Loading frame for a catalog miss.
+        assert "Catalog blocking paint: Loading" not in run.output,"saved page showed Loading"
         (ctx.artifacts / "saved-page-requests.json").write_text(json.dumps(catalog.requests[before:]))
         after(run.output,"Screen open: catalog root")
         after(run.output,"Screen open: facets")
