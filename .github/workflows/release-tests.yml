@@ -7,6 +7,7 @@
 #   stage 1  Xteink: BookSync's overlay in upstream's SDL simulator, one job per reader, the
 #            scenarios in xteink/test/e2e/run.py against the stage-0 server
 #   stage 2  Android: the companion's JVM tests, Robolectric included (install-session states)
+#   stage 3  Android emulator: real companion + pinned KOReader, concurrent Full refresh
 #
 # Locally: AGENTS.md "Emulated release tests".
 name: release-tests
@@ -16,20 +17,6 @@ on:
     branches: [main]
     paths: ["android/koreader/**", "xteink/overlay/**", "xteink/scripts/**", "tools/upstreams.lock", ".github/workflows/release-tests.yml", ".github/workflows/release.yml", ".github/workflows/xteink.yml"]
   pull_request:
-    paths:
-      - "android/koreader/**"
-      - ".github/workflows/release.yml"
-      - ".github/workflows/xteink.yml"
-      - "tools/e2e/**"
-      - "shared/fixtures/e2e/**"
-      - "xteink/test/e2e/**"
-      - "xteink/tailnet/sim/**"
-      - "xteink/overlay/**"
-      - "xteink/scripts/**"
-      - "tools/upstreams.lock"
-      - ".github/workflows/release-tests.yml"
-      - ".github/actions/pio-setup/**"
-      - ".github/actions/android-setup/**"
   workflow_call:
     inputs:
       platform:
@@ -254,7 +241,7 @@ jobs:
         run: ./gradlew --no-daemon testDebugUnitTest </dev/null
 
   android-receipt:
-    needs: [kit, android, reader-required]
+    needs: [kit, android, reader-required, android-emulator]
     if: (inputs.platform || 'all') != 'xteink'
     runs-on: ubuntu-24.04
     steps:
@@ -280,3 +267,72 @@ jobs:
         env:
           READER_RESULT: ${{ needs.reader-startup.result }}
         run: test "$READER_RESULT" = success
+
+  android-emulator:
+    name: stage 3 android emulator
+    if: (inputs.platform || 'all') != 'xteink'
+    needs: kit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/android-setup
+      - name: Driver safety and event assertion tests
+        run: python3 tools/e2e/android/test_release.py
+      - name: Build the real companion from this ref
+        working-directory: android/companion
+        run: ./gradlew --no-daemon assembleDebug </dev/null
+      - name: Pinned KOReader APK and legacy connector
+        run: |
+          set -euo pipefail
+          python3 tools/e2e/android/fetch.py --out "$RUNNER_TEMP/android-inputs"
+      - name: Stage-0 server kit with several hundred books
+        run: python3 tools/e2e/android/prepare.py </dev/null
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        id: avd
+        with:
+          path: |
+            ~/.android/avd/*
+            ~/.android/adb*
+          key: avd-stage3-api30-google_apis-x86_64-v1
+      - name: Cache clean boot snapshot
+        if: steps.avd.outputs.cache-hit != 'true'
+        uses: reactivecircus/android-emulator-runner@ed009f5318f15b1cf93a191b856c4f1748a2d4c1 # pinned emulator runner
+        with:
+          api-level: 30
+          target: google_apis
+          arch: x86_64
+          avd-name: booksync-release
+          force-avd-creation: false
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: adb -s emulator-5554 shell getprop sys.boot_completed
+      - name: All release-tagged Android emulator scenarios
+        uses: reactivecircus/android-emulator-runner@ed009f5318f15b1cf93a191b856c4f1748a2d4c1 # pinned emulator runner
+        with:
+          api-level: 30
+          target: google_apis
+          arch: x86_64
+          avd-name: booksync-release
+          force-avd-creation: false
+          disable-animations: true
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: python3 tools/e2e/android/release.py --serial emulator-5554 --apk android/companion/app/build/outputs/apk/debug/app-debug.apk --koreader "$RUNNER_TEMP/android-inputs/koreader.apk" --upstream "$RUNNER_TEMP/android-inputs/bookorbit" --apksigner "$ANDROID_HOME/build-tools/34.0.0/apksigner" --tag release --out "$RUNNER_TEMP/android-e2e"
+      - name: Emulator JSONL, logcat and proxy evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-android-emulator
+          path: ${{ runner.temp }}/android-e2e
+          if-no-files-found: warn
+      - name: Stop the disposable server kit
+        if: always()
+        run: python3 tools/e2e/kit.py down </dev/null

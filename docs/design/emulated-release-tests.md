@@ -1,6 +1,7 @@
 # Emulated release tests
 
-Status: **stages 0-2 built** (2026-11-23), following §7; stages 3-5 not started. §8 says what was
+Status: **stages 0-3 built**, following §7; stages 4-5 not started.
+Stage 3 runs real Android processes on an emulator (2026-11-28). §8 says what was
 built and where it differs from the plan. This is test infrastructure, not a feature, so it has no
 ROADMAP row.
 
@@ -534,3 +535,29 @@ Patch 0059 makes the list-cache probe use that client's SD adapters with network
 explicitly disabled. The existing two-page row window stays bounded. X4 Classic uses
 the same cache path; X3 has no BookSync offline mirror. Hardware SD latency and e-ink
 refresh duration still need a real-reader check.
+
+## 9. Stage 3: real Android release gate
+
+`release-tests.yml` now requires `stage 3 android emulator` before issuing Android
+release evidence. Ubuntu 24.04 provides KVM; an API 30 Google APIs x86_64 AVD has a
+cached clean boot snapshot. `tools/e2e/android/fetch.py` checks the pinned KOReader
+x86 APK SHA-256 and fetches the pinned BookOrbit connector for the legacy line.
+The companion is the ref's normal `assembleDebug`, with its production adapter.
+Only the staged plugin copy trusts that APK's debug certificate.
+
+The existing `run.py` Emulator and `driver.lua` transport drive real native entry
+points. `release.py --tag release` selects all four scenarios: concurrent Full
+refresh/Home/catalog browsing, killed-companion checkpoint resume, departure and
+return, and fault-proxy network drop/recovery. `prepare.py` reuses stage 0's EPUB
+generator, ingestion and server image with 420 standalones plus the existing series.
+The contention scenario requires at least two minutes and thirty browse operations.
+Proxy latency supplies overlap without holding an artificial SQLite transaction.
+The later scenarios use lower latency; the whole stage targets fifteen minutes
+(20-minute hard job timeout includes cold dependency/image setup).
+
+Verdicts come from JSONL status/badge events and continuous logcat/KOReader logs,
+never pixel comparisons. Any `SQLITE_BUSY`, database-locked line, unexpected pause,
+repeated completion or lost checkpoint fails. Network loss must publish a reason
+and a future retry time. Logs, native events, proxy requests and results are retained
+as `e2e-android-emulator`; failed scenarios are never retried into green.
+Physical serials are rejected before any setup, with a second QEMU property check.

@@ -1,0 +1,34 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Regression checks for the release oracle and emulator-only boundary."""
+import subprocess
+import unittest
+from unittest.mock import patch
+from release import assert_clean, SCENARIOS
+from run import Emulator
+
+class ReleaseTest(unittest.TestCase):
+    def test_both_process_lock_spellings_fail(self):
+        for line in ('E SQLiteLog: (5) database is locked', 'OrbitAndroid: SQLITE_BUSY',
+                     'SQLiteDatabaseLockedException', 'sqlite: database locked'):
+            with self.subTest(line=line),self.assertRaisesRegex(AssertionError,'SQLITE_BUSY'):
+                assert_clean(line)
+        assert_clean('bulk: finish result=finished\nFull refresh done')
+
+    def test_release_tag_selects_every_required_scenario(self):
+        self.assertEqual({'full-refresh-contention','resume','leave-return','network-drop'},set(SCENARIOS))
+        self.assertTrue(all('release' in tags for tags in SCENARIOS.values()))
+
+    def test_physical_serial_never_reaches_adb(self):
+        with patch('subprocess.check_output') as adb:
+            for serial in ('usb-reader','', '127.0.0.1:5555','emulator-5554;anything'):
+                with self.assertRaises(ValueError):Emulator(serial)
+            adb.assert_not_called()
+
+    def test_qemu_is_required_before_any_mutation(self):
+        with patch('subprocess.check_output',return_value=b'0\n') as adb:
+            with self.assertRaises(ValueError):Emulator('emulator-5554')
+            self.assertEqual(1,adb.call_count)
+            self.assertEqual(['adb','-s','emulator-5554','shell','getprop','ro.kernel.qemu'],adb.call_args.args[0])
+
+if __name__=='__main__':unittest.main()
