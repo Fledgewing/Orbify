@@ -307,7 +307,7 @@ object AdapterWorker : ServerRuntime {
 
                         val file=File(root(),"mirror/plan.lua"); file.parentFile?.mkdirs()
                         val tmp=File(file.path+".tmp"); tmp.writeBytes(LuaValue.encode(plan.m)); check(tmp.renameTo(file))
-                        accepted=mapOf("run" to plan.run,"op" to if(op=="resume") "full" else op,"running" to true,"beat" to now,
+                        accepted=mapOf("resumed" to (op=="resume"),"run" to plan.run,"op" to if(op=="resume") "full" else op,"running" to true,"beat" to now,
                             "done" to if(op=="resume") state["done"] else 0L,"total" to if(op=="resume") state["total"] else 100L,
                             "left" to if(op=="resume") state["left"] else 100L,"pct" to if(op=="resume") state["pct"] else 0L,"row_count" to 1L)
                         if(!mirrorRunning) {

@@ -1,6 +1,6 @@
 # One SQLite database for the offline cache (Android)
 
-Status: building (decided with the user 11-24: SQLite, one file, rollback journal, the companion the
+Status: building (SQLite, one database, WAL selected by the writer; the companion the
 only writer, no backwards compatibility).
 Platforms: KOReader-Android. The progress display's rule maps to the Xteink too (last section).
 
@@ -29,13 +29,13 @@ and the run fetches 16 replies, waits for all of them, then writes 16 files one 
 ## Decisions (user, 11-24)
 
 - **SQLite, one file.** The companion is the only writer; KOReader opens it read-only.
-- **Rollback journal, not WAL.** WAL needs a shared-memory file mapped by every process
-  (`-shm`); KOReader itself only uses WAL where mmap'ed I/O works on the file system
-  (`frontend/device/generic/device.lua:131` `canUseWAL`, "requires mmap'ed I/O on the target FS"),
-  and Android's FUSE shared storage is where that is least reliable. Journal mode `TRUNCATE`
-  (KOReader's own non-WAL choice, `plugins/statistics.koplugin/main.lua:459`, and Android's
-  default). Writes are short transactions, one page of results each; KOReader reads with a busy
-  timeout.
+- **WAL, selected by the companion writer** (maintainer ruling, RC 3 M8C lock repair).
+  This supersedes the initial TRUNCATE choice: overlapping plugin snapshots blocked commits
+  and repeatedly paused Full refresh. Readers never switch journal mode. Writer busy timeout
+  is 2500 ms; plugin connections keep a 20 ms budget and silently use their last decoded result
+  on contention. Both apps need access to `orbit.db-wal` and `orbit.db-shm` beside the database.
+  Shared-storage mmap compatibility still needs device validation before release; host tests
+  prove cross-process locking with native Android SQLite and the real Lua binding.
 - **Bindings:** KOReader's bundled `lua-ljsqlite3` (`require("lua-ljsqlite3/init")`, as
   `plugins/statistics.koplugin/main.lua:13`) and Android's own `android.database.sqlite`.
 - **Fallback** if the stress test shows shared storage is flaky: the companion builds a complete
@@ -49,7 +49,7 @@ and the run fetches 16 replies, waits for all of them, then writes 16 files one 
 
 `koreader/settings/orbit-cache/orbit.db` on shared storage
 (`/storage/emulated/0/koreader/settings/...`; KOReader's settings dir is
-`android.getExternalStoragePath() .. "/koreader"`, `datastorage.lua:22`). Beside it: `orbit.db-journal`
+`android.getExternalStoragePath() .. "/koreader"`, `datastorage.lua:22`). Beside it: `orbit.db-wal` and `orbit.db-shm`
 (kept at zero bytes between transactions, `TRUNCATE`) and a `.nomedia` so MediaProvider never
 indexes the folder.
 
@@ -60,7 +60,7 @@ through the same FUSE mount. What SQLite needs from it, and what the stress test
 |---|---|---|
 | POSIX advisory locks (`fcntl F_SETLK`) between two processes | MediaProvider's FUSE daemon doesn't take lock requests, so the kernel keeps the locks itself, per inode, across every process using the mount | the stress test's main question |
 | `fsync` of the journal and the file | passed through | slow, not unsafe: one per transaction |
-| a shared `mmap` (WAL's `-shm`) | unreliable through FUSE | why WAL is out |
+| a shared `mmap` (WAL's `-shm`) | needs device validation through FUSE | required by WAL |
 | `rename` within a folder is atomic | yes | the fallback relies on it |
 
 The companion targets SDK 28 with `WRITE_EXTERNAL_STORAGE` (legacy access, as for today's files);
@@ -190,21 +190,20 @@ opened in and a child opens its own connection (the inherited one is left alone,
 
 ## Mid-write reads
 
-Rollback journal locking: a reader holds SHARED for its read transaction; the writer collects its
-changes in its cache and the journal, and needs EXCLUSIVE only to write them into the file at
-COMMIT. So:
+WAL readers hold a committed snapshot while the companion appends page commits. They do not
+block the writer. Network fetches/decoding occur before page transactions, derived indexes commit
+in batches of 50 and search publication in batches of 100. The generation pointer flips atomically.
+A crash leaves the previous generation and committed staging checkpoints available for resume.
 
-- a read that starts during a write transaction reads the last committed state;
-- a read that starts while a commit is being written waits (busy timeout) and then reads the new
-  state, or uses the bounded cached fallback after 20 ms. Landed replies are committed in
-  batches of at most eight jobs; a list job still contains up to 100 positions;
-- a reader never sees a half-written transaction: either the journal is still hot and SQLite
-  refuses (`SQLITE_BUSY`), or the commit finished.
-- If the companion dies mid-commit, the journal is hot. A read-only connection cannot roll it back
-  (`SQLITE_READONLY_ROLLBACK`): KOReader treats that like a busy database (a miss, served from the
-  server or answered "not saved") and the companion rolls it back the next time it opens the file
-  (at every start and every job).
-- Writer starvation: KOReader's reads are single statements of milliseconds, never held open.
+Every plugin statement (including schema PRAGMAs and transaction control) closes on success and
+on bind/step errors. Failed read transactions roll back; a failed end closes the connection.
+Contention at connection validation or during a read silently returns the bounded memoized result
+(or a miss). No busy traceback is logged. While reading a book the plugin uses only this memo.
+
+`CacheContentionTest` runs AndroidSql's native SQLite writer against a separate LuaJIT process
+loading `ko/db.lua` and `ko/store.lua`. A held read snapshot deterministically blocks TRUNCATE's
+commit (the pre-fix failure); WAL commits while it remains open. Subsequent interleaved reads,
+page commits and failed statement binds verify visibility and prompt cleanup without GC.
 
 ## Publishing (and the fallback)
 
