@@ -676,7 +676,7 @@ object Setup {
         LibraryAccount.initialize(ctx)
         val signedIn = LibraryAccount.state()["signedIn"] == true
         list.add(Check("Server account", signedIn, if (signedIn) "Signed in" else "Optional · account-wide reading statistics",
-            action = if (signedIn) null else "Sign in", id = "server_account", optional = true) { a ->
+            action = if (signedIn) null else "Sign in", id = "server_account", short = "Signed in", optional = true) { a ->
             if (a is SetupActivity) a.account() else a.startActivity(Intent(a, AccountActivity::class.java))
         })
         val prepared = SetupSession(ctx).reviewSaved

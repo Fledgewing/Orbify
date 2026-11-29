@@ -136,7 +136,7 @@ object Checklist {
         val ready: Boolean get() = state == State.CHECKING && row.verb != null
     }
 
-    fun groupOf(r: Row): Group = if (r.optional) Group.OPTIONAL else GROUP_OF[r.id] ?: Group.PERMISSIONS
+    fun groupOf(r: Row): Group = if (r.id == "server_account") Group.LIBRARY else if (r.optional) Group.OPTIONAL else GROUP_OF[r.id] ?: Group.PERMISSIONS
 
     fun skipped(r: Row, ignored: Set<String>): Boolean = !r.optional && r.ids.isNotEmpty() && r.ids.all { it in ignored }
 
@@ -304,6 +304,7 @@ object Checklist {
                 val words = items.mapNotNull { i ->
                     when {
                         isDone(i) -> i.row.short
+                        i.id == "server_account" -> "Server account optional"
                         i.state == State.CHECKING -> "${i.row.label}: checking"
                         i.skipped -> "${i.row.label} skipped"
                         i.state == State.OFF -> "${i.row.label}: ${i.row.stateLine.ifEmpty { "off" }.replaceFirstChar { it.lowercase() }}"

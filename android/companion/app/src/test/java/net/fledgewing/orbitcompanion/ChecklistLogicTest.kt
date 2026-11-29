@@ -66,6 +66,15 @@ class ChecklistLogicTest {
     }
 
     @Test
+    fun optionalServerAccountStaysInLibraryWithoutAddingARequiredStep() {
+        val row=Row("server_account","Server account",false,optional=true)
+        val items=Checklist.items(listOf(row))
+        assertEquals(Group.LIBRARY,items.single().group)
+        assertEquals(0,Checklist.count(items))
+        assertEquals("Server account optional",Checklist.groups(items).single().line)
+    }
+
+    @Test
     fun checkingOnlyWhenNothingNeedsYou() {
         assertEquals(Summary.Checking, Checklist.summary(items(full(pending = setOf("signed_in")))))
         assertEquals("Waiting for KOReader to report. Open KOReader once.", Checklist.summaryLine(Summary.Checking))
