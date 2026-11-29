@@ -440,8 +440,6 @@
       "test": "Run Refresh and Full refresh, then pause/resume and retry after a network interruption. Each finishes once, progress advances sensibly to completion, and the saved catalog remains usable.",
       "platforms": [
         "Android",
-        "X4 Pro",
-        "X4",
         "X3"
       ],
       "paths": {
@@ -502,60 +500,6 @@
           "android/companion/app/src/main/res/**",
           "shared/ui/**"
         ],
-        "X4 Pro": [
-          "tools/upstreams.lock",
-          "shared/settings/**",
-          "shared/settings*.json",
-          "xteink/scripts/apply.sh",
-          "xteink/overlay/platformio*.ini",
-          "xteink/tailnet/**",
-          "xteink/orbify/Settings*",
-          "xteink/firmware",
-          ".gitmodules",
-          "xteink/orbify/*Catalog*",
-          "xteink/orbify/Catalog*.inc",
-          "xteink/orbify/CacheStore*",
-          "xteink/orbify/core/*Catalog*",
-          "xteink/orbify/core/LocalFirst*",
-          "xteink/orbify/core/SeriesCard*",
-          "xteink/overlay/patches/v2.0/*catalog*",
-          "xteink/overlay/patches/v2.0/*cache*",
-          "xteink/overlay/patches/v2.0/*list*",
-          "xteink/orbify/*Refresh*",
-          "xteink/orbify/Refresh*.h",
-          "xteink/orbify/core/*Refresh*",
-          "xteink/overlay/patches/v2.0/*refresh*",
-          "xteink/orbify/Quiet*",
-          "xteink/orbify/core/ReadingQuiet*",
-          "xteink/overlay/patches/v2.0/*integration*"
-        ],
-        "X4": [
-          "tools/upstreams.lock",
-          "shared/settings/**",
-          "shared/settings*.json",
-          "xteink/scripts/apply.sh",
-          "xteink/overlay/platformio*.ini",
-          "xteink/tailnet/**",
-          "xteink/orbify/Settings*",
-          "xteink/firmware",
-          ".gitmodules",
-          "xteink/orbify/*Catalog*",
-          "xteink/orbify/Catalog*.inc",
-          "xteink/orbify/CacheStore*",
-          "xteink/orbify/core/*Catalog*",
-          "xteink/orbify/core/LocalFirst*",
-          "xteink/orbify/core/SeriesCard*",
-          "xteink/overlay/patches/v2.0/*catalog*",
-          "xteink/overlay/patches/v2.0/*cache*",
-          "xteink/overlay/patches/v2.0/*list*",
-          "xteink/orbify/*Refresh*",
-          "xteink/orbify/Refresh*.h",
-          "xteink/orbify/core/*Refresh*",
-          "xteink/overlay/patches/v2.0/*refresh*",
-          "xteink/orbify/Quiet*",
-          "xteink/orbify/core/ReadingQuiet*",
-          "xteink/overlay/patches/v2.0/*integration*"
-        ],
         "X3": [
           "tools/upstreams.lock",
           "shared/settings/**",
@@ -583,7 +527,8 @@
           "xteink/orbify/core/ReadingQuiet*",
           "xteink/overlay/patches/v2.0/*integration*"
         ]
-      }
+      },
+      "scope_note": "X4 Pro and X4 use x4-normal-refresh and x4-full-refresh; a normal-refresh pass must not approve Full refresh."
     },
     {
       "id": "storage-limits",
@@ -861,8 +806,6 @@
       "test": "Switch Stable and Include previews/release candidates, restart and check for updates. The saved choice persists and only eligible releases are offered.",
       "platforms": [
         "Android",
-        "X4 Pro",
-        "X4",
         "X3"
       ],
       "paths": {
@@ -903,42 +846,6 @@
           "shared/ui/**",
           "android/koreader/orbit.koplugin/logic/update.lua"
         ],
-        "X4 Pro": [
-          "tools/upstreams.lock",
-          "shared/settings/**",
-          "shared/settings*.json",
-          "xteink/scripts/apply.sh",
-          "xteink/overlay/platformio*.ini",
-          "xteink/tailnet/**",
-          "xteink/orbify/Settings*",
-          "xteink/firmware",
-          ".gitmodules",
-          "xteink/orbify/UpdateChannel*",
-          "xteink/orbify/Ota*",
-          "xteink/overlay/patches/v2.0/*ota*",
-          "xteink/overlay/patches/v2.0/*channel*",
-          "xteink/orbify/Quiet*",
-          "xteink/orbify/core/ReadingQuiet*",
-          "xteink/overlay/patches/v2.0/*integration*"
-        ],
-        "X4": [
-          "tools/upstreams.lock",
-          "shared/settings/**",
-          "shared/settings*.json",
-          "xteink/scripts/apply.sh",
-          "xteink/overlay/platformio*.ini",
-          "xteink/tailnet/**",
-          "xteink/orbify/Settings*",
-          "xteink/firmware",
-          ".gitmodules",
-          "xteink/orbify/UpdateChannel*",
-          "xteink/orbify/Ota*",
-          "xteink/overlay/patches/v2.0/*ota*",
-          "xteink/overlay/patches/v2.0/*channel*",
-          "xteink/orbify/Quiet*",
-          "xteink/orbify/core/ReadingQuiet*",
-          "xteink/overlay/patches/v2.0/*integration*"
-        ],
         "X3": [
           "tools/upstreams.lock",
           "shared/settings/**",
@@ -957,7 +864,8 @@
           "xteink/orbify/core/ReadingQuiet*",
           "xteink/overlay/patches/v2.0/*integration*"
         ]
-      }
+      },
+      "scope_note": "X4 Pro and X4 use x4-update-channel; do not request the same channel test twice."
     },
     {
       "id": "booksync-naming",

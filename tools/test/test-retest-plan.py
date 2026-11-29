@@ -128,6 +128,8 @@ class CarryForward(unittest.TestCase):
         rows = P.load_log(ROOT / 'docs/testing/device-test-log.md', config)[:17]
         results = {(r['platform'], r['area']): r
                    for r in P.plan(self.repo, 'HEAD', config, rows)}
+        self.assertNotIn(('X4 Pro', 'refresh'), results)
+        self.assertNotIn(('X4 Pro', 'update-channel'), results)
         for area in ('x4-full-refresh', 'x4-lists-offline'):
             self.assertIn('last result failed', results['X4 Pro', area]['detail'])
             self.assertIn('/pull/294', results['X4 Pro', area]['detail'])
