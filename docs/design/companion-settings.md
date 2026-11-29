@@ -342,25 +342,24 @@ item id to choice) and the plugin applies it at its next start or resume, becaus
 KOReader's and BookOrbit's own settings, which only KOReader can write. Until then the row shows
 Waiting for KOReader.
 
-### 5.9 Compact launcher and Companion details
+### 5.9 One BookSync launcher and status page
 
-Maintainer Round 1 ruling (2026-11-28) supersedes the earlier consolidation of status
-rows onto the launcher. The approved Android launcher mockup governs the double-Home
-page: Open KOReader with its destination subtitle, Other apps and Companion tiles,
-and a compact two-line Network / Last sleep sync card. Only a needed setup prompt
-appears below it, as one compact row. An ordinary double Home adds no explanation banner.
+Maintainer LOOK012 review (2026-11-28) supersedes NAV Round 1's separate Companion
+page. Double Home and the Full-mode app-icon/status entry show the same BookSync
+page: the approved large Open KOReader tile and destination subtitle, Other apps
+and Settings tiles, then the setup summary and the full status list. Settings
+opens directly from its tile. There is no Companion tile or separate status activity.
 
-The Companion tile opens `CompanionActivity`, with the existing detailed status,
-recovery, update/install and battery destinations and a Settings header action.
-Settings retains its PIN/read-only policy; setup and Install retain their existing gates.
-The detailed Wi-Fi, Tailscale, Service and permission rows do not appear on the launcher.
-The shared `CompanionStyle` defines launcher type roles, icon paths and spacing; native
-text factories retain their common minimum. The subtitle says BookSync Home or back
-to your book according to the current Home setting.
+Below setup, the page shows Wi-Fi (with its manual toggle), Tailscale, Service,
+Screen-off permission, Battery, Network, Last sleep sync, Last wake network ready
+and Wi-Fi turns off. Update/recovery rows remain available on this same page.
+Ordinary rows use the 0.11 text sizes and spacing; the page scrolls rather than
+shrinking content. The large launcher header retains its approved dimensions.
 
-`StatusActivity` remains the app-icon, `SHOW_STATUS` and notification task root. Full
-mode renders the compact launcher there; Add-on mode retains its existing detailed
-main page. Returning from Android update prompts still calls `Updater.onPageResumed`.
+Settings retains its PIN/read-only policy; setup and Install retain their gates.
+`StatusActivity` remains the app-icon, `SHOW_STATUS` and notification task root.
+Full mode uses the consolidated page; Add-on mode retains its existing detailed
+main page. Android update prompts still return through `Updater.onPageResumed`.
 
 
 ## 6. The sleep screen in the companion

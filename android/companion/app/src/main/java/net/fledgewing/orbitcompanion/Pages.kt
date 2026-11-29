@@ -204,30 +204,8 @@ class StatusActivity : LauncherActivity() {
     }
 }
 
-/** The launcher Companion tile: status, recovery and Settings stay one tap away. */
-class CompanionActivity : EinkActivity() {
-    override fun onResume() {
-        super.onResume()
-        Updater.onPageResumed(this)
-        render()
-    }
-    private fun render() {
-        val root=page()
-        root.addView(Ui.header(this,"Companion","Settings") {
-            startActivity(Intent(this,SettingsActivity::class.java))
-        })
-        val wifiOn=Net.wifiEnabled(this)
-        root.addView(Ui.row(this,"Wi-Fi",if(wifiOn) "on · ${Prefs(this).wifiOwner.key}" else "off",Ui.toggle(this,wifiOn),onClick={
-            if(wifiOn) Net.setWifi(this,false,"companion Wi-Fi row")
-            else Net.setWifi(this,true,"companion Wi-Fi row",WifiOwner.MANUAL)
-            Handler(mainLooper).postDelayed({ if(!isFinishing) render() },800)
-        },compact=true))
-        StatusPanel.draw(this,root,wifiRow=false) { if(!isFinishing) render() }
-    }
-}
-
 /**
- * Status and info (docs/design/companion-settings.md §5.9): behind the Companion tile in Full mode,
+ * Status and info (docs/design/companion-settings.md §5.9): below the launcher header in Full mode,
  * on the main page in Add-on. What can be chosen lives in Settings; this only shows and installs.
  */
 object StatusPanel {
@@ -255,13 +233,13 @@ object StatusPanel {
             watch()
         }
         Updater.readyToDownload(a)?.let { ready ->
-            root.addView(Ui.row(a, "App version", "Update ready: v${ready.first}", Ui.button(a, "Download", heightDp = 56, sp = CompanionStyle.STATUS_TYPE) {
+            root.addView(Ui.row(a, "App version", "Update ready: v${ready.first}", Ui.button(a, "Download", heightDp = 56, sp = CompanionStyle.CONTROL) {
                 Pin.run(a) { a.tryStart(ready.second, "BookSync download") }
             }).apply { tag = "status:download" })
         }
         // A background update is ready: "Install" any time here (the notification waits while reading).
         Updater.readyToInstall()?.let { ready ->
-            root.addView(Ui.row(a, "App version", "Update ready: v${Version.parse(ready.first)?.display() ?: ready.first}", Ui.button(a, "Install", heightDp = 56, sp = CompanionStyle.STATUS_TYPE) {
+            root.addView(Ui.row(a, "App version", "Update ready: v${Version.parse(ready.first)?.display() ?: ready.first}", Ui.button(a, "Install", heightDp = 56, sp = CompanionStyle.CONTROL) {
                 // Through the PIN keypad like the notification's tap (no PIN or unlocked: Android's prompt).
                 a.startActivity(PinActivity.thenInstall(a, ready.second))
             }).apply { tag = "status:install" })
@@ -272,29 +250,29 @@ object StatusPanel {
                 Net.wifiConnected(a) -> "On · connected"
                 else -> "On · not connected"
             }
-            root.addView(Ui.row(a, "Wi-Fi", right = Ui.value(a, wifi, sp = CompanionStyle.STATUS_TYPE), compact = true))
+            root.addView(Ui.row(a, "Wi-Fi", right = Ui.value(a, wifi, sp = CompanionStyle.CONTROL), compact = true))
         }
         val ts = when (Net.appState(a, Net.TAILSCALE_PKG)) {
             AppState.MISSING -> "Not installed"
             AppState.FROZEN -> AppStates.disabledShort(Vendor.disablerLabel(a))
             else -> if (Net.vpnUp(a)) "Connected" else "Not connected"
         }
-        root.addView(Ui.row(a, "Tailscale", right = Ui.value(a, ts, sp = CompanionStyle.STATUS_TYPE), compact = true).apply { tag = "status:tailscale" })
+        root.addView(Ui.row(a, "Tailscale", right = Ui.value(a, ts, sp = CompanionStyle.CONTROL), compact = true).apply { tag = "status:tailscale" })
         root.addView(Ui.row(a, "Service", right = Ui.value(a, when {
             OrbitService.running -> "Running"
             !Mode.needsService(a) -> "Off (Add-on, no helper)"
             else -> "Starting"
-        }, sp = CompanionStyle.STATUS_TYPE), compact = true).apply { tag = "status:service" })
-        root.addView(Ui.row(a, "Screen-off permission", right = Ui.value(a, if (Net.adminActive(a)) "Granted" else "Not granted", sp = CompanionStyle.STATUS_TYPE), compact = true))
+        }, sp = CompanionStyle.CONTROL), compact = true).apply { tag = "status:service" })
+        root.addView(Ui.row(a, "Screen-off permission", right = Ui.value(a, if (Net.adminActive(a)) "Granted" else "Not granted", sp = CompanionStyle.CONTROL), compact = true))
         root.addView(Ui.row(a, "Battery", "hours left, % per hour, by setting, history", Ui.value(a, "›"), onClick = {
             a.startActivity(Intent(a, BatteryActivity::class.java))
         }, compact = true))
         root.addView(Ui.gap(a, 8))
         val card = Ui.card(a)
-        card.addView(Ui.row(a, "Network", right = Ui.value(a, Status.networkLine(a), sp = CompanionStyle.STATUS_TYPE), compact = true))
-        card.addView(Ui.row(a, "Last sleep sync", null, Ui.value(a, Status.lastSleepSync(a), sp = CompanionStyle.STATUS_TYPE), compact = true))
-        card.addView(Ui.row(a, "Last wake network ready in", right = Ui.value(a, Status.lastNetReady(a), sp = CompanionStyle.STATUS_TYPE), compact = true))
-        card.addView(Ui.row(a, "Wi-Fi turns off", right = Ui.value(a, Status.wifiTimer(a), sp = CompanionStyle.STATUS_TYPE), compact = true))
+        card.addView(Ui.row(a, "Network", right = Ui.value(a, Status.networkLine(a), sp = CompanionStyle.CONTROL), compact = true))
+        card.addView(Ui.row(a, "Last sleep sync", null, Ui.value(a, Status.lastSleepSync(a), sp = CompanionStyle.CONTROL), compact = true))
+        card.addView(Ui.row(a, "Last wake network ready in", right = Ui.value(a, Status.lastNetReady(a), sp = CompanionStyle.CONTROL), compact = true))
+        card.addView(Ui.row(a, "Wi-Fi turns off", right = Ui.value(a, Status.wifiTimer(a), sp = CompanionStyle.CONTROL), compact = true))
         root.addView(card)
         // The same summary as the Setup page (docs/design/companion-checklist.md §3.8).
         if (setup) {

@@ -145,6 +145,11 @@ Snapshot snapshot() {
 }
 bool busy() { return running.load() && !snapshot().finished; }
 void countCatalogRequest() {
+#ifdef SIMULATOR
+  // Attribute actual transport operations, independently of the worker's own
+  // counter. Host wall time also includes descheduling and filesystem stalls.
+  LOG_INF("ORB", "Catalog request task=%s", pcTaskGetName(xTaskGetCurrentTaskHandle()));
+#endif
   if (xTaskGetCurrentTaskHandle() == workerTask.load()) ++requestCount;
 }
 bool catalogTask() { return xTaskGetCurrentTaskHandle() == workerTask.load(); }

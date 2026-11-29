@@ -2219,7 +2219,7 @@
       "platforms": {
         "android": {
           "status": "supported",
-          "note": "Eight sections with search. LOOK (0.12.1, unreleased): owned KOReader lists use denser 9.48 mm M8C action rows and subtle full-width dividers; height-based paging reduces Sync from three pages to two.",
+          "note": "Eight sections with search. LOOK (0.12.1, unreleased): owned KOReader lists use denser 9.48 mm M8C action rows and subtle full-width dividers; height-based paging reduces Sync from three pages to two. LOOK012 (0.12.1, design review): native companion restores 0.11 Android SP sizes, regular setting labels, font padding, row heights and margins; explicit 0.12 launcher and form roles stay separate.",
           "reason": null,
           "evidence": [
             {
@@ -2235,8 +2235,8 @@
         },
         "x4_pro": {
           "status": "partial",
-          "note": "Native categories and web settings; no shared-schema search UI. LOOK changes the Android kit and native bitmap lifecycle; existing firmware presentation is retained.",
-          "reason": "deliberately deferred: Native firmware categories do not implement the shared-schema search UI. Maintainer Android-first ruling: firmware UI has its own renderer; LOOK density, line weights and native cover lifecycle await firmware acceptance.",
+          "note": "Native categories and web settings; no shared-schema search UI. LOOK changes the Android kit and native bitmap lifecycle; existing firmware presentation is retained. LOOK012 restores Android companion styling only.",
+          "reason": "deliberately deferred: Native firmware categories do not implement the shared-schema search UI. Maintainer Android-first ruling: firmware UI has its own renderer; LOOK density, line weights and native cover lifecycle await firmware acceptance. This firmware has no Android companion, Android SP density or native View style kit to restore.",
           "evidence": [
             {
               "path": "xteink/orbify/Settings.cpp",
@@ -2251,8 +2251,8 @@
         },
         "x4": {
           "status": "partial",
-          "note": "Native categories and web settings; no shared-schema search UI. LOOK changes the Android kit and native bitmap lifecycle; existing firmware presentation is retained.",
-          "reason": "deliberately deferred: Native firmware categories do not implement the shared-schema search UI. Maintainer Android-first ruling: firmware UI has its own renderer; LOOK density, line weights and native cover lifecycle await firmware acceptance.",
+          "note": "Native categories and web settings; no shared-schema search UI. LOOK changes the Android kit and native bitmap lifecycle; existing firmware presentation is retained. LOOK012 restores Android companion styling only.",
+          "reason": "deliberately deferred: Native firmware categories do not implement the shared-schema search UI. Maintainer Android-first ruling: firmware UI has its own renderer; LOOK density, line weights and native cover lifecycle await firmware acceptance. This firmware has no Android companion, Android SP density or native View style kit to restore.",
           "evidence": [
             {
               "path": "xteink/orbify/Settings.cpp",
@@ -2267,8 +2267,8 @@
         },
         "x3": {
           "status": "partial",
-          "note": "Native categories and web settings; no shared-schema search UI. LOOK changes the Android kit and native bitmap lifecycle; existing firmware presentation is retained.",
-          "reason": "deliberately deferred: Native firmware categories do not implement the shared-schema search UI. Maintainer Android-first ruling: firmware UI has its own renderer; LOOK density, line weights and native cover lifecycle await firmware acceptance.",
+          "note": "Native categories and web settings; no shared-schema search UI. LOOK changes the Android kit and native bitmap lifecycle; existing firmware presentation is retained. LOOK012 restores Android companion styling only.",
+          "reason": "deliberately deferred: Native firmware categories do not implement the shared-schema search UI. Maintainer Android-first ruling: firmware UI has its own renderer; LOOK density, line weights and native cover lifecycle await firmware acceptance. This firmware has no Android companion, Android SP density or native View style kit to restore.",
           "evidence": [
             {
               "path": "xteink/orbify/Settings.cpp",
@@ -3141,7 +3141,7 @@
       "platforms": {
         "android": {
           "status": "supported",
-          "note": "Single Android Home opens BookSync Home; double Home within two seconds opens the companion launcher from a book or Home. The HOME dispatcher has a separate task affinity; retired home values migrate idempotently to booksync on both sides. NAV Round 1: compact approved companion launcher with destination hero, Other apps / Companion tiles, Network / Last sleep sync card and a single needed-setup row; detailed status and Settings remain behind Companion.",
+          "note": "Single Android Home opens BookSync Home; double Home within two seconds opens the companion launcher from a book or Home. The HOME dispatcher has a separate task affinity; retired home values migrate idempotently to booksync on both sides. LOOK012 maintainer review: one BookSync page retains the approved Open KOReader / Other apps / Settings header, then setup and full status at 0.11 sizes; no separate Companion page.",
           "reason": null,
           "evidence": [
             {
@@ -3158,7 +3158,7 @@
         "x4_pro": {
           "status": "not_applicable",
           "note": "Android HOME dispatch and KOReader setting migration do not apply to native firmware navigation.",
-          "reason": "not applicable: this repair concerns Android launcher tasks and KOReader preferences; this reader runs native CrossInk firmware. NAV Round 1 changes the Android companion launcher presentation only.",
+          "reason": "not applicable: this repair concerns Android launcher tasks and KOReader preferences; this reader runs native CrossInk firmware. NAV Round 1 changes the Android companion launcher presentation only. LOOK012 consolidation affects Android activities only; this firmware has no Android companion page.",
           "evidence": [
             {
               "path": "android/koreader/orbit.koplugin/ko/settings.lua",
@@ -3174,7 +3174,7 @@
         "x4": {
           "status": "not_applicable",
           "note": "Android HOME dispatch and KOReader setting migration do not apply to native firmware navigation.",
-          "reason": "not applicable: this repair concerns Android launcher tasks and KOReader preferences; this reader runs native CrossInk firmware. NAV Round 1 changes the Android companion launcher presentation only.",
+          "reason": "not applicable: this repair concerns Android launcher tasks and KOReader preferences; this reader runs native CrossInk firmware. NAV Round 1 changes the Android companion launcher presentation only. LOOK012 consolidation affects Android activities only; this firmware has no Android companion page.",
           "evidence": [
             {
               "path": "android/koreader/orbit.koplugin/ko/settings.lua",
@@ -3190,7 +3190,7 @@
         "x3": {
           "status": "not_applicable",
           "note": "Android HOME dispatch and KOReader setting migration do not apply to native firmware navigation.",
-          "reason": "not applicable: this repair concerns Android launcher tasks and KOReader preferences; this reader runs native CrossInk firmware. NAV Round 1 changes the Android companion launcher presentation only.",
+          "reason": "not applicable: this repair concerns Android launcher tasks and KOReader preferences; this reader runs native CrossInk firmware. NAV Round 1 changes the Android companion launcher presentation only. LOOK012 consolidation affects Android activities only; this firmware has no Android companion page.",
           "evidence": [
             {
               "path": "android/koreader/orbit.koplugin/ko/settings.lua",
