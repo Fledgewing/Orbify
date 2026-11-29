@@ -584,6 +584,8 @@ void credentialsChanging() {
   Storage.remove(CRASHED);
   Storage.remove(REQUEST);
   Storage.remove(CHECKPOINT);
+  Storage.remove("/.crosspoint/orbify/small.state");
+  Storage.remove("/.crosspoint/orbify/small.state.tmp");
   Storage.remove(RESULT);
   Storage.remove("/.crosspoint/orbify/mirror.state");
   Storage.remove("/.crosspoint/orbify/refresh.status");
