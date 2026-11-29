@@ -198,6 +198,43 @@ def full_refresh_route_heap_states(ctx: Context, tmp: Path) -> None:
     assert "Done" in done.output
 
 
+@scenario("x4-pro")
+def full_refresh_reopen_active(ctx: Context, tmp: Path) -> None:
+    """Two Home holds attach to one waiting worker; Back never reboots it."""
+    card = ctx.card(tmp)
+    card.theme(UI_THEME_BOOKORBIT)
+    sx, sy = home_tile(ctx.sim.run(card, "layout", script="3000:QUIT", timeout_s=10).output, "sync")
+    folder = card.crosspoint / "orbify"
+    folder.mkdir(exist_ok=True)
+    (folder / "mirror.request").write_text("1\n")
+    run = ctx.sim.run(card, "reopen-active", timeout_s=26,
+        script=f"3000:TAP:{sx},{sy},1300;8000:BACK:150;10000:TAP:{sx},{sy},1300;15000:CONFIRM:150;20000:QUIT",
+        env={"ORBIFY_SIM_ROUTE_DELAY_MS": "60000"},
+        screenshots={6000: "active-first-open", 13000: "active-reopen", 18000: "active-cancelled"})
+    assert run.output.count("Entering activity: BookOrbitHomeRefresh") == 2, "did not reopen the status view"
+    assert run.output.count("Wi-Fi hold + refresh") == 1, "reopen restarted the worker"
+    assert "Full refresh: reboot notice suppressed" not in run.output, "reopen rebooted"
+    assert not ctx.requests(), "waiting worker made an HTTP request"
+    assert not (folder / "mirror.request").exists(), "Cancel retained the request"
+
+
+@scenario(*X4S)
+def full_refresh_cancel_transfer(ctx: Context, tmp: Path) -> None:
+    """Start over and Cancel during HTTP cannot be overwritten by a late callback."""
+    card = ctx.card(tmp)
+    card.theme(UI_THEME_BOOKORBIT)
+    folder = card.crosspoint / "orbify"
+    folder.mkdir(exist_ok=True)
+    (folder / "mirror.request").write_text("1\n")
+    ctx.faults([{"match": {"path": "/plugin/catalog/"}, "action": "delay", "ms": 2000}])
+    run = ctx.sim.run(card, "cancel-transfer", script="4000:RIGHT:150;8000:CONFIRM:150;14000:QUIT", timeout_s=22,
+        boot_target=NetworkBootTarget.HOME_REFRESH, screenshots={12000: "transfer-cancelled"})
+    assert run.output.count("Wi-Fi hold + refresh") == 2, "Start over did not replace the active worker"
+    assert not (folder / "mirror.request").exists()
+    assert (folder / "walk.result").read_text() == "Cancelled"
+    assert "Full refresh: Done" not in run.output
+
+
 @scenario(*X4S)
 def full_refresh_failure_retry_cancel(ctx: Context, tmp: Path) -> None:
     """Transport failure names a retry time; reopening/canceling never creates a fresh run."""
@@ -1014,6 +1051,24 @@ def home_refresh_completion_stamp(ctx: Context, tmp: Path) -> None:
 
 
 @scenario("x4-pro")
+def catalog_loading_during_refresh(ctx: Context, tmp: Path) -> None:
+    """A real cache miss paints Loading while the separate refresh worker waits."""
+    card = ctx.card(tmp)
+    cx, cy, _, _ = open_catalog(ctx, card)
+    folder = card.crosspoint / "orbify"
+    folder.mkdir(exist_ok=True)
+    (folder / "mirror.request").write_text("1\n")
+    ctx.faults([{"match": {"path": "/plugin/catalog/books$", "query": {"readStatus": "reading"}},
+                 "action": "delay", "ms": 5000}])
+    run = ctx.sim.run(card, "loading-miss", timeout_s=26, quit_after_sync=False,
+        script=f"3000:SWIPE:0.8,0.5,0.2,0.5,250;4500:TAP:{cx},{cy};6500:CONFIRM:100;18000:QUIT",
+        env={"ORBIFY_SIM_ROUTE_DELAY_MS": "60000"}, screenshots={8500: "loading", 15000: "loaded"})
+    after(run.output, "Full refresh state: Waiting for network")
+    after(run.output, "Catalog blocking paint: Loading")
+    assert any(e["query"].get("readStatus") == "reading" for e in ctx.requests()), "no real cache miss"
+
+
+@scenario("x4-pro")
 def catalog_reopen_latency(ctx: Context, tmp: Path) -> None:
     """Repeated root/list opens use SD even after the session-list files are cleared."""
     card = ctx.card(tmp)
@@ -1023,15 +1078,15 @@ def catalog_reopen_latency(ctx: Context, tmp: Path) -> None:
     before = len(ctx.requests())
     run = ctx.sim.run(card, "cached-reopens", timeout_s=26, quit_after_sync=False,
         script=f"3000:SWIPE:0.8,0.5,0.2,0.5,250;4500:TAP:{cx},{cy};6000:DOWN:100;6500:CONFIRM:100;"
-               "8500:BACK:100;10500:CONFIRM:100;12500:BACK:100;14500:CONFIRM:100;18000:QUIT",
+               "8500:BACK:100;10000:DOWN:100;10500:CONFIRM:100;12500:BACK:100;14000:DOWN:100;14500:CONFIRM:100;18000:QUIT",
         screenshots={7500: "cached-list", 9500: "cached-root", 15500: "cached-reopen"})
+    times = [(name, int(ms)) for name, ms in re.findall(r"Screen open: (catalog root|books|facets) elapsedMs=(\d+)", run.output)]
+    (ctx.artifacts / "screen-open-times.json").write_text(json.dumps(times, indent=2))
     listing = after(run.output, "Listing page 1")
     assert not ctx.requests()[before:], "cached reopen attempted HTTP"
     assert "Catalog blocking paint:" not in listing, "cached reopen showed Loading"
-    times = [(name, int(ms)) for name, ms in re.findall(r"Screen open: (catalog root|books|facets) elapsedMs=(\d+)", run.output)]
     assert len(times) >= 5, times
     assert max(ms for _, ms in times) < 1000, times
-    (ctx.artifacts / "screen-open-times.json").write_text(json.dumps(times, indent=2))
 
 
 @scenario("x4-pro")

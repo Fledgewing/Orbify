@@ -240,7 +240,7 @@ void Walk::step() {
 
 std::string savedLine() {
   const auto current = snapshot();
-  if (!current.result.empty() && current.result != "Done") return current.result;
+  if (!current.result.empty() && current.result != "Done") return statusLine();
   const auto result = readText("/.crosspoint/orbify/walk.result");
   if (result.find("Stopped at ") == 0) return result;
   const State s = loadState();

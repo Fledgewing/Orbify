@@ -102,11 +102,15 @@ std::string clockText(time_t at) {
   strftime(text, sizeof(text), "%H:%M:%S", &local); return text;
 }
 void publish(const std::string& result, bool paused = false, bool failed = false) {
-  std::lock_guard<std::mutex> lock(stateMutex);
-  state.active = !quiet.load(); state.paused = paused; state.result = result;
-  state.failures = failed ? 1 : 0;
+  unsigned percent;
+  {
+    std::lock_guard<std::mutex> lock(stateMutex);
+    state.active = !quiet.load(); state.paused = paused; state.result = result;
+    state.failures = failed ? 1 : 0; percent = state.percent;
+  }
+  // UI snapshots never wait for the SD card's sync while holding this mutex.
   write("/.crosspoint/orbify/refresh.status", result);
-  LOG_INF("ORB", "Full refresh state: %s (%u%%)", result.c_str(), state.percent);
+  LOG_INF("ORB", "Full refresh state: %s (%u%%)", result.c_str(), percent);
 }
 void retry(const char* reason) {
   retryAt.store(millis() + 60000);
@@ -212,15 +216,22 @@ void runTask() {
     OrbifyCache::ScopedMode full(orbify::cache::Mode::Full);
     BookOrbitCatalogClient::Session session;
     const bool ok = OrbifyBulk::refresh(reset,&stop,[](unsigned p) {
-      std::lock_guard<std::mutex> lock(stateMutex);
-      state.active = !quiet.load(); state.percent = std::max(state.percent,p); state.paused = false; state.failures = 0; state.result = "Running";
+      if (interrupted()) return;
+      unsigned percent;
+      {
+        std::lock_guard<std::mutex> lock(stateMutex);
+        state.active = !quiet.load(); state.percent = std::max(state.percent,p);
+        state.paused = false; state.failures = 0; state.result = "Running";
+        percent = state.percent;
+      }
       static unsigned saved = 101;
-      if (saved != state.percent) {
-        saved = state.percent;
-        write(CHECKPOINT, std::to_string(state.percent));
-        LOG_INF("ORB", "Full refresh progress: %u%%", state.percent);
+      if (saved != percent) {
+        saved = percent;
+        write(CHECKPOINT, std::to_string(percent));
+        LOG_INF("ORB", "Full refresh progress: %u%%", percent);
       }
     }, !quiet.load());
+    if (interrupted()) return;
     if(ok) {
       // A normal refresh can repair a quarantined catalog too. Retire the
       // durable warning only after the replacement catalog is published.
@@ -257,6 +268,13 @@ void runTask() {
 }
 void task(void*) {
   runTask();
+  if (fresh.load()) {
+    // A user may press Start over just as the previous generation publishes.
+    // Retire that run first, then retain the explicit replacement request.
+    write(REQUEST, "1\n"); terminalThisBoot.store(false); retryAt.store(0);
+    std::lock_guard<std::mutex> lock(stateMutex);
+    state = Snapshot{}; state.active = true;
+  }
   workerTask.store(nullptr);
   running.store(false);  // leave this scope first: FreeRTOS deletion does not unwind C++
                          // locals
@@ -346,6 +364,7 @@ std::string statusLine() {
   return s.result;
 }
 void cancel() {
+  fresh.store(false);
   stopping.store(true);
   Storage.remove(REQUEST);
   incrementalRequested.store(false); terminalThisBoot.store(true);
