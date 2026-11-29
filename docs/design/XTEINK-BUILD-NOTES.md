@@ -667,7 +667,14 @@ fixed/close-delimited body readers. Headers remain bounded at 4 KiB per line,
 live/peak PSRAM bytes alongside each bulk HTTP/JSON heap span on hardware.
 
 The S3 request gate is 12 KiB internal free/2 KiB largest plus 1 MiB PSRAM
-free/64 KiB largest. Transfer reserve is 8 KiB/2 KiB. The C3 uses the normal
+free/64 KiB largest before request construction. After auth headers and request
+metadata exist, the S3 path checks only the 8 KiB/2 KiB transfer reserve; charging
+the startup reserve a second time stalled a reader-open regression at 74%.
+The regression requires completion beside page turns under the enforced budget.
+Bulk HTTP also drains the browser-only Content-Security-Policy header immediately
+after its exact field prefix instead of retaining/copying its large value. Wire
+byte/count limits, framing headers, cancellation and deadlines still apply.
+The C3 uses the normal
 20-row catalog path, closing application TLS before JSON parsing; its append-only
 SD journal and checkpoints keep discovery and resumption independent of library
 size. Its existing 32 KiB application TLS arena belongs to the worker task;

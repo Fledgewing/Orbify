@@ -884,6 +884,7 @@ def full_refresh_while_reading(ctx: Context, tmp: Path) -> None:
     run = ctx.sim.run(card, "reading", script="3000:RIGHT:100;5000:RIGHT:100;90000:QUIT", timeout_s=105, wake=True)
     reader = after(run.output, "Entering activity: EpubReader")
     after(reader, "Full refresh: Done")
+    assert "Full refresh state: Waiting for memory" not in reader, "request headers charged the startup reserve twice"
     renders = [int(t) for t in re.findall(r"Page render ms: .* total=(\d+)", reader)]
     assert len(renders) >= 3 and max(renders) < 100, f"reader page renders during refresh: {renders}"
     assert "Full refresh popup" not in reader and "Entering activity: BookOrbitCatalogBrowser" not in reader

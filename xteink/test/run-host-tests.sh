@@ -100,6 +100,7 @@ p=root/relative;p.parent.mkdir(parents=True);p.write_text(header)
 module.patch(root);first=p.read_text();module.patch(root);assert first==p.read_text()
 assert first.count("__attribute__((noinline))")==2
 assert "c.read(buf, capacity)" in first
+assert "BookSync bulk drains browser-only CSP" in first
 p.write_text("// upstream changed")
 try:module.patch(root)
 except RuntimeError:pass
