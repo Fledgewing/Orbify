@@ -5,14 +5,50 @@ import subprocess
 import sys
 sys.dont_write_bytecode = True
 import unittest
+import tempfile
 from pathlib import Path
 import xml.etree.ElementTree as ET
 from unittest.mock import patch, Mock
 from release import assert_clean, assert_no_pauses, Release, SCENARIOS
 from run import Emulator
 from snapshot import is_avd, wait_stopped
+from patch_emulator import patch as patch_emulator, NEEDLE, REPLACEMENT, HELPER
 
 class ReleaseTest(unittest.TestCase):
+    def test_pinned_action_wait_checks_services_before_unlocking(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);(root/'lib').mkdir()
+            script=root/'lib/emulator-manager.js'
+            script.write_text(NEEDLE+' console.log("booted"); }')
+            patch_emulator(root)
+            patched=script.read_text()
+            self.assertIn(REPLACEMENT,patched)
+            for command in ('ro.kernel.qemu','service check input','package path android','settings get global boot_count'):
+                self.assertIn(command,patched)
+            with self.assertRaisesRegex(ValueError,'review'): patch_emulator(root)
+
+    def test_action_readiness_probe_rejects_stale_property_and_physical_target(self):
+        script=r"""
+        const vm=require('node:vm'),assert=require('node:assert/strict'),fs=require('node:fs');
+        let replies=[],commands=[];
+        const context={
+          __awaiter:(_t,_a,_p,create)=>new Promise((resolve,reject)=>{
+            const gen=create();const step=value=>{let r;try{r=gen.next(value)}catch(e){reject(e);return}
+              if(r.done)resolve(r.value);else Promise.resolve(r.value).then(step,reject)};step();}),
+          exec:{exec:async(command,_args,options)=>{commands.push(command);
+            options.listeners.stdout(Buffer.from(replies.shift()));}}
+        };
+        vm.runInNewContext(fs.readFileSync(0,'utf8')+';globalThis.probe=bookSyncServicesReady',context);
+        (async()=>{
+          replies=['0'];assert.equal(await context.probe(5554),false);assert.equal(commands.length,1);
+          commands=[];replies=['1','Service input: not found'];assert.equal(await context.probe(5554),false);
+          commands=[];replies=['1','Service input: found','package:/system/framework/framework-res.apk','1'];
+          assert.equal(await context.probe(5554),true);assert.equal(commands.length,4);
+          assert(commands.every(c=>c.startsWith('adb -s emulator-5554 shell ')));
+        })().catch(error=>{console.error(error);process.exitCode=1});
+        """
+        subprocess.run(['node','-e',script],input=HELPER,text=True,check=True,capture_output=True)
+
     def test_snapshot_waits_for_qemu_to_close_its_files(self):
         with patch('snapshot.running',side_effect=[True,True,False]) as running,patch('time.sleep'):
             wait_stopped('booksync-release')
