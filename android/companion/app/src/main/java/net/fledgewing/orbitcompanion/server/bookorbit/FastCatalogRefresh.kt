@@ -349,12 +349,21 @@ class FastCatalogRefresh(
         val searches=allBooks().map { it["id"] to CacheStore.searchText(it) }
         val heads=old?.let { prior -> db.query("SELECT coalesce(sum(length(head)),0) FROM bulk_heads WHERE g=?",prior) {it.long(0)!!}.first() } ?: 0L
         check(dataRoom(searches.sumOf {it.second.toByteArray(Charsets.UTF_8).size.toLong()}*2+heads+16384)) { "storage limit" }
+        // Prepare generation-independent search rows in bounded commits. Published
+        // catalog reads still select bulk_active until the atomic pointer flip below.
+        for (batch in searches.chunked(100)) {
+            boundary()
+            store.transaction {
+                for ((id, text) in batch) {
+                    db.exec("INSERT OR IGNORE INTO books(id) VALUES (?)", id)
+                    db.exec("UPDATE books SET search=? WHERE id=?", text, id)
+                }
+            }
+        }
         store.transaction {
             // Previously fetched detail-only fields survive until observed metadata changes.
             db.exec("UPDATE books SET detail=NULL,detail_at=NULL WHERE id IN (SELECT n.id FROM bulk_books n JOIN bulk_books o ON o.id=n.id WHERE n.g=? AND o.g=? AND (n.manifest<>o.manifest OR n.updated<>o.updated))", generation, old ?: 0L)
-            db.exec("INSERT OR IGNORE INTO books(id) SELECT id FROM bulk_books WHERE g=?", generation)
             db.exec("UPDATE books SET item=NULL,item_at=? WHERE id IN (SELECT id FROM bulk_books WHERE g=?)", stamp(), generation)
-            for ((id,text) in searches) db.exec("UPDATE books SET search=? WHERE id=?", text, id)
             db.exec("DELETE FROM books WHERE id NOT IN (SELECT id FROM bulk_books WHERE g=?)", generation)
             // Copy old secondary contexts before the base becomes visible.
             old?.takeIf { it != generation }?.let { prior ->

@@ -142,6 +142,10 @@ function Badge.start(manual, s)
     Badge.notices = {}
     if Badge.closing then UIManager:unschedule(Badge.closing); Badge.closing = nil end
     Badge.pct, Badge.text_now, Badge.expanded, Badge.status, Badge.running = math.max(0, tonumber(s and s.pct) or 0), nil, nil, s, true
+    Badge.resume_notice = manual and s and s.resumed == true or nil
+    if Badge.resume_notice then
+        Badge.text_now = string.format(_("Full refresh · %d%% · picking up where it left off"), Badge.pct)
+    end
     -- The persistent native notice is the single start announcement.
     Badge.draw()
 end
@@ -152,7 +156,9 @@ function Badge.update(s)
     if not Badge.running then return end
     Badge.status = s
     local pct = math.min(99, math.max(Badge.pct or 0, tonumber(s and s.pct) or 0))
-    local changed = pct ~= Badge.pct
+    local resumed = Badge.resume_notice
+    if resumed then Badge.text_now, Badge.resume_notice = nil, nil end
+    local changed = pct ~= Badge.pct or resumed
     Badge.pct = pct
     if not changed and not Badge.expanded and Badge.widget then return end
     if nowT() - (Badge.drawn_at or 0) < Badge.EVERY_S then return end

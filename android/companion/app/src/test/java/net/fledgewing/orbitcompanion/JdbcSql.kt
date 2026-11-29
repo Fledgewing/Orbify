@@ -6,7 +6,7 @@ import java.sql.PreparedStatement
 import java.sql.Types
 import java.util.Properties
 
-/** [Sql] over JDBC (xerial sqlite-jdbc): the plain JVM tests' SQLite, rollback journal like [AndroidSql]. */
+/** [Sql] over JDBC (xerial sqlite-jdbc): the plain JVM tests' SQLite, WAL like [AndroidSql]. */
 class JdbcSql(file: File, busyMs: Int = 2500) : Sql {
     // DriverManager's one-time service discovery can first run in a Robolectric sandbox.
     // Open with this classloader's driver so plain JVM tests do not depend on test order.
@@ -14,7 +14,7 @@ class JdbcSql(file: File, busyMs: Int = 2500) : Sql {
 
     init {
         c.createStatement().use { it.execute("PRAGMA busy_timeout=$busyMs") }
-        pragma("journal_mode=TRUNCATE")
+        pragma("journal_mode=WAL")
     }
 
     private fun bind(st: PreparedStatement, args: Array<out Any?>) {
