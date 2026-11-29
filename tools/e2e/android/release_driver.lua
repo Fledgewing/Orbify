@@ -3,9 +3,14 @@
 -- methods; never replaces an adapter, database, network transport or clock.
 local E={starts=0,finishes=0,browses=0}
 local json=require('json')
+-- Companion Lua snapshots carry byte strings. Emit ASCII JSON so native labels
+-- containing a middle dot cannot corrupt the host's UTF-8 command envelope.
+local function encode(v)
+    return json.encode(v):gsub('[\128-\255]',function(c) return string.format('\\u%04x',string.byte(c)) end)
+end
 local function event(kind,value)
     local f=assert(io.open('/sdcard/koreader/release-events.jsonl','a'))
-    f:write(json.encode({kind=kind,value=value,at=os.time()}),'\n');f:close()
+    f:write(encode({kind=kind,value=value,at=os.time()}),'\n');f:close()
 end
 local start=Badge.start
 Badge.start=function(...) E.starts=E.starts+1;event('badge.start',E.starts);return start(...) end
@@ -20,7 +25,7 @@ function E.status()
     if Mirror then v.retry_at=Mirror.retry_at;v.pause_label=Mirror.retry_text end
     v.starts=E.starts;v.finishes=E.finishes;v.browses=E.browses
     event('status',v)
-    return json.encode(v)
+    return encode(v)
 end
 function E.full()
     if Library and Library.fullRefresh then assert(Library.fullRefresh())

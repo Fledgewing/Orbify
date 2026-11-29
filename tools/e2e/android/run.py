@@ -28,7 +28,7 @@ class Emulator:
     def adb(self,*args):
         return subprocess.check_output(["adb","-s",self.serial,*map(str,args)],stderr=subprocess.PIPE,timeout=60)
     def shell(self,*args):
-        return self.adb("shell",*args).decode().strip()
+        return self.adb("shell",*args).decode(errors="replace").strip()
     def push(self,path,destination):
         self.adb("push",path,destination)
     def wait_driver(self,timeout=20):

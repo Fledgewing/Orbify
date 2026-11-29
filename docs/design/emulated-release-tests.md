@@ -543,7 +543,9 @@ release evidence. Ubuntu 24.04 provides KVM; an API 30 Google APIs x86_64 AVD ha
 cached clean boot snapshot. `tools/e2e/android/fetch.py` checks the pinned KOReader
 x86 APK SHA-256 and fetches the pinned BookOrbit connector for the legacy line.
 The companion is the ref's normal `assembleDebug`, with its production adapter.
-Only the staged plugin copy trusts that APK's debug certificate.
+Only the staged plugin copy trusts that APK's debug certificate. A debug-only
+network-security overlay permits HTTP to `localhost` through ADB reverse; release
+network policy retains its existing defaults.
 
 The existing `run.py` Emulator and `driver.lua` transport drive real native entry
 points. `release.py --tag release` selects all four scenarios: concurrent Full
