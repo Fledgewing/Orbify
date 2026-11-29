@@ -5112,6 +5112,9 @@ test("badge: reader words show only overall ETA and real local times", function(
     end
     E.Badge.finish(nil)
     eq(E.Badge.text_now, "Full refresh done at " .. os.date("%H:%M", E.OC.now()))
+    E.Badge.start(false, {pct=99})
+    E.Badge.finish(nil, {beat=E.OC.now()-120, at=E.OC.now()-3600})
+    eq(E.Badge.text_now, "Full refresh done at " .. os.date("%H:%M", E.OC.now()-120), "a delayed result uses completion time, not receipt time or an older full-refresh stamp")
     cacheTeardown()
 end)
 

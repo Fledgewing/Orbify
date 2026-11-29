@@ -182,7 +182,7 @@ function Badge.finish(text, s)
     Badge.running = nil
     if s then Badge.status = s end
     if text == nil then Badge.pct = 100 end
-    Badge.text_now = text or string.format(_("Full refresh done at %s"), os.date("%H:%M", nowT()))
+    Badge.text_now = text or string.format(_("Full refresh done at %s"), os.date("%H:%M", tonumber(s and s.beat) or tonumber(s and s.at) or nowT()))
     Badge.expanded = nil
     Badge.draw()
     Badge.closing = function() Badge.closing = nil; Badge.close() end
