@@ -541,7 +541,7 @@ PlatformIO flash-gate measurements at the pinned rc3 are:
 ## X4 Pro build 801 refresh repair
 
 Maintainer-requested repair of the shipped X4 mirror (X4 Pro and X4 Classic;
-X3 does not build it). The device log has 16 catalog heap refusals. The first
+X3 does not build it). The supplied device log has 12 catalog heap-refusal lines (rather than the reported 16). The first
 bulk request runs immediately after Wi-Fi association while MicroLink is still
 connecting to its control plane. It fails before transferring any bytes. The
 S3 implementation of `tailnet_wait_ready` is a no-op; the worker's request floor
