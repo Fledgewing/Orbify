@@ -287,6 +287,9 @@ object AdapterWorker : ServerRuntime {
                 val state=if(w.store.meta("owner")==owner) CatalogPlan.status(w.store) else emptyMap()
                 var accepted: Map<String,Any?>?=null
                 if(action=="stop") {
+                    CatalogPlan.recordOutcome(w.store,"stopped",System.currentTimeMillis()/1000)
+                    synchronized(lock) { pending=null }
+                    refreshLine=CatalogPlan.display(CatalogPlan.status(w.store))
                     File(root(),"mirror/stop").apply { parentFile?.mkdirs(); writeText("stop") }
                 } else if((!mirrorRunning && synchronized(lock) { pending==null }) ||
                     (manual && action in setOf("full","refresh") &&

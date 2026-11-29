@@ -59,6 +59,7 @@ class CatalogPlan(private val plan: CacheWorker.Plan) {
     companion object {
         fun operation(action:String,state:Map<String,Any?>,limit:Long?,manual:Boolean,now:Long,last:Long):String? {
             require(action in setOf("full","resume","refresh","incremental","covers"))
+            if (!manual && state["stopped"]==true) return null
             if (!manual && ((state["failures"] as? Number)?.toLong() ?: 0L) >= 5L) return null
             if (!manual && now < ((state["retry_at"] as? Number)?.toLong() ?: 0L)) return null
             val left=(state["left"] as? Number)?.toLong() ?: 0L
@@ -75,11 +76,12 @@ class CatalogPlan(private val plan: CacheWorker.Plan) {
 
         /** Account-scoped durable recovery; reconnects cannot bypass the cooldown or cap. */
         fun recordOutcome(store: CacheStore, why: String, now: Long) = store.transaction {
-            if (why == "finished") {
+            if (why == "finished" || why == "stopped") {
                 store.setMeta("catalog_failures", null); store.setMeta("catalog_retry_at", null)
                 store.setMeta("catalog_failure_reason", null)
-                store.setMeta("catalog_finished_at", now)
-            } else if (why != "stopped") {
+                store.setMeta("catalog_stopped",if(why=="stopped") 1L else null)
+                if(why=="finished") store.setMeta("catalog_finished_at", now)
+            } else {
                 val failures = minOf(5L, (store.meta("catalog_failures")?.toLongOrNull() ?: 0L) + 1L)
                 store.setMeta("catalog_failures", failures)
                 store.setMeta("catalog_retry_at", now + minOf(3600L, 60L * (1L shl (failures.toInt() - 1))))
@@ -96,9 +98,10 @@ class CatalogPlan(private val plan: CacheWorker.Plan) {
             val failures = store.meta("catalog_failures")?.toLongOrNull() ?: 0L
             val reason = store.meta("catalog_failure_reason")
             val retryAt=store.meta("catalog_retry_at")?.toLongOrNull()
-            val retry=if(resumable && store.meta("run_op")=="full" && failures in 1L..4L && reason!="storage is full") retryAt else null
-            return mapOf("failures" to failures, "retry_at" to retry,
-                "pause_label" to if (!running && reason != null) "Refresh paused: $reason. " +
+            val stopped=store.meta("catalog_stopped")=="1"
+            val retry=if(!stopped && resumable && store.meta("run_op")=="full" && failures in 1L..4L && reason!="storage is full") retryAt else null
+            return mapOf("failures" to failures, "retry_at" to retry, "stopped" to stopped,
+                "pause_label" to if(stopped) "Refresh paused. Try Full refresh again." else if (!running && reason != null) "Refresh paused: $reason. " +
                     (if (retry!=null) "Trying again at ${timeLabel(retry)}." else "Try Full refresh again.") else null)
         }
 
@@ -124,7 +127,7 @@ class CatalogPlan(private val plan: CacheWorker.Plan) {
                 if(plan.isFile && plan.length()<=131072) (runCatching { LuaValue.parse(plan.readBytes()) }.getOrNull() as? Map<*,*>)?.get("owner") else null
             }
             val raw=if(checkpointOwner!=null && checkpointOwner==store.meta("owner") && saved["engine"]=="bulk") saved else emptyMap<Any,Any>()
-            val fields=listOf("run","running","beat","op","at","done","total","left","pct","rate","eta_s","skipped","errors","covers","cover_total","limit_note","revalidating","bytes","started_at","why","phase","phase_done","phase_total","phase_eta_s","failures","retry_at","pause_label","notice_label")
+            val fields=listOf("run","running","beat","op","at","done","total","left","pct","rate","eta_s","skipped","errors","covers","cover_total","limit_note","revalidating","bytes","started_at","why","phase","phase_done","phase_total","phase_eta_s","failures","retry_at","pause_label","notice_label","stopped")
             val result=fields.associateWith { raw[it] }.toMutableMap()
             // The status file may predate a crash or an accepted retry. SQLite owns the budget.
             result.putAll(recovery(store, raw["running"] == true, ((raw["left"] as? Number)?.toLong() ?: 0)>0))

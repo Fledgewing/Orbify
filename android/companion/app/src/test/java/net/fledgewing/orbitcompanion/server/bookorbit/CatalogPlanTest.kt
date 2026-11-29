@@ -65,7 +65,13 @@ class CatalogPlanTest {
                 val finishedWork=CatalogPlan.status(store)
                 assertNull("no zero-delay retry loop for an already completed run",finishedWork["retry_at"])
                 assertEquals("Refresh paused: can't reach your server. Try Full refresh again.",finishedWork["notice_label"])
-                repeat(3) { CatalogPlan.recordOutcome(store,"unreachable",at) }
+                CatalogPlan.recordOutcome(store,"stopped",at)
+                val stopped=CatalogPlan.status(store)
+                assertNull(stopped["retry_at"])
+                assertEquals("Refresh paused. Try Full refresh again.",stopped["notice_label"])
+                assertNull(CatalogPlan.operation("resume",stopped+mapOf("left" to 50L),null,false,at+10000,0))
+                CatalogPlan.recordOutcome(store,"finished",at)
+                repeat(5) { CatalogPlan.recordOutcome(store,"unreachable",at) }
                 assertEquals("Refresh paused: can't reach your server. Try Full refresh again.",CatalogPlan.display(CatalogPlan.recovery(store,false)))
             }
         } finally {root.deleteRecursively()}
