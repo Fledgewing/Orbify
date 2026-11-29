@@ -120,7 +120,11 @@ bool refresh(bool fresh,bool (*cancelled)(),const std::function<void(unsigned)>&
     file.close();Storage.remove(checkpoint);
     if(!Storage.rename(temporary,checkpoint)){OrbifyCache::setStorageStop(Stop::Io);return false;}
     OrbifyMirror::catalogProgress(plan.listsSaved(),plan.listCount(),books);
-    progress(plan.percent());delay(10);
+    // Discovery grows the queue. Publish a bounded first-half estimate as
+    // replies land; the runner retains its high-water mark across discoveries.
+    const unsigned percent=plan.enumerated()?plan.percent():static_cast<unsigned>(
+        std::min<size_t>(49,plan.doneCount()*50/std::max<size_t>(1,plan.total())));
+    progress(percent);delay(10);
   }
   LOG_INF("ORB","Small catalog: complete=%d saved=%u requests=%u",plan.finished(),unsigned(plan.savedCount()),unsigned(plan.doneCount()));
   if(plan.finished()){Storage.remove(checkpoint);return true;}

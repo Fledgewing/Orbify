@@ -236,6 +236,10 @@ void runTask() {
       if (!interrupted()) retryLater("Wi-Fi unavailable");
       return;
     }
+#if CROSSINK_TAILNET_TLS_ARENA
+    // An already joined radio does not run SavedWifiConnect::joined again.
+    tlsArenaReserve();
+#endif
 #if defined(SIMULATOR) && !CROSSINK_TAILNET_TLS_PSRAM
     // Model the C3 arena as a retained reservation, not a fresh free TLS buffer.
     std::unique_ptr<uint8_t,void(*)(void*)> arena(static_cast<uint8_t*>(heap_caps_malloc(32768,MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT)),heap_caps_free);
