@@ -647,3 +647,47 @@ mapping from `src/components/themes/bookorbit/BookOrbitHomeModel.cpp:63`. The Bo
 small store initialization on the main task before starting its worker, so Home
 cannot mistake a loading account for an absent one and route the sync tile to
 Library. No upstream store or account format is changed.
+
+## Build 942: Full refresh allocation budget
+
+The maintainer's X4 Pro log for 2.0.0.942 has 375 catalog heap refusals with
+18–23 KiB internal free, 7–10 KiB largest internal block and 7.6 MB PSRAM free.
+The former 24 KiB catalog floor could never pass; its timeout then reported a
+server failure and released the refresh Wi-Fi hold. Both X4 Pro and X4 Classic
+are ESP32-S3/8 MB PSRAM. Only the ESP32-C3 `default`/X3 profile has no PSRAM.
+
+Patch 0062 keeps the response on SD and parses it through `FileJsonReader`.
+S3 JSON and numeric indexes already used a strict PSRAM arena; the remaining
+2 KiB SDK body chunk is now borrowed from PSRAM, and wolfSSL allocations no
+longer fall back into scarce internal RAM. The SDK edit is owned and guarded in
+`tailnet/sdk_package.py`, not an upstream change. At SDK f7fa9b6871192ea27d8aa37a03beaa749462c3ab,
+`libs/network/SecureNet/include/SecureHttpClient.h:690` and `:712` contained the
+fixed/close-delimited body readers. Headers remain bounded at 4 KiB per line,
+8 KiB total; no whole-response internal allocation is needed. TLS hooks log
+live/peak PSRAM bytes alongside each bulk HTTP/JSON heap span on hardware.
+
+The S3 request gate is 12 KiB internal free/2 KiB largest plus 1 MiB PSRAM
+free/64 KiB largest. Transfer reserve is 8 KiB/2 KiB. The C3 uses the normal
+20-row catalog path, closing application TLS before JSON parsing; its append-only
+SD journal and checkpoints keep discovery and resumption independent of library
+size. Its existing 32 KiB application TLS arena belongs to the worker task;
+reserved-arena requests need only the 8 KiB/2 KiB remaining internal reserve.
+Without that arena the startup gate reserves 36 KiB/24 KiB for the documented
+24 KiB handshake peak plus request reserve. No PSRAM allocation is attempted.
+
+Simulator allocations now enforce per-profile free/block limits after Wi-Fi
+starts: S3 21 KiB/10 KiB, with the reported PSRAM pool; C3 52 KiB/47 KiB from
+the X3 OTA log above. C3's figure is a conservative existing device observation,
+not a new measurement with this firmware and MicroLink. Simulated application
+TLS is charged at 64 KiB PSRAM on S3; C3 retains its complete 32 KiB application
+arena inside the 52 KiB internal budget, rather than releasing the modeled
+24 KiB handshake allocation before parsing. Host curl does not
+run device wolfSSL. SDK buffer sizes and heap allocation spans establish the
+allocation model; simulator elapsed times are host evidence, not device acceptance.
+No physical device was accessed for this repair.
+
+Memory readiness has no network timeout: it retains the refresh radio hold,
+shows “Waiting to save your library”, and retries the same durable work. Only a
+continuous real route/server failure backs off and releases the hold. Network
+waiting retains “Waiting for your server”; the reader wording and state-specific
+controls from #294 remain in place.

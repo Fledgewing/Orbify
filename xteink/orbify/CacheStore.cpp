@@ -44,10 +44,10 @@ constexpr size_t MAX_REPLY_BYTES = 512 * 1024;  // a reply larger than this is n
 // internal heap (X4s only).
 class PsramAllocator final : public ArduinoJson::Allocator {
  public:
-  void* allocate(size_t size) override { return heap_caps_malloc(size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT); }
+  void* allocate(size_t size) override { return heap_caps_malloc(size, (CROSSINK_TAILNET_TLS_PSRAM ? MALLOC_CAP_SPIRAM : MALLOC_CAP_INTERNAL) | MALLOC_CAP_8BIT); }
   void deallocate(void* ptr) override { heap_caps_free(ptr); }
   void* reallocate(void* ptr, size_t size) override {
-    return heap_caps_realloc(ptr, size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    return heap_caps_realloc(ptr, size, (CROSSINK_TAILNET_TLS_PSRAM ? MALLOC_CAP_SPIRAM : MALLOC_CAP_INTERNAL) | MALLOC_CAP_8BIT);
   }
 };
 PsramAllocator psram;
@@ -334,7 +334,7 @@ void rememberBooks(JsonVariantConst value, uint32_t hash) {
   if (value.is<JsonObjectConst>()) {
     const auto object = value.as<JsonObjectConst>();
     const auto id = object["id"].as<int64_t>();
-    if (id > 0 && !object["authors"].isUnbound()) {
+    if (id > 0 && (!object["authors"].isUnbound() || !object["title"].isUnbound())) {
       const auto path = refsPath(id);
       Storage.mkdir(path.substr(0, path.find_last_of('/')).c_str());
       char row[16];
@@ -364,6 +364,22 @@ void rememberBooks(JsonVariantConst value, uint32_t hash) {
 
 // canonicalHash of the reply in `path` (0 when it does not parse).
 uint32_t hashReply(const std::string& path, uint32_t hash) {
+#if !CROSSINK_TAILNET_TLS_PSRAM
+  HalFile raw;if(!Storage.openFileForRead(TAG,path,raw))return 0;
+  uint32_t value=2166136261u;uint8_t chunk[256];int got;
+  while((got=raw.read(chunk,sizeof(chunk)))>0)for(int i=0;i<got;++i)value=(value^chunk[i])*16777619u;
+  raw.close();
+  // Keep write-through book references without retaining the entire reply.
+  JsonDocument filter;filter["id"]=true;filter["title"]=true;
+  filter["items"][0]["id"]=true;filter["items"][0]["title"]=true;
+  JsonDocument ids(&psram);HalFile input;
+  if(Storage.openFileForRead(TAG,path,input)) {
+    struct Reader { HalFile& file;int read(){return file.read();}
+      size_t readBytes(char* data,size_t size){const int n=file.read(data,size);return n>0?n:0;} } reader{input};
+    if(!deserializeJson(ids,reader,DeserializationOption::Filter(filter)))rememberBooks(ids.as<JsonVariantConst>(),hash);
+  }
+  return value;
+#else
   HalFile file;
   if (!Storage.openFileForRead(TAG, path, file)) return 0;
   JsonDocument doc(&psram);
@@ -379,6 +395,7 @@ uint32_t hashReply(const std::string& path, uint32_t hash) {
   file.close();
   if (!error) rememberBooks(doc.as<JsonVariantConst>(), hash);
   return error ? 0 : canonicalHash(doc.as<JsonVariantConst>());
+#endif
 }
 
 }  // namespace
@@ -435,6 +452,9 @@ Lookup lookup(const std::string& url) {
 }
 
 bool readWindow(const std::string& url, JsonVariantConst filter, JsonDocument& out) {
+#if !CROSSINK_TAILNET_TLS_PSRAM
+  return false; // C3 saves exact 20-row browser replies, not rich 100-row sources.
+#else
   std::lock_guard<std::recursive_mutex> guard(s_lock);
   if (modeForTask()!=Mode::Open || !BOOKORBIT_STORE.hasCredentials()) return false;
   index();
@@ -460,6 +480,7 @@ bool readWindow(const std::string& url, JsonVariantConst filter, JsonDocument& o
   if(!out.overflowed())windowStamps[nextWindowStamp++%3]={keyHash(keyForUrl(account,"GET",url)),{true,validated,notUpdated}};
   OrbifyHeap::logHeap("after saved catalog window");
   return !out.overflowed();
+#endif
 }
 
 bool storeReply(const Lookup& l, const std::string& url, const char* tmpPath) {

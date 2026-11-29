@@ -167,6 +167,43 @@ def mirror_urls(ctx: Context, tmp: Path) -> None:
 
 
 
+@scenario(*ALL)
+def full_refresh_device_heap_budget(ctx: Context, tmp: Path) -> None:
+    """942's S3 21K/10K internal cap, or C3's 52K/47K, enforced on allocations."""
+    card=ctx.card(tmp);card.theme(UI_THEME_BOOKORBIT)
+    folder=card.crosspoint / "orbify";folder.mkdir(exist_ok=True)
+    (folder / "mirror.request").write_text("1\n")
+    # Deliberately outlast the former 30-second memory deadline. Network remains held.
+    run=ctx.sim.run(card,"memory-then-done",script="240000:QUIT",timeout_s=255,
+        boot_target=NetworkBootTarget.HOME_REFRESH,
+        env={"ORBIFY_SIM_HEAP_DELAY_MS":"65000","ORBIFY_SIM_QUIT_BULK_DONE":"1"},
+        screenshots={5000:"waiting",45000:"still-waiting",70000:"running"})
+    after(run.output,"Full refresh state: Waiting for memory")
+    after(run.output,"Refresh status: Waiting to save your library")
+    end=after(run.output,"Full refresh: Done")
+    held=run.output[:run.output.index("Full refresh: Done")]
+    assert "retry in" not in held and "Paused:" not in held, "memory became a network failure"
+    assert held.count("Wi-Fi hold + refresh")==1, "memory wait restarted the radio"
+    assert "Wi-Fi hold - refresh" not in held, "memory wait released the radio"
+    assert "SIMRESOURCE allocation denied" not in run.output
+    assert (folder / "walk.result").read_text()=="Done"
+    assert not (folder / "mirror.request").exists()
+    # Reopen the terminal screen separately so the capture includes Done after painting.
+    before=len(ctx.requests());(folder / "mirror.view").write_text("1\n")
+    done=ctx.sim.run(card,"done",script="5000:QUIT",timeout_s=12,
+        boot_target=NetworkBootTarget.HOME_REFRESH,screenshots={3500:"done"})
+    after(done.output,"Refresh status: Full refresh done")
+    after(done.output,"Refresh controls: Start over | Back")
+    assert "Refresh controls: Cancel" not in done.output
+    assert len(ctx.requests())==before, "reopening Done made HTTP requests"
+    saved=ctx.sim.run(card,"saved-navigation",boot_target=NetworkBootTarget.CATALOG,timeout_s=22,
+        script="5000:DOWN:100;5500:CONFIRM:100;9000:BACK:100;11000:DOWN:100;11500:CONFIRM:100;16000:QUIT",
+        screenshots={7500:"saved-list",10000:"saved-root",14000:"saved-reopen"})
+    after(saved.output,"Listing page 1 from cache")
+    assert len(ctx.requests())==before, "completed catalog navigation attempted HTTP"
+    assert "Catalog blocking paint: Loading" not in saved.output
+
+
 @scenario(*X4S)
 def full_refresh_route_heap_states(ctx: Context, tmp: Path) -> None:
     """No request before a delayed route AND heap; batches, Done, and re-open are honest."""
@@ -909,7 +946,7 @@ def heap_floor_waits(ctx: Context, tmp: Path) -> None:
     ctx.faults([{"match": {"path": "/plugin/catalog/manifest$"}, "action": "delay", "ms": 4000, "times": 1}])
     run = ctx.sim.run(card, "home-low-heap", script="9000:QUIT", timeout_s=15, env={"ORBIFY_SIM_HEAP": "w2000:10000/6000"})
     tail = after(run.output, "ORBIFY_SIM_HEAP t=w2000")
-    after(tail, "waiting for heap")
+    after(tail, "Full refresh state: Waiting for memory")
     root = ctx.requests("/plugin/catalog/manifest")
     assert root, "the mirror never started"
     later = [e for e in ctx.requests("/plugin/catalog/") if e["t"] > root[0]["t"]]

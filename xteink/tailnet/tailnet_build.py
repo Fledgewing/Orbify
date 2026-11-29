@@ -298,11 +298,11 @@ SWITCHES = {
     "CROSSINK_TAILNET_ORBIFY_SUGGESTIONS": (2,     2,      2),
     "CROSSINK_TAILNET_ORBIFY_AUTHOR_ROW": (1,      1,      1),
     # Patch 0029, the write-through cache in front of BookOrbit (item 4,
-    # docs/design/write-through-cache.md): X4 Pro and X4 only; the X3 keeps today's catalog.
-    "CROSSINK_TAILNET_ORBIFY_CACHE":      (0,      1,      1),
+    # docs/design/write-through-cache.md): PSRAM windows on S3, bounded exact pages on C3.
+    "CROSSINK_TAILNET_ORBIFY_CACHE":      (1,      1,      1),
     # Patch 0035, the offline mirror, Full refresh and the catalog's ⟳ (write-through-cache.md
-    # "Offline mirror", local-first DESIGN decisions 36-37): X4s, on the cache; X3 excluded.
-    "CROSSINK_TAILNET_ORBIFY_MIRROR":     (0,      1,      1),
+    # "Offline mirror", local-first DESIGN decisions 36-37): S3 bulk and C3 SD-journal page walk.
+    "CROSSINK_TAILNET_ORBIFY_MIRROR":     (1,      1,      1),
     # Patch 0036, the next book's cover on the End-of-Book page: X4 Pro and X4 only (the X3's flash);
     # it keeps its ETags in the cache above.
     "CROSSINK_TAILNET_ORBIFY_EOB_COVER":  (0,      1,      1),
@@ -505,6 +505,12 @@ def _process_project_deps_with_tailnet(env):
         # patch 0020) instead of a second wrapper.
         env.Append(LINKFLAGS=["-Wl,--wrap=vApplicationGetTimerTaskMemory"])
 
+
+# BookSync's guarded edit of its fetched SDK, for physical and simulator builds.
+import sys
+sys.path.insert(0, os.path.join(env.subst("$PROJECT_DIR"),"tailnet"))
+import sdk_package
+sdk_package.patch(env.subst("$PROJECT_DIR"))
 
 if SIMULATOR:
     import sys

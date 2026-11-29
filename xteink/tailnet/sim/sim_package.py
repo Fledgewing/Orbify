@@ -211,6 +211,10 @@ inline const std::chrono::steady_clock::time_point started = std::chrono::steady
 inline std::vector<Step> parse() {
   std::vector<Step> steps;
   const char *spec = std::getenv("ORBIFY_SIM_HEAP");
+  if(!spec) {
+    const char* profile=std::getenv("ORBIFY_SIM_PROFILE_BUDGET");
+    if(profile) spec=std::strcmp(profile,"x3")==0?"w0:53248/48128":"w0:21504/10240";
+  }
   while (spec && *spec) {
     char *end = nullptr;
     const bool afterWifi = *spec == 'w';
@@ -227,7 +231,9 @@ inline std::vector<Step> parse() {
   return steps;
 }
 inline size_t cap(const simulator_heap::Pool &pool, const bool largest, const size_t modeled) {
+  orbify_sim_alloc::Scope guard;
   static const std::vector<Step> steps = parse();
+  if(!std::getenv("ORBIFY_SIM_HEAP") && !orbify_sim_wifi::enabled.load()) return modeled;
   if (steps.empty() || &pool != &simulator_heap::internal)
     return modeled;
   const auto now = static_cast<unsigned long>(std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -242,13 +248,20 @@ inline size_t cap(const simulator_heap::Pool &pool, const bool largest, const si
   if (!current)
     return modeled;
   static const Step *announced = nullptr;
+  static size_t usedAtStep=0;
+  static std::mutex stepMutex;
+  std::lock_guard<std::mutex> stepGuard(stepMutex);
   if (announced != current) {
     announced = current;
+    usedAtStep=pool.total-pool.free;
     std::fprintf(stderr, "ORBIFY_SIM_HEAP t=%s%lu free=%zu largest=%zu\\n", current->afterWifi ? "w" : "",
                  current->atMs, current->free, current->largest);
     std::fflush(stderr);
   }
-  return std::min(modeled, largest ? current->largest : current->free);
+  const size_t used=pool.total-pool.free;
+  const size_t extra=used>usedAtStep?used-usedAtStep:0;
+  const size_t available=current->free>extra?current->free-extra:0;
+  return std::min(modeled,largest?std::min(current->largest,available):available);
 }
 }  // namespace orbify_sim_heap
 
@@ -264,7 +277,9 @@ WIFI_CLOCK = """\
 namespace orbify_sim_wifi {
 inline const std::chrono::steady_clock::time_point processStart = std::chrono::steady_clock::now();
 inline std::atomic<long long> startedMs{-1};
+inline std::atomic<bool> enabled{false};
 inline void began() {
+  enabled.store(true);
   long long none = -1;
   startedMs.compare_exchange_strong(
       none, std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - processStart)
@@ -300,6 +315,51 @@ def _edit(path, marker, transform, changed, what):
     changed.append(what)
 
 
+ALLOCATOR_GUARD = r'''// SPDX-License-Identifier: MIT
+#pragma once
+#include <atomic>
+#include <cstdlib>
+namespace orbify_sim_alloc {
+inline thread_local bool inside=false;
+inline std::atomic<bool> active{false};
+struct Scope { bool old=inside; Scope(){inside=true;} ~Scope(){inside=old;} };
+inline void start(){
+  if(std::getenv("ORBIFY_SIM_PROFILE_BUDGET") && !active.exchange(true))
+    std::atexit([]{active.store(false);});
+}
+}
+'''
+def patch_budget(src_dir):
+    root=Path(src_dir);changed=[]
+    (root/"orbify_sim_alloc.h").write_text(ALLOCATOR_GUARD)
+    wifi=root/"WiFi.h"
+    _edit(wifi,"orbify_sim_alloc::start",lambda t:t.replace('#include "orbify_sim_wifi.h"', '#include "orbify_sim_wifi.h"\n#include "orbify_sim_alloc.h"').replace('    orbify_sim_wifi::began();','    orbify_sim_wifi::began();\n    orbify_sim_alloc::start();').replace('    currentStatus = WL_DISCONNECTED;\n    return true;','    if(wifioff) orbify_sim_wifi::enabled.store(false);\n    currentStatus = WL_DISCONNECTED;\n    return true;',1).replace('    currentMode = mode;','    currentMode = mode;\n    if(mode==WIFI_OFF)orbify_sim_wifi::enabled.store(false);'),changed,"profile radio lifetime")
+    display=root/"HalDisplay.cpp"
+    _edit(display,"BookSync host capture bookkeeping",lambda t:t.replace('#include "HalDisplay.h"','#include "HalDisplay.h"\n#include "orbify_sim_alloc.h"').replace('bool saveRendererBmp(const std::string &path) {','bool saveRendererBmp(const std::string &path) {\n  orbify_sim_alloc::Scope captureScope; // BookSync host capture bookkeeping'),changed,"host-only SDL capture storage")
+    heap=root/"esp_heap_caps.h"
+    def admission(t):
+        t=t.replace('#include <algorithm>','#include <algorithm>\n#include "orbify_sim_alloc.h"')
+        anchor='inline void *allocateFromPool(Pool &pool, const bool poolIsPsram,\n                              const size_t bytes, const size_t alignment) {'
+        forward='namespace orbify_sim_heap { size_t cap(const simulator_heap::Pool&,bool,size_t); }\n'
+        # The profile helper needs Pool declared but sits outside simulator_heap.
+        t=t.replace('inline void *allocateFromPool(', '} // namespace simulator_heap\n'+forward+'namespace simulator_heap {\ninline void *allocateFromPool(',1)
+        t=t.replace(anchor,anchor+'\n  if(!poolIsPsram && (bytes>orbify_sim_heap::cap(pool,false,pool.free) || bytes>orbify_sim_heap::cap(pool,true,pool.largest))) return nullptr; // BookSync enforced allocation budget')
+        for anchor in ['inline void *heap_caps_malloc(const size_t bytes, const uint32_t caps) {','inline void heap_caps_free(void *pointer) {','inline void *heap_caps_realloc(void *pointer, const size_t bytes, const uint32_t caps) {']:
+            if anchor not in t: raise RuntimeError('heap allocator anchor changed: '+anchor)
+            t=t.replace(anchor,anchor+'\n  orbify_sim_alloc::Scope allocatorScope;')
+        for marker in ["inline void initialize() {", "inline void *allocate(const size_t bytes", "inline void *allocateDefaultMalloc(", "inline void release(void *pointer)"]:
+            at=t.index(marker);brace=t.index("{",at)+1
+            t=t[:brace]+"\n  orbify_sim_alloc::Scope modelScope;"+t[brace:]
+        return t
+    _edit(heap,"BookSync enforced allocation budget",admission,changed,"enforced profile allocations")
+    text=heap.read_text()
+    for marker in ["inline void initialize() {", "inline void *allocate(const size_t bytes", "inline void *allocateDefaultMalloc(", "inline void release(void *pointer)"]:
+        at=text.index(marker);brace=text.index("{",at)+1
+        if "orbify_sim_alloc::Scope modelScope;" not in text[brace:brace+90]:
+            text=text[:brace]+"\n  orbify_sim_alloc::Scope modelScope;"+text[brace:]
+    heap.write_text(text)
+    return changed
+
 def patch(src_dir):
     """Patch the package sources in src_dir (.pio/libdeps/<env>/simulator/src). Returns what changed."""
     heap = Path(src_dir) / "esp_heap_caps.h"
@@ -327,5 +387,13 @@ def patch(src_dir):
         t = t.replace(anchors[1], SCRIPTED_HEAP + anchors[1], 1)
         return t.replace(FREE_OLD, FREE_NEW, 1).replace(LARGEST_OLD, LARGEST_NEW, 1)
 
-    _edit(heap, "orbify_sim_heap", scripted, changed, "scripted heap (ORBIFY_SIM_HEAP)")
+    # This is our owned block; update old local package caches as well as cold builds.
+    text=heap.read_text()
+    marker="namespace orbify_sim_heap {\nstruct Step"
+    if marker in text:
+        start=text.index(marker);end=text.index("}  // namespace orbify_sim_heap",start)+len("}  // namespace orbify_sim_heap")
+        heap.write_text(text[:start]+SCRIPTED_HEAP.rstrip()+text[end:])
+    else:
+        _edit(heap, "orbify_sim_heap", scripted, changed, "scripted heap (ORBIFY_SIM_HEAP)")
+    changed += patch_budget(src_dir)
     return changed

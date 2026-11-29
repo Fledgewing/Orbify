@@ -30,6 +30,7 @@ void project(JsonVariantConst value,JsonVariantConst filter,JsonVariant out) {
   }
 }
 
+#if !defined(CROSSINK_TAILNET_TLS_PSRAM) || CROSSINK_TAILNET_TLS_PSRAM
 namespace {
 struct DefaultArena final : ArduinoJson::Allocator {
   void* allocate(size_t n) override {return std::malloc(n);}
@@ -623,6 +624,8 @@ bool Catalog::patch(int64_t id,JsonObjectConst fields) {
   }
   return true;
 }
+
+#endif
 }  // namespace orbify::bulk
 
 #endif  // ORBIFY_BULK_AVAILABLE: no bulk code or static initialization on X3

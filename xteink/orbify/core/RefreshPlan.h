@@ -60,6 +60,9 @@ class RefreshPlan {
   }
   size_t savedCount() const { return doneCount() - failures; }
   size_t bookCount() const { return expectedDetails; }
+  size_t detailsSaved() const { return done[2]; }
+  size_t listsSaved() const { return done[0]+done[1]; }
+  size_t listCount() { return journal.count(0)+journal.count(1); }
   bool enumerated() const { return done[0] == journal.count(0); }
   bool finished() const {
     return done[0] == journal.count(0) && done[1] == journal.count(1) && done[2] == journal.count(2);

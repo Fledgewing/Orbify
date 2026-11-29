@@ -1,5 +1,7 @@
 # Roadmap
 
+- Build-942 Full refresh: fit tailnet memory on X4 Pro, X4 Classic and X3 using PSRAM or bounded streaming; retain the radio during memory waits and report the real reason (building; maintainer-requested repair).
+
 Outcomes BookSync plans, in order. A design doc and mockups need the user's approval before an item
 moves to building; when it ships it moves into [`docs/FEATURES.md`](docs/FEATURES.md)
 (AGENTS.md "Features and roadmap"). Items are outcomes only: designs live in

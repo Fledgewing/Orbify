@@ -1,3 +1,4 @@
+#include <CrossInkTailnetCuts.h>
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "RefreshRunner.h"
 #include "core/RefreshStatus.h"
@@ -13,6 +14,7 @@
 #ifndef SIMULATOR
 #include <esp_heap_caps.h>
 #endif
+#include <memory>
 #include <atomic>
 #include <cstdlib>
 #include <cstdio>
@@ -96,7 +98,7 @@ std::string read(const char* path) {
   char text[512]{};Storage.readFileToBuffer(path,text,sizeof(text));return text;
 }
 bool interrupted() { return stopping.load() || fresh.load(); }
-bool stop() { return interrupted() || OrbifyHeap::starved(); }
+bool stop() { return interrupted(); }
 std::string clockText(time_t at) {
   if (at < 1700000000) return "";
   char text[24]; tm local{}; localtime_r(&at, &local);
@@ -149,30 +151,35 @@ bool routeReady() {
 }
 bool readyForRequest() {
   const auto began = millis();
-  const char* previous = nullptr;
-  while (!interrupted() && millis()-began < 60000) {
-    const bool route = routeReady();
+  unsigned long networkSince=millis();
+  const char* previous=nullptr;
+  while (!interrupted()) {
+    const bool route=routeReady();
     if (interrupted()) return false;
-    bool heap = false;
-    if (route) {
+    if(route) networkSince=millis();
+    bool heap=false;
+    if(route) {
 #ifdef SIMULATOR
-      const char* delay = std::getenv("ORBIFY_SIM_HEAP_DELAY_MS");
-      heap = (!delay || millis()-began >= strtoul(delay,nullptr,10)) && OrbifyHeap::roomForCatalog();
+      const char* wait=std::getenv("ORBIFY_SIM_HEAP_DELAY_MS");
+      heap=(!wait || millis()-began>=strtoul(wait,nullptr,10)) && OrbifyHeap::roomForBulk();
 #else
-      heap = OrbifyHeap::roomForCatalog();
+      heap=OrbifyHeap::roomForBulk();
 #endif
     }
-    if (route && heap) {
-      { std::lock_guard<std::mutex> lock(stateMutex); state.progressBegan = millis(); state.progressStart = state.percent; }
-      publish("Running"); return true;
+    if(route && heap) {
+      { std::lock_guard<std::mutex> lock(stateMutex);state.progressBegan=millis();state.progressStart=state.percent; }
+      publish("Running");return true;
     }
-    const char* message = route ? "Waiting for memory" : "Waiting for network";
-    if (message != previous) { publish(message, true); previous = message; }
+    const char* message=route?"Waiting for memory":"Waiting for network";
+    if(message!=previous) { publish(message,true);previous=message; }
+    // Memory pressure is not a failed server. Keep the radio/tunnel and the
+    // request alive; only a continuous real route failure has a deadline.
+    if(!route && millis()-networkSince>=60000) {retryLater("network unavailable");return false;}
     delay(250);
   }
-  if (!interrupted()) retryLater(previous && std::string(previous)=="Waiting for memory" ? "low memory" : "network unavailable");
   return false;
 }
+
 void runTask() {
   const unsigned long began = millis();
   // Survives power loss and panics, unlike an in-memory running flag. An ordinary
@@ -203,10 +210,12 @@ void runTask() {
     std::lock_guard<std::mutex> lock(stateMutex); state.percent = 0;
   }
   // Retire the previous exhaustive walk's queue, never its published catalog.
+#if CROSSINK_TAILNET_TLS_PSRAM
   if(Storage.exists("/.crosspoint/orbify/walk")) {
     RefreshJournal retired(true,&stop);
     if(!retired.good()||stop())return;
   }
+  #endif
   RefreshJournal::cleanup(&stop);
   if(stop())return;
   OrbifyCache::clearStorageStop();
@@ -217,15 +226,30 @@ void runTask() {
   }
   {
     OrbifyWifi::Hold radio(OrbifyWifi::Owner::Refresh);
+#if CROSSINK_TAILNET_TLS_ARENA
+    // The bounded C3 worker, not the boot/UI task, owns the application TLS arena.
+    tlsArenaArmForBoot(36);
+    struct ReleaseArena { ~ReleaseArena(){tlsArenaRelease();} } releaseArena;
+#endif
     publish("Waiting for network", true);
     if (!OrbifyWifi::connect("refresh", &interrupted)) {
       if (!interrupted()) retryLater("Wi-Fi unavailable");
       return;
     }
+#if defined(SIMULATOR) && !CROSSINK_TAILNET_TLS_PSRAM
+    // Model the C3 arena as a retained reservation, not a fresh free TLS buffer.
+    std::unique_ptr<uint8_t,void(*)(void*)> arena(static_cast<uint8_t*>(heap_caps_malloc(32768,MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT)),heap_caps_free);
+    OrbifyHeap::setBulkArenaReserved(bool(arena));
+    struct ClearArena {~ClearArena(){OrbifyHeap::setBulkArenaReserved(false);}} clearArena;
+#endif
     if (!readyForRequest()) return;
     OrbifyCache::ScopedMode full(orbify::cache::Mode::Full);
     BookOrbitCatalogClient::Session session;
-    const bool ok = OrbifyBulk::refresh(reset,&stop,[](unsigned p) {
+    bool restart=reset;
+    bool ok=false;
+    do {
+    OrbifyHeap::resetBulkMemory();
+    ok = OrbifyBulk::refresh(restart,&stop,[](unsigned p) {
       if (interrupted()) return;
       unsigned percent;
       {
@@ -242,6 +266,14 @@ void runTask() {
         LOG_INF("ORB", "Full refresh progress: %u%%", percent);
       }
     }, !quiet.load());
+    restart=false;
+    if(!ok && !interrupted() && OrbifyHeap::bulkMemoryBlocked()) {
+      BookOrbitCatalogClient::closeBootSession("bulk memory wait");
+      publish("Waiting for memory",true);
+      delay(1000);
+      if(!readyForRequest()) return;
+    } else break;
+    } while(!interrupted());
     if (interrupted()) return;
     if(ok) {
       // A normal refresh can repair a quarantined catalog too. Retire the
@@ -267,7 +299,7 @@ void runTask() {
         LOG_INF("ORB","%s",result.c_str());
         std::lock_guard<std::mutex> lock(stateMutex);state.finished=true;state.result=result;state.failures=1;
       } else {
-        if (!interrupted()) retryLater(OrbifyHeap::starved() ? "low memory" : "network or server error");
+        if (!interrupted()) retryLater("network or server error");
       }
     }
     LOG_INF("ORB","Full refresh worker: ok=%d requests=%lu elapsedMs=%lu",ok,requestCount.load(),millis()-began);
@@ -378,6 +410,7 @@ std::string statusLine() {
   if (s.result == "Running" || (s.result.empty() && s.active))
     return orbify::refresh::running(s.percent, s.progressBegan ? millis()-s.progressBegan : 0,
                                     s.percent > s.progressStart ? s.percent-s.progressStart : 0);
+  if (s.result == "Waiting for memory") return "Waiting to save your library";
   if (s.result.find("Waiting") == 0) return "Waiting for your server";
   if (s.result.find("Stopped at ") == 0) return "Paused: not enough space. Start over when space is available";
   return s.result;
