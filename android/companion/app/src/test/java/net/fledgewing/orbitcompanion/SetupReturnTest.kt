@@ -64,6 +64,7 @@ class SetupReturnTest {
             assertEquals(action, started.intent.action)
             assertEquals(SetupReturn.SETTINGS_REQUEST, started.requestCode)
             assertEquals(0, started.intent.flags and Intent.FLAG_ACTIVITY_NEW_TASK)
+            assertTrue(started.intent.flags and Intent.FLAG_ACTIVITY_NO_ANIMATION != 0)
             while (shadowOf(a).nextStartedActivity != null) { /* consume the settings launch */ }
             controller.pause().stop().start().resume().visible()
             shadowOf(a).receiveResult(started.intent, if (n % 2 == 0) Activity.RESULT_OK else Activity.RESULT_CANCELED, null)

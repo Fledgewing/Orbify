@@ -136,7 +136,7 @@ abstract class EinkActivity : Activity() {
         if (Pin.unlocked()) intent.resolveActivity(packageManager)?.packageName?.takeIf { it != packageName }?.let { Pin.opened(it) }
         if (SetupReturn.active(this) && (this is SetupActivity || this is SetupBatteryActivity)) {
             // Grant, denial and Back all return to the checklist, including from Battery.
-            intent.flags = intent.flags and Intent.FLAG_ACTIVITY_NEW_TASK.inv()
+            intent.flags = (intent.flags and Intent.FLAG_ACTIVITY_NEW_TASK.inv()) or Intent.FLAG_ACTIVITY_NO_ANIMATION
             @Suppress("DEPRECATION")
             startActivityForResult(intent, SetupReturn.SETTINGS_REQUEST)
         } else startActivity(intent)
