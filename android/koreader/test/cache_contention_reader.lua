@@ -19,6 +19,11 @@ for cmd in io.lines() do
         answer('released')
     elseif cmd == 'read' then
         assert(Store.coverKept(nil, 'new'))
+        local open = Db.conn
+        Db.conn = function() return nil, 'ljsqlite3[busy] database is locked' end
+        assert(Store.coverKept(nil, 'new')) -- memo, silently
+        assert(not Store.coverKept(nil, 'not-saved')) -- cold miss, silently
+        Db.conn = open
         -- Failed bind/step must close the statement too, without waiting for GC.
         assert(not pcall(Store.rows, conn, 'SELECT name FROM cover_keep WHERE name=?', {}))
         answer('read')
