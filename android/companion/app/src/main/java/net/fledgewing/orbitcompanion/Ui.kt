@@ -4,7 +4,6 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
-import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.StateListDrawable
@@ -268,7 +267,7 @@ object Ui {
 
     const val ROW_DP = 76
     /** A status row's height (Ui.row compact): read, rarely tapped. */
-    const val INFO_ROW_DP = 64
+    const val INFO_ROW_DP = 48
     const val BUTTON_DP = 88
     /** The fixed gap between a row's text and its control. */
     const val ROW_GAP_DP = 16
@@ -298,19 +297,21 @@ object Ui {
             setTextColor(color)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, CompanionStyle.textSize(ctx, sp))
             typeface = if (bold) CompanionStyle.strong else CompanionStyle.sans
-            includeFontPadding = false
-            setLineSpacing(0f, 1.15f)
+            // These standalone 0.12 forms have their own approved metrics.
+            val approvedForm = ctx is LocalReadingSettingsActivity || ctx is SetupDetailsActivity
+            includeFontPadding = !approvedForm
+            if (approvedForm) setLineSpacing(0f, 1.15f)
         }
 
-    /** Native form controls inherit the same body floor as every drawn row. */
+    /** Native controls use Android's 18 sp form text, independently of row captions. */
     fun input(ctx: Context): android.widget.EditText = android.widget.EditText(ctx).apply {
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, CompanionStyle.textSize(ctx, CompanionStyle.BODY))
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, CompanionStyle.textSize(ctx, 18f))
         typeface = CompanionStyle.sans
     }
 
     fun checkBox(ctx: Context, label: String): android.widget.CheckBox = android.widget.CheckBox(ctx).apply {
         text = label
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, CompanionStyle.textSize(ctx, CompanionStyle.BODY))
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, CompanionStyle.textSize(ctx, 18f))
         typeface = CompanionStyle.sans
     }
 
@@ -387,19 +388,22 @@ object Ui {
         HeaderBar(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            addView(text(ctx, title, CompanionStyle.TITLE, bold = true), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            val approvedTitle = (ctx is LauncherActivity && Prefs(ctx).mode != OrbitMode.ADDON) ||
+                ctx is LocalReadingSettingsActivity || ctx is SetupDetailsActivity
+            addView(text(ctx, title, if (approvedTitle) CompanionStyle.APPROVED_TITLE else CompanionStyle.TITLE, bold = true), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             if (action != null && onAction != null) {
                 addView(
-                    text(ctx, action, CompanionStyle.ACTION, bold = true).apply {
+                    if (approvedTitle) text(ctx, action, CompanionStyle.APPROVED_ACTION, bold = true).apply {
                         gravity = Gravity.CENTER
                         minHeight = dp(ctx, 56)
                         setPadding(dp(ctx, 16), 0, 0, 0)
                         clickable(this, onAction)
-                    },
+                    } else button(ctx, action, heightDp = 64, sp = 20f, onClick = onAction),
                     LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT),
                 )
             }
-            setPadding(0, dp(ctx, 8), 0, dp(ctx, 14))
+            if (approvedTitle) setPadding(0, dp(ctx, 8), 0, dp(ctx, 14))
+            else setPadding(0, 0, 0, dp(ctx, 12))
         }
 
     /** A list row: label (+ small line) on the left, a value or control on the right, a thin rule below. */
@@ -411,12 +415,12 @@ object Ui {
         onClick: (() -> Unit)? = null,
         onLong: (() -> Unit)? = null,
         left: View? = null,
-        /** A status line: approved launcher type, with natural wrapping and scrolling. */
+        /** A status line uses the original compact 0.11 roles. */
         compact: Boolean = false,
     ): LinearLayout = RowLayout(ctx).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
-        minimumHeight = dp(ctx, if (compact) INFO_ROW_DP else if (ctx is SettingsActivity) 112 else ROW_DP)
+        minimumHeight = dp(ctx, if (compact) INFO_ROW_DP else ROW_DP)
         val p = dp(ctx, if (compact) 4 else 6)
         setPadding(p, p, p, p)
         val rule = GradientDrawable().apply { setColor(PAPER) }
@@ -431,7 +435,7 @@ object Ui {
         val col = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             tag = ROW_TEXT_TAG
-            addView(text(ctx, label, if (compact) CompanionStyle.STATUS_TYPE else if (ctx is LocalReadingSettingsActivity) CompanionStyle.FORM_BODY else CompanionStyle.LABEL, bold = !compact))
+            addView(text(ctx, label, if (compact) CompanionStyle.STATUS_TYPE else if (ctx is LocalReadingSettingsActivity) CompanionStyle.FORM_BODY else CompanionStyle.LABEL, bold = ctx is LocalReadingSettingsActivity))
             if (!sub.isNullOrEmpty()) addView(text(ctx, sub, if (compact) CompanionStyle.STATUS_CAPTION else if (ctx is LocalReadingSettingsActivity) CompanionStyle.FORM_CAPTION else CompanionStyle.BODY, color = MID))
         }
         addView(col, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
@@ -452,11 +456,11 @@ object Ui {
         text(ctx, s, sp, bold = bold).apply { gravity = Gravity.END }
 
     /** On/Off control drawn as a box: filled when on. Changes instantly. */
-    fun toggle(ctx: Context, on: Boolean): TextView = text(ctx, if (on) "On" else "Off", if (ctx is LauncherActivity) CompanionStyle.STATUS_CAPTION else CompanionStyle.CONTROL, bold = true, color = if (on) PAPER else INK).apply {
+    fun toggle(ctx: Context, on: Boolean): TextView = text(ctx, if (on) "On" else "Off", CompanionStyle.CONTROL, bold = true, color = if (on) PAPER else INK).apply {
         gravity = Gravity.CENTER
         minWidth = dp(ctx, 76)
         minHeight = dp(ctx, 44)
-        background = box(ctx, if (on) INK else PAPER, radiusDp = 22)
+        background = box(ctx, if (on) INK else PAPER)
     }
 
     /** Checklist box: filled with a tick when done. */
@@ -480,7 +484,7 @@ object Ui {
         orientation = LinearLayout.VERTICAL
         background = box(ctx, PAPER)
         val p = dp(ctx, CompanionStyle.CARD_INSET)
-        setPadding(p, p, p, p)
+        setPadding(p, p / 2, p, p / 2)
     }
 
     fun gap(ctx: Context, dpH: Int): View = View(ctx).apply {

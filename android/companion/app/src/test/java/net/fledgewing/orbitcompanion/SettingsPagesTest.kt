@@ -222,18 +222,16 @@ class SettingsPagesTest {
     }
 
     @Test
-    fun launcherCompanionTileKeepsStatusAndSettingsOneTapAway() {
+    fun launcherSettingsTileOpensSettingsAboveTheFullStatusList() {
         val a = open<LauncherActivity>()
-        val b = all(a.window.decorView).filterIsInstance<TextView>().first { it.text.toString()=="Companion" }
+        val b = all(a.window.decorView).filterIsInstance<TextView>().first { it.text.toString()=="Settings" }
         val tile = b.parent as View
-        assertTrue("the whole Companion tile is a tap target", tile.hasOnClickListeners())
+        assertTrue("the whole Settings tile is a tap target", tile.hasOnClickListeners())
         tile.performClick()
-        assertEquals(CompanionActivity::class.java.name, shadowOf(a).nextStartedActivity.component?.className)
-        assertNull(tagged(a,"status:service"))
-        assertNotNull(tagged(a,"launcher:network"))
-        val companion=open<CompanionActivity>()
-        assertNotNull(tagged(companion,"status:service"))
-        all(companion.window.decorView).filterIsInstance<TextView>().first { it.text.toString()=="Settings" }.performClick()
-        assertEquals(SettingsActivity::class.java.name,shadowOf(companion).nextStartedActivity.component?.className)
+        assertEquals(SettingsActivity::class.java.name, shadowOf(a).nextStartedActivity.component?.className)
+        assertNotNull(tagged(a,"status:service"))
+        assertNotNull(tagged(a,"status:setup"))
+        assertNull(tagged(a,"launcher:network"))
+        assertFalse(all(a.window.decorView).filterIsInstance<TextView>().any { it.text.toString()=="Companion" })
     }
 }

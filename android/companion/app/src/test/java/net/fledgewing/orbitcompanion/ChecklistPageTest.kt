@@ -107,11 +107,11 @@ class ChecklistPageTest {
         // Measure all content at the actual page inset; its ScrollView owns the viewport.
         val pad = Ui.dp(activity, CompanionStyle.PAGE_INSET) * 2
         root.measure(View.MeasureSpec.makeMeasureSpec(d.widthPixels - pad, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
-        // Round 2: keep the shared readable scale; the real EinkActivity page scrolls.
+        // Preserve 0.11 caption sizes; the real EinkActivity page scrolls.
         assertTrue("all groups retain their touch height", root.measuredHeight >= Ui.dp(activity, Ui.ROW_DP) * 4)
         fun verify(v: View) {
             if (v is TextView && v.text.any { it.isLetterOrDigit() }) {
-                val minimum = CompanionStyle.MIN_BODY * (632f / 749f) * d.scaledDensity
+                val minimum = 15f * d.scaledDensity
                 assertTrue("${v.text}: text was shrunk to fit", v.textSize >= minimum - 0.5f)
             }
             if (v is ViewGroup) (0 until v.childCount).forEach { verify(v.getChildAt(it)) }

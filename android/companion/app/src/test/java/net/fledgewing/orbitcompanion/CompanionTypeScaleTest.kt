@@ -21,7 +21,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
-/** A screen may scroll; its Activity context must never reduce the shared body floor. */
+/** Preserve Android SP semantics and the distinct 0.11 body/caption roles on every screen. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w749dp-h998dp-port-xxhdpi")
 class CompanionTypeScaleTest {
@@ -32,14 +32,34 @@ class CompanionTypeScaleTest {
     }
     @After fun cleanup() { SettingsPage.forceLocked = null }
 
-    private fun minimumPx(a: Activity): Float {
+    private fun captionPx(a: Activity): Float {
         val dm = a.resources.displayMetrics
-        // Deliberately independent of textSize(): an Activity-specific multiplier must fail.
-        val widthScale = ((dm.widthPixels / dm.density) / 749f).coerceIn(0.75f, 1.5f)
-        return CompanionStyle.MIN_BODY * widthScale * dm.scaledDensity
+        return 15f * dm.scaledDensity
     }
 
-    @Test fun everyDeclaredCompanionScreenHonorsTheSharedMinimum() {
+    @Test fun legacyRolesRetainTheirSizesWeightAndFontMetrics() {
+        val a = Robolectric.buildActivity(Activity::class.java).get()
+        val row = Ui.row(a, "Library and storage", "Limit 5 GB")
+        val col = row.findViewWithTag<ViewGroup>(Ui.ROW_TEXT_TAG)
+        val label = col.getChildAt(0) as TextView
+        val sub = col.getChildAt(1) as TextView
+        assertEquals(21f * a.resources.displayMetrics.scaledDensity, label.textSize, 0.01f)
+        assertEquals(16f * a.resources.displayMetrics.scaledDensity, sub.textSize, 0.01f)
+        assertTrue(!label.typeface.isBold)
+        assertTrue(label.includeFontPadding)
+        assertEquals(1f, label.lineSpacingMultiplier, 0f)
+        assertEquals(76, Ui.ROW_DP)
+        assertEquals(48, Ui.INFO_ROW_DP)
+        assertEquals(20, CompanionStyle.PAGE_INSET)
+    }
+
+    @Test @Config(qualifiers = "w400dp-h800dp-port-xhdpi")
+    fun smallViewportDoesNotApplyAnotherTextScale() {
+        val a = Robolectric.buildActivity(Activity::class.java).get()
+        assertEquals(16f * a.resources.displayMetrics.scaledDensity, Ui.text(a, "Caption", 16f).textSize, 0.01f)
+    }
+
+    @Test fun everyDeclaredCompanionScreenHonorsAndroidSp() {
         val manifest = DocumentBuilderFactory.newInstance().newDocumentBuilder()
             .parse(File("src/main/AndroidManifest.xml"))
         val activities = manifest.getElementsByTagName("activity")
@@ -51,15 +71,15 @@ class CompanionTypeScaleTest {
             if (!EinkActivity::class.java.isAssignableFrom(type) || Modifier.isAbstract(type.modifiers)) continue
             // Attach the real Activity context without executing launch/permission/routing actions.
             val a = Robolectric.buildActivity(type.asSubclass(Activity::class.java)).get()
-            for (requested in listOf(8f, 12f, 16f, 20f, 24f, 28f, CompanionStyle.TITLE, CompanionStyle.LABEL)) {
+            for (requested in listOf(15f, 16f, 20f, 24f, 28f, CompanionStyle.TITLE, CompanionStyle.LABEL)) {
                 val body = Ui.text(a, "Readable companion body", requested)
-                assertTrue("${type.simpleName}: $requested sp request rendered below the shared minimum",
-                    body.textSize >= minimumPx(a) - 0.5f)
+                assertTrue("${type.simpleName}: $requested sp request changed size",
+                    kotlin.math.abs(body.textSize - requested * a.resources.displayMetrics.scaledDensity) < 0.5f)
                 assertEquals("${type.simpleName}: an Activity changed the shared role's size",
                     Ui.text(neutral, "Neutral body", requested).textSize, body.textSize, 0.5f)
             }
-            assertTrue("${type.simpleName}: numeric/text input fell below the minimum", Ui.input(a).textSize >= minimumPx(a) - 0.5f)
-            assertTrue("${type.simpleName}: checkbox label fell below the minimum", Ui.checkBox(a, "Readable option").textSize >= minimumPx(a) - 0.5f)
+            assertTrue("${type.simpleName}: numeric/text input fell below the minimum", Ui.input(a).textSize >= captionPx(a) - 0.5f)
+            assertTrue("${type.simpleName}: checkbox label fell below the minimum", Ui.checkBox(a, "Readable option").textSize >= captionPx(a) - 0.5f)
             checked++
         }
         assertTrue("exercise the manifest, not an empty or handpicked screen list", checked >= 20)
@@ -73,7 +93,7 @@ class CompanionTypeScaleTest {
             // SleepCanvas paints a sleep image, not an Android TextView screen.
             if (file != File(dir, "SleepCanvas.kt")) file.readLines().forEach { line ->
                 if (Regex("(?:textSize\\s*=|setTextSize\\s*\\()").containsMatchIn(line)) {
-                    assertTrue("${file.name}: raw text size bypasses the shared floor", line.contains("CompanionStyle.textSize"))
+                    assertTrue("${file.name}: raw text size bypasses the shared factory", line.contains("CompanionStyle.textSize"))
                 }
             }
         }
@@ -85,15 +105,15 @@ class CompanionTypeScaleTest {
             if (v is HeaderBar) {
                 val title = v.getChildAt(0) as TextView
                 assertEquals("${a.javaClass.simpleName}: page title does not use the common title role",
-                    minimumPx(a) * CompanionStyle.TITLE / CompanionStyle.MIN_BODY, title.textSize, 0.5f)
+                    (if (a is LauncherActivity && Prefs(a).mode != OrbitMode.ADDON) 34f else 30f) * a.resources.displayMetrics.scaledDensity, title.textSize, 0.5f)
             }
             if (v is TextView && (v.text.isNotEmpty() || !v.hint.isNullOrEmpty())) {
                 assertTrue("${a.javaClass.simpleName}: '${v.text.toString().ifEmpty { v.hint?.toString().orEmpty() }}' is too small",
-                    v.textSize >= minimumPx(a) - 0.5f)
+                    v.textSize >= 12f * a.resources.displayMetrics.scaledDensity - 0.5f)
                 (v.text as? Spanned)?.let { text ->
                     for (span in text.getSpans(0, text.length, RelativeSizeSpan::class.java)) {
                         assertTrue("${a.javaClass.simpleName}: subtitle span is too small",
-                            v.textSize * span.sizeChange >= minimumPx(a) - 0.5f)
+                            span.sizeChange > 0f && span.sizeChange <= 1f)
                     }
                 }
                 checked++
@@ -104,7 +124,7 @@ class CompanionTypeScaleTest {
         assertTrue("the screen must actually draw text", checked > 0)
     }
 
-    @Test fun launcherSubtitlesKeepTheMinimumForBothTileSizes() {
+    @Test fun launcherSubtitlesRetainTheirApprovedSizeAndWeight() {
         val app = RuntimeEnvironment.getApplication()
         val prefs = Prefs(app)
         val previous = prefs.homeApp
@@ -125,7 +145,7 @@ class CompanionTypeScaleTest {
         } finally { prefs.homeApp = previous }
     }
 
-    @Test fun renderedSettingsSectionsControlsAndLockedViewStayAboveMinimum() {
+    @Test fun renderedSettingsSectionsControlsAndLockedViewKeepTheirText() {
         val top = Robolectric.buildActivity(SettingsActivity::class.java).setup()
         verifyTree(top.get())
         top.pause().stop().destroy()

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""M8C native acceptance for the approved compact companion launcher."""
+"""M8C native acceptance for the consolidated BookSync launcher and status page."""
 import argparse
 from datetime import datetime
 import json
@@ -57,26 +57,25 @@ def review(device,out):
         device.shell('sh','-c',"'input keyevent KEYCODE_HOME; sleep 0.5; input keyevent KEYCODE_HOME'")
         resumed('.LauncherActivity')
         tree=ui();labels=[n.get('text','') for n in tree.iter('node')]
-        assert all(t in labels for t in ('Open KOReader','Other apps','Companion','Network','Last sleep sync'))
-        assert all(t not in labels for t in ('Settings','Wi-Fi','Tailscale','Service','Home pressed twice.'))
-        setup=[n for n in tree.iter('node') if n.get('text','').startswith('Setup:')]
-        assert len(setup)<=1
-        if setup:
-            _,y,_,b=map(int,re.findall(r'\d+',setup[0].get('bounds')))
-            assert b-y<=120,'setup must be one compact row'
+        assert all(t in labels for t in ('Open KOReader','Other apps','Settings'))
+        assert all(t not in labels for t in ('Companion','Home pressed twice.'))
         return tree
 
     tree=launcher()
     assert any(n.get('text')=='opens on BookSync Home' for n in tree.iter('node'))
     device.shot(out/'launcher.png')
     (out/'launcher-ui.xml').write_bytes(ET.tostring(tree))
-    tap(tree,'Companion');resumed('.CompanionActivity')
-    detail=ui();texts=[n.get('text','') for n in detail.iter('node')]
-    assert 'Settings' in texts and 'Service' in texts
-    device.shot(out/'companion.png')
-    tap(detail,'Settings');resumed('.SettingsActivity')
-    device.shell('input','keyevent','BACK');resumed('.CompanionActivity')
+    tap(tree,'Settings');resumed('.SettingsActivity')
     device.shell('input','keyevent','BACK');resumed('.LauncherActivity')
+    # The same page owns every detailed status row; reach the lower rows by scrolling.
+    labels=set()
+    for _ in range(3):
+        tree=ui();labels.update(n.get('text','') for n in tree.iter('node'))
+        device.shell('input','swipe','700','1550','700','300','600')
+    assert all(t in labels for t in ('Wi-Fi','Tailscale','Service','Screen-off permission','Battery',
+                                    'Network','Last sleep sync','Last wake network ready in','Wi-Fi turns off'))
+    device.shot(out/'merged-status.png')
+    for _ in range(3):device.shell('input','swipe','700','400','700','1550','600')
     tree=ui();tap(tree,'Other apps');resumed('.AppsActivity')
     device.shell('input','keyevent','BACK');resumed('.LauncherActivity')
     tree=ui();tap(tree,'Open KOReader');resumed('org.koreader.launcher/.MainActivity')
@@ -94,7 +93,7 @@ def review(device,out):
     assert any(n.get('text')=='back to your book' for n in tree.iter('node'))
     device.shot(out/'launcher-smart.png')
     (out/'logcat.txt').write_bytes(device.adb('logcat','-d'))
-    (out/'checks.json').write_text(json.dumps({'serial':device.serial,'size':'1404x1872','dpi':300,'checks':['actual double Home from book opens compact launcher','only hero, Other apps, Companion, two-line status and one needed-setup row','Companion opens detailed status; Settings stays accessible; Back returns','Other apps tile opens AppsActivity','hero opens BookSync Home','smart Home subtitle says back to your book']},indent=2)+'\n')
+    (out/'checks.json').write_text(json.dumps({'serial':device.serial,'size':'1404x1872','dpi':300,'checks':['actual double Home from book opens consolidated BookSync page','approved header, Settings and setup above the full status list','Settings opens directly; Back returns to the consolidated page','Other apps tile opens AppsActivity','hero opens BookSync Home','smart Home subtitle says back to your book']},indent=2)+'\n')
 
 if __name__=='__main__':
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('--serial',required=True);p.add_argument('--out',type=Path,required=True)
