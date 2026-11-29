@@ -161,7 +161,7 @@ emulator = reader_jobs.get("android-emulator", "")
 if not all(piece in emulator for piece in ("name: stage 3 android emulator", "arch: x86_64", "api-level: 30", "--tag release", "--serial emulator-5554", "assembleDebug", "persist-credentials: false")):
     errors.append("release-tests: real Android emulator stage must run every release scenario")
 if not ("actions/cache/restore@" in emulator and "actions/cache/save@" in emulator and
-        emulator.index("name: Save clean boot snapshot") < emulator.index("name: All release-tagged")):
+        emulator.index("name: Wait for snapshot shutdown") < emulator.index("name: Save clean boot snapshot") < emulator.index("name: All release-tagged")):
     errors.append("release-tests: cache only the clean AVD before installing test apps")
 if "android-emulator" not in reader_jobs.get("android-receipt", "").split("runs-on:")[0]:
     errors.append("release-tests: passing Android receipts require the emulator stage")

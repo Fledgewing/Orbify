@@ -304,7 +304,7 @@ jobs:
           path: |
             ~/.android/avd/*
             ~/.android/adb*
-          key: avd-stage3-api30-google_apis-x86_64-v1
+          key: avd-stage3-api30-google_apis-x86_64-v2
       - name: Cache clean boot snapshot
         if: steps.avd.outputs.cache-hit != 'true'
         uses: reactivecircus/android-emulator-runner@324029e2f414c084d8b15ba075288885e74aef9c # v2.34.0
@@ -316,7 +316,10 @@ jobs:
           force-avd-creation: false
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
-          script: adb -s emulator-5554 shell getprop sys.boot_completed
+          script: python3 tools/e2e/android/run.py --serial emulator-5554 ready
+      - name: Wait for snapshot shutdown to finish
+        if: steps.avd.outputs.cache-hit != 'true'
+        run: python3 tools/e2e/android/snapshot.py --avd booksync-release
       # Save while the AVD is clean and stopped. A known product failure must not
       # discard the boot cache, and test app profiles must never enter its snapshot.
       - name: Save clean boot snapshot
@@ -326,7 +329,7 @@ jobs:
           path: |
             ~/.android/avd/*
             ~/.android/adb*
-          key: avd-stage3-api30-google_apis-x86_64-v1
+          key: avd-stage3-api30-google_apis-x86_64-v2
       - name: All release-tagged Android emulator scenarios
         uses: reactivecircus/android-emulator-runner@324029e2f414c084d8b15ba075288885e74aef9c # v2.34.0
         with:
