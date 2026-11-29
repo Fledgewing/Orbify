@@ -34,6 +34,7 @@ class FastCatalogRefresh(
     private var phaseTotal: Int? = null
     private val measuredPhases=listOf("Local indexing/publication","Secondary series","Finishing")
     private var futureMs:Long?=null
+    private val completedPhaseMs=linkedMapOf<String,Long>()
     private fun work(done: Int = completedUnits, total: Int? = phaseTotal) {
         completedUnits = done; phaseTotal = total
         if (total != null && total > 0) {
@@ -93,7 +94,7 @@ class FastCatalogRefresh(
         phaseStart = start; phasePaused = 0L; work(0, null)
         try {
             val result=job()
-            store.setMeta("bulk_timing_$phaseName",(clock()-start-phasePaused).coerceAtLeast(0))
+            completedPhaseMs[phaseName]=(clock()-start-phasePaused).coerceAtLeast(0)
             return result
         } finally {
             log("bulk: $name requests=${requests-before} bytes=${received-bytes} failures=${failures-failed} elapsedMs=${clock()-start}")
@@ -171,7 +172,11 @@ class FastCatalogRefresh(
             }
             store.retireLegacyCatalog()
             }
-            store.setMeta("bulk_timing_books",db.query("SELECT count(*) FROM bulk_books WHERE g=?",generation) {it.long(0)}.first())
+            // Resume/incremental work may skip completed stages; it cannot train a full-run ETA.
+            if(plan.op=="full") store.transaction {
+                for((name,ms) in completedPhaseMs) store.setMeta("bulk_timing_$name",ms)
+                store.setMeta("bulk_timing_books",db.query("SELECT count(*) FROM bulk_books WHERE g=?",generation) {it.long(0)}.first())
+            }
             progress(100)
             outcome = "finished"
             return outcome

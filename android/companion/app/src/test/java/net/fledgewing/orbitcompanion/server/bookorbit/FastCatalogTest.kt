@@ -83,6 +83,10 @@ class FastCatalogTest {
                 assertEquals("finished",FastCatalogRefresh(store,plan(),::reply,{clock+=60000},{false},{1000},{},{},clock={clock.also {clock+=500}},onWork=stages::add).run())
                 val forecast=stages.first { it["phase"]=="Local indexing/publication" && it["eta_s"]!=null }
                 assertTrue((forecast["eta_s"] as Long)>=(forecast["phase_eta_s"] as Long))
+                val measuredFinish=store.meta("bulk_timing_Finishing")
+                assertTrue(measuredFinish!!.toLong()>0)
+                assertEquals("finished",FastCatalogRefresh(store,plan("resume"),::reply,{},{false},{1000},{},{},clock={0}).run())
+                assertEquals("partial/resumed work cannot overwrite full-run timing",measuredFinish,store.meta("bulk_timing_Finishing"))
             }
         } finally { root.deleteRecursively() }
     }
