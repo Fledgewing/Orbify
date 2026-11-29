@@ -244,6 +244,7 @@ void runTask() {
     // Model the C3 arena as a retained reservation, not a fresh free TLS buffer.
     std::unique_ptr<uint8_t,void(*)(void*)> arena(static_cast<uint8_t*>(heap_caps_malloc(32768,MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT)),heap_caps_free);
     OrbifyHeap::setBulkArenaReserved(bool(arena));
+    LOG_INF("ORB","SIMRESOURCE C3 TLS arena retained=%u",arena?32768u:0u);
     struct ClearArena {~ClearArena(){OrbifyHeap::setBulkArenaReserved(false);}} clearArena;
 #endif
     if (!readyForRequest()) return;

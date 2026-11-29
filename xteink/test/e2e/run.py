@@ -180,7 +180,15 @@ def full_refresh_device_heap_budget(ctx: Context, tmp: Path) -> None:
         screenshots={5000:"waiting",45000:"still-waiting",70000:"running"})
     after(run.output,"Full refresh state: Waiting for memory")
     after(run.output,"Refresh status: Waiting to save your library")
-    end=after(run.output,"Full refresh: Done")
+    after(run.output,"Full refresh: Done")
+    percentages=[int(n) for n in re.findall(r"Full refresh progress: (\d+)%",run.output)]
+    assert percentages==sorted(percentages) and any(0<n<100 for n in percentages),percentages
+    if ctx.profile=="x3":
+        # Discovery must also move, before the eager bounded detail lane starts.
+        detail=re.search(r"\[HTTP\] wolfSSL GET: .*?/books/\d+",run.output)
+        discovery=run.output[:detail.start()] if detail else run.output
+        assert any(int(n)>0 for n in re.findall(r"Full refresh progress: (\d+)%",discovery))
+        after(run.output,"SIMRESOURCE C3 TLS arena retained=32768")
     held=run.output[:run.output.index("Full refresh: Done")]
     assert "retry in" not in held and "Paused:" not in held, "memory became a network failure"
     assert held.count("Wi-Fi hold + refresh")==1, "memory wait restarted the radio"
