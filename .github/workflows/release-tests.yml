@@ -306,9 +306,18 @@ jobs:
             ~/.android/avd/*
             ~/.android/adb*
           key: avd-stage3-api30-google_apis-x86_64-v2
+      - name: Pinned emulator runner with BookSync boot-readiness shim
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ReactiveCircus/android-emulator-runner
+          ref: 324029e2f414c084d8b15ba075288885e74aef9c # v2.34.0
+          path: upstream/android-emulator-runner
+          persist-credentials: false
+      - name: Require Android services before restored-snapshot input
+        run: python3 tools/e2e/android/patch_emulator.py upstream/android-emulator-runner
       - name: Cache clean boot snapshot
         if: steps.avd.outputs.cache-hit != 'true'
-        uses: reactivecircus/android-emulator-runner@324029e2f414c084d8b15ba075288885e74aef9c # v2.34.0
+        uses: ./upstream/android-emulator-runner
         with:
           api-level: 30
           target: google_apis
@@ -332,7 +341,7 @@ jobs:
             ~/.android/adb*
           key: avd-stage3-api30-google_apis-x86_64-v2
       - name: All release-tagged Android emulator scenarios
-        uses: reactivecircus/android-emulator-runner@324029e2f414c084d8b15ba075288885e74aef9c # v2.34.0
+        uses: ./upstream/android-emulator-runner
         with:
           api-level: 30
           target: google_apis

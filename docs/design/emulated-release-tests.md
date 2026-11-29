@@ -544,6 +544,10 @@ cached clean boot snapshot, saved before installing test apps even when a later
 scenario fails. Warm-up checks Android input, package and settings services after
 the boot property; `snapshot.py` waits for QEMU to finish saving after the action
 accepts `emu kill`, before the cache archive reads those files.
+The pinned emulator action is checked out with a BookSync-only boot-wait shim:
+quick boot can restore `sys.boot_completed=1` before Android Binder services return.
+The shim checks QEMU, input, package and settings readiness before the action sends
+its first input event; scenarios are never retried.
 `tools/e2e/android/fetch.py` checks the pinned KOReader
 x86 APK SHA-256 and fetches the pinned BookOrbit connector for the legacy line.
 The companion is the ref's normal `assembleDebug`, with its production adapter.
