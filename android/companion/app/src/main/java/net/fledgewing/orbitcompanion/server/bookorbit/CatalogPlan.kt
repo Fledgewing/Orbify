@@ -59,15 +59,62 @@ class CatalogPlan(private val plan: CacheWorker.Plan) {
     companion object {
         fun operation(action:String,state:Map<String,Any?>,limit:Long?,manual:Boolean,now:Long,last:Long):String? {
             require(action in setOf("full","resume","refresh","incremental","covers"))
+            if (!manual && state["stopped"]==true) return null
+            if (!manual && ((state["failures"] as? Number)?.toLong() ?: 0L) >= 5L) return null
+            if (!manual && now < ((state["retry_at"] as? Number)?.toLong() ?: 0L)) return null
             val left=(state["left"] as? Number)?.toLong() ?: 0L
             if(left>0 && state["op"]=="full") {
                 val blocked=((state["limit_note"] as? Map<*,*>)?.get("limit") as? Number)?.toLong()
                 return if(manual || blocked==null || limit==null || limit>blocked) "resume" else null
             }
             if(action=="resume") return null
+            if(state["why"]=="failed") return "Refresh paused: couldn't save your books. Try Full refresh again."
             val at=(state["at"] as? Number)?.toLong() ?: 0L
             if(action=="incremental" && (at<=0 || now-last<900)) return null
             return if(action=="refresh") if(at>0) "revalidate" else "full" else action
+        }
+
+        /** Account-scoped durable recovery; reconnects cannot bypass the cooldown or cap. */
+        fun recordOutcome(store: CacheStore, why: String, now: Long) = store.transaction {
+            if (why == "finished" || why == "stopped") {
+                store.setMeta("catalog_failures", null); store.setMeta("catalog_retry_at", null)
+                store.setMeta("catalog_failure_reason", null)
+                store.setMeta("catalog_stopped",if(why=="stopped") 1L else null)
+                if(why=="finished") store.setMeta("catalog_finished_at", now)
+            } else {
+                val failures = minOf(5L, (store.meta("catalog_failures")?.toLongOrNull() ?: 0L) + 1L)
+                store.setMeta("catalog_failures", failures)
+                store.setMeta("catalog_retry_at", now + minOf(3600L, 60L * (1L shl (failures.toInt() - 1))))
+                store.setMeta("catalog_failure_reason", when (why) {
+                    "storage limit" -> "storage is full"
+                    "failed" -> "couldn't save your books"
+                    "unreachable" -> "can't reach your server"
+                    else -> "your server couldn't finish the refresh"
+                })
+            }
+        }
+
+        fun recovery(store: CacheStore, running: Boolean, resumable:Boolean=true): Map<String, Any?> {
+            val failures = store.meta("catalog_failures")?.toLongOrNull() ?: 0L
+            val reason = store.meta("catalog_failure_reason")
+            val retryAt=store.meta("catalog_retry_at")?.toLongOrNull()
+            val stopped=store.meta("catalog_stopped")=="1"
+            val retry=if(!stopped && resumable && store.meta("run_op")=="full" && failures in 1L..4L && reason!="storage is full") retryAt else null
+            return mapOf("failures" to failures, "retry_at" to retry, "stopped" to stopped,
+                "pause_label" to if(stopped) "Refresh paused. Try Full refresh again." else if (!running && reason != null) "Refresh paused: $reason. " +
+                    (if (retry!=null) "Trying again at ${timeLabel(retry)}." else "Try Full refresh again.") else null)
+        }
+
+        private fun timeLabel(at:Long)=java.text.SimpleDateFormat("HH:mm",java.util.Locale.getDefault()).format(java.util.Date(at*1000))
+
+        fun display(state:Map<String,Any?>):String {
+            (state["pause_label"] as? String)?.let { return it }
+            if(state["why"]=="failed") return "Refresh paused: couldn't save your books. Try Full refresh again."
+            val at=(state["at"] as? Number)?.toLong()
+            if(state["why"]=="finished" && at!=null) return "Full refresh done at ${timeLabel(at)}"
+            val pct=(state["pct"] as? Number)?.toLong()?.coerceIn(0,100) ?: 0L
+            val eta=(state["eta_s"] as? Number)?.toLong() ?: 0L
+            return "Full refresh · $pct%" + if(eta>0) " · about ${maxOf(1L,(eta+30)/60)} min left" else ""
         }
 
         /** Status contains no protocol data or credentials, and is one budgeted display row. */
@@ -80,8 +127,12 @@ class CatalogPlan(private val plan: CacheWorker.Plan) {
                 if(plan.isFile && plan.length()<=131072) (runCatching { LuaValue.parse(plan.readBytes()) }.getOrNull() as? Map<*,*>)?.get("owner") else null
             }
             val raw=if(checkpointOwner!=null && checkpointOwner==store.meta("owner") && saved["engine"]=="bulk") saved else emptyMap<Any,Any>()
-            val fields=listOf("run","running","beat","op","at","done","total","left","pct","rate","eta_s","skipped","errors","covers","cover_total","limit_note","revalidating","bytes","started_at","why")
+            val fields=listOf("run","running","beat","op","at","done","total","left","pct","rate","eta_s","skipped","errors","covers","cover_total","limit_note","revalidating","bytes","started_at","why","phase","phase_done","phase_total","phase_eta_s","failures","retry_at","pause_label","notice_label","stopped")
             val result=fields.associateWith { raw[it] }.toMutableMap()
+            // The status file may predate a crash or an accepted retry. SQLite owns the budget.
+            result.putAll(recovery(store, raw["running"] == true, ((raw["left"] as? Number)?.toLong() ?: 0)>0))
+            if(result["why"]=="finished") result["at"]=store.meta("catalog_finished_at")?.toLongOrNull() ?: result["at"]
+            result["notice_label"]=display(result)
             val at=(raw["at"] as? Number)?.toLong()?.takeIf { it>0 }
             result["saved_label"]=if(at==null) "Not saved for offline yet (hold refresh for a Full refresh)" else
                 "Saved for offline · "+java.text.SimpleDateFormat("EEE HH:mm",java.util.Locale.getDefault()).format(java.util.Date(at*1000))+
