@@ -56,6 +56,7 @@ jobs:
       version: ${{ steps.ver.outputs.version }}
       prerelease: ${{ steps.ver.outputs.prerelease }}
       sha: ${{ steps.ver.outputs.sha }}
+      unified: ${{ steps.ver.outputs.unified }}
       android_build: ${{ steps.plan.outputs.android_build }}
       android_release_tests: ${{ steps.plan.outputs.android_release_tests }}
       plugin_tests: ${{ steps.plan.outputs.plugin_tests }}
@@ -72,8 +73,14 @@ jobs:
         run: |
           set -euo pipefail
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "unified=$(python3 tools/booksync-version.py unified)" >> "$GITHUB_OUTPUT"
           if [ "$PUBLISH" != true ]; then
-            VER="$(git tag -l | tools/android-test-version.sh "$GITHUB_RUN_NUMBER")"
+            if [ "$(python3 tools/booksync-version.py unified)" = true ]; then
+              VER="$(python3 tools/booksync-version.py version)"
+              VER="${VER%%-*}-preview.$GITHUB_RUN_NUMBER"
+            else
+              VER="$(git tag -l | tools/android-test-version.sh "$GITHUB_RUN_NUMBER")"
+            fi
             echo "version=$VER" >> "$GITHUB_OUTPUT"
             echo "prerelease=true" >> "$GITHUB_OUTPUT"
             echo "Test build $VER of $GITHUB_REF_NAME $GITHUB_SHA: workflow artifact only, nothing published"
@@ -200,6 +207,16 @@ jobs:
           path: passed-inputs.json
           if-no-files-found: error
           retention-days: 90
+
+  # Unpublished 0.12 builds use our owned source, never the legacy overlay.
+  # A reusable workflow keeps all five sideload artifacts in this run.
+  firmware-test:
+    needs: plan
+    if: ${{ !cancelled() && needs.plan.result == 'success' && github.event_name == 'workflow_dispatch' && !inputs.publish && needs.plan.outputs.unified == 'true' }}
+    uses: ./.github/workflows/firmware-012.yml
+    with:
+      ref: ${{ needs.plan.outputs.sha }}
+      test_run: ${{ github.run_number }}
 
   firmware:
     needs: [plan, sign, feed]
