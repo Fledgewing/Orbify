@@ -197,7 +197,7 @@
       "platforms": {
         "android": {
           "status": "supported",
-          "note": "Refresh tap expands running Full refresh progress; otherwise refreshes normally; hold offers Full refresh On the 0.12 branch, completed refresh job state no longer replaces account identity. Bulk refresh reports local stage counts and measured stage ETA, excludes reading pauses, and backs off reconnect retries with a five-failure cap.",
+          "note": "Refresh tap expands running Full refresh progress; otherwise refreshes normally; hold offers Full refresh On the 0.12 branch, completed refresh job state no longer replaces account identity. Bulk refresh uses the shared native toast above the pager/footer with plain progress, measured whole-refresh estimates when available, actual retry times and completion time. Companion status uses the same wording. Scheduled retries back off and stop after five failures; reading pauses are excluded from throughput.",
           "reason": null,
           "evidence": [
             {
@@ -209,7 +209,7 @@
         },
         "x4_pro": {
           "status": "supported",
-          "note": "Persistent checkpoint and worker with native refresh progress controls Android emulator review does not change this firmware implementation. Android SQLite recovery and bulk-stage estimates do not apply to this firmware worker.",
+          "note": "Persistent checkpoint and worker with native refresh progress controls Android emulator review does not change this firmware implementation. Android SQLite recovery, native toast and status formatting do not apply to this separate firmware worker.",
           "reason": null,
           "evidence": [
             {
@@ -221,7 +221,7 @@
         },
         "x4": {
           "status": "supported",
-          "note": "Persistent checkpoint and worker with native refresh progress controls Android emulator review does not change this firmware implementation. Android SQLite recovery and bulk-stage estimates do not apply to this firmware worker.",
+          "note": "Persistent checkpoint and worker with native refresh progress controls Android emulator review does not change this firmware implementation. Android SQLite recovery, native toast and status formatting do not apply to this separate firmware worker.",
           "reason": null,
           "evidence": [
             {
@@ -234,7 +234,7 @@
         "x3": {
           "status": "missing",
           "note": "X3 flash gate; no PSRAM Android emulator review does not change this firmware implementation.",
-          "reason": "hardware: X3 flash gate and no PSRAM exclude the Full refresh worker and its progress controls Android SQLite retry and throughput repairs do not change this hardware limit.",
+          "reason": "hardware: X3 flash gate and no PSRAM exclude the Full refresh worker and its progress controls Android SQLite retries and native refresh notices do not change this hardware limit.",
           "evidence": [
             {
               "path": "xteink/tailnet/tailnet_build.py",

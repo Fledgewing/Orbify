@@ -313,24 +313,16 @@ requests in 4 min 12 s (59 items/s), 0 errors`.
 
 ## Progress display (the user's design)
 
-- **On start**, one bottom popup: "Full refresh in progress · about 3% done · you can keep reading
-  and browsing while it loads". It closes by itself after 6 s or on a tap. Only for a Full refresh
-  the reader started. Background work and restored legacy runs have neither popup nor badge.
-- **Then a small % badge** in the bottom-left corner: "37%". A tap expands it to the full message
-  (done and total, estimated time left, errors so far); another tap collapses it. At the end it
-  shows "Done" for 5 s, then goes.
-- **One number that never goes down**, from the companion's `status.lua` (`pct`, written monotonic
-  by the companion; the plugin also keeps the max).
-- **No other notes** during a refresh: the old "Full refresh: reloading everything…", "This page
-  is refreshed · N covers checked", the 8-second progress toasts and the "Saved for offline" note go.
-  A storage-limit stop shows in the badge in place of "Done", for 10 s.
-- **E-ink**: only the badge's own rectangle is redrawn (`UIManager:setDirty(badge, "fast",
-  region)`), at most every 3 s (the status poll) and only when the % changed.
-- **Where**: BookOrbit Home, the catalog and the reader. In the reader it sits in the bottom-left
-  margin, below the text area, and is passive (no tap): a tap there stays KOReader's own corner
-  gesture. Nothing else is shown in a book: the badge is the one exception the user asked for, and
-  it never takes focus (`reading-gate.md`).
-- **The companion** shows the same % in its status area ("Full refresh · 37%").
+- **One native toast** reports progress above the content, at the shared 0.11 notice size.
+  Starting a manual refresh creates this one notice, with no overlapping start popup.
+  Automatic retries never create another notice.
+- **Reader words only:** `Full refresh · 87% · about 2 min left`, a plain paused reason and
+  actual retry time, or `Full refresh done at 16:50`. Unknown whole-refresh estimates are
+  omitted. Internal phases and counts remain diagnostics, outside either application UI.
+- **No interruption while reading.** A foreground book hides the notice. User-opened
+  progress remains available when browsing, with no focus changes or pager/footer overlap.
+- **The companion** consumes the same published notice label, including pause and completion.
+- **E-ink:** updates remain throttled to three seconds, with only changed notice regions redrawn.
 
 ### Bulk refresh recovery and measured stage progress (0.12.1 correction)
 
@@ -338,22 +330,25 @@ The existing transaction owner joins reentrant storage retirement and patch call
 mirror's open write transaction. Initialization, SQL calls and close share the same monitor;
 other writer threads wait. A caught nested failure rolls back the entire outer transaction.
 
-The bulk engine's percentages are phase milestones, not book/job counts. Do not derive a
-whole-run ETA by dividing those milestones by elapsed time. Local indexing and secondary-series
-work publish actual stage counts, advance within their milestone ranges, and refresh the
-heartbeat at work boundaries. The expanded badge shows the stage and its completed/total
-units. After three completed units and one measured second, it may show a time estimate **for
-this stage**, from completed units per active second. Time spent yielding to reading is excluded.
-Unknown stage sizes and cold stages have no estimate. This is a host-tested estimate; its
-accuracy on each reader still needs device acceptance.
+The bulk engine keeps phase counts and timings as worker diagnostics. Reader notices show
+only `Full refresh · 87% · about 2 min left`, a plain paused reason with the actual local retry
+time, or `Full refresh done at 16:50`. Both plugin and companion consume the same materialized
+label. A whole-refresh ETA requires measured current throughput plus measured remaining-phase
+costs from a previous refresh of the same catalog size; cold/unknown work has no invented ETA.
+Reading/yield time is excluded. Estimates still need acceptance on a reader.
 
-Failed bulk outcomes persist an account-scoped failure count and retry deadline. Automatic
-reconnect retries wait 1, 2, 4, 8 and 16 minutes and stop after five consecutive failures;
-manual Full refresh may resume immediately and starts a fresh retry budget. Completion clears
-the failure state. A paused badge gives a bounded reason and says whether a reconnect may
-retry after the delay or a manual Full refresh is needed. Screen navigation owns no stop file,
-refresh command or worker lifetime. A user-opened progress watcher survives screen changes;
-automatic resume does not show the start popup.
+The persistent progress notice reuses the native Notification frame, font, padding and margins
+already used by `orbitNote` (`android/koreader/orbit.koplugin/ko/home.lua:177`), including the
+native 0.11 sizing. It sits at the top centre, outside the Home pager/footer lane, and wraps
+long reasons without taking focus. Review captures live outside the repository.
+
+Failed full-refresh outcomes persist an account-scoped failure budget and retry deadline.
+The companion schedules the actual retry for that deadline, applies the reading gate before
+working, and cancels it for manual refresh, stop or account changes. Retries back off 1, 2, 4
+and 8 minutes; the fifth consecutive failure requires manual Full refresh. Manual refresh
+resets the budget, and success clears it. Non-resumable/storage failures offer a manual retry
+instead of promising a scheduled attempt. Screen navigation owns no stop file, refresh command
+or worker lifetime. Automatic retries never show the start popup.
 
 ## Xteink: the same rule
 

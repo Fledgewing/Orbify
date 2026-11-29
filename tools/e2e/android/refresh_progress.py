@@ -19,19 +19,20 @@ def capture(device, out):
         command('if HomeHost then HomeHost.show() end;return true')
         device.wait_projection(timeout=60)
         command('Badge.start(false,{pct=87,phase="Local indexing/publication",phase_done=5000,'
-                'phase_total=10020,phase_eta_s=122});Badge.expand();return true')
+                'phase_total=10020,eta_s=122});Badge.expand();return true')
         time.sleep(2)
         device.shot(out / "indexing.png")
         command('Badge.drawn_at=0;Badge.update({pct=94,phase="Secondary series",phase_done=160,'
-                'phase_total=320,phase_eta_s=84});return true')
+                'phase_total=320,eta_s=84});return true')
         time.sleep(2)
         device.shot(out / "secondary-series.png")
-        command('Badge.finish("Refresh paused: catalog unavailable or incomplete; '
-                'retrying when connected after the retry delay");return true')
-        time.sleep(1)
+        command("local retry_at=os.time()+120;Badge.finish(\"Refresh paused: can't reach your server. Trying again at \"..os.date(\"%H:%M\",retry_at)..\".\");return true")
+        time.sleep(2)
+        command('UI:forceRePaint();assert(Badge.widget.dimen.y+Badge.widget.dimen.h<Device.screen:getHeight()-Device.screen:scaleBySize(80));return true')
         device.shot(out / "paused.png")
         command('Badge.start(false,{pct=99});Badge.finish();return true')
-        time.sleep(1)
+        time.sleep(2)
+        command('UI:forceRePaint();return true')
         device.shot(out / "done.png")
     finally:
         device.shell("rm", "-f", staged)

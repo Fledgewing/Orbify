@@ -21,18 +21,20 @@ class CatalogPlanTest {
             for (attempt in 1..5) {
                 CacheStore(root, {}, ::JdbcSql).use { store ->
                     store.own("fixture")
+                    store.setMeta("run_op","full")
                     CatalogPlan.recordOutcome(store, "failed", time)
                     val status = File(root, "mirror/status.lua").apply { parentFile.mkdirs() }
                     // Accepted status snapshots omit recovery fields; SQLite remains authoritative.
                     status.writeBytes(LuaValue.encode(mapOf("engine" to "bulk", "owner" to "fixture", "left" to 50L, "op" to "full")))
                     val state = CatalogPlan.status(store)
-                    val next = state["retry_at"] as Long
+                    val next = store.meta("catalog_retry_at")!!.toLong()
+                    if(attempt==5) assertNull(state["retry_at"])
                     assertEquals(60L * (1L shl (attempt - 1)), next - time)
                     assertNull(CatalogPlan.operation("resume", state, null, false, next - 1, 0))
                     assertEquals(if (attempt < 5) "resume" else null,
                         CatalogPlan.operation("resume", state, null, false, next, 0))
                     assertEquals("resume", CatalogPlan.operation("full", state, null, true, time, 0))
-                    assertTrue((state["pause_label"] as String).startsWith("Refresh paused: database or worker error"))
+                    assertTrue((state["pause_label"] as String).startsWith("Refresh paused: couldn't save your books"))
                     time = next
                 }
             }
@@ -43,6 +45,30 @@ class CatalogPlanTest {
                 assertNull(CatalogPlan.recovery(store, false)["pause_label"])
             }
         } finally { root.deleteRecursively() }
+    }
+
+    @Test fun readerNoticesUseMeasuredWholeEtaAndActualLocalTimes() {
+        val root=java.nio.file.Files.createTempDirectory("refresh-notice-times").toFile()
+        val at=java.time.LocalDate.now().atTime(16,50).atZone(java.time.ZoneId.systemDefault()).toEpochSecond()
+        try {
+            CacheStore(root,{},::JdbcSql).use { store ->
+                store.own("fixture");store.setMeta("run_op","full")
+                CatalogPlan.recordOutcome(store,"unreachable",at-1)
+                CatalogPlan.recordOutcome(store,"unreachable",at)
+                val state=CatalogPlan.recovery(store,false)
+                assertEquals(at+120,state["retry_at"])
+                assertEquals("Refresh paused: can't reach your server. Trying again at 16:52.",CatalogPlan.display(state))
+                assertEquals("Full refresh · 87% · about 2 min left",CatalogPlan.display(mapOf("pct" to 87L,"eta_s" to 122L,"phase" to "Local indexing/publication","phase_done" to 5000)))
+                assertEquals("Full refresh done at 16:50",CatalogPlan.display(mapOf("why" to "finished","at" to at)))
+                val terminal=File(root,"mirror/status.lua").apply { parentFile.mkdirs() }
+                terminal.writeBytes(LuaValue.encode(mapOf("engine" to "bulk","owner" to "fixture","op" to "full","left" to 0L,"why" to "failed")))
+                val finishedWork=CatalogPlan.status(store)
+                assertNull("no zero-delay retry loop for an already completed run",finishedWork["retry_at"])
+                assertEquals("Refresh paused: can't reach your server. Try Full refresh again.",finishedWork["notice_label"])
+                repeat(3) { CatalogPlan.recordOutcome(store,"unreachable",at) }
+                assertEquals("Refresh paused: can't reach your server. Try Full refresh again.",CatalogPlan.display(CatalogPlan.recovery(store,false)))
+            }
+        } finally {root.deleteRecursively()}
     }
 
     @Test fun everyBookSheetCombinationIsCoveredAcrossEverySelector() {

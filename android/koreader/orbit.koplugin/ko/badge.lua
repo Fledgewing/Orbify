@@ -4,12 +4,12 @@
 -- order main.lua lists (docs/design/orbit-plugin.md "Module layout").
 
 -- The Full refresh's progress (docs/design/sqlite-cache.md "Progress display"): one popup when the
--- reader starts it, then a small % in the bottom-left corner. One number, from the companion's
+-- reader starts it, then a native notice at the top. One number, from the companion's
 -- status (`pct`), that never goes down. A tap on it (outside a book) shows the full message: done
 -- and total, time left, errors; another tap folds it. At the end "Done" for a few seconds.
 -- E-ink: only the badge's own rectangle is redrawn, at most every EVERY_S and only when what it
 -- says changed. It is a toast (every tap goes on to what is under it) and never takes focus; in a
--- book it is the one exception to the reading gate the user asked for, and passive there.
+-- book it stays hidden behind the reading gate.
 ---------------------------------------------------------------------------------------------
 
 Badge = { EVERY_S = 3, DONE_S = 5, POPUP_S = 6, MARGIN = 6 }
@@ -27,30 +27,13 @@ local function nowT() return UIUtil.now() end
 -- "37%".
 function Badge.short(pct) return string.format("%d%%", pct or 0) end
 
--- "Full refresh · 37% · 2,140 of 10,512 · about 3 min left · 2 errors".
+-- The companion publishes the same reader-facing line for both applications.
 function Badge.long(s, pct)
     s = s or {}
-    local parts = { string.format(_("Full refresh · %d%%"), pct or 0) }
-    local total = math.max(tonumber(s.total) or 0, tonumber(s.done) or 0)
-    if total > 0 and not s.phase then table.insert(parts, string.format(_("%s of %s"), UIUtil.count(s.done or 0), UIUtil.count(total))) end
-    if s.phase then
-        local stage = s.phase
-        if tonumber(s.phase_total) and s.phase_total > 0 then
-            stage = stage .. string.format(" · %s of %s", UIUtil.count(s.phase_done or 0), UIUtil.count(s.phase_total))
-        end
-        local stage_eta = tonumber(s.phase_eta_s)
-        if stage_eta and stage_eta > 0 then stage = stage .. string.format(_(" · about %d min for this stage"), math.max(1,math.floor(stage_eta/60+0.5))) end
-        table.insert(parts, stage)
-    end
+    if s.notice_label then return s.notice_label end
+    local line = string.format(_("Full refresh · %d%%"), pct or 0)
     local eta = tonumber(s.eta_s)
-    if eta and eta > 0 then
-        table.insert(parts, eta < 90 and _("about 1 min left") or string.format(_("about %d min left"), math.floor(eta / 60 + 0.5)))
-    end
-    local errors = (tonumber(s.errors) or 0) + (tonumber(s.skipped) or 0)
-    if errors > 0 then table.insert(parts, string.format(errors == 1 and _("%d error") or _("%d errors"), errors)) end
-    if type(s.limit_note) == "table" and s.limit_note.text then table.insert(parts, s.limit_note.text) end
-    local line = table.concat(parts, " · ")
-    if Badge.notices and #Badge.notices > 0 then line = line .. "\n" .. table.concat(Badge.notices, "\n") end
+    if eta and eta > 0 then line = line .. string.format(_(" · about %d min left"), math.max(1,math.floor(eta/60+0.5))) end
     return line
 end
 
@@ -75,26 +58,26 @@ local function widgetClass()
     end
     function W:build()
         local Geom = require("ui/geometry")
-        local Font = require("ui/font")
-        local Size = require("ui/size")
-        local Blitbuffer = require("ffi/blitbuffer")
-        local TextWidget = require("ui/widget/textwidget")
-        local TextBoxWidget = require("ui/widget/textboxwidget")
-        local FrameContainer = require("ui/widget/container/framecontainer")
-        local Device = require("device")
+        local Notification = require("ui/widget/notification")
+        local TextBox = require("ui/widget/textboxwidget")
+        local Center = require("ui/widget/container/centercontainer")
         local sw, sh = Device.screen:getWidth(), Device.screen:getHeight()
-        local face = Font:getFace("xx_smallinfofont")
-        local inner
-        if self.expanded then
-            inner = TextBoxWidget:new{ text = self.text, face = face, width = math.floor(sw * 0.6) }
-        else
-            inner = TextWidget:new{ text = self.text, face = face }
-        end
-        self.frame = FrameContainer:new{ bordersize = (Size.border and Size.border.thin) or 1, padding = (Size.padding and Size.padding.small) or 4,
-            radius = 0, background = Blitbuffer.COLOR_WHITE, inner }
-        local sz = type(self.frame.getSize) == "function" and self.frame:getSize() or { w = 60, h = 24 }
-        local m = Badge.MARGIN
-        self.dimen = Geom:new{ x = m, y = sh - (sz.h or 24) - m, w = sz.w or 60, h = sz.h or 24 }
+        -- Exactly the native toast used by orbitNote (ko/home.lua), including
+        -- its 0.11 font, border, margin and padding. Only its content can wrap.
+        if self.frame then self.frame:free() end
+        local note = Notification:new{text=self.text,timeout=nil}
+        note:_cleanShownStack()
+        local original=note.frame[1][1]
+        local width=math.min(original:getSize().w,sw-2*(note.margin+note.padding+note.frame.bordersize))
+        local text=TextBox:new{text=self.text,face=note.face,width=width,alignment="center"}
+        original:free()
+        local size=text:getSize()
+        note.frame[1]=Center:new{dimen=Geom:new{w=size.w,h=size.h},text}
+        self.frame=note.frame
+        local frame=self.frame:getSize()
+        -- Top-centred, as the shared toast; never in the Home pager/footer lane.
+        self.dimen=Geom:new{x=math.floor((sw-frame.w)/2),y=note.margin,w=frame.w,h=frame.h}
+        assert(self.dimen.y+self.dimen.h < sh-Device.screen:scaleBySize(80), "refresh notice reaches footer")
     end
     function W:paintTo(bb)
         if self.frame and type(self.frame.paintTo) == "function" then self.frame:paintTo(bb, self.dimen.x, self.dimen.y) end
@@ -120,7 +103,8 @@ end
 
 -- Shows or changes the badge. -- gate: the Full refresh badge, the user's one exception (sqlite-cache.md "Progress display")
 function Badge.draw()
-    local text = Badge.text_now or (Badge.expanded and Badge.long(Badge.status, Badge.pct) or Badge.short(Badge.pct))
+    if type(reading)=="function" and reading() then Badge.close();return end
+    local text = Badge.text_now or (Badge.expanded and Badge.long(Badge.status, Badge.pct) or Badge.long(Badge.status, Badge.pct))
     Badge.history = Badge.history or {}
     if Badge.widget and Badge.widget.text == text and Badge.widget.expanded == Badge.expanded then return end
     table.insert(Badge.history, text)
@@ -158,7 +142,7 @@ function Badge.start(manual, s)
     Badge.notices = {}
     if Badge.closing then UIManager:unschedule(Badge.closing); Badge.closing = nil end
     Badge.pct, Badge.text_now, Badge.expanded, Badge.status, Badge.running = math.max(0, tonumber(s and s.pct) or 0), nil, nil, s, true
-    if manual then orbitNote(Badge.popupText(Badge.pct), Badge.POPUP_S, true) end
+    -- The persistent native notice is the single start announcement.
     Badge.draw()
 end
 
@@ -170,7 +154,7 @@ function Badge.update(s)
     local pct = math.min(99, math.max(Badge.pct or 0, tonumber(s and s.pct) or 0))
     local changed = pct ~= Badge.pct
     Badge.pct = pct
-    if not changed and not Badge.expanded then return end
+    if not changed and not Badge.expanded and Badge.widget then return end
     if nowT() - (Badge.drawn_at or 0) < Badge.EVERY_S then return end
     Badge.draw()
 end
@@ -193,7 +177,7 @@ function Badge.finish(text, s)
     Badge.running = nil
     if s then Badge.status = s end
     if text == nil then Badge.pct = 100 end
-    Badge.text_now = text or _("Done")
+    Badge.text_now = text or (s and s.notice_label) or string.format(_("Full refresh done at %s"),os.date("%H:%M"))
     Badge.expanded = text and true or nil
     Badge.draw()
     Badge.closing = function() Badge.closing = nil; Badge.close() end

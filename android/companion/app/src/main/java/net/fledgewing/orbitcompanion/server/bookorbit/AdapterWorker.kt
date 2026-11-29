@@ -56,12 +56,34 @@ object AdapterWorker : ServerRuntime {
     /** "Full refresh · 37%" while a Full refresh runs, else null. */
     @Volatile private var manualRefresh = false
 
+    @Volatile private var refreshLine:String?=null
+    private val retryClock=java.util.concurrent.Executors.newSingleThreadScheduledExecutor { task ->
+        Thread(task,"booksync-refresh-retry").apply { isDaemon=true }
+    }
+    private var retryWake:java.util.concurrent.ScheduledFuture<*>?=null
+    private var retryKey:String?=null
+    private fun cancelRetry() = synchronized(lock) { retryWake?.cancel(false); retryWake=null;retryKey=null }
+    private fun retryLater(c:CacheWorker.Creds,owner:String) {
+        val ctx=app ?: return
+        val state=CatalogPlan.status(worker().store)
+        val at=(state["retry_at"] as? Number)?.toLong() ?: return cancelRetry()
+        val key="$owner|$at"
+        synchronized(lock) {
+            if(retryKey==key && retryWake?.isDone==false) return
+            cancelRetry();retryKey=key
+            retryWake=retryClock.schedule({
+                synchronized(lock) { if(retryKey!=key) return@schedule;retryKey=null;retryWake=null }
+                catalogControl(ctx,c,owner,"resume",false) { _,_-> }
+            },maxOf(0L,at*1000-System.currentTimeMillis()),java.util.concurrent.TimeUnit.MILLISECONDS)
+        }
+    }
     override fun progressLine(): String? {
-        if (!mirrorRunning || !manualRefresh) return null
-        return MirrorLogic.runningProgressLine(progress, BulkWork.paused)
+        if (!manualRefresh) return null
+        if(mirrorRunning && BulkWork.paused) return "Refresh paused while you're reading."
+        return refreshLine ?: if(mirrorRunning) MirrorLogic.progressLine(progress ?: 0) else null
     }
 
-    private fun worker(): CacheWorker = worker ?: CacheWorker(root(), UrlHttp, cpuMs = { android.os.SystemClock.currentThreadTimeMillis() }, checkpoint = { BulkWork.checkpoint() }, threadFactory = { name, task -> BulkWork.thread(name, task) }, onProgress = { progress = it }, places = Places.roots(), bookRoots = listOf(Environment.getExternalStorageDirectory()), batterySnapshot = { StatsStore.get(requireNotNull(app)).batterySnapshot(System.currentTimeMillis(), java.time.ZoneId.systemDefault()) }, resizeThumbnail = { f, w, h ->
+    private fun worker(): CacheWorker = worker ?: CacheWorker(root(), UrlHttp, cpuMs = { android.os.SystemClock.currentThreadTimeMillis() }, checkpoint = { BulkWork.checkpoint() }, threadFactory = { name, task -> BulkWork.thread(name, task) }, onProgress = { progress = it }, onStatus = { refreshLine=it["notice_label"] as? String }, places = Places.roots(), bookRoots = listOf(Environment.getExternalStorageDirectory()), batterySnapshot = { StatsStore.get(requireNotNull(app)).batterySnapshot(System.currentTimeMillis(), java.time.ZoneId.systemDefault()) }, resizeThumbnail = { f, w, h ->
         val dm = app?.resources?.displayMetrics
         BulkWork.phase("cover") { ThumbnailCache.shrink(f, if (w > 0) w else (dm?.widthPixels ?: 1080) / 3,
             if (h > 0) h else (dm?.heightPixels ?: 1440) / 3) }
@@ -99,6 +121,7 @@ object AdapterWorker : ServerRuntime {
         worker().event(mapOf("kind" to "account"))
     }
     override fun accountChanged(ctx: Context) {
+        cancelRetry();refreshLine=null;manualRefresh=false
         app=ctx.applicationContext
         synchronized(lock) { patches.addLast {
             if(mirrorRunning && LibraryAccount.owner()!=activeCatalogOwner) {
@@ -253,6 +276,7 @@ object AdapterWorker : ServerRuntime {
         done: (Map<String,Any?>?,String?) -> Unit) {
         app=ctx.applicationContext
         BulkWork.attach(ctx)
+        if(manual || action=="stop") cancelRetry()
         synchronized(lock) { patches.addLast {
             val started=System.nanoTime()
             val result=runCatching {
@@ -291,6 +315,7 @@ object AdapterWorker : ServerRuntime {
                     }
                 }
                 w.publishCatalogState()
+                if(accepted==null && action!="stop" && !mirrorRunning) retryLater(credentials,owner)
                 accepted ?: CatalogPlan.status(w.store)
             }
             OLog.i("library.catalog.control ms=${(System.nanoTime()-started)/1_000_000}")
@@ -453,13 +478,15 @@ object AdapterWorker : ServerRuntime {
             } ?: continue
             File(root(), "mirror/stop").delete()
             progress = 0
-            manualRefresh = p.first.m["manual"] == true
+            manualRefresh = p.first.m["manual"] == true || (p.first.op=="resume" && manualRefresh)
             mirrorRunning = true
             activeCatalogOwner=p.first.owner
             try {
                 val why = BulkWork.phase("mirror") { worker().run(p.first, p.second) { drainChecks() } }
+                if(why!="finished" && why!="stopped") retryLater(p.second,p.first.owner) else cancelRetry()
                 OLog.i("worker: mirror run ${p.first.run} ended: $why")
             } catch (e: Exception) {
+                runCatching { retryLater(p.second,p.first.owner) }
                 OLog.w("worker: mirror run failed", e)
             } finally {
                 mirrorRunning = false

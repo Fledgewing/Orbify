@@ -32,6 +32,8 @@ class FastCatalogRefresh(
     private var phasePaused = 0L
     private var completedUnits = 0
     private var phaseTotal: Int? = null
+    private val measuredPhases=listOf("Local indexing/publication","Secondary series","Finishing")
+    private var futureMs:Long?=null
     private fun work(done: Int = completedUnits, total: Int? = phaseTotal) {
         completedUnits = done; phaseTotal = total
         if (total != null && total > 0) {
@@ -45,6 +47,7 @@ class FastCatalogRefresh(
         val elapsed = (clock() - phaseStart - phasePaused).coerceAtLeast(0)
         val rate = if (done >= 3 && elapsed >= 1000) done * 1000.0 / elapsed else null
         onWork(mapOf("phase" to phaseName, "phase_done" to done, "phase_total" to total,
+            "eta_s" to if(rate!=null && total!=null && futureMs!=null) kotlin.math.ceil((total-done)/rate+futureMs!!/1000.0).toLong() else null,
             "phase_eta_s" to if (rate != null && total != null && total > done)
                 kotlin.math.ceil((total - done) / rate).toLong() else null))
     }
@@ -83,8 +86,16 @@ class FastCatalogRefresh(
     private fun <T> phase(name: String, job: () -> T): T {
         val start = clock(); val before = requests; val bytes = received; val failed = failures
         phaseName = name.replaceFirstChar { it.uppercase() }
+        val later=measuredPhases.dropWhile { it!=phaseName }.drop(1)
+        val times=later.map { store.meta("bulk_timing_$it")?.toLongOrNull() }
+        val sameSize=if(phaseName in measuredPhases) store.meta("bulk_timing_books")?.toLongOrNull()==db.query("SELECT count(*) FROM bulk_books WHERE g=?",generation) {it.long(0)}.first() else false
+        futureMs=if(sameSize && times.all { it!=null }) times.filterNotNull().sum() else null
         phaseStart = start; phasePaused = 0L; work(0, null)
-        try { return job() } finally {
+        try {
+            val result=job()
+            store.setMeta("bulk_timing_$phaseName",(clock()-start-phasePaused).coerceAtLeast(0))
+            return result
+        } finally {
             log("bulk: $name requests=${requests-before} bytes=${received-bytes} failures=${failures-failed} elapsedMs=${clock()-start}")
         }
     }
@@ -148,6 +159,7 @@ class FastCatalogRefresh(
             if (meta("reconcile") != null) { set("identity", null); error("catalog changed during enumeration") }
             phase("local indexing/publication") { derive(); publishBase() }; tick(90)
             phase("secondary series") { secondary() }; tick(99)
+            phase("finishing") {
             boundary()
             store.transaction {
                 if (store.meta("run_op") == "full" || store.meta("full_at") == null) store.setMeta("full_at", stamp())
@@ -158,13 +170,15 @@ class FastCatalogRefresh(
                 for (table in BulkCatalog.tables) db.exec("DELETE FROM $table WHERE g<>?", generation)
             }
             store.retireLegacyCatalog()
+            }
+            store.setMeta("bulk_timing_books",db.query("SELECT count(*) FROM bulk_books WHERE g=?",generation) {it.long(0)}.first())
             progress(100)
             outcome = "finished"
             return outcome
         } catch (e: Exception) {
             set("pct", percent)
             log("bulk: paused (${e.message?.takeIf { it in setOf("stopped", "storage limit") } ?: "incomplete coverage"}); published generation retained")
-            outcome = if (stopped()) "stopped" else if (e.message == "storage limit") "storage limit" else "incomplete coverage"
+            outcome = if (stopped()) "stopped" else if (e.message == "storage limit") "storage limit" else if(e is FetchFailure) "unreachable" else "incomplete coverage"
             return outcome
         } finally {
             log("bulk: finish result=$outcome requests=$requests bytes=$received failures=$failures elapsedMs=${clock()-start} databaseBytes=${store.fileBytes()}")

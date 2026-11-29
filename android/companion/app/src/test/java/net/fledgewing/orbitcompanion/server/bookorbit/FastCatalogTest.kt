@@ -78,6 +78,11 @@ class FastCatalogTest {
                 assertTrue(secondary.size > 2)
                 val last = secondary.last()
                 assertEquals(last["phase_total"], last["phase_done"])
+                assertTrue("a cold run has no invented future cost",stages.all { it["eta_s"]==null })
+                stages.clear()
+                assertEquals("finished",FastCatalogRefresh(store,plan(),::reply,{clock+=60000},{false},{1000},{},{},clock={clock.also {clock+=500}},onWork=stages::add).run())
+                val forecast=stages.first { it["phase"]=="Local indexing/publication" && it["eta_s"]!=null }
+                assertTrue((forecast["eta_s"] as Long)>=(forecast["phase_eta_s"] as Long))
             }
         } finally { root.deleteRecursively() }
     }
@@ -103,6 +108,7 @@ class FastCatalogTest {
         }
         val logs = arrayListOf<String>()
         val progress = arrayListOf<Long?>()
+        val labels = arrayListOf<String>()
         var requests = 0
         fun state() = LuaValue.parse(status.readBytes()) as Map<*, *>
         val worker = CacheWorker(root, { url, _, _, _ ->
@@ -115,12 +121,15 @@ class FastCatalogTest {
                 assertTrue((state()["beat"] as Long) > 1L)
             }
             CacheWorker.Reply(200, JSONObject(reply(url.substringAfter("/api/v1"))).toString().toByteArray())
-        }, now = { 2000L }, log = logs::add, openSql = ::JdbcSql, onProgress = progress::add)
+        }, now = { 2000L }, log = logs::add, openSql = ::JdbcSql, onProgress = progress::add, onStatus = { state -> labels.add(state["notice_label"] as String) })
         try {
             assertEquals("finished", worker.run(plan(), CacheWorker.Creds("https://books.example/api/v1", "reader", "key")))
             assertTrue(requests > 0)
+            assertTrue(labels.last().startsWith("Full refresh done at "))
+            assertEquals(state()["notice_label"],labels.last())
+            assertTrue(labels.none { it.contains("indexing") || it.contains("series") || it.contains(" of ") })
             assertNull(state()["eta_s"])
-            assertEquals("Secondary series", state()["phase"])
+            assertEquals("Finishing", state()["phase"])
             assertEquals(0L, progress.first())
             assertTrue(progress.filterNotNull().any { it in 1L..99L })
             assertEquals(100L, state()["pct"])
