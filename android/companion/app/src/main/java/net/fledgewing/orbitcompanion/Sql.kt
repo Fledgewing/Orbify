@@ -68,13 +68,15 @@ class CacheSql(private val delegate: Sql, private val owner: Any, private val in
     }
 }
 
-/** Cache databases use TRUNCATE on FUSE. Only borrowed KOReader statistics keep their native WAL mode. */
-class AndroidSql(file: File, readOnly: Boolean = false, wal: Boolean = false) : Sql {
+/** The writer enables WAL before publishing the connection; plugin snapshots never block commits. */
+class AndroidSql(file: File, readOnly: Boolean = false, wal: Boolean = true) : Sql {
     private val db: SQLiteDatabase
 
     init {
         file.parentFile?.mkdirs()
         db = SQLiteDatabase.openDatabase(file.path, null, if (readOnly) SQLiteDatabase.OPEN_READONLY else SQLiteDatabase.OPEN_READWRITE or SQLiteDatabase.CREATE_IF_NECESSARY or (if (wal) SQLiteDatabase.ENABLE_WRITE_AHEAD_LOGGING else 0))
+        // Bounded contention between writers/schema changes; plugin readers use their own 20 ms budget.
+        pragma("busy_timeout=2500")
         if (!readOnly && !wal) {
             db.disableWriteAheadLogging()
             pragma("journal_mode=TRUNCATE")

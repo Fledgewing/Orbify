@@ -142,11 +142,15 @@ end
 ---------------------------------------------------------------- the run
 
 -- A Full refresh starts: the popup (only one the reader started), then the badge.
-function Badge.start(manual, s)
+function Badge.start(manual, s, resumed)
     Badge.notices = {}
     if Badge.closing then UIManager:unschedule(Badge.closing); Badge.closing = nil end
     Badge.pct, Badge.text_now, Badge.expanded, Badge.status, Badge.running = math.max(0, tonumber(s and s.pct) or 0), nil, nil, s, true
-    if manual then orbitNote(_("Full refresh starting…"), Badge.POPUP_S, true) end
+    if manual then
+        local text = resumed and string.format(_("Full refresh · %d%% · picking up where it left off"), Badge.pct)
+            or (Badge.pct > 0 and Badge.long(s, Badge.pct) or _("Full refresh starting…"))
+        orbitNote(text, Badge.POPUP_S, true)
+    end
     Badge.draw()
 end
 

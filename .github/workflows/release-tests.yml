@@ -249,6 +249,9 @@ jobs:
       # The same Java, Gradle cache (setup-gradle) and SDK as android.yml and release.yml.
       - uses: ./.github/actions/android-setup
 
+      - name: Lua reader for cross-process cache tests
+        run: sudo apt-get install -y -qq luajit libsqlite3-0 >/dev/null
+
       - name: Companion unit and Robolectric tests
         working-directory: android/companion
         run: ./gradlew --no-daemon testDebugUnitTest </dev/null
