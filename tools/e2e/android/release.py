@@ -79,9 +79,12 @@ class Release:
                 self.call('ReleaseE2e.loop(false);return true')
 
     def start(self):
-        old = self.status().get('run')
+        before = self.status()
         self.call('ReleaseE2e.full();return true')
-        return self.wait(lambda s: s.get('run') and s['run'] != old and s.get('running') is True, 30)
+        # The companion publishes running before the asynchronous UI acknowledgement.
+        # Depart only after the initial announcement, so it cannot be mistaken for
+        # a repeated announcement when the reader returns.
+        return self.wait(lambda s: s.get('run') and s['run'] != before.get('run') and s.get('running') is True and s['starts'] > before['starts'], 30)
 
     def done(self, timeout=240, announce=True, **kwargs):
         s = self.wait(lambda s: s.get('why') == 'finished' and s.get('pct') == 100 and not s.get('running'), timeout, **kwargs)

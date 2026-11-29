@@ -103,7 +103,7 @@ def setup(device, apk, koreader, apksigner, *, release=False):
     device.shell("am","force-stop","org.koreader.launcher")
     with tempfile.TemporaryDirectory() as directory:
         work=Path(directory)
-        subprocess.run(["bash",str(ROOT/"android/koreader/package.sh"), ("shared" if (ROOT/"shared/version.json").exists() else apk_version(apk)),str(work/"plugin.zip")],check=True,capture_output=True)
+        subprocess.run(["bash",str(ROOT/"android/koreader/package.sh"), "shared",str(work/"plugin.zip")],check=True,capture_output=True)
         with zipfile.ZipFile(work/"plugin.zip") as archive: archive.extractall(work)
         policy=work/"orbit.koplugin/ko/companion.lua"
         source=policy.read_text()
@@ -135,13 +135,6 @@ def setup(device, apk, koreader, apksigner, *, release=False):
     device.push(Path(__file__).with_name("driver.lua"),"/sdcard/koreader/patches/2-booksync-e2e.lua")
     device.shell("settings","put","secure","immersive_mode_confirmations","confirmed")
     device.shell("am","start","-n","org.koreader.launcher/.MainActivity")
-
-def apk_version(apk):
-    # Main (0.11) predates shared/version.json; use the actual installed APK identity.
-    import os
-    aapt=Path(os.environ["ANDROID_HOME"])/"build-tools/34.0.0/aapt"
-    badging=subprocess.check_output([str(aapt),"dump","badging",str(apk)],text=True)
-    return re.search(r"versionName='([^']+)'",badging).group(1)
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)

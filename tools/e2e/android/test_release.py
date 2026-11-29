@@ -7,11 +7,22 @@ sys.dont_write_bytecode = True
 import unittest
 from pathlib import Path
 import xml.etree.ElementTree as ET
-from unittest.mock import patch
-from release import assert_clean, assert_no_pauses, SCENARIOS
+from unittest.mock import patch, Mock
+from release import assert_clean, assert_no_pauses, Release, SCENARIOS
 from run import Emulator
 
 class ReleaseTest(unittest.TestCase):
+    def test_departure_waits_for_the_initial_asynchronous_announcement(self):
+        run=object.__new__(Release)
+        run.call=Mock();run.logs=Mock(return_value='')
+        run.status=Mock(side_effect=[{'run':'old','starts':0},
+            {'run':'new','running':True,'starts':0},
+            {'run':'new','running':True,'starts':1}])
+        with patch('time.sleep'):
+            self.assertEqual(1,run.start()['starts'])
+        self.assertEqual(3,run.status.call_count)
+        run.call.assert_called_once_with('ReleaseE2e.full();return true')
+
     def test_a_pause_cannot_be_hidden_by_a_later_done(self):
         for line in ('bulk: paused (incomplete coverage)',"mirror: Refresh paused: can't reach your server"):
             with self.subTest(line=line),self.assertRaisesRegex(AssertionError,'paused retry'):
