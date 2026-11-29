@@ -91,7 +91,7 @@ object ModeLogic {
  */
 object PluginReport {
     /** The extras the companion keeps; anything else in a REPORT is ignored. */
-    val KEPT = setOf("signed_in", "recommended", "conflicts")
+    val KEPT = setOf("signed_in", "recommended", "conflicts", "setup_session")
 
     fun signedIn(v: String?): String = if (v == "1" || v == "0") v else ""
     fun recommended(v: String?): String = if (v in setOf("none", "partial", "applied", "reviewed")) v!! else ""

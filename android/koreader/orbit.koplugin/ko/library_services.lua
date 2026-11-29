@@ -126,7 +126,7 @@ function Library.resources.battery()
 end
 Library.report={}
 function Library.report.send(why,snapshot)
-    Companion.send(Companion.ACTION.REPORT,{reason=why,signed_in=Library.cachedAccountState().signedIn and "1" or "0",recommended=snapshot.report or "none",conflicts=tostring(snapshot.conflicts or 0)})
+    Companion.send(Companion.ACTION.REPORT,{reason=why,signed_in=Library.cachedAccountState().signedIn and "1" or "0",recommended=snapshot.report or "none",conflicts=tostring(snapshot.conflicts or 0),setup_session=Shared.setup_session or ""})
 end
 -- Expose only these service methods, never backend state or arbitrary transport commands.
 Library.sleep={}

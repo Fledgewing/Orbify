@@ -181,6 +181,7 @@ object Installers {
     /** Asks for storage first if needed; the activity calls [plugin] again on the grant. */
     fun pluginFrom(a: Activity, done: (String) -> Unit) {
         if (!PatchInstaller.hasPermission(a)) {
+            if (SetupSession.owns(a)) { done("Allow Files access first"); return }
             log("plugin: asking for storage permission")
             a.requestPermissions(arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE), PLUGIN_REQUEST_CODE)
             return
@@ -190,6 +191,7 @@ object Installers {
 
     fun plugin(ctx: Context, done: (String) -> Unit) {
         if (!claim(PLUGIN)) return
+        val duringSetup = SetupSession.owns(ctx)
         val app = ctx.applicationContext
         thread(name = "orbit-install-plugin", isDaemon = true) {
             var turnedOn = false
@@ -206,7 +208,7 @@ object Installers {
             val p = Prefs(app)
             p.pluginInstallStatus = result
             // Loaded at KOReader's next start: restart it now when the running patch can.
-            if (result.startsWith("installed") && PatchRow.canRestart(p.patchVersionSeen.ifEmpty { null })) {
+            if (!duringSetup && result.startsWith("installed") && PatchRow.canRestart(p.patchVersionSeen.ifEmpty { null })) {
                 main.post { Koreader.restart(app, "library plugin installed") }
             }
             release(PLUGIN)

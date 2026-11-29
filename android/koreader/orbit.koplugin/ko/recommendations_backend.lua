@@ -37,6 +37,7 @@ local function write(item,value)
     if g.onFlushSettings then g:onFlushSettings() end;return true
 end
 function Recommendations.pass(why,choices,lost,done)
+    if Recommendations.awaitingStartup then return end
     if Recommendations.pending then return end
     if #Recommendations.items==0 then
         Recommendations.pending=true
@@ -91,7 +92,8 @@ function Recommendations.pass(why,choices,lost,done)
             Recommendations.pending=nil;if snapshot.error then return end
             Recommendations.snapshot=snapshot
             S.recommended=snapshot.record;saveSettings()
-            if (snapshot.record.unseen or 0)>unseen then Recommendations.line_pending=true;Recommendations.reviewed=false end
+            if not Recommendations.silentFirst and (snapshot.record.unseen or 0)>unseen then Recommendations.line_pending=true;Recommendations.reviewed=false end
+            Recommendations.silentFirst=nil
             Recommendations.report(why,true)
             if Recommendations.onSnapshot then Recommendations.onSnapshot() end
             if done then done(snapshot) end
@@ -107,6 +109,15 @@ function Recommendations.applyChoices(why)
     for _,c in ipairs(SettingsSync.choices(S.recommended_choice)) do choices[c.id]=c.what end
     if next(choices) then Recommendations.pass(why,choices,false,function() Shared.set("recommended_choice","") end) end
 end
-function silentWifiOn() -- first pass runs after the neutral library has loaded
-    UIManager:nextTick(function() Recommendations.pass("load") end)
+-- Module loading must not apply defaults before the companion's prepared choices arrive.
+function silentWifiOn() Recommendations.awaitingStartup=true end
+function Recommendations.start()
+    if not Recommendations.awaitingStartup then return end
+    Recommendations.awaitingStartup=nil
+    local choices={}
+    for _,c in ipairs(SettingsSync.choices(S.recommended_choice)) do choices[c.id]=c.what end
+    Recommendations.silentFirst=next(choices)~=nil or not S.recommended or not next(S.recommended.items or {})
+    Recommendations.pass("load",choices,false,function()
+        if next(choices) then Shared.set("recommended_choice","") end
+    end)
 end

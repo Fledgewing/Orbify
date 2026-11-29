@@ -2731,7 +2731,7 @@
       "platforms": {
         "android": {
           "status": "supported",
-          "note": "Installers, mode and recommendations",
+          "note": "Installers, mode and recommendations; 0.12.1 approved setup session: stable numbered checklist, one shared-files grant, inline optional Server account and recommendation choices, explicit reader start after saving, exact bundle repair",
           "reason": null,
           "evidence": [
             {
@@ -2752,7 +2752,7 @@
         "x4_pro": {
           "status": "not_applicable",
           "note": "Firmware image; no Android app/launcher setup",
-          "reason": "not applicable: Firmware image; no Android app/launcher setup",
+          "reason": "not applicable: firmware has no Android app-switching or permission checklist; existing connection/account setup is unchanged.",
           "evidence": [
             {
               "path": "xteink/scripts/apply.sh",
@@ -2764,7 +2764,7 @@
         "x4": {
           "status": "not_applicable",
           "note": "Firmware image; no Android app/launcher setup",
-          "reason": "not applicable: Firmware image; no Android app/launcher setup",
+          "reason": "not applicable: firmware has no Android app-switching or permission checklist; existing connection/account setup is unchanged.",
           "evidence": [
             {
               "path": "xteink/scripts/apply.sh",
@@ -2776,7 +2776,7 @@
         "x3": {
           "status": "not_applicable",
           "note": "Firmware image; no Android app/launcher setup",
-          "reason": "not applicable: Firmware image; no Android app/launcher setup",
+          "reason": "not applicable: firmware has no Android app-switching or permission checklist; existing connection/account setup is unchanged.",
           "evidence": [
             {
               "path": "xteink/scripts/apply.sh",

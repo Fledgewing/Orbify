@@ -66,7 +66,7 @@ object Attention {
         // Add-on: only the four required rows and recommended-settings conflicts remind (§4.4).
         val rows = AddonLogic.attentionRows(p.mode, checks.filterValues { !it.optional }.map { (id, c) -> id to c.done })
         val raw = SetupAttention.evaluate(rows, state(p), BuildConfig.VERSION_CODE, pending)
-        val r = if (settling) raw.copy(show = false) else raw
+        val r = if (settling || SetupSession.owns(ctx)) raw.copy(show = false) else raw
         save(p, r.next)
         p.setupNeeded = r.needed.size
         p.setupPromptKey = SetupAttention.promptKey(r)

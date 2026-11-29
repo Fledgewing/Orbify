@@ -212,6 +212,15 @@ counted, walked or prompted (`AddonLogic.optState` unchanged).
   then `evaluate`). An optional one never prompts: it shows in Optional with the tag, and the
   What's new line names it. The tag stays until the row is done or the next update.
 
+The maintainer approved the 0.12.1 [durable setup-session extension](setup-session.md) on
+2026-11-28. Worker preflight now includes first-start review work before numbering. The
+complete ordered plan stays visible and completed rows tick in place. One shared-files
+permission serves both plugin workers; account sign-in and recommendation choices stay
+inline. Android returns and app-icon/Home recovery resume the saved session. Denial or
+Back requires an explicit retry. The final summary says **Checking… · Setup saved. KOReader
+will check it when you open it**, with **Open KOReader**; only a fresh matching reader report
+can produce **All set**. The existing checklist type and touch sizes remain unchanged.
+
 ### 3.9 The Settings PIN (kids' readers)
 
 Setup stays readable without the PIN (today `SetupActivity` isn't `pinGuarded`; fixes go through

@@ -179,6 +179,7 @@ class StatusActivity : LauncherActivity() {
     override fun onResume() {
         super.onResume()
         if (isFinishing || openHelperLink()) return
+        if (SetupSession.returnHome(this)) return
         OrbitService.start(this)
         // The first-run choice (docs/design/addon-mode.md §4.1): existing installs were set to
         // Full by the migration in OrbitService.start, so only a new install sees it.
@@ -368,6 +369,8 @@ object Setup {
         byId[KoreaderTrust.ROW_ID]?.let { out += it }
         AddonLogic.REQUIRED.forEach { id -> byId[id]?.let { out += it } }
         byId["recommended"]?.let { out += it.asInfo() }
+        byId["server_account"]?.let { out += it }
+        byId["files"]?.let { out += it }
         if (Net.installed(ctx, Net.TAILSCALE_PKG)) byId["tailscale"]?.let { out += it.asInfo() }
         val p = Prefs(ctx)
         val map = ClickerStore.map(ctx)
@@ -447,7 +450,7 @@ object Setup {
         out += "Plugin version KOReader runs" to p.patchVersionSeen.ifEmpty { "not reported" }
         out += "Plugin file version" to (PatchInstaller.installedVersion() ?: "unreadable")
         out += "KOReader" to "${Installers.koreaderVersion(ctx) ?: "-"} (${Installers.koreaderState(ctx)})"
-        out += "library plugin" to (Installers.pluginVersion() ?: "not found")
+        out += "Library plugin" to (Installers.pluginVersion() ?: "not found")
         out += "Signed in (from the plugin)" to when (p.reportSignedIn) { "1" -> "yes"; "0" -> "no"; else -> "not reported" }
         out += "Recommended settings" to "${p.reportRecommended.ifEmpty { "not reported" }} · ${p.reportConflicts} conflicts"
         allChecks(ctx).mapNotNull { it.battery }.forEach { b -> out += "Battery: ${b.name}" to "${BatteryMerge.appLine(b)} (${b.row.detail})" }
@@ -553,6 +556,12 @@ object Setup {
             a.tryStart(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${ctx.packageName}")), "install unknown apps")
         })
 
+        list.add(Check("Files access", PatchInstaller.hasPermission(ctx),
+            if (PatchInstaller.hasPermission(ctx)) "Allowed for both plugins" else "Needed for both plugins",
+            action = "Allow", id = "files") { a ->
+            a.requestPermissions(arrayOf(android.Manifest.permission.WRITE_EXTERNAL_STORAGE), SetupActivity.FILES_REQUEST)
+        })
+
         // Setup installs the rest: KOReader, the library plugin, the patch (Installers).
         val ko = Installers.koreaderState(ctx)
         val koV = Installers.koreaderVersion(ctx)
@@ -601,7 +610,7 @@ object Setup {
         val plNeeds = ServerAdapters.connector.needsInstall(plV)
         list.add(
             Check(
-                "library plugin",
+                "Library plugin",
                 !plNeeds,
                 when {
                     Installers.busy(Installers.PLUGIN) -> "Downloading…"
@@ -612,7 +621,7 @@ object Setup {
                 },
                 action = if (!plNeeds) null else if (plV == null) "Install" else "Update",
                 id = "plugin",
-                short = "library plugin",
+                short = "Library plugin",
             ) { a ->
                 if (plNeeds && !Installers.busy(Installers.PLUGIN)) Installers.pluginFrom(a) { a.refresh() }
                 a.refresh()
@@ -625,7 +634,7 @@ object Setup {
         val patchState = PatchRow.state(fileV, runningV, BuildConfig.VERSION_NAME)
         val patchV = fileV ?: runningV
         // D8: never answered yet: "Checking…" until KOReader has run it once.
-        val neverSeen = patchState == PatchRowState.CURRENT && prefs.patchSeenAt <= 0L
+        val neverSeen = patchState == PatchRowState.CURRENT && (prefs.patchSeenAt <= 0L || (SetupSession(ctx).id.isNotEmpty() && !SetupSession(ctx).confirmed))
         list.add(
             Check(
                 "BookSync plugin",
@@ -637,7 +646,7 @@ object Setup {
                     patchState == PatchRowState.RESTART -> "Installed; KOReader still runs $runningV. Close KOReader from recent apps and open it again."
                     patchState == PatchRowState.MISSING && prefs.patchInstallStatus.isNotEmpty() -> "Not installed: ${prefs.patchInstallStatus}"
                     patchState == PatchRowState.MISSING -> "Not installed"
-                    patchState == PatchRowState.OUTDATED -> "Older than this app (${BuildConfig.VERSION_NAME})"
+                    patchState == PatchRowState.OUTDATED -> "BookSync app and plugin versions differ"
                     neverSeen -> "Checking… open KOReader once"
                     else -> "Version $patchV"
                 },
@@ -645,8 +654,8 @@ object Setup {
                 action = when {
                     PatchInstaller.busy -> null
                     patchState == PatchRowState.MISSING -> "Install"
-                    patchState == PatchRowState.OUTDATED -> "Update"
-                    patchState == PatchRowState.RESTART && PatchRow.canRestart(runningV) -> "Restart KOReader"
+                    patchState == PatchRowState.OUTDATED -> "Repair"
+                    patchState == PatchRowState.RESTART && !SetupSession.owns(ctx) && PatchRow.canRestart(runningV) -> "Restart KOReader"
                     else -> null
                 },
                 // Update follow-through (this release's patch, a restart): changes no setting, no PIN.
@@ -656,40 +665,28 @@ object Setup {
             ) { a ->
                 when {
                     PatchInstaller.busy -> Unit
-                    patchState == PatchRowState.RESTART -> if (PatchRow.canRestart(runningV)) Koreader.restart(a, "setup: new patch installed")
-                    neverSeen -> Koreader.start(a, "setup: patch check", null)
+                    patchState == PatchRowState.RESTART -> if (!SetupSession.owns(a) && PatchRow.canRestart(runningV)) Koreader.restart(a, "setup: new patch installed")
+                    neverSeen -> if (!SetupSession.owns(a)) Koreader.start(a, "setup: patch check", null)
                     else -> PatchInstaller.installFrom(a) { a.refresh() }
                 }
                 a.refresh()
             },
         )
 
-        list.add(Check("Sign in to your server", LibraryAccount.state()["signedIn"] == true,
-            if (LibraryAccount.state()["signedIn"] == true) "Signed in" else "Account-wide reading statistics",
-            action = "Open", id = "server_account", short = "Server account", optional = true) { a ->
-            a.startActivity(Intent(a, AccountActivity::class.java))
-        })
-        // From the Orbit plugin's REPORT (docs/design/addon-mode.md §4.2, §7.3).
-        // Pending ("Checking…") while the running plugin is older than REPORT or none came yet.
         LibraryAccount.initialize(ctx)
-        val signed = PluginReport.signedInRow(prefs.reportSignedIn, runningV)
-        list.add(Check("library account", signed.done && !signed.pending,
-            when { signed.pending -> "Checking… open KOReader once"; signed.done -> "Signed in"; else -> "Not signed in" },
-            pending = signed.pending, action = if (signed.pending) null else "Sign in", id = "signed_in", short = "Signed in", optional = true) { a ->
-            Koreader.start(a, "setup: sign in to library", HomeCommands.SIGNIN)
+        val signedIn = LibraryAccount.state()["signedIn"] == true
+        list.add(Check("Server account", signedIn, if (signedIn) "Signed in" else "Optional · account-wide reading statistics",
+            action = if (signedIn) null else "Sign in", id = "server_account", short = "Signed in", optional = true) { a ->
+            if (a is SetupActivity) a.account() else a.startActivity(Intent(a, AccountActivity::class.java))
         })
+        val prepared = SetupSession(ctx).reviewSaved
         val rec = PluginReport.recommendedRow(prefs.reportRecommended, prefs.reportConflicts, runningV)
-        list.add(Check("Recommended settings", rec.done && !rec.pending,
-            when {
-                rec.pending && prefs.reportRecommended == "none" -> "Applied at KOReader's next start"
-                rec.pending -> "Checking… open KOReader once"
-                prefs.reportRecommended == "reviewed" -> "Reviewed"
-                rec.done -> "Applied"
-                else -> "${prefs.reportConflicts} of yours differ"
-            },
-            pending = rec.pending, action = if (rec.pending) null else "Review", pinFree = false, id = "recommended",
+        val recPending = prepared && (rec.pending || (SetupSession(ctx).id.isNotEmpty() && !SetupSession(ctx).confirmed) || SettingsStore.get(ctx, "recommended_choice").isNotEmpty())
+        list.add(Check("Recommended settings", (!rec.pending && rec.done) || recPending,
+            when { prepared && rec.pending -> "Prepared for first start"; rec.pending -> "Review before first start"; rec.done -> "Reviewed"; else -> "${prefs.reportConflicts} of yours differ" },
+            pending = recPending, action = if (recPending) null else "Review", id = "recommended",
             short = if (prefs.reportRecommended == "reviewed") "recommended settings reviewed" else "recommended settings on") { a ->
-            Koreader.start(a, "setup: recommended settings", HomeCommands.RECOMMENDED)
+            if (a is SetupActivity) a.recommendations() else a.startActivity(Intent(a, RecommendedReviewActivity::class.java))
         })
 
         val home = ctx.packageManager.resolveActivity(
@@ -838,12 +835,11 @@ object Setup {
 class SetupActivity : EinkActivity(), ChecklistUi.Actions {
     private var test: NetTest? = null
 
-    /** "Fix next": walking the open rows in order, each once (SetupWalk). */
-    private var walking = false
-    private val tried = LinkedHashSet<String>()
-    private var lastStep = 0L
-    private var walkTotal = 0
-    private var walkLabel = ""
+    companion object { const val FILES_REQUEST = 81 }
+    private val session by lazy { SetupSession(this) }
+    private val inline by lazy { SetupInline(this, ::refresh) }
+    fun account() = inline.account()
+    fun recommendations() = inline.recommendations()
 
     private var choiceShown = false
 
@@ -851,70 +847,121 @@ class SetupActivity : EinkActivity(), ChecklistUi.Actions {
     private var openGroup: String? = null
 
     private var checks: List<Check> = emptyList()
+    private var loading = false
+    internal var preflightTask: java.util.concurrent.Future<*>? = null
+        private set
+    private val preflight = java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "setup-preflight").apply { isDaemon = true } }
+    private fun reload() {
+        if (loading || isDestroyed) return
+        loading = true
+        val app = applicationContext
+        preflightTask = preflight.submit {
+            val result = runCatching {
+                val owner = SetupSession(app)
+                owner.prepare(Setup.checks(app), Prefs(app).setupIgnored)
+                var snapshot = Setup.checks(app)
+                if (!owner.saved && Checklist.count(Setup.items(app, snapshot)) == 0) {
+                    owner.save(); snapshot = Setup.checks(app)
+                }
+                if (owner.active) Attention.evaluate(app, "setup checklist", notify = false)
+                snapshot
+            }
+            runOnUiThread {
+                loading = false
+                if (!isDestroyed) { result.onSuccess { checks = it }; render() }
+            }
+        }
+    }
     private var model: Checklist.Page? = null
 
     override fun onResume() {
         super.onResume()
+        session.attach(taskId)
         Mode.migrate(this, "setup page")
         if (!choiceShown && Prefs(this).mode == null) {
             choiceShown = true
             startActivity(Intent(this, ModeActivity::class.java))
+            return
         }
+        reload()
         render()
-        if (walking) continueWalk("back in Setup")
+
     }
 
     private fun installing() = PatchInstaller.busy || Installers.busy(Installers.PLUGIN) || Installers.busy(Installers.KOREADER)
 
-    /** The ids Fix next walks, in Needs-you order: counted rows only, skipped ones left out. */
-    private fun walkable(): List<Pair<String, Boolean>> {
-        val all = Setup.checks(this).filter { !it.optional && !it.advisory && !it.info }
-        val addon = Mode.isAddon(this)
-        val ignored = Prefs(this).setupIgnored
-        val order = { id: String -> Checklist.NEED_ORDER.indexOf(id.substringBefore(':')).let { if (it < 0) Checklist.NEED_ORDER.size else it } }
-        return all.filter { (!addon || it.id in AddonLogic.REQUIRED) && it.id !in ignored && !it.pending }
-            .sortedBy { order(it.id) }
-            .map { it.id to it.done }
-    }
-
     private fun startWalk() {
-        walking = true
-        tried.clear()
-        lastStep = 0
-        walkTotal = walkable().count { !it.second && it.first !in SetupAttention.INFO_ONLY }
+        if (session.saved) { session.restartPlan(); session.prepare(Setup.checks(this), Prefs(this).setupIgnored) }
+        session.attach(taskId)
+        session.start()
         Prefs(this).setupWelcome = false
-        OLog.i("setup: Fix next started ($walkTotal steps)")
-        continueWalk("start")
+        continueWalk()
     }
 
-    private fun stopWalk() {
-        walking = false
-        OLog.i("setup: Fix next stopped")
-        render()
+    private fun stopWalk() { inline.surface = null; session.leave(); render() }
+
+    private fun runSetup(c: Check) {
+        if (!session.active && !session.saved) session.start()
+        if (session.active) session.request(c.id.substringBefore(':'), c.id)
+        c.run(this)
+        refresh()
     }
 
-    /** The next open row, once the last step is back (a page closed, an install finished). */
-    private fun continueWalk(why: String) {
-        if (!walking || isFinishing || installing()) return
-        val now = android.os.SystemClock.elapsedRealtime()
-        if (now - lastStep < 1_000) return
-        val rows = walkable()
-        val id = SetupWalk.next(rows, tried)
-        val c = Setup.checks(this).firstOrNull { it.id == id }
-        if (id == null || c == null) {
-            walking = false
-            OLog.i("setup: Fix next done ($why); ${rows.count { !it.second }} row(s) still open")
-            render()
-            return
+    /** Never chain system prompts on resume. The checklist offers the next deliberate action. */
+    private fun continueWalk() {
+        if (isFinishing || installing() || inline.surface != null) return
+        val all = checks
+        fun candidate(id: String) = all.firstOrNull { c ->
+            c.id.substringBefore(':') == id && c.id !in session.attempted && !c.done &&
+                !(id == "recommended" && session.reviewSaved) &&
+                !(id in setOf("plugin", "patch") && !PatchInstaller.hasPermission(this))
         }
-        tried.add(id)
-        walkLabel = c.label
-        walkTotal = maxOf(walkTotal, tried.size)
-        lastStep = now
-        OLog.i("setup: Fix next -> $id ($why)")
+        val next = session.ids.firstOrNull { candidate(it) != null }
+        if (next == null) {
+            if (Checklist.count(Setup.items(this, checks)) == 0) session.save() else session.leave()
+            render(); return
+        }
+        val c = candidate(next) ?: return
+        session.request(next, c.id)
         render()
         c.run(this)
     }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        if (requestCode == FILES_REQUEST) { refresh(); return }
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+    }
+
+    private var openingReader = false
+    private fun openReader() {
+        if (openingReader) return
+        openingReader = true
+        // Save and clear obsolete attention state before the one explicit reader launch.
+        session.start(); session.save()
+        val owner = session.id
+        val app = applicationContext
+        preflightTask = preflight.submit {
+            Attention.evaluate(app, "setup saved", notify = false)
+            val file = PatchInstaller.installedVersion()
+            runOnUiThread {
+                openingReader = false
+                if (isDestroyed || isFinishing || session.id != owner || !session.active) return@runOnUiThread
+                session.leave()
+                val p = Prefs(this)
+                if (p.patchVersionSeen.isNotEmpty() && p.patchVersionSeen != file)
+                    Koreader.restart(this, "setup saved: explicit open")
+                else Koreader.start(this, "setup saved: explicit open", null)
+            }
+        }
+    }
+
+    private fun backFromSetup() {
+        if (inline.surface != null) { inline.surface = null; refresh() }
+        else { session.leave(); finish() }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() = backFromSetup()
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
@@ -927,14 +974,15 @@ class SetupActivity : EinkActivity(), ChecklistUi.Actions {
 
     override fun onDestroy() {
         test?.cancel()
+        preflightTask?.cancel(false)
+        preflight.shutdown()
         super.onDestroy()
     }
 
     override fun refresh() {
         if (isFinishing) return
-        render()
-        // An in-app step (an install) finished: on to the next one.
-        if (walking && hasWindowFocus()) main.postDelayed({ continueWalk("step finished") }, 1_200)
+        reload()
+
     }
 
     private val main = android.os.Handler(android.os.Looper.getMainLooper())
@@ -953,18 +1001,27 @@ class SetupActivity : EinkActivity(), ChecklistUi.Actions {
 
     private fun render() {
         val p = Prefs(this)
-        checks = Setup.checks(this)
+        if (checks.isEmpty()) {
+            val root = page()
+            root.addView(Ui.header(this, "Setup", "‹ Back", ::backFromSetup))
+            root.addView(Ui.text(this, "Preparing setup…", 22f))
+            return
+        }
+        session.prepare(checks, p.setupIgnored)
         val items = Setup.items(this, checks).map { i ->
             // The test row says it is running; no spinner, one redraw when it ends.
             if (i.id == "wifi_test" && test?.running == true) i.copy(row = i.row.copy(stateLine = "Running…", verb = null)) else i
         }
         val locked = Pin.locked(this)
-        if (Checklist.count(items) == 0 && p.setupWelcome) p.setupWelcome = false
-        val walk = if (walking && tried.isNotEmpty()) Triple(tried.size, walkTotal, walkLabel) else null
-        val model = Checklist.page(items, firstRun = p.setupWelcome && !walking, walk = walk, locked = locked)
+        if (Checklist.count(items) == 0 && p.setupWelcome && session.ids.isEmpty()) p.setupWelcome = false
+        val index = session.currentIndex
+        val stepId = session.ids.getOrNull(index)
+        val label = if (inline.surface == "account") "Server account (optional)" else checks.firstOrNull { it.id.substringBefore(':') == stepId }?.let { if (stepId == "battery") "Battery" else it.label }.orEmpty()
+        val walk = if (session.active && !session.saved && index >= 0) Triple(index + 1, session.ids.size, label) else null
+        val model = Checklist.page(items, firstRun = p.setupWelcome && !session.active, walk = walk, locked = locked)
         this.model = model
         val root = page(scroll = true)
-        root.addView(Ui.header(this, "Setup", "‹ Back") { finish() })
+        root.addView(Ui.header(this, "Setup", "‹ Back", ::backFromSetup))
         val tips = checks.filter { it.advisory }
         val modeName = when (p.mode) { OrbitMode.ADDON -> "Add-on mode"; OrbitMode.FULL -> "Full mode"; null -> "No mode chosen yet" }
         val frame = ChecklistUi.Frame(
@@ -975,7 +1032,47 @@ class SetupActivity : EinkActivity(), ChecklistUi.Actions {
             modeLine = "$modeName · change in Settings",
             open = openGroup,
         )
-        ChecklistUi.render(this, root, model, frame, this)
+        if ((p.setupWelcome || session.active) && !session.saved && !locked) {
+            val summary = if (walk != null) Checklist.Summary.Walking(walk.first, walk.second, walk.third) else Checklist.Summary.FirstRun(session.ids.size)
+            val line = when (inline.surface) {
+                "account" -> "Sign in once. You'll stay on this checklist."
+                "recommendations" -> "Choose here. KOReader applies the saved choices on first start."
+                else -> Checklist.summaryLine(summary)
+            }
+            root.addView(ChecklistUi.summaryCard(this, summary, line = line, onButton = ::summaryButton))
+            if (inline.surface == null) root.addView(ChecklistUi.section(this, "Steps"))
+            if (inline.surface != null) {
+                val selected = if (inline.surface == "account") "server_account" else "recommended"
+                items.firstOrNull { it.id == selected }?.let { item -> root.addView(ChecklistUi.itemRow(this, item, locked, null, null)) }
+                inline.draw(root)
+            } else session.ids.forEachIndexed { n, id ->
+                val c = (if (id == "battery") checks.firstOrNull { it.battery != null && !it.done } ?: checks.firstOrNull { it.battery != null }
+                    else checks.firstOrNull { it.id == id }) ?: return@forEachIndexed
+                val item = items.firstOrNull { it.id == id || id in it.row.ids } ?: Checklist.items(listOf(c.row())).first()
+                if (id == "recommended") checks.firstOrNull { it.id == "server_account" }?.let { account ->
+                    val i = Checklist.items(listOf(account.row())).first()
+                    root.addView(ChecklistUi.itemRow(this, i, locked, { runSetup(account) }, { runSetup(account) }))
+                    if (inline.surface == "account") inline.draw(root)
+                }
+                val actionable = item.state != Checklist.State.DONE && item.state != Checklist.State.SET_BY_READER
+                val shown = if (item.id == "koreader" && !actionable) item.copy(row = item.row.copy(stateLine = item.row.stateLine.substringBefore(" · tap to check"))) else item
+                root.addView(ChecklistUi.itemRow(this, shown, locked,
+                    if (actionable) ({ runSetup(c) }) else null,
+                    if (actionable) ({ runSetup(c) }) else null, "${n + 1}"))
+                if (id == "recommended" && inline.surface == "recommendations") inline.draw(root)
+
+            }
+
+            if (session.active && inline.surface == null) root.addView(Ui.button(this, "Continue", solid = true) { continueWalk() })
+            ChecklistUi.render(this, root, model.copy(needs = emptyList(), ready = emptyList()), frame, this, showSummary = false)
+        } else {
+            val readyToOpen = session.saved && Checklist.count(items) == 0 && model.summary !is Checklist.Summary.AllSet
+            ChecklistUi.render(this, root, model, frame, this,
+                summaryLine = if (readyToOpen) "Setup saved. KOReader will check it when you open it." else null,
+                summaryAction = if (readyToOpen) ::openReader else null)
+            inline.draw(root)
+        }
+
     }
 
     // ChecklistUi.Actions
@@ -992,8 +1089,7 @@ class SetupActivity : EinkActivity(), ChecklistUi.Actions {
             return
         }
         val c = Setup.checkFor(i, checks) ?: return
-        c.run(this)
-        render()
+        runSetup(c)
     }
 
     override fun tap(i: Checklist.Item) {
@@ -1003,8 +1099,7 @@ class SetupActivity : EinkActivity(), ChecklistUi.Actions {
         }
         if (i.row.optional && i.row.done) return
         if (i.id == "wifi_test" && test?.running == true) return
-        Setup.checkFor(i, checks)?.run(this)
-        render()
+        Setup.checkFor(i, checks)?.let(::runSetup)
     }
 
     override fun summaryButton() {

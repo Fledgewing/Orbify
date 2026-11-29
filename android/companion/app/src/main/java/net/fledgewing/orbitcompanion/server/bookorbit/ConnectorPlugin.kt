@@ -27,18 +27,18 @@ object ConnectorPlugin : ConnectorInstaller {
     override fun needsInstall(installed: String?) = PluginRelease.needsInstall(installed)
     override fun install(): String {
         val rel = JSONObject(Updater.httpText("${PluginRelease.API}/releases/latest"))
-        val tag = rel.optString("tag_name").takeIf { it.isNotEmpty() } ?: return "BookOrbit has no release"
+        val tag = rel.optString("tag_name").takeIf { it.isNotEmpty() } ?: return "Library plugin has no release"
         // The release tag's koreader-plugin/bookorbit.koplugin tree (bookorbit/bookorbit publishes
         // no plugin zip asset; its plugin updater downloads from the user's own server).
         val dirList = JSONArray(Updater.httpText("${PluginRelease.API}/contents/${PluginRelease.SRC_DIR}?ref=$tag"))
         val treeSha = (0 until dirList.length()).map { dirList.getJSONObject(it) }
             .firstOrNull { it.optString("name") == PluginRelease.NAME && it.optString("type") == "dir" }?.optString("sha")
-            ?: return "BookOrbit $tag has no ${PluginRelease.NAME}"
+            ?: return "Library plugin $tag has no ${PluginRelease.NAME}"
         val tree = JSONObject(Updater.httpText("${PluginRelease.API}/git/trees/$treeSha?recursive=1"))
-        if (tree.optBoolean("truncated")) return "BookOrbit $tag: the plugin's file list was cut short; not installed"
+        if (tree.optBoolean("truncated")) return "Library plugin $tag: the plugin's file list was cut short; not installed"
         val entries = tree.getJSONArray("tree")
         val blobs = (0 until entries.length()).map { entries.getJSONObject(it) }.filter { it.optString("type") == "blob" }
-        if (blobs.isEmpty()) return "BookOrbit $tag: no plugin files"
+        if (blobs.isEmpty()) return "Library plugin $tag: no plugin files"
         val parent = Installers.pluginsDir()
         if (!parent.isDirectory && !parent.mkdirs()) return "can't write to storage (koreader/plugins)"
         val staging = File(parent, PluginRelease.NAME + ".orbit-new")
@@ -48,13 +48,13 @@ object ConnectorPlugin : ConnectorInstaller {
             val path = b.getString("path")
             if (!PluginRelease.safePath(path)) {
                 staging.deleteRecursively()
-                return "BookOrbit $tag: unexpected file name $path; not installed"
+                return "Library plugin $tag: unexpected file name $path; not installed"
             }
             val url = "${PluginRelease.RAW}/$tag/${PluginRelease.SRC_DIR}/${PluginRelease.NAME}/$path"
             val bytes = Updater.httpBytes(url)
             if (PluginRelease.gitBlobSha1(bytes) != b.getString("sha")) {
                 staging.deleteRecursively()
-                return "BookOrbit plugin file $path failed its checksum; not installed"
+                return "Library plugin file $path failed its checksum; not installed"
             }
             val f = File(staging, path)
             f.parentFile?.mkdirs()
@@ -64,7 +64,7 @@ object ConnectorPlugin : ConnectorInstaller {
         val version = PluginRelease.version(File(staging, "main.lua").takeIf { it.isFile }?.readText())
         if (version == null) {
             staging.deleteRecursively()
-            return "BookOrbit $tag: no plugin main.lua; not installed"
+            return "Library plugin $tag: no plugin main.lua; not installed"
         }
         OLog.i("plugin $version from github.com/bookorbit/bookorbit $tag: ${blobs.size} files, $total bytes, git blob ids ok")
         // Swap: old aside, new in, old gone. KOReader loads only *.koplugin folders.

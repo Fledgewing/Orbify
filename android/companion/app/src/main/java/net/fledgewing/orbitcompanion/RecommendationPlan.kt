@@ -4,6 +4,12 @@ package net.fledgewing.orbitcompanion
 /** Ten local settings, never a catalog. The connector supplies its native binding descriptors;
  * observations and compare-before-write acknowledgements stay behind Library on the reader. */
 object RecommendationPlan {
+    /** Cold review labels the proposed values without claiming to have observed native state. */
+    fun preparedDefinitions(definitions: List<Map<String,Any?>>): List<Map<String,Any?>> {
+        require(definitions.size <= 10)
+        return definitions.map { it + ("prepared_line" to "BookSync's: ${label(it,it["ours"])}") }
+            .also { require(LuaValue.encode(it).size <= 16384) }
+    }
     fun evaluate(definitions:List<Map<String,Any?>>,args:Map<*,*>):Map<String,Any?> {
         require(definitions.size<=10)
         val record=(args["record"] as? Map<*,*>).orEmpty()
@@ -34,12 +40,12 @@ object RecommendationPlan {
                 backup[id]=mapOf("had" to obs.containsKey("current"),"prior" to current,"ours" to ours)
                 writes.add(mapOf("id" to id,"expected" to current,"value" to ours,"guard_untouched" to (item["untouched_only"]==true && !explicit)));next="applied"
             }
-            if(choice=="mine" && status=="conflict") next="kept"
+            if(choice=="mine" && status in setOf(null,"conflict","unavailable")) next="kept"
             else if(choice=="undo" && status=="applied" || args["lost"]==true && !available && status=="applied") {
                 val saved=backup[id] as? Map<*,*>
                 if(saved!=null && current==saved["ours"]) writes.add(mapOf("id" to id,"expected" to current,"value" to saved["prior"]))
                 backup.remove(id);next=if(args["lost"]==true) "unavailable" else "kept"
-            } else if(available && choice=="ours" && status in setOf("kept","conflict")) apply(true)
+            } else if(available && choice=="ours" && status in setOf(null,"unavailable","kept","conflict")) apply(true)
             else if(args["ack"]!=true && (status==null || status=="unavailable")) {
                 next=when {
                     !available -> "unavailable"

@@ -167,3 +167,5 @@ and any UI mockups still need approval before implementation.
 - Owned Android Storage, real Library storage figures and Collections, and download folder selection; Android building under the approved Home design; X4 Pro/X4/X3 deferred to firmware pass.
 
 - Shared BookSync UI kit and approved Home/editor presentation — Android building (approved Home design); X4 Pro/X4/X3 keep their owned firmware primitives in the firmware slices.
+
+- Keep Android first-run setup in one stable checklist, with one sign-in and direct permission returns (KOReader-Android; X4 Pro/X4/X3: not applicable—Android permission UI), building, 0.12.1; maintainer approved the full SETUP proposal on 2026-11-28.

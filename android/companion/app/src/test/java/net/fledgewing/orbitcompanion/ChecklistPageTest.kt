@@ -221,6 +221,8 @@ class ChecklistPageTest {
     fun setupPageDrawsOnTheDevice() {
         Prefs(activity).mode = OrbitMode.FULL
         val a = Robolectric.buildActivity(SetupActivity::class.java).setup().get()
+        a.preflightTask?.get(10, java.util.concurrent.TimeUnit.SECONDS)
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
         val t = texts(a.window.decorView)
         assertTrue(t.contains("Setup"))
         assertTrue(t.any { it.startsWith("Details") })

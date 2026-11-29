@@ -23,6 +23,7 @@ object StatusFile {
         val p = Prefs(ctx)
         val body = ModeLogic.statusFileBody(BuildConfig.VERSION_NAME, p.mode, caps(ctx), p.setupPromptKey, p.setupPromptRows) +
             ",\"setup_needed\":${p.setupNeeded}" +
+            ",\"setup_session\":${ModeLogic.str(SetupSession(ctx).token)}" +
             ",\"app_update\":${Updater.readySummary(ctx)?.let(ModeLogic::str) ?: "null"}" +
             // The sleep screen's settings, for a plugin with no /status to ask (Add-on, docs/design/lock-screen.md A2).
             ",\"settings\":{${SleepScreen.settingsJson(ctx)},\"settings_at\":${p.sharedSettingsAt},\"values\":${SettingsStore.valuesJson(ctx)}}" +
@@ -52,7 +53,7 @@ object StatusFile {
         }
     }
 
-    /** REPORT from the plugin: keep only the three fields, then re-evaluate Setup. */
+    /** REPORT from the plugin: three public states and a session-bound setup receipt. */
     fun onReport(ctx: Context, intent: Intent) {
         val p = Prefs(ctx)
         val signed = PluginReport.signedIn(intent.getStringExtra("signed_in"))
@@ -67,7 +68,9 @@ object StatusFile {
         p.reportRecommended = rec
         p.reportConflicts = conflicts
         p.reportAt = System.currentTimeMillis()
+        val receipt = intent.getStringExtra("sender") == Contract.PATCH_SENDER &&
+            SetupSession(ctx).report(intent.getStringExtra("setup_session"), intent.getStringExtra("patch_version"))
         OLog.i("REPORT signed_in=${signed.ifEmpty { "?" }} recommended=${rec.ifEmpty { "?" }} conflicts=$conflicts (${intent.getStringExtra("reason") ?: "-"})${if (changed) "" else ", unchanged"}")
-        if (changed) Attention.evaluate(ctx.applicationContext, "plugin report")
+        if (changed || receipt) Attention.evaluate(ctx.applicationContext, "plugin report")
     }
 }

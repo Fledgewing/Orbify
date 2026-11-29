@@ -755,12 +755,9 @@ object PatchRow {
 
     /** file: PATCH_VERSION on disk (the plugin, else the old patch; null: missing or unreadable). running: last reported. */
     fun state(file: String?, running: String?, app: String): PatchRowState {
-        if (file == null && running == null) return PatchRowState.MISSING
-        val have = file ?: running
-        if (PatchFile.needsInstall(have, app)) return PatchRowState.OUTDATED
-        val f = file?.let { Version.parse(it) } ?: return PatchRowState.CURRENT
-        val r = running?.let { Version.parse(it) } ?: return PatchRowState.CURRENT
-        return if (r < f) PatchRowState.RESTART else PatchRowState.CURRENT
+        if (file == null) return PatchRowState.MISSING
+        if (PatchFile.needsInstall(file, app)) return PatchRowState.OUTDATED
+        return if (running != null && running != file) PatchRowState.RESTART else PatchRowState.CURRENT
     }
 
     /** The running patch can restart KOReader on the companion's command. */
@@ -960,9 +957,7 @@ object PatchFile {
 
     /** Install or update when missing, unreadable or older than the app's release. */
     fun needsInstall(installed: String?, app: String): Boolean {
-        val a = Version.parse(app) ?: return installed == null
-        val i = installed?.let { Version.parse(it) } ?: return true
-        return i < a
+        return installed != app
     }
 }
 

@@ -66,7 +66,7 @@ class HomeLandingTest {
         controller.pause().stop().destroy()
     }
     @Test fun signedOutHomeDoesNotOpenASignInSetupPrompt() {
-        assertTrue(Setup.checks(app).single {it.id=="signed_in"}.optional)
+        assertTrue(Setup.checks(app).single {it.id=="server_account"}.optional)
         val info=PackageInfo().apply {
             packageName=Koreader.PKG
             applicationInfo=ApplicationInfo().apply {packageName=Koreader.PKG;enabled=true}
