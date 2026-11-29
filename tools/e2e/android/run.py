@@ -28,9 +28,24 @@ class Emulator:
     def adb(self,*args):
         return subprocess.check_output(["adb","-s",self.serial,*map(str,args)],stderr=subprocess.PIPE,timeout=60)
     def shell(self,*args):
-        return self.adb("shell",*args).decode().strip()
+        return self.adb("shell",*args).decode(errors="replace").strip()
     def push(self,path,destination):
         self.adb("push",path,destination)
+    def wait_services(self,timeout=180):
+        deadline=time.monotonic()+timeout
+        while True:
+            try:
+                if (self.shell('getprop','sys.boot_completed')=='1'
+                    and self.shell('service','check','input').endswith(': found')
+                    and self.shell('cmd','package','path','android').startswith('package:')
+                    and self.shell('settings','get','global','boot_count')):
+                    return
+            except subprocess.CalledProcessError:
+                pass
+            if time.monotonic()>=deadline:
+                raise TimeoutError('Android input, package and settings services did not become ready')
+            time.sleep(.2)
+
     def wait_driver(self,timeout=20):
         # Reader -> FileManager retires one plugin instance before loading the
         # next. Wait for that lifecycle boundary without replaying any UI action.
@@ -88,7 +103,7 @@ class Emulator:
         path.parent.mkdir(parents=True,exist_ok=True)
         path.write_bytes(self.adb("exec-out","screencap","-p"))
 
-def setup(device, apk, koreader, apksigner):
+def setup(device, apk, koreader, apksigner, *, release=False):
     # Reuse package.sh's version stamp, schema, credits and battery assets. This is the
     # debug counterpart of sideload-android.sh's APK install + whole plugin replacement.
     cert=subprocess.check_output([str(apksigner),"verify","--print-certs",str(apk)],text=True)
@@ -103,7 +118,7 @@ def setup(device, apk, koreader, apksigner):
     device.shell("am","force-stop","org.koreader.launcher")
     with tempfile.TemporaryDirectory() as directory:
         work=Path(directory)
-        subprocess.run(["bash",str(ROOT/"android/koreader/package.sh"),"shared",str(work/"plugin.zip")],check=True,capture_output=True)
+        subprocess.run(["bash",str(ROOT/"android/koreader/package.sh"), "shared",str(work/"plugin.zip")],check=True,capture_output=True)
         with zipfile.ZipFile(work/"plugin.zip") as archive: archive.extractall(work)
         policy=work/"orbit.koplugin/ko/companion.lua"
         source=policy.read_text()
@@ -113,10 +128,10 @@ def setup(device, apk, koreader, apksigner):
         # The deterministic fixture clock must be shared by both halves of a grant.
         # Inject only into the staged emulator plugin; paint reads a memo, never a file.
         reminders=work/"orbit.koplugin/ko/library_reminders.lua"
-        text=reminders.read_text()
+        text=reminders.read_text() if reminders.exists() else ""
         text=text.replace("return (time.boottime and time.to_s(time.boottime()) or now_s())*1000", "return R.clockMemo or (time.boottime and time.to_s(time.boottime()) or now_s())*1000")
         text=text.replace('return Library.remindersCommand(op,args or {},done or function() end)', 'return Library.remindersCommand(op,args or {},function(result) R.clockMemo=result.clockElapsed or R.clockMemo;if done then done(result) end end)')
-        reminders.write_text(text)
+        if reminders.exists() and not release: reminders.write_text(text)
         device.shell("mkdir","-p","/sdcard/koreader/plugins","/sdcard/koreader/patches","/sdcard/Books")
         device.shell("rm","-rf","/sdcard/koreader/plugins/orbit.koplugin")
         device.push(work/"orbit.koplugin","/sdcard/koreader/plugins/")
@@ -142,10 +157,12 @@ def main():
     commands=parser.add_subparsers(dest="action",required=True)
     install=commands.add_parser("setup")
     for name in ("apk","koreader","apksigner"): install.add_argument("--"+name,type=Path,required=True)
+    commands.add_parser("ready")
     call=commands.add_parser("command");call.add_argument("code")
     shot=commands.add_parser("shot");shot.add_argument("path",type=Path)
     args=parser.parse_args();device=Emulator(args.serial)
     if args.action=="setup": setup(device,args.apk,args.koreader,args.apksigner)
+    elif args.action=="ready": device.wait_services()
     elif args.action=="command": print(device.command(args.code))
     else: device.shot(args.path)
 
