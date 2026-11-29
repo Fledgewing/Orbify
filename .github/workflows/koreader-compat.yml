@@ -19,6 +19,10 @@ on:
         description: "KOReader tag to check (empty: the newest stable tag)"
         required: false
 
+concurrency:
+  group: koreader-compat-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 

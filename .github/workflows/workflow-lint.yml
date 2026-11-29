@@ -11,6 +11,10 @@ on:
     paths: [".github/**", "tools/test/test-rename-bridge.py", "tools/rename*", "tools/test/test-workflows.py"]
   workflow_dispatch:
 
+concurrency:
+  group: workflow-lint-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 

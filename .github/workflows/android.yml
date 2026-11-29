@@ -13,6 +13,10 @@ on:
   schedule:
     - cron: "17 9 * * 1"
 
+concurrency:
+  group: android-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 
