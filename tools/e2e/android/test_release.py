@@ -2,14 +2,22 @@
 # SPDX-License-Identifier: MIT
 """Regression checks for the release oracle and emulator-only boundary."""
 import subprocess
+import sys
+sys.dont_write_bytecode = True
 import unittest
 from pathlib import Path
 import xml.etree.ElementTree as ET
 from unittest.mock import patch
-from release import assert_clean, SCENARIOS
+from release import assert_clean, assert_no_pauses, SCENARIOS
 from run import Emulator
 
 class ReleaseTest(unittest.TestCase):
+    def test_a_pause_cannot_be_hidden_by_a_later_done(self):
+        for line in ('bulk: paused (incomplete coverage)',"mirror: Refresh paused: can't reach your server"):
+            with self.subTest(line=line),self.assertRaisesRegex(AssertionError,'paused retry'):
+                assert_no_pauses(line+'\nbulk: finish result=finished')
+        assert_no_pauses('bulk: finish result=finished')
+
     def test_native_shell_tolerates_non_utf8_stale_driver_output(self):
         device=object.__new__(Emulator)
         with patch.object(device,'adb',return_value=b'OK old\nFull refresh \xb7 15%'):

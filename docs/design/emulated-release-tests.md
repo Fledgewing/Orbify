@@ -540,7 +540,8 @@ refresh duration still need a real-reader check.
 
 `release-tests.yml` now requires `stage 3 android emulator` before issuing Android
 release evidence. Ubuntu 24.04 provides KVM; an API 30 Google APIs x86_64 AVD has a
-cached clean boot snapshot. `tools/e2e/android/fetch.py` checks the pinned KOReader
+cached clean boot snapshot, saved before installing test apps even when a later
+scenario fails. `tools/e2e/android/fetch.py` checks the pinned KOReader
 x86 APK SHA-256 and fetches the pinned BookOrbit connector for the legacy line.
 The companion is the ref's normal `assembleDebug`, with its production adapter.
 Only the staged plugin copy trusts that APK's debug certificate. A debug-only
@@ -554,7 +555,8 @@ return, and fault-proxy network drop/recovery. `prepare.py` reuses stage 0's EPU
 generator, ingestion and server image with 420 standalones plus the existing series.
 The contention scenario warms the cache through the real worker, then requires at
 least two minutes and thirty concurrent browse operations. Resume keeps KOReader
-alive and verifies that the saved manifest is not fetched again. The native UI
+alive, lets its real liveness poll retire the dead admission before the explicit
+retry, and verifies that the saved manifest is not fetched again. The native UI
 scheduler drives browsing and records populated cache reads, including forked legacy
 readers. Legacy browsing uses its existing cached-only navigation guard while the
 companion remains online; UI revalidation traffic cannot starve the bulk executor.

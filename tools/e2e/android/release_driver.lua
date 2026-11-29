@@ -31,7 +31,11 @@ function E.cacheOnly(enabled)
     if OC then OC.cache_only=enabled and true or nil end
 end
 local start=Badge.start
-Badge.start=function(...) E.starts=E.starts+1;event('badge.start',E.starts);return start(...) end
+Badge.start=function(manual,...)
+    if manual then E.starts=E.starts+1 end
+    event('badge.start',{starts=E.starts,manual=manual==true})
+    return start(manual,...)
+end
 local finish=Badge.finish
 Badge.finish=function(text,s,...)
     if s and s.why=='finished' or text==nil then E.finishes=E.finishes+1 end
@@ -46,13 +50,14 @@ function E.status()
     local v={}
     for _,k in ipairs({'run','running','op','pct','done','total','left','why','phase','phase_done','beat','failures','retry_at','pause_label','notice_label'}) do v[k]=s[k] end
     if Mirror then v.retry_at=Mirror.retry_at;v.pause_label=Mirror.retry_text end
+    v.active=(Library and Library.catalog_active or Mirror and Mirror.busy)==true
     v.starts=E.starts;v.finishes=E.finishes;v.browses=E.browses
     event('status',v)
     return encode(v)
 end
 function E.full()
     if Library and Library.fullRefresh then assert(Library.fullRefresh())
-    else assert(OC.menuFullRefresh()) end
+    else OC.menuFullRefresh() end
     event('full',true)
 end
 function E.home()

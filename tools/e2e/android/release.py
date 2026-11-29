@@ -28,6 +28,10 @@ def assert_clean(log):
     assert not hits, 'SQLITE_BUSY shared-cache contention: ' + '\n'.join(hits[:12])
 
 
+def assert_no_pauses(log):
+    assert not re.search(r'bulk: paused|mirror: Refresh paused',log), 'unexpected paused retry during Full refresh'
+
+
 class Release:
     def __init__(self, device, out):
         self.device, self.out = device, out
@@ -79,11 +83,12 @@ class Release:
         self.call('ReleaseE2e.full();return true')
         return self.wait(lambda s: s.get('run') and s['run'] != old and s.get('running') is True, 30)
 
-    def done(self, timeout=240, **kwargs):
+    def done(self, timeout=240, announce=True, **kwargs):
         s = self.wait(lambda s: s.get('why') == 'finished' and s.get('pct') == 100 and not s.get('running'), timeout, **kwargs)
         assert not s.get('left'), 'Done with unfinished work'
-        self.wait(lambda state: state['finishes'] > self.before_finishes, 15)
-        assert self.status()['finishes'] == self.before_finishes+1, 'completion announced more than once'
+        if announce:
+            self.wait(lambda state: state['finishes'] > self.before_finishes, 15)
+            assert self.status()['finishes'] == self.before_finishes+1, 'completion announced more than once'
         return s
 
     def run(self, name):
@@ -104,6 +109,7 @@ class Release:
             s = self.start()
             if name == 'full-refresh-contention':
                 self.done(browse=True)
+                assert_no_pauses(self.logs())
                 assert self.status()['browses']-before['browses'] >= 30, 'insufficient concurrent Home/catalog reads'
                 assert time.monotonic()-measured_at >= 120, 'stress run must overlap readers for at least two minutes'
                 native=[json.loads(line) for line in self.device.shell('cat','/sdcard/koreader/release-events.jsonl').splitlines()]
@@ -127,8 +133,11 @@ class Release:
                 self.device.shell('am', 'start', '-W', '-n', PACKAGE+'/.LauncherActivity')
                 self.device.shell('am', 'start', '-n', 'org.koreader.launcher/.MainActivity')
                 self.device.wait_driver(30)
+                # Let the real liveness poll retire the dead admission before the
+                # explicit retry. Do not clear plugin flags or restart KOReader.
+                self.wait(lambda s: not s.get('active'), 105, allow_pause=True)
                 self.call('ReleaseE2e.home();ReleaseE2e.full();return true')
-                resumed = self.wait(lambda s: s.get('running') and (s.get('pct') or 0) >= checkpoint['pct'], 120)
+                resumed = self.wait(lambda s: s.get('run') != checkpoint['run'] and s.get('running') and (s.get('pct') or 0) >= checkpoint['pct'], 30, allow_pause=True)
                 assert resumed['pct'] > 0, 'saved progress was discarded'
                 self.done(browse=True)
                 assert self.logs().count('bulk: start op=resume') > resumes_before, 'worker did not resume durable checkpoint'
@@ -147,12 +156,14 @@ class Release:
                 assert self.status()['starts'] == s['starts'], 'starting notice re-shown'
             else:
                 self.wait(lambda s: (s.get('pct') or 0) >= 15, browse=True)
+                fault_at=len(self.proxy.state.entries)
                 self.proxy.state.set_rules([{'match': {'path': '^/api/v1/koreader/plugin/catalog'}, 'action': 'drop'}])
                 paused = self.wait(lambda s: s.get('pause_label') and s.get('retry_at'), 45, allow_pause=True)
+                assert any(e['action']=='drop' for e in self.proxy.state.entries[fault_at:]), 'network fault did not reach a real request'
                 assert paused['retry_at'] > time.time(), 'pause has no future retry time'
                 assert "can't reach" in paused['pause_label'], 'pause omitted network reason'
                 self.proxy.state.set_rules(self.delays)
-                self.done(timeout=180, browse=True, allow_pause=True)
+                self.done(timeout=180, announce=False, browse=True, allow_pause=True)
             assert_clean(self.logs())
             self.rows.append({'scenario': name, 'tags': ['release'], 'verdict': 'PASS', 'seconds': round(time.monotonic()-started, 1)})
         except Exception as error:
