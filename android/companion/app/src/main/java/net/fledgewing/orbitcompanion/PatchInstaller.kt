@@ -195,8 +195,9 @@ object PatchInstaller {
             }
             UpdateFlow.Restart.NOW -> {
                 // Automatic updates wait behind a companion page, even at screen-off.
-                // A manual update restarts now; app updates return to their origin when loaded.
-                if (!manual && (EinkActivity.pageResumed() || UpdateReturn.awaitingLanding())) {
+                // Setup keeps its checklist in front even for a manual install.
+                // Other manual updates restart now and return to their origin when loaded.
+                if (SetupReturn.active(ctx) || (!manual && (EinkActivity.pageResumed() || UpdateReturn.awaitingLanding()))) {
                     if (waitLogged != "page:$want") {
                         waitLogged = "page:$want"
                         log("v$want installed; a companion page is in front, so KOReader isn't brought forward: it loads v$want at its next start ($why)")
@@ -242,7 +243,7 @@ object PatchInstaller {
      * per (running, file) pair in this process, only at a screen-off (UpdateFlow.staleRestart).
      */
     private fun followStale(ctx: Context, p: Prefs, why: String, screenOff: Boolean): Boolean {
-        if (EinkActivity.pageResumed() || UpdateReturn.awaitingLanding()) return false
+        if (SetupReturn.active(ctx) || EinkActivity.pageResumed() || UpdateReturn.awaitingLanding()) return false
         val running = p.patchVersionSeen.ifEmpty { null } ?: return false
         val file = installedVersionCached() ?: return false
         if (stale.decide(running, file, manual = false, screenOff = screenOff) { OLog.i("$it ($why)") } != UpdateFlow.Restart.NOW) return false
