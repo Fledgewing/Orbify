@@ -1381,9 +1381,8 @@ def catalog_full_refresh_percent(ctx: Context, tmp: Path) -> None:
 
 @scenario("x4-pro")
 def home_full_refresh_percent(ctx: Context, tmp: Path) -> None:
-    """One progress number from Home (patch 0041): the sync tile's hold runs the Full refresh in the
-    refresh boot with one start popup, then its % in the corner; a press goes back to Home, whose
-    header keeps the % (the walk carries on in the catalog and at the sleep syncs); no "N/M"."""
+    """Home's hold opens live reader status and counts; Back keeps the same worker
+    running on Home, with monotone progress and eventual background completion."""
     card = ctx.card(tmp)
     card.theme(UI_THEME_BOOKORBIT)
     sx, sy = home_tile(ctx.sim.run(card, "home", script="3000:QUIT", timeout_s=10).output, "sync")
@@ -1391,9 +1390,12 @@ def home_full_refresh_percent(ctx: Context, tmp: Path) -> None:
     run = ctx.sim.run(card, "hold", script=f"3000:TAP:{sx},{sy},1300", after_reboot="8000:BACK:100",
                       timeout_s=140)
     after(run.output, "Full refresh: reboot notice suppressed")
-    walk = after(run.output, "Home refresh: Full refresh popup: about")
+    walk = after(run.output, "Entering activity: BookOrbitHomeRefresh")
+    assert re.search(r"Refresh status: Full refresh · \d+%(?: · about \d+ min left)?",walk),"no reader progress status"
+    assert re.search(r"Refresh counts: \d+ of \d+ lists · \d+ books saved",walk),"no reader list/book counts"
+    after(walk,"Refresh controls: Cancel | Start over | Back")
+    assert "Home refresh: Full refresh popup: about" not in walk,"obsolete startup popup returned"
     assert "saving for offline" not in run.output.lower(), "a per-step N/M was shown"
-    after(walk, "Home refresh: Full refresh popup closed")
     returned = re.search(r"Home refresh: Full refresh continues in background at (\d+)% \(a press\)", walk)
     assert returned, "a press did not return to Home"
     after(walk[returned.end():], "Entering activity: Home")
