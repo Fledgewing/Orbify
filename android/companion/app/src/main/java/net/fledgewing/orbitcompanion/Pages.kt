@@ -613,7 +613,7 @@ object Setup {
                 when {
                     PatchInstaller.busy -> "Installing…"
                     patchState == PatchRowState.RESTART && PatchRow.canRestart(runningV) ->
-                        "Installed; KOReader still runs $runningV. It restarts when the screen next goes off."
+                        "Installed; KOReader still runs $runningV. Restart KOReader to load $fileV."
                     patchState == PatchRowState.RESTART -> "Installed; KOReader still runs $runningV. Close KOReader from recent apps and open it again."
                     patchState == PatchRowState.MISSING && prefs.patchInstallStatus.isNotEmpty() -> "Not installed: ${prefs.patchInstallStatus}"
                     patchState == PatchRowState.MISSING -> "Not installed"
