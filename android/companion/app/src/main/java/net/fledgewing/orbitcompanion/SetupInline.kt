@@ -79,12 +79,13 @@ class SetupInline(private val activity: SetupActivity, private val redraw: () ->
             "recommendations" -> {
                 root.addView(ChecklistUi.section(a, "Recommended settings"))
                 root.addView(Ui.text(a, "Choices are prepared here. KOReader checks the actual values on first start, saves backups before changes, and keeps Undo available.", 17f))
+                review?.let { prior -> root.addView(Ui.text(a, "Existing values were last reported ${Ui.clock(a, prior.at)}. KOReader checks them again on first start.", 17f)) }
                 val queued = SettingsStore.get(a, "recommended_choice")
                 definitions.forEach { item ->
                     val id = item["id"] as? String ?: return@forEach
                     val known = review?.items?.firstOrNull { it.id == id }
                     val selected = SettingsUi.choiceFor(queued, id)
-                    root.addView(Ui.row(a, item["label"]?.toString().orEmpty(), known?.stateLine ?: "Prepared for first start · current value not yet checked"))
+                    root.addView(Ui.row(a, item["label"]?.toString().orEmpty(), known?.let { it.stateLine + if (it.state == "applied") " · was: ${it.was}" else "" } ?: "${item["prepared_line"]?.toString().orEmpty()} · Prepared for first start; current value not yet checked"))
                     for ((value, label) in listOf("ours" to "Use BookSync's", "mine" to "Keep mine", "undo" to "Undo")) {
                         if (known != null && value !in known.offers || known == null && value == "undo") continue
                         root.addView(Ui.button(a, label + if (selected == value) " ✓" else "") {

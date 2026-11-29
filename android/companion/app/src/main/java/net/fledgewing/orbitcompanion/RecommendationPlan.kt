@@ -4,6 +4,12 @@ package net.fledgewing.orbitcompanion
 /** Ten local settings, never a catalog. The connector supplies its native binding descriptors;
  * observations and compare-before-write acknowledgements stay behind Library on the reader. */
 object RecommendationPlan {
+    /** Cold review labels the proposed values without claiming to have observed native state. */
+    fun preparedDefinitions(definitions: List<Map<String,Any?>>): List<Map<String,Any?>> {
+        require(definitions.size <= 10)
+        return definitions.map { it + ("prepared_line" to "BookSync's: ${label(it,it["ours"])}") }
+            .also { require(LuaValue.encode(it).size <= 16384) }
+    }
     fun evaluate(definitions:List<Map<String,Any?>>,args:Map<*,*>):Map<String,Any?> {
         require(definitions.size<=10)
         val record=(args["record"] as? Map<*,*>).orEmpty()

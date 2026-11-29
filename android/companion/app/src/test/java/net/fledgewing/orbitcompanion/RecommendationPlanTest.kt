@@ -10,6 +10,12 @@ class RecommendationPlanTest {
     private fun obs(value:Any?=null,default:Any?=null,available:Boolean=true)=mapOf("available" to available,"current" to value,"default" to default)
     private fun plan(observations:Map<String,Any?>,record:Any?=null,backup:Any?=null,choices:Any?=null,lost:Boolean=false)=
         RecommendationPlan.evaluate(items,mapOf("observations" to observations,"record" to record,"backup" to backup,"choices" to choices,"lost" to lost))
+    @Test fun coldReviewShowsProposedValuesWithoutInventingCurrentState() {
+        val result=RecommendationPlan.preparedDefinitions(listOf(items[0]+mapOf("value_labels" to mapOf("turn_on" to "Turn on"))))
+        assertEquals("BookSync's: Turn on",result.single()["prepared_line"])
+        assertFalse(result.single().containsKey("state"));assertFalse(result.single().containsKey("observations"))
+        assertFalse(result.single().containsKey("writes"))
+    }
     @Test fun stagedFirstStartChoicesUseActualValuesAndKeepBackups() {
         val result=plan(mapOf("local" to obs("ignore"),"gesture" to obs(mapOf("custom" to true))), choices=mapOf("local" to "ours","gesture" to "mine"))
         assertEquals(1,(result["writes"] as List<*>).size)

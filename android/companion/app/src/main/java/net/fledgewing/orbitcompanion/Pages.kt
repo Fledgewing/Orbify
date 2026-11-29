@@ -450,7 +450,7 @@ object Setup {
         out += "Plugin version KOReader runs" to p.patchVersionSeen.ifEmpty { "not reported" }
         out += "Plugin file version" to (PatchInstaller.installedVersion() ?: "unreadable")
         out += "KOReader" to "${Installers.koreaderVersion(ctx) ?: "-"} (${Installers.koreaderState(ctx)})"
-        out += "library plugin" to (Installers.pluginVersion() ?: "not found")
+        out += "Library plugin" to (Installers.pluginVersion() ?: "not found")
         out += "Signed in (from the plugin)" to when (p.reportSignedIn) { "1" -> "yes"; "0" -> "no"; else -> "not reported" }
         out += "Recommended settings" to "${p.reportRecommended.ifEmpty { "not reported" }} · ${p.reportConflicts} conflicts"
         allChecks(ctx).mapNotNull { it.battery }.forEach { b -> out += "Battery: ${b.name}" to "${BatteryMerge.appLine(b)} (${b.row.detail})" }

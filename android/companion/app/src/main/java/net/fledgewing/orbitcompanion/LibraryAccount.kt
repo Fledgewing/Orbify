@@ -108,7 +108,7 @@ object LibraryAccount {
             val start=System.nanoTime()
             val result=runCatching {
                 val definitions=adapter(app).recommendedSettings()
-                if(args["definitions"]==true) mapOf("items" to definitions) else {
+                if(args["definitions"]==true) mapOf("items" to RecommendationPlan.preparedDefinitions(definitions)) else {
                     val result=RecommendationPlan.evaluate(definitions,args)
                     val destination=java.io.File(android.os.Environment.getExternalStorageDirectory(),"koreader/settings/orbit-recommended.json")
                     destination.parentFile?.mkdirs()
