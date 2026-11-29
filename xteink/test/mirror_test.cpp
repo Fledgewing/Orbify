@@ -2,6 +2,7 @@
 // when it is due (the shared table shared/fixtures/cache/cases.json "mirror.due", which Android's
 // tests read too), the plan of requests a Full refresh saves, and the catalog browser's own
 // mapping from a facet row to its book list, so the mirror asks exactly what the browser will.
+#include "RefreshStatus.h"
 #include "Mirror.h"
 
 #include <ArduinoJson.h>
@@ -347,6 +348,12 @@ static void badge() {
 }
 
 int main(int argc, char** argv) {
+  CHECK(orbify::refresh::running(20, 45000, 20) == "Full refresh · 20% · about 3 min left");
+  CHECK(orbify::refresh::running(20, 0, 0) == "Full refresh · 20%");
+  CHECK(orbify::refresh::running(20, 45000, 0) == "Full refresh · 20%");
+  CHECK(orbify::refresh::running(99, 5000, 99) == "Full refresh · 99% · about 1 min left");
+  CHECK(orbify::refresh::counts(10, 29, 0) == "10 of 29 lists · 0 books saved");
+
   if (argc < 2) return 2;
   std::string dir = argv[1];
   dir = dir.substr(0, dir.rfind('/')) + "/cache";

@@ -23,6 +23,7 @@ uint32_t savedAt();
 // refresh.
 bool requested();
 void request();
+bool takeStatusView();
 // Generic Loading/refresh reboot popups are suppressed throughout this user
 // run, including the final return after its request marker is removed. Resets
 // naturally at the next boot.

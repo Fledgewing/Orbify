@@ -911,6 +911,11 @@ extern "C" bool tailnet_ensure_peer(uint32_t ip, uint32_t timeout_ms) {
   return known;
 }
 
+extern "C" bool tailnet_peer_ready(uint32_t ip, uint32_t timeout_ms) {
+  return tailnet_status() == TAILNET_CONNECTED && s_ml && peerKnown(ip) &&
+         bringUpTunnel(ip, timeout_ms);
+}
+
 extern "C" void tailnet_get_diag(tailnet_diag_t* out) {
   if (!out) return;
   *out = {};

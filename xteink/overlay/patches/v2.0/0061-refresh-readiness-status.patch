@@ -1,0 +1,508 @@
+Subject: [PATCH] BookSync: honest refresh status and local catalog probes
+
+diff --git a/src/activities/ActivityManager.cpp b/src/activities/ActivityManager.cpp
+index 8fe9477c..78c2fcc3 100644
+--- a/src/activities/ActivityManager.cpp
++++ b/src/activities/ActivityManager.cpp
+@@ -532,7 +532,15 @@ void ActivityManager::renderTaskLoop() {
+ #if FREEINK_DEVICE_PICCO && CROSSINK_BATTERY_DIAG_LOG
+       BatteryDiagnosticLog::beginDisplayFrame();
+ #endif
++      const auto paintBegan = millis();
++      const auto openBegan = screenOpenBegan;
++      const bool opening = firstScreenPaint;
++      firstScreenPaint = false;
++      char screenName[48];
++      snprintf(screenName, sizeof(screenName), "%s", currentActivity->name.c_str());
+       currentActivity->render(std::move(lock));
++      LOG_INF("ACT", "Screen paint: %s elapsedMs=%lu", screenName, millis()-paintBegan);
++      if (opening) LOG_INF("ACT", "Screen open: %s elapsedMs=%lu", screenName, millis()-openBegan);
+ #if FREEINK_DEVICE_PICCO && CROSSINK_BATTERY_DIAG_LOG
+       BatteryDiagnosticLog::finishDisplayFrame();
+ #endif
+@@ -1020,6 +1028,7 @@ void ActivityManager::enterCurrentActivity() {
+   {
+     RenderLock lock;
+     mappedInput.setMenuMode(currentActivity->usesMenuButtonOrientation());
++    screenOpenBegan = millis(); firstScreenPaint = true;
+   }
+   currentActivity->onEnter();
+   RenderLock lock;
+diff --git a/src/activities/ActivityManager.h b/src/activities/ActivityManager.h
+index 718e4804..9d30fe41 100644
+--- a/src/activities/ActivityManager.h
++++ b/src/activities/ActivityManager.h
+@@ -77,6 +77,8 @@ class ActivityManager {
+   MappedInputManager& mappedInput;
+   std::vector<std::unique_ptr<Activity>> stackActivities;
+   std::unique_ptr<Activity> currentActivity;
++  unsigned long screenOpenBegan = 0;
++  bool firstScreenPaint = false;
+ #if CROSSINK_APP_CAP_TOUCH
+   LiveLightSwipeState edgeLightSwipe;
+   LiveLightSwipeState twoFingerLightSwipe;
+diff --git a/src/activities/browser/bookorbit/BookOrbitCatalogBrowserActivity.cpp b/src/activities/browser/bookorbit/BookOrbitCatalogBrowserActivity.cpp
+index 63935ea5..6fe3318b 100644
+--- a/src/activities/browser/bookorbit/BookOrbitCatalogBrowserActivity.cpp
++++ b/src/activities/browser/bookorbit/BookOrbitCatalogBrowserActivity.cpp
+@@ -1,3 +1,7 @@
++#ifdef SIMULATOR
++extern "C" void orbify_sim_capture_loading();
++#endif
++#include "activities/network/BookOrbitHomeRefreshActivity.h"
+ #include "BookOrbitCatalogBrowserActivity.h"
+ #include "orbify/Wifi.h"
+
+@@ -725,19 +729,29 @@ void BookOrbitCatalogBrowserActivity::openEntryViews() {
+   }
+ }
+
++
++namespace {
++struct CatalogOpenTimer {
++  const char* screen; unsigned long began = millis();
++  ~CatalogOpenTimer() { LOG_INF("BookOrbit", "Screen open: %s elapsedMs=%lu", screen, millis()-began); }
++};
++}
+ void BookOrbitCatalogBrowserActivity::showLoadingBeforeFetch() {
+-#if CROSSINK_TAILNET_ORBIFY_MIRROR
+-  if (mirrorWalk.active() && !mirrorWalk.finished()) return;
+-#endif
+   state = BrowserState::LOADING;
+-  statusMessage = tr(STR_LOADING);
++  statusMessage = "Loading…";
+   if (requestUpdateAndWait() != RequestUpdateResult::Rendered) {
+     LOG_ERR("BookOrbit", "Loading screen could not be rendered before catalog fetch");
+     requestUpdate(true);
+   }
++#ifdef SIMULATOR
++  // SDL presents on the main thread. Flush the same Loading frame the real
++  // panel already received before this thread enters a blocking HTTP request.
++  orbify_sim_capture_loading();
++#endif
+ }
+
+ bool BookOrbitCatalogBrowserActivity::loadRoot(const bool allowNetwork) {
++  CatalogOpenTimer timing{"catalog root"};
+   navLevel = NavLevel::Root;
+   // The On device list's files on the card belong to the listing being left.
+   if (onDeviceListing) {
+@@ -969,6 +983,7 @@ bool BookOrbitCatalogBrowserActivity::loadOnDevicePage(const int page, const Pag
+
+ bool BookOrbitCatalogBrowserActivity::loadFacetEntries(const std::string& sectionId, const std::string& title,
+                                                        const int page, const PageLoad load, const bool allowNetwork) {
++  CatalogOpenTimer timing{"facets"};
+   BookOrbitFacetPage result;
+   const bool cacheHit = BookOrbitCatalogListCache::loadFacetPage(sectionId, page, result);
+   if (!cacheHit && !allowNetwork) {
+@@ -1036,6 +1051,7 @@ bool BookOrbitCatalogBrowserActivity::loadFacetEntries(const std::string& sectio
+ bool BookOrbitCatalogBrowserActivity::loadBooks(const BookOrbitBookQuery& query, const std::string& title,
+                                                 const int page, const bool fromFacet, const PageLoad load,
+                                                 const bool allowNetwork) {
++  CatalogOpenTimer timing{"books"};
+   BookOrbitBookPage result;
+   const bool cacheHit = BookOrbitCatalogListCache::loadBooksPage(query, page, result);
+   if (!cacheHit && !allowNetwork) {
+@@ -2761,6 +2777,9 @@ std::string BookOrbitCatalogBrowserActivity::viewStamp() const {
+   if (regularRefresh) return tr(STR_ORBIFY_REFRESHING);
+   if (mirrorShown.active) {
+     if (mirrorShown.finished && OrbifyMirror::snapshot().stopped()) return "Stopped";
++    const auto status = OrbifyMirror::snapshot();
++    if (status.paused) return status.failures ? "Refresh paused" : "Waiting for your server";
++    if (status.finished && status.result == "Cancelled") return "Cancelled";
+     char badge[40];
+     orbify::mirror::badgeText(mirrorShown.percent, mirrorShown.finished, mirrorShown.failures, badge, sizeof(badge));
+     return badge;
+diff --git a/src/activities/browser/bookorbit/BookOrbitCatalogListCache.cpp b/src/activities/browser/bookorbit/BookOrbitCatalogListCache.cpp
+index 0234c275..4e22a841 100644
+--- a/src/activities/browser/bookorbit/BookOrbitCatalogListCache.cpp
++++ b/src/activities/browser/bookorbit/BookOrbitCatalogListCache.cpp
+@@ -121,10 +121,16 @@ void clear() {
+
+ bool loadRootSections(std::vector<BookOrbitCatalogSection>& outSections) {
+ #if CROSSINK_TAILNET_ORBIFY_MIRROR
+-  if(OrbifyBulk::active()) return BookOrbitCatalogClient::fetchRootSections(outSections);
++  if(OrbifyBulk::active()) return BookOrbitCatalogClient::fetchRootSections(outSections, /*allowNetwork=*/false);
+ #endif
+   std::string text;
+-  if (!readJsonStringFile(cachePathForKey("root"), text)) return false;
++  if (!readJsonStringFile(cachePathForKey("root"), text)) {
++#if CROSSINK_TAILNET_ORBIFY_CACHE
++    return BookOrbitCatalogClient::fetchRootSections(outSections, /*allowNetwork=*/false);
++#else
++    return false;
++#endif
++  }
+
+   JsonDocument doc;
+   if (deserializeJson(doc, text) != DeserializationError::Ok || !doc["sections"].is<JsonArray>()) return false;
+diff --git a/src/activities/home/HomeActivity.cpp b/src/activities/home/HomeActivity.cpp
+index b268e718..fc118bf2 100644
+--- a/src/activities/home/HomeActivity.cpp
++++ b/src/activities/home/HomeActivity.cpp
+@@ -1,3 +1,4 @@
++#include "activities/network/BookOrbitHomeRefreshActivity.h"
+ #include "HomeActivity.h"
+
+ #include <Bitmap.h>
+@@ -1179,6 +1180,11 @@ void HomeActivity::loopBookOrbitHome() {
+   // a hold. The restart's popup names which ("Refreshing…", "Full refresh").
+   const auto startFullRefresh = [this] {
+     LOG_INF("ORB", "Home: Full refresh asked for from the sync tile");
++    if (!OrbifyMirror::recoveryPending() && (OrbifyMirror::requested() || OrbifyMirror::snapshot().active || OrbifyMirror::saved())) {
++      auto status = makeUniqueNoThrow<BookOrbitHomeRefreshActivity>(renderer, mappedInput, true);
++      if (status) activityManager.pushActivity(std::move(status));
++      return;
++    }
+     OrbifyMirror::request();
+     setSilentRestartMessage(tr(STR_ORBIFY_FULL_REFRESH));
+     silentRestartToNetwork(NetworkBootTarget::BOOKORBIT_HOME_REFRESH);
+diff --git a/src/activities/network/BookOrbitHomeRefreshActivity.cpp b/src/activities/network/BookOrbitHomeRefreshActivity.cpp
+index 4ebc04bd..a29c18fd 100644
+--- a/src/activities/network/BookOrbitHomeRefreshActivity.cpp
++++ b/src/activities/network/BookOrbitHomeRefreshActivity.cpp
+@@ -14,6 +14,7 @@
+
+ #include "BookOrbitHomeStore.h"
+ #include "CrossPointState.h"
++#include "orbify/core/RefreshStatus.h"
+ #include <CrossInkTailnetCuts.h>
+ #if CROSSINK_TAILNET_ORBIFY_COPY_REFRESH
+ #include "orbify/CopyRefresh.h"
+@@ -46,8 +47,9 @@ void BookOrbitHomeRefreshActivity::onEnter() {
+   Activity::onEnter();
+   // This boot's onEnter() can run inside setup(): the scan waits for the first loop().
+ #if CROSSINK_TAILNET_ORBIFY_MIRROR
+-  userFullRefresh = OrbifyMirror::requested();
+-  if (userFullRefresh) mirrorPopupUntil = millis() + orbify::mirror::START_POPUP_MS;
++  const bool showStatus = OrbifyMirror::takeStatusView();
++  userFullRefresh = statusOnly || OrbifyMirror::requested() || showStatus;
++  if (userFullRefresh && !statusOnly && !showStatus && !OrbifyMirror::snapshot().active) mirrorPopupUntil = millis() + orbify::mirror::START_POPUP_MS;
+ #endif
+   scanPending = true;
+   requestUpdate();
+@@ -281,17 +283,38 @@ void BookOrbitHomeRefreshActivity::finishRefresh(const bool refreshed) {
+ void BookOrbitHomeRefreshActivity::tickMirror() {
+   const unsigned long now = millis();
+   const bool input = mappedInput.hasPendingActivity() || mappedInput.wasAnyPressed() || mappedInput.wasAnyReleased();
+-  const bool done = mirrorFinished || mirrorWalk.finished();
+   const auto snapshot = OrbifyMirror::snapshot();
++  {
++    RenderLock lock(*this);
++    mirrorPercent = snapshot.percent; mirrorFinished = snapshot.finished; mirrorFailures = snapshot.failures;
++  }
++  const bool done = mirrorFinished || mirrorWalk.finished();
+   mirrorPaused = snapshot.paused;
+-  if (input || (done && now >= mirrorDoneUntil && !snapshot.stopped())) {
++  const auto safe = UITheme::getInstance().getScreenSafeArea(renderer, true, false);
++  const int actionY = safe.y + safe.height - 64;
++  const bool terminal=snapshot.terminalControls();
++  const int columns = terminal ? 2 : 3;
++  const int buttonWidth = safe.width / columns;
++  const bool confirm = mappedInput.wasPressed(MappedInputManager::Button::Confirm);
++  const bool firstTap = mappedInput.wasTapInRect(safe.x, actionY, buttonWidth, 64);
++  if (!terminal && (confirm || firstTap)) { OrbifyMirror::cancel(); requestUpdate(); return; }
++  if ((terminal && (confirm || firstTap)) || mappedInput.wasPressed(MappedInputManager::Button::Right) ||
++      (!terminal && mappedInput.wasTapInRect(safe.x+buttonWidth, actionY, buttonWidth, 64))) {
++    OrbifyMirror::freshRequest(); requestUpdate(); return;
++  }
++  static std::string shownStatus;
++  const auto status = OrbifyMirror::statusLine();
++  if (shownStatus != status) { shownStatus = status; requestUpdate(); }
++
++  if (mappedInput.wasPressed(MappedInputManager::Button::Back) || mappedInput.wasTapInRect(safe.x+(columns-1)*buttonWidth, actionY, safe.width-(columns-1)*buttonWidth, 64)) {
+     if (!done) {
+       LOG_INF("BookOrbit", "Home refresh: Full refresh continues in background at %u%% (%s)", mirrorPercent,
+               input ? "a press" : "no network");
+     }
+     mirrorWalk.end();
+     mirrorSession.reset();
+-    finishRefresh(true);
++    if (statusOnly) activityManager.popActivity();
++    else finishRefresh(true);
+     return;
+   }
+   if (done) return;
+@@ -365,7 +388,7 @@ void BookOrbitHomeRefreshActivity::render(RenderLock&&) {
+   char line[96];
+   const char* status = tr(STR_LOADING);
+ #if CROSSINK_TAILNET_ORBIFY_MIRROR
+-  const auto refreshResult = OrbifyMirror::snapshot().result;
++  const auto refreshResult = OrbifyMirror::statusLine();
+ #endif
+   bool showSummary = false;
+   size_t done = 0;
+@@ -421,6 +444,8 @@ void BookOrbitHomeRefreshActivity::render(RenderLock&&) {
+       break;
+   }
+
++  if (state == State::Mirroring) LOG_INF("ORB","Refresh status: %s",status);
++
+   // The book sync's layout: title band, then the step around the middle of the screen,
+   // wrapped rather than cut at the screen's edges.
+   const auto& metrics = UITheme::getInstance().getMetrics();
+@@ -435,10 +460,17 @@ void BookOrbitHomeRefreshActivity::render(RenderLock&&) {
+   int y = screen.y + screen.height / 2 - 40;
+   y += UITheme::drawCenteredWrappedText(renderer, text, UI_10_FONT_ID, y, status, 3, true, EpdFontFamily::BOLD) + gap;
+   if ((state==State::Refreshing || state==State::Mirroring) && refreshTotal) {
+-    snprintf(line,sizeof(line),"Lists %u / %u",unsigned(refreshLists),unsigned(refreshTotal));
+-    UITheme::drawCenteredText(renderer,screen,UI_10_FONT_ID,y,line);y+=lineHeight+gap;
+-    snprintf(line,sizeof(line),"Books saved %u · Covers %u",unsigned(refreshBooks),unsigned(refreshCovers));
+-    UITheme::drawCenteredText(renderer,screen,UI_10_FONT_ID,y,line);y+=lineHeight+gap;
++    size_t lists=refreshLists, count=refreshTotal, books=refreshBooks;
++#if CROSSINK_TAILNET_ORBIFY_MIRROR
++    if (state==State::Mirroring) { const auto s=OrbifyMirror::snapshot(); lists=s.done; count=s.total; books=s.books; }
++#endif
++    const auto counts=orbify::refresh::counts(lists,count,books);
++    LOG_INF("ORB","Refresh counts: %s",counts.c_str());
++    y += UITheme::drawCenteredWrappedText(renderer,text,UI_10_FONT_ID,y,counts.c_str(),2)+gap;
++    if (state!=State::Mirroring && refreshCovers) {
++      snprintf(line,sizeof(line),"%u covers saved",unsigned(refreshCovers));
++      UITheme::drawCenteredText(renderer,screen,UI_10_FONT_ID,y,line);y+=lineHeight+gap;
++    }
+     LOG_INF("ORB","Refresh progress: lists=%u/%u books=%u covers=%u",unsigned(refreshLists),unsigned(refreshTotal),unsigned(refreshBooks),unsigned(refreshCovers));
+   }
+   if (total > 0) {
+@@ -456,17 +488,27 @@ void BookOrbitHomeRefreshActivity::render(RenderLock&&) {
+   }
+ #if CROSSINK_TAILNET_ORBIFY_MIRROR
+   if (state == State::Mirroring) {
++    const bool terminal=OrbifyMirror::snapshot().terminalControls();
+     UITheme::drawCenteredWrappedText(renderer, text, UI_10_FONT_ID, y,
+-                                     "Press any button to go back: Full refresh continues on Home, in the catalog and while you read",
+-                                     3);
+-    // The one %: the content's top-right corner, under the header band.
++        terminal ? "Confirm: Start over · Back" : "Confirm: Cancel · Right: Start over · Back", 3);
++    const int actionY = screen.y + screen.height - 64;
++    const int columns=terminal?2:3;
++    for (int i=0; i<columns; ++i) {
++      const Rect button{screen.x+i*screen.width/columns, actionY, screen.width/columns, 64};
++      renderer.drawRect(button.x+2,button.y+2,button.width-4,button.height-4);
++      const char* label=terminal?(i==0?"Start over":"Back"):(i==0?"Cancel":i==1?"Start over":"Back");
++      UITheme::drawCenteredText(renderer,button,UI_10_FONT_ID,actionY+20,label);
++    }
++    LOG_INF("ORB","Refresh controls: %s",terminal?"Start over | Back":"Cancel | Start over | Back");
++    if (!OrbifyMirror::snapshot().finished) {
+     char badge[40];
+-    if (OrbifyMirror::snapshot().stopped()) snprintf(badge, sizeof(badge), "Stopped");
+-    else if (mirrorPaused) snprintf(badge, sizeof(badge), "Paused — no Wi-Fi");
+-    else orbify::mirror::badgeText(mirrorPercent, mirrorFinished, mirrorFailures, badge, sizeof(badge));
+-    const int badgeW =
+-        std::max(OrbifyRefreshBadge::badgeWidth(renderer), renderer.getTextWidth(SMALL_FONT_ID, badge));
+-    mirrorBadgeH = renderer.getLineHeight(SMALL_FONT_ID);
++    const auto snap=OrbifyMirror::snapshot();
++    if (snap.result == "Cancelled") snprintf(badge,sizeof(badge),"Cancelled");
++    else if (snap.stopped()) snprintf(badge,sizeof(badge),"Stopped");
++    else if (mirrorPaused) snprintf(badge,sizeof(badge),"%s",snap.failures?"Paused":"Waiting");
++    else orbify::mirror::badgeText(mirrorPercent,mirrorFinished,mirrorFailures,badge,sizeof(badge));
++    const int badgeW=std::max(OrbifyRefreshBadge::badgeWidth(renderer),renderer.getTextWidth(SMALL_FONT_ID,badge));
++    mirrorBadgeH=renderer.getLineHeight(SMALL_FONT_ID);
+     mirrorBadgeX = screen.x + screen.width - metrics.contentSidePadding - badgeW;
+     mirrorBadgeY = screen.y + metrics.topPadding + metrics.headerHeight + gap;
+     mirrorBadgeW = mirrorFinished ? 0 : badgeW;
+@@ -475,7 +517,8 @@ void BookOrbitHomeRefreshActivity::render(RenderLock&&) {
+     mirrorBadgeAt = millis();
+     LOG_INF("BookOrbit", "Home refresh: Full refresh badge '%s' at %d,%d %dx%d", badge, mirrorBadgeX, mirrorBadgeY,
+             badgeW, mirrorBadgeH);
+-    if (mirrorPopupUntil != 0) {
++    } else mirrorBadgeW=0;
++    if (mirrorPopupUntil != 0 && !OrbifyMirror::snapshot().finished) {
+       OrbifyRefreshBadge::drawStartPopup(renderer, mirrorPercent);
+       LOG_INF("BookOrbit", "Home refresh: Full refresh popup: about %u%%", mirrorPercent);
+     }
+diff --git a/src/activities/network/BookOrbitHomeRefreshActivity.h b/src/activities/network/BookOrbitHomeRefreshActivity.h
+index 900baa30..e6a2bb11 100644
+--- a/src/activities/network/BookOrbitHomeRefreshActivity.h
++++ b/src/activities/network/BookOrbitHomeRefreshActivity.h
+@@ -23,8 +23,8 @@
+  */
+ class BookOrbitHomeRefreshActivity final : public Activity {
+  public:
+-  BookOrbitHomeRefreshActivity(GfxRenderer& renderer, MappedInputManager& mappedInput)
+-      : Activity("BookOrbitHomeRefresh", renderer, mappedInput) {}
++  BookOrbitHomeRefreshActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, bool statusOnly = false)
++      : Activity("BookOrbitHomeRefresh", renderer, mappedInput), statusOnly(statusOnly) {}
+
+   void onEnter() override;
+   void loop() override;
+@@ -70,6 +70,7 @@ class BookOrbitHomeRefreshActivity final : public Activity {
+   int mirrorBadgeX = 0, mirrorBadgeY = 0, mirrorBadgeW = 0, mirrorBadgeH = 0;
+ #endif
+
++  bool statusOnly = false;
+   State state = State::Connecting;
+   bool scanPending = false;
+   bool refreshPending = false;
+diff --git a/src/activities/settings/BookOrbitSettingsActivity.cpp b/src/activities/settings/BookOrbitSettingsActivity.cpp
+index e14276b7..53b9eeb4 100644
+--- a/src/activities/settings/BookOrbitSettingsActivity.cpp
++++ b/src/activities/settings/BookOrbitSettingsActivity.cpp
+@@ -1,3 +1,4 @@
++#include "activities/network/BookOrbitHomeRefreshActivity.h"
+ #include "BookOrbitSettingsActivity.h"
+
+ #include <Arduino.h>
+@@ -381,6 +382,11 @@ void BookOrbitSettingsActivity::handleHomeSelection() {
+   // Full refresh: the Home's own sync boot runs it, with its progress on screen.
+   if (static_cast<int>(selectedIndex) == FULL_REFRESH_ROW) {
+     if (!BOOKORBIT_STORE.hasCredentials()) return;
++    if (!OrbifyMirror::recoveryPending() && (OrbifyMirror::requested() || OrbifyMirror::snapshot().active || OrbifyMirror::saved())) {
++      auto status = makeUniqueNoThrow<BookOrbitHomeRefreshActivity>(renderer, mappedInput, true);
++      if (status) activityManager.pushActivity(std::move(status));
++      return;
++    }
+     OrbifyMirror::request();
+     silentRestartToNetwork(NetworkBootTarget::BOOKORBIT_HOME_REFRESH);
+     return;
+diff --git a/src/components/themes/bookorbit/BookOrbitHomeUi.cpp b/src/components/themes/bookorbit/BookOrbitHomeUi.cpp
+index 6fda4457..d6dbf05d 100644
+--- a/src/components/themes/bookorbit/BookOrbitHomeUi.cpp
++++ b/src/components/themes/bookorbit/BookOrbitHomeUi.cpp
+@@ -89,12 +89,21 @@ void BookOrbitHomeUi::render(const HalDisplay::RefreshMode refreshMode) {
+   const Page page = stops.pageAt(pageIndexNow);
+   const int stop = showRing ? stops.selectedStopIndex(pageIndexNow) : -1;
+
++  bool headerChanged = false;
++#if CROSSINK_TAILNET_ORBIFY_MIRROR
++  const auto refreshStatus = OrbifyMirror::statusLine();
++  headerChanged = refreshStatus != paintedRefreshStatus;
++#endif
+   const bool samePage = painted && !repaintRequested && paintedPage == pageIndexNow;
+   if (samePage && refreshMode == HalDisplay::FAST_REFRESH && framebufferHash() == paintedHash) {
+     registerTouchTargets();
+-    if (stop == paintedStop) return;
+-    drawRing(paintedStop, false);
+-    drawRing(stop, true);
++    if (stop == paintedStop && !headerChanged) return;
++    if (stop != paintedStop) { drawRing(paintedStop, false); drawRing(stop, true); }
++    if (headerChanged) {
++      const auto& metrics = UITheme::getInstance().getMetrics();
++      renderer.fillRect(0, metrics.topPadding, renderer.getScreenWidth(),
++                        kTopBarHeight + UITheme::getTopStatusBarInset(renderer), false);
++    }
+     drawTopBar();
+     renderer.displayBuffer(HalDisplay::FAST_REFRESH);
+   } else {
+@@ -116,6 +125,9 @@ void BookOrbitHomeUi::render(const HalDisplay::RefreshMode refreshMode) {
+     if (auto* fontCache = renderer.getFontCacheManager()) fontCache->clearCache();
+   }
+
++#if CROSSINK_TAILNET_ORBIFY_MIRROR
++  paintedRefreshStatus = refreshStatus;
++#endif
+   painted = true;
+   repaintRequested = false;
+   paintedPage = pageIndexNow;
+@@ -170,15 +182,20 @@ void BookOrbitHomeUi::drawTopBar() const {
+       LOG_INF("HOME", "BookOrbit Home: refresh stopped: %s", refresh.result.c_str());
+     }
+   }
++  if (refresh.active && refresh.finished && !refresh.stopped()) {
++    const auto done = OrbifyMirror::statusLine();
++    renderer.drawText(SMALL_FONT_ID, BookOrbitHomeLayout::kMargin, metrics.topPadding + 4, done.c_str());
++  }
+   const int pending = OrbifyMirror::pendingPercent();
+   if (pending >= 0) {
+     char text[40];
+-    snprintf(text, sizeof(text), "Full refresh %d%%", pending);
++    if (refresh.paused) snprintf(text, sizeof(text), "%s", refresh.failures ? "Refresh paused; trying again" : "Waiting for your server");
++    else snprintf(text, sizeof(text), "Full refresh %d%%", pending);
+     renderer.drawText(SMALL_FONT_ID, BookOrbitHomeLayout::kMargin, metrics.topPadding + 4, text);
+-    static bool logged = false;
+-    if (!logged) {
+-      logged = true;
+-      LOG_INF("HOME", "BookOrbit Home: Full refresh %d%% in the header", pending);
++    static std::string logged;
++    if (logged != text) {
++      logged = text;
++      LOG_INF("HOME", "BookOrbit Home: %s in the header", text);
+     }
+   }
+ #endif
+diff --git a/src/components/themes/bookorbit/BookOrbitHomeUi.h b/src/components/themes/bookorbit/BookOrbitHomeUi.h
+index 4f300054..9f4f87c3 100644
+--- a/src/components/themes/bookorbit/BookOrbitHomeUi.h
++++ b/src/components/themes/bookorbit/BookOrbitHomeUi.h
+@@ -1,6 +1,7 @@
+ #pragma once
+
+ #include <HalDisplay.h>
++#include <CrossInkTailnetCuts.h>
+
+ #include <cstdint>
+ #include <string>
+@@ -79,6 +80,9 @@ class BookOrbitHomeUi final {
+   static std::string coverPath(const RecentBook& book, int width, int height);
+
+  private:
++#if CROSSINK_TAILNET_ORBIFY_MIRROR
++  std::string paintedRefreshStatus;
++#endif
+   BookOrbitHomePageContext pageContext() const;
+   void paintPage(Page page);
+   void drawTopBar() const;
+diff --git a/src/main.cpp b/src/main.cpp
+index a6a64fc5..da3fd1c6 100644
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -2702,11 +2702,13 @@ void loop() {
+   OrbifyWifi::tick(activityManager.isReaderActivity(), activityManager.isHomeActivity() || activityManager.isCurrentActivityNamed("BookOrbitCatalogBrowser"), activityManager.preventAutoSleep());
+   static unsigned lastRefreshPercent = 101;
+   static bool refreshWasFinished = false;
++  static std::string lastRefreshStatus;
+   static unsigned long refreshPaintAt = 0;
+   const auto refresh = OrbifyMirror::snapshot();
+-  if (refresh.active && (refresh.percent != lastRefreshPercent || refresh.finished != refreshWasFinished) &&
++  if (refresh.active && (refresh.percent != lastRefreshPercent || refresh.finished != refreshWasFinished || refresh.result != lastRefreshStatus) &&
+       activityManager.isHomeActivity() && (refresh.finished != refreshWasFinished || !refreshPaintAt ||
+       millis() - refreshPaintAt >= orbify::mirror::BADGE_REPAINT_MS)) {
++    lastRefreshStatus = refresh.result;
+     lastRefreshPercent = refresh.percent;
+     refreshWasFinished = refresh.finished;
+     refreshPaintAt = millis();
+diff --git a/src/network/BookOrbitCatalogClient.cpp b/src/network/BookOrbitCatalogClient.cpp
+index c01ce3cd..72b9651c 100644
+--- a/src/network/BookOrbitCatalogClient.cpp
++++ b/src/network/BookOrbitCatalogClient.cpp
+@@ -150,6 +150,10 @@ freeink::SecureHttpClient* catalogConnection() {
+ // cannot accidentally use the sync's smaller floor.
+ std::atomic<TaskHandle_t> s_lendingTask{nullptr};
+ bool catalogHeapReady(bool transfer = false) {
++  // The worker reserves the catalog's full PHY headroom before starting. Once
++  // transferring, use the established transfer floor as TLS consumes that reserve.
++  if (OrbifyMirror::catalogTask())
++    return transfer ? !OrbifyHeap::starved() : OrbifyHeap::roomForCatalog();
+   if (s_lendingTask.load() == xTaskGetCurrentTaskHandle())
+     return transfer ? !OrbifyHeap::starved() : OrbifyHeap::roomForRequest("Lent catalog");
+   return OrbifyHeap::roomForCatalog();
+@@ -492,7 +496,7 @@ bool BookOrbitCatalogClient::fetchBulk(const std::string& path, JsonDocument& ou
+ }
+ #endif
+
+-bool BookOrbitCatalogClient::fetchRootSections(std::vector<BookOrbitCatalogSection>& outSections) {
++bool BookOrbitCatalogClient::fetchRootSections(std::vector<BookOrbitCatalogSection>& outSections, const bool allowNetwork) {
+   outSections.clear();
+   if (!BOOKORBIT_STORE.hasCredentials()) return false;
+
+@@ -502,7 +506,7 @@ bool BookOrbitCatalogClient::fetchRootSections(std::vector<BookOrbitCatalogSecti
+     filter["sections"][0]["title"] = true;
+   };
+   JsonDocument doc(ORBIFY_CATALOG_JSON_ALLOCATOR);
+-  if (!fetchJson(url, buildFilter, doc)) return false;
++  if (!fetchJson(url, buildFilter, doc, allowNetwork)) return false;
+
+   for (JsonObjectConst section : doc["sections"].as<JsonArrayConst>()) {
+     const char* id = section["section"] | "";
+diff --git a/src/network/BookOrbitCatalogClient.h b/src/network/BookOrbitCatalogClient.h
+index 1254beaa..485e0063 100644
+--- a/src/network/BookOrbitCatalogClient.h
++++ b/src/network/BookOrbitCatalogClient.h
+@@ -205,7 +205,7 @@ class BookOrbitCatalogClient {
+   static void closeBootSession(const char* why);
+
+   /** Fetch the catalog root sections list. Returns false on any failure. */
+-  static bool fetchRootSections(std::vector<BookOrbitCatalogSection>& outSections);
++  static bool fetchRootSections(std::vector<BookOrbitCatalogSection>& outSections, bool allowNetwork = true);
+
+   /**
+    * Fetch the root sections' entry counts. The facet counts come from the server

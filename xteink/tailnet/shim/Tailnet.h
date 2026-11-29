@@ -66,6 +66,8 @@ bool tailnet_wait_connected_for(const char* what, uint32_t timeout_ms);
 // map instead, and runs one more if the peer's tunnel does not come up).
 // Tried once per peer per WiFi session. Blocks up to about 2 x timeout_ms.
 bool tailnet_ensure_peer(uint32_t ip, uint32_t timeout_ms);
+// Unlike ensure_peer, true proves the server tunnel is up. Worker-only bounded poll.
+bool tailnet_peer_ready(uint32_t ip, uint32_t timeout_ms);
 
 // Diagnostics for the Tailscale screen.
 typedef struct {

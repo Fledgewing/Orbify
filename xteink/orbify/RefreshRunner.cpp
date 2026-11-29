@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "RefreshRunner.h"
+#include "core/RefreshStatus.h"
 #if CROSSINK_TAILNET_ORBIFY_MIRROR
 #include <Arduino.h>
 #include <HalStorage.h>
@@ -19,6 +20,9 @@
 #include <mutex>
 
 #include "CacheStore.h"
+#include "BookOrbitCredentialStore.h"
+#include "network/HttpRedirectPolicy.h"
+#include "Tailnet.h"
 #include "BookOrbitHomeStore.h"
 #include "BulkCatalog.h"
 #include "CopyRefresh.h"
@@ -35,7 +39,7 @@ constexpr const char* CHECKPOINT = "/.crosspoint/orbify/walk.state";
 constexpr const char* RESULT = "/.crosspoint/orbify/walk.result";
 constexpr const char* REQUEST = "/.crosspoint/orbify/mirror.request";
 std::atomic<bool> running{false}, stopping{false}, fresh{false}, sleeping{false}, terminalThisBoot{false};
-std::atomic<bool> incrementalRequested{false}, quiet{false};
+std::atomic<bool> incrementalRequested{false}, quiet{false}, cancelling{false};
 std::atomic<unsigned long> retryAt{0}, requestCount{0};
 std::atomic<TaskHandle_t> workerTask{nullptr};
 std::mutex stateMutex;
@@ -91,7 +95,84 @@ bool write(const char* path, const std::string& text) {
 std::string read(const char* path) {
   char text[512]{};Storage.readFileToBuffer(path,text,sizeof(text));return text;
 }
-bool stop() { return stopping.load() || fresh.load() || OrbifyHeap::starved(); }
+bool interrupted() { return stopping.load() || fresh.load(); }
+bool stop() { return interrupted() || OrbifyHeap::starved(); }
+std::string clockText(time_t at) {
+  if (at < 1700000000) return "";
+  char text[24]; tm local{}; localtime_r(&at, &local);
+  strftime(text, sizeof(text), "%H:%M", &local); return text;
+}
+void publish(const std::string& result, bool paused = false, bool failed = false) {
+  unsigned percent;
+  {
+    std::lock_guard<std::mutex> lock(stateMutex);
+    if (stopping.load()) return;
+    state.active = !quiet.load(); state.paused = paused; state.result = result;
+    state.failures = failed ? 1 : 0; percent = state.percent;
+  }
+  // UI snapshots never wait for the SD card's sync while holding this mutex.
+  write("/.crosspoint/orbify/refresh.status", result);
+  LOG_INF("ORB", "Full refresh state: %s (%u%%)", result.c_str(), percent);
+}
+void retryLater(const char* reason) {
+  retryAt.store(millis() + 60000);
+  write("/.crosspoint/orbify/refresh.retry", std::to_string(time(nullptr)+60));
+  const char* words = std::string(reason).find("marker") != std::string::npos || std::string(reason).find("worker") != std::string::npos
+      ? "busy saving your library" : "can't reach your server";
+  const auto at = clockText(time(nullptr)+60);
+  publish(std::string("Paused: ") + words + (at.empty() ? ". Trying again soon" : ". Trying again at " + at), true, true);
+  LOG_INF("ORB", "Full refresh retry reason: %s", reason);
+  std::lock_guard<std::mutex> lock(stateMutex);
+  state.retryAt = time(nullptr) > 1700000000 ? time(nullptr)+60 : 0;
+}
+// Resolving/bringing up the server route belongs to the worker, before the
+// catalog's stricter heap guard. Wi-Fi association is not a tailnet route.
+bool routeReady() {
+#ifdef SIMULATOR
+  static const auto began = millis();
+  if (const char* delay = std::getenv("ORBIFY_SIM_ROUTE_DELAY_MS"))
+    return millis()-began >= strtoul(delay, nullptr, 10);
+  return WiFi.status() == WL_CONNECTED;
+#else
+  if (WiFi.status() != WL_CONNECTED) return false;
+  HttpRedirectPolicy::Url url;
+  if (!HttpRedirectPolicy::parseUrl(BOOKORBIT_STORE.getBaseUrl(), url)) return false;
+  IPAddress address;
+  if (!WiFi.hostByName(url.host.c_str(), address)) return false;
+  const uint32_t ip = (uint32_t(address[0])<<24) | (uint32_t(address[1])<<16) |
+                      (uint32_t(address[2])<<8) | address[3];
+  if ((ip & 0xffc00000u) != 0x64400000u) return true;
+  if (tailnet_status() != TAILNET_CONNECTED) return false;
+  // ensure_peer repairs a missing priority peer; peer_ready also proves tunnel readiness.
+  return tailnet_ensure_peer(ip, 1000) && tailnet_peer_ready(ip, 1000);
+#endif
+}
+bool readyForRequest() {
+  const auto began = millis();
+  const char* previous = nullptr;
+  while (!interrupted() && millis()-began < 60000) {
+    const bool route = routeReady();
+    if (interrupted()) return false;
+    bool heap = false;
+    if (route) {
+#ifdef SIMULATOR
+      const char* delay = std::getenv("ORBIFY_SIM_HEAP_DELAY_MS");
+      heap = (!delay || millis()-began >= strtoul(delay,nullptr,10)) && OrbifyHeap::roomForCatalog();
+#else
+      heap = OrbifyHeap::roomForCatalog();
+#endif
+    }
+    if (route && heap) {
+      { std::lock_guard<std::mutex> lock(stateMutex); state.progressBegan = millis(); state.progressStart = state.percent; }
+      publish("Running"); return true;
+    }
+    const char* message = route ? "Waiting for memory" : "Waiting for network";
+    if (message != previous) { publish(message, true); previous = message; }
+    delay(250);
+  }
+  if (!interrupted()) retryLater(previous && std::string(previous)=="Waiting for memory" ? "low memory" : "network unavailable");
+  return false;
+}
 void runTask() {
   const unsigned long began = millis();
   // Survives power loss and panics, unlike an in-memory running flag. An ordinary
@@ -99,9 +180,7 @@ void runTask() {
   const auto start = attempt.begin();
   if (start == ResumedWork::Start::Exhausted) { quarantine(); return; }
   if (start == ResumedWork::Start::StorageError) {
-    retryAt.store(millis() + 60000);
-    std::lock_guard<std::mutex> lock(stateMutex);
-    state.active = requested(); state.paused = true;
+    retryLater("cannot save worker marker");
     LOG_ERR("ORB", "Full refresh: cannot save worker marker; request retained, retrying later");
     return;
   }
@@ -111,12 +190,17 @@ void runTask() {
 #endif
   workerTask.store(xTaskGetCurrentTaskHandle());
   requestCount.store(0);
+  { std::lock_guard<std::mutex> lock(stateMutex);
+    state.active = requested(); state.finished = false;
+    state.percent = std::max(state.percent, static_cast<unsigned>(strtoul(read(CHECKPOINT).c_str(),nullptr,10)));
+  }
   const bool reset = fresh.exchange(false);
   quiet.store(!requested());
   incrementalRequested.store(false);
   if (reset) {
     Storage.remove(CHECKPOINT);
     Storage.remove(RESULT);
+    std::lock_guard<std::mutex> lock(stateMutex); state.percent = 0;
   }
   // Retire the previous exhaustive walk's queue, never its published catalog.
   if(Storage.exists("/.crosspoint/orbify/walk")) {
@@ -133,16 +217,32 @@ void runTask() {
   }
   {
     OrbifyWifi::Hold radio(OrbifyWifi::Owner::Refresh);
-    if (!OrbifyWifi::connect("refresh", &stop)) {
-      std::lock_guard<std::mutex> lock(stateMutex); state.active = !quiet.load(); state.paused = true;
-      retryAt.store(millis()+60000); return;
+    publish("Waiting for network", true);
+    if (!OrbifyWifi::connect("refresh", &interrupted)) {
+      if (!interrupted()) retryLater("Wi-Fi unavailable");
+      return;
     }
+    if (!readyForRequest()) return;
     OrbifyCache::ScopedMode full(orbify::cache::Mode::Full);
     BookOrbitCatalogClient::Session session;
     const bool ok = OrbifyBulk::refresh(reset,&stop,[](unsigned p) {
-      std::lock_guard<std::mutex> lock(stateMutex);
-      state.active = !quiet.load(); state.percent = std::max(state.percent,p); state.paused = false;
+      if (interrupted()) return;
+      unsigned percent;
+      {
+        std::lock_guard<std::mutex> lock(stateMutex);
+        if (interrupted()) return;
+        state.active = !quiet.load(); state.percent = std::max(state.percent,p);
+        state.paused = false; state.failures = 0; state.result = "Running";
+        percent = state.percent;
+      }
+      static unsigned saved = 101;
+      if (saved != percent) {
+        saved = percent;
+        write(CHECKPOINT, std::to_string(percent));
+        LOG_INF("ORB", "Full refresh progress: %u%%", percent);
+      }
     }, !quiet.load());
+    if (interrupted()) return;
     if(ok) {
       // A normal refresh can repair a quarantined catalog too. Retire the
       // durable warning only after the replacement catalog is published.
@@ -158,7 +258,7 @@ void runTask() {
       write("/.crosspoint/orbify/mirror.state",std::to_string(now>1700000000?now:0)+"\t"+OrbifyCopyRefresh::libraryVersion()+"\n");
       write(RESULT,"Done");Storage.remove(REQUEST);terminalThisBoot.store(true);
       LOG_INF("ORB","Full refresh: Done");LOG_INF("ORB","Mirror: saved for offline");
-      std::lock_guard<std::mutex> lock(stateMutex);state.active=true;state.finished=true;state.percent=100;state.result="Done";
+      std::lock_guard<std::mutex> lock(stateMutex);state.active=true;state.finished=true;state.percent=100;state.result="Full refresh done" + (clockText(time(nullptr)).empty() ? "" : " at " + clockText(time(nullptr)));
       } else {terminalThisBoot.store(true);}
     } else {
       const auto terminal=OrbifyCache::storageStop();
@@ -167,8 +267,7 @@ void runTask() {
         LOG_INF("ORB","%s",result.c_str());
         std::lock_guard<std::mutex> lock(stateMutex);state.finished=true;state.result=result;state.failures=1;
       } else {
-        if(OrbifyHeap::starved()) LOG_INF("ORB","Full refresh: waiting for heap");
-        std::lock_guard<std::mutex> lock(stateMutex);state.paused=true;retryAt.store(millis()+60000);
+        if (!interrupted()) retryLater(OrbifyHeap::starved() ? "low memory" : "network or server error");
       }
     }
     LOG_INF("ORB","Full refresh worker: ok=%d requests=%lu elapsedMs=%lu",ok,requestCount.load(),millis()-began);
@@ -181,8 +280,20 @@ void runTask() {
 void task(void*) {
   runTask();
   workerTask.store(nullptr);
-  running.store(false);  // leave this scope first: FreeRTOS deletion does not unwind C++
-                         // locals
+  {
+    std::lock_guard<std::mutex> lock(stateMutex);
+    if (cancelling.exchange(false)) {
+      // Serialize the last result write with Cancel observing running=false.
+      // Transport/callbacks have drained; only one writer owns the SD temp file.
+      Storage.remove(REQUEST); write(RESULT, "Cancelled");
+      state.active = true; state.finished = true; state.paused = false; state.failures = 0; state.result = "Cancelled";
+    } else if (fresh.load()) {
+      // Start over can arrive just as the previous generation publishes.
+      write(REQUEST, "1\n"); terminalThisBoot.store(false); retryAt.store(0);
+      state = Snapshot{}; state.active = true;
+    }
+    running.store(false);  // All RAII work from runTask has unwound.
+  }
 #ifdef SIMULATOR
   vTaskDelete(nullptr);
 #else
@@ -262,12 +373,37 @@ bool requestIncremental() {
   incrementalRequested.store(true);terminalThisBoot.store(false);retryAt.store(0);sleeping.store(false);
   return true;
 }
+std::string statusLine() {
+  const auto s = snapshot();
+  if (s.result == "Running" || (s.result.empty() && s.active))
+    return orbify::refresh::running(s.percent, s.progressBegan ? millis()-s.progressBegan : 0,
+                                    s.percent > s.progressStart ? s.percent-s.progressStart : 0);
+  if (s.result.find("Waiting") == 0) return "Waiting for your server";
+  if (s.result.find("Stopped at ") == 0) return "Paused: not enough space. Start over when space is available";
+  return s.result;
+}
+void cancel() {
+  cancelling.store(true);
+  fresh.store(false);
+  stopping.store(true);
+  incrementalRequested.store(false); terminalThisBoot.store(true);
+  std::lock_guard<std::mutex> lock(stateMutex);
+  Storage.remove(REQUEST);
+  state.active = true; state.finished = true; state.paused = false;
+  state.failures = 0; state.result = "Cancelled";
+  if (!running.load()) { cancelling.store(false); write(RESULT, "Cancelled"); }
+}
 void freshRequest() {
+  cancelling.store(false);
+  { std::lock_guard<std::mutex> lock(stateMutex); write(REQUEST, "1\n"); }
+  if (running.load()) { fresh.store(true); return; }
+  Storage.remove("/.crosspoint/orbify/refresh.status");
   attempt.complete();
   bootAttempt.complete();
   Storage.remove(CRASHED);
   fresh.store(true);
   terminalThisBoot.store(false);
+  Storage.remove("/.crosspoint/orbify/refresh.retry");
   retryAt.store(0);
   sleeping.store(false);
   std::lock_guard<std::mutex> lock(stateMutex);
@@ -279,6 +415,20 @@ void service() {
   reap();
   if (taskHandle) return;
 #endif
+  static bool restored = false;
+  if (!restored && Storage.ready()) {
+    restored = true;
+    if (requested()) {
+      const auto at = strtoul(read("/.crosspoint/orbify/refresh.retry").c_str(),nullptr,10);
+      const auto now = time(nullptr);
+      if (now > 1700000000 && at > now && at-now <= 60) retryAt.store(millis()+(at-now)*1000);
+      std::lock_guard<std::mutex> lock(stateMutex);
+      state.active = true; state.result = read("/.crosspoint/orbify/refresh.status");
+      state.percent = strtoul(read(CHECKPOINT).c_str(),nullptr,10);
+      state.paused = state.result.find("Waiting") == 0 || state.result.find("Paused") == 0;
+      state.failures = state.result.find("Paused") == 0 ? 1 : 0;
+    }
+  }
   static bool recoveryChecked = false;
   if (!recoveryChecked && Storage.ready()) {
     recoveryChecked = true;
@@ -306,16 +456,25 @@ void service() {
       loadedResult = true;
       const auto result = read(RESULT);
       std::lock_guard<std::mutex> lock(stateMutex);
-      if (!state.active && result.find("Stopped at ") == 0) {
-        state.result = result;
+      if (!state.active && (result.find("Stopped at ") == 0 || result == "Done" || result == "Cancelled")) {
+        state.result = result == "Done" ? "Full refresh done" + (clockText(OrbifyMirror::savedAt()).empty() ? "" : " at " + clockText(OrbifyMirror::savedAt())) : result;
+        if (result == "Done") state.percent = 100;
         state.finished = true;
         state.active = true;
       }
     }
     return;
   }
+  if (fresh.load() && !requested()) write(REQUEST, "1\n");
   if (incrementalRequested.load() && !requested() && WiFi.status()!=WL_CONNECTED) return;
-  if (!OrbifyHeap::roomForRequest("Full refresh worker")) return;
+  if (!OrbifyHeap::roomForRequest("Full refresh worker")) {
+    publish("Waiting for memory", true); retryAt.store(millis()+1000); return;
+  }
+  // The upstream lazy store marks its load attempted before populating fields;
+  // it is not a cross-task initialization barrier. Load on the main task before
+  // the worker and Home can ask for the account concurrently. Otherwise Home
+  // can wire the sync tile as an account-less Library action until reopened.
+  (void)BOOKORBIT_STORE.hasCredentials();
   running.store(true);
   stopping.store(false);
   // This task can reach flash writes (Wi-Fi PHY / Tailscale peer NVS).
@@ -330,7 +489,7 @@ void service() {
                                            MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
   if (created != pdPASS) {
     running.store(false);
-    retryAt.store(millis() + 60000);
+    retryLater("cannot start worker");
     LOG_ERR("ORB", "Full refresh: couldn't start worker; request retained");
   }
 }
@@ -345,6 +504,9 @@ void credentialsChanging() {
   Storage.remove(CHECKPOINT);
   Storage.remove(RESULT);
   Storage.remove("/.crosspoint/orbify/mirror.state");
+  Storage.remove("/.crosspoint/orbify/refresh.status");
+  Storage.remove("/.crosspoint/orbify/refresh.retry");
+  Storage.remove("/.crosspoint/orbify/mirror.view");
   terminalThisBoot.store(true);incrementalRequested.store(false);
   std::lock_guard<std::mutex> lock(stateMutex);
   state = Snapshot{};

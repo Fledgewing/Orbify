@@ -40,6 +40,7 @@ void tailnet_logout(void) {}
 bool tailnet_wait_connected(uint32_t) { return false; }
 bool tailnet_wait_connected_for(const char*, uint32_t) { return false; }
 bool tailnet_ensure_peer(uint32_t, uint32_t) { return false; }
+bool tailnet_peer_ready(uint32_t, uint32_t) { return false; }
 void tailnet_get_diag(tailnet_diag_t* out) {
   if (out) memset(out, 0, sizeof(*out));
 }

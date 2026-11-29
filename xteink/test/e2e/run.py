@@ -167,6 +167,144 @@ def mirror_urls(ctx: Context, tmp: Path) -> None:
 
 
 
+@scenario(*X4S)
+def full_refresh_route_heap_states(ctx: Context, tmp: Path) -> None:
+    """No request before a delayed route AND heap; batches, Done, and re-open are honest."""
+    card = ctx.card(tmp)
+    card.theme(UI_THEME_BOOKORBIT)
+    folder = card.crosspoint / "orbify"
+    folder.mkdir(exist_ok=True)
+    (folder / "mirror.request").write_text("1\n")
+    ctx.faults([{"match": {"path": "/plugin/catalog/"}, "action": "delay", "ms": 200}])
+    run = ctx.sim.run(card, "waiting-running-done", script="50000:QUIT", timeout_s=65,
+        boot_target=NetworkBootTarget.HOME_REFRESH,
+        env={"ORBIFY_SIM_ROUTE_DELAY_MS": "10000", "ORBIFY_SIM_HEAP_DELAY_MS": "16000"},
+        screenshots={6000: "waiting-network", 14000: "waiting-memory", 22000: "running", 45000: "done"})
+    network = after(run.output, "Full refresh state: Waiting for network")
+    after(network, "Full refresh state: Waiting for memory")
+    running = after(network, "Full refresh state: Running")
+    assert not re.search(r"\[HTTP\].*GET:", network[:network.index("Full refresh state: Running")]), "HTTP before readiness"
+    after(running, "Full refresh: Done")
+    after(run.output, "Refresh status: Waiting for your server")
+    assert re.search(r"Refresh status: Full refresh · \d+%",run.output)
+    assert re.search(r"Refresh status: Full refresh done at \d{2}:\d{2}(?!:)",run.output)
+    after(run.output,"Refresh controls: Cancel | Start over | Back")
+    terminal=after(run.output,"Refresh status: Full refresh done")
+    after(terminal,"Refresh controls: Start over | Back")
+    assert "Refresh controls: Cancel" not in terminal
+    assert dark_pixels((card.root / "shots/done.bmp").read_bytes(),20,110,430,90)==0,"terminal badge/popup repeats Done"
+    counts=re.findall(r"Refresh counts: (.*)",run.output)
+    assert counts and all(re.fullmatch(r"\d+ of \d+ lists · \d+ books saved",v) for v in counts),counts
+    statuses=re.findall(r"Refresh status: (.*)",run.output)
+    assert not any(re.search(r"memory|heap|\d{2}:\d{2}:\d{2}",v,re.I) for v in statuses),statuses
+    pcts = [int(v) for v in re.findall(r"Full refresh progress: (\d+)%", run.output)]
+    assert pcts and pcts == sorted(pcts) and any(0 < p < 100 for p in pcts), pcts
+    before = len(ctx.requests())
+    # Reopen the same status view after completion: no new marker/generation/request.
+    (folder / "mirror.view").write_text("1\n")
+    done = ctx.sim.run(card, "reopen-done", script="7000:QUIT", timeout_s=12,
+        boot_target=NetworkBootTarget.HOME_REFRESH, screenshots={5000: "reopen-done"})
+    assert "Full refresh worker:" not in done.output
+    assert len(ctx.requests()) == before
+    assert not (folder / "mirror.request").exists()
+    after(done.output,"Refresh status: Full refresh done")
+
+
+@scenario("x4-pro")
+def full_refresh_home_failure_state(ctx: Context, tmp: Path) -> None:
+    """Home repaints Waiting/Failed transitions even while percent stays zero."""
+    card = ctx.card(tmp)
+    card.theme(UI_THEME_BOOKORBIT)
+    folder = card.crosspoint / "orbify"
+    folder.mkdir(exist_ok=True)
+    (folder / "mirror.request").write_text("1\n")
+    ctx.faults([{"match": {"path": "/plugin/catalog/manifest"}, "action": "status", "status": 503, "times": 2}])
+    run = ctx.sim.run(card, "home-failed", script="12000:QUIT", timeout_s=20, screenshots={9000: "home-failed"})
+    after(run.output, "Full refresh state: Paused:")
+    after(run.output, "BookOrbit Home: Refresh paused; trying again in the header")
+    assert (folder / "mirror.request").exists()
+
+
+@scenario("x4-pro")
+def full_refresh_reopen_active(ctx: Context, tmp: Path) -> None:
+    """Two Home holds attach to one waiting worker; Back never reboots it."""
+    card = ctx.card(tmp)
+    card.theme(UI_THEME_BOOKORBIT)
+    sx, sy = home_tile(ctx.sim.run(card, "layout", script="3000:QUIT", timeout_s=10).output, "sync")
+    folder = card.crosspoint / "orbify"
+    folder.mkdir(exist_ok=True)
+    (folder / "mirror.request").write_text("1\n")
+    run = ctx.sim.run(card, "reopen-active", timeout_s=26,
+        script=f"3000:TAP:{sx},{sy},1300;8000:BACK:150;10000:TAP:{sx},{sy},1300;15000:CONFIRM:150;20000:QUIT",
+        env={"ORBIFY_SIM_ROUTE_DELAY_MS": "60000"},
+        screenshots={6000: "active-first-open", 13000: "active-reopen", 18000: "active-cancelled"})
+    assert run.output.count("Entering activity: BookOrbitHomeRefresh") == 2, "did not reopen the status view"
+    assert "Entering activity: Library" not in run.output,"account load raced Home tile actions"
+    assert run.output.count("Wi-Fi hold + refresh") == 1, "reopen restarted the worker"
+    assert "Full refresh: reboot notice suppressed" not in run.output, "reopen rebooted"
+    assert not ctx.requests(), "waiting worker made an HTTP request"
+    assert not (folder / "mirror.request").exists(), "Cancel retained the request"
+
+
+@scenario(*X4S)
+def full_refresh_cancel_transfer(ctx: Context, tmp: Path) -> None:
+    """Start over and Cancel during HTTP cannot be overwritten by a late callback."""
+    card = ctx.card(tmp)
+    card.theme(UI_THEME_BOOKORBIT)
+    folder = card.crosspoint / "orbify"
+    folder.mkdir(exist_ok=True)
+    (folder / "mirror.request").write_text("1\n")
+    ctx.faults([{"match": {"path": "/plugin/catalog/"}, "action": "delay", "ms": 2000}])
+    run = ctx.sim.run(card, "cancel-transfer", script="4000:RIGHT:150;8000:CONFIRM:150;14000:QUIT", timeout_s=22,
+        boot_target=NetworkBootTarget.HOME_REFRESH, screenshots={12000: "transfer-cancelled"})
+    assert run.output.count("Wi-Fi hold + refresh") == 2, "Start over did not replace the active worker"
+    assert not (folder / "mirror.request").exists()
+    assert (folder / "walk.result").read_text() == "Cancelled"
+    assert "Full refresh: Done" not in run.output
+    before = len(ctx.requests())
+    (folder / "mirror.view").write_text("1\n")
+    reopened = ctx.sim.run(card, "cancelled-reopen", script="6000:QUIT", timeout_s=12,
+        boot_target=NetworkBootTarget.HOME_REFRESH, screenshots={4000: "cancelled-reopen"})
+    terminal=after(reopened.output,"Refresh status: Cancelled")
+    after(terminal,"Refresh controls: Start over | Back")
+    assert "Refresh controls: Cancel" not in terminal
+    assert dark_pixels((card.root / "shots/cancelled-reopen.bmp").read_bytes(),20,110,430,90)==0,"terminal badge/popup repeats Cancelled"
+    assert len(ctx.requests()) == before and not (folder / "mirror.request").exists()
+
+
+@scenario(*X4S)
+def full_refresh_failure_retry_cancel(ctx: Context, tmp: Path) -> None:
+    """Transport failure names a retry time; reopening/canceling never creates a fresh run."""
+    card = ctx.card(tmp)
+    card.theme(UI_THEME_BOOKORBIT)
+    folder = card.crosspoint / "orbify"
+    folder.mkdir(exist_ok=True)
+    (folder / "mirror.request").write_text("1\n")
+    ctx.faults([{"match": {"path": "/plugin/catalog/manifest"}, "action": "status", "status": 503, "times": 2}])
+    run = ctx.sim.run(card, "failed-retrying", script="95000:QUIT", timeout_s=110,
+        boot_target=NetworkBootTarget.HOME_REFRESH,
+        screenshots={15000: "failed-retrying", 85000: "retry-done"})
+    failure = after(run.output, "Full refresh state: Paused:")
+    assert re.search(r"Paused: can't reach your server\. Trying again at \d{2}:\d{2}(?!:)",failure)
+    after(failure, "Full refresh: Done")
+    assert run.output.count("Full refresh worker:") == 2
+    # Explicit Cancel stops a waiting worker, retains the published generation.
+    generation = (card.crosspoint / "orbify-catalog/bulk/active").read_bytes()
+    (folder / "mirror.request").write_text("1\n")
+    canceled = ctx.sim.run(card, "cancel-wait", script="9000:CONFIRM:150;14000:QUIT", timeout_s=20,
+        boot_target=NetworkBootTarget.HOME_REFRESH,
+        env={"ORBIFY_SIM_ROUTE_DELAY_MS": "60000"}, screenshots={12000: "cancelled"})
+    assert not (folder / "mirror.request").exists()
+    assert (card.crosspoint / "orbify-catalog/bulk/active").read_bytes() == generation
+    assert (folder / "walk.result").read_text() == "Cancelled"
+    # Only the explicit Start over control creates another generation.
+    (folder / "mirror.view").write_text("1\n")
+    restarted = ctx.sim.run(card, "explicit-start-over", script="6000:RIGHT:150;25000:QUIT", timeout_s=32,
+        boot_target=NetworkBootTarget.HOME_REFRESH, screenshots={20000: "start-over-done"})
+    after(restarted.output, "Full refresh: Done")
+    assert not (folder / "mirror.request").exists()
+
+
 @scenario("x4-pro")
 def full_refresh_large_catalog(ctx: Context, tmp: Path) -> None:
     """Thousands of books through the real worker, HTTP parser and SD adapter.
@@ -415,13 +553,21 @@ def full_refresh_marker_io_is_not_crash(ctx: Context, tmp: Path) -> None:
     bulk = card.crosspoint / "orbify-catalog/bulk"
     pointer = (bulk / "active").read_bytes()
     (folder / "mirror.request").write_text("1\n")
+    retry_deadline = None
     for boot in range(3):
         failed = ctx.sim.run(card, f"io-unavailable-{boot}", script="5000:QUIT", timeout_s=15,
                              boot_target=NetworkBootTarget.HOME_REFRESH,
                              env={**SDFAT, "ORBIFY_SIM_MARKER_IO_ERROR": "1"})
         assert failed.returncode == 0
         after(failed.output, "cannot save boot marker; request and saved catalog kept")
-        after(failed.output, "cannot save worker marker; request retained")
+        if boot == 0:
+            after(failed.output, "cannot save worker marker; request retained")
+            retry_deadline = int((folder / "refresh.retry").read_text())
+            assert retry_deadline > time.time(), "marker failure did not retain a retry deadline"
+        else:
+            assert "cannot save worker marker; request retained" not in failed.output, "reopen bypassed retry backoff"
+            assert int((folder / "refresh.retry").read_text()) == retry_deadline
+            assert retry_deadline > time.time(), "the scripted reopen outlasted its retry window"
         assert "crash breaker" not in failed.output
         assert (bulk / "active").read_bytes() == pointer
         assert (folder / "mirror.request").exists()
@@ -950,6 +1096,98 @@ def home_refresh_completion_stamp(ctx: Context, tmp: Path) -> None:
 
 
 @scenario("x4-pro")
+def catalog_loading_during_refresh(ctx: Context, tmp: Path) -> None:
+    """A real cache miss paints Loading while the separate refresh worker waits."""
+    card = ctx.card(tmp)
+    cx, cy, _, _ = open_catalog(ctx, card)
+    folder = card.crosspoint / "orbify"
+    folder.mkdir(exist_ok=True)
+    (folder / "mirror.request").write_text("1\n")
+    ctx.faults([{"match": {"path": "/plugin/catalog/books$", "query": {"readStatus": "reading"}},
+                 "action": "delay", "ms": 5000}])
+    run = ctx.sim.run(card, "loading-miss", timeout_s=26, quit_after_sync=False,
+        script=f"3000:SWIPE:0.8,0.5,0.2,0.5,250;4500:TAP:{cx},{cy};6500:CONFIRM:100;18000:QUIT",
+        env={"ORBIFY_SIM_ROUTE_DELAY_MS": "60000", "ORBIFY_SIM_LOADING_SHOT": str(card.root / "shots/loading.bmp")},
+        screenshots={15000: "loaded"})
+    after(run.output, "Full refresh state: Waiting for network")
+    after(run.output, "Catalog blocking paint: Loading…")
+    # Actual rendered pixels, not a timer capture of the preceding/following list.
+    shot=(card.root / "shots/loading.bmp").read_bytes()
+    assert dark_pixels(shot,140,370,210,70)>150,"Loading text has no ink in the body"
+    assert (ctx.artifacts / "loading.png").exists(), "Loading frame was not captured"
+    assert any(e["query"].get("readStatus") == "reading" for e in ctx.requests()), "no real cache miss"
+
+
+@scenario("x4-pro")
+def full_refresh_saved_pages_zero_http(ctx: Context, tmp: Path) -> None:
+    """After Done, never-visited book page 5 and facet page 3 are SD-only with saved Wi-Fi available."""
+    import importlib.util
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    from urllib.parse import urlsplit
+    spec=importlib.util.spec_from_file_location("bulk_fixture",ROOT / "xteink/test/bulk_bench.py")
+    module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
+    catalog=module.Catalog(180,0)  # 90 EPUBs: five 20-row browser pages.
+    class Handler(BaseHTTPRequestHandler):
+        protocol_version="HTTP/1.1"
+        def do_GET(self):
+            catalog.requests.append(self.path)
+            try: body=json.dumps(catalog.response(self.path)).encode();code=200
+            except Exception as error: body=json.dumps({"error":str(error)}).encode();code=500
+            self.send_response(code);self.send_header("Content-Length",str(len(body)));self.end_headers();self.wfile.write(body)
+        def log_message(self,*_): pass
+    server=ThreadingHTTPServer((urlsplit(kit.PROXY).hostname,0),Handler)
+    threading.Thread(target=server.serve_forever,daemon=True).start()
+    try:
+        url=urlsplit(kit.PROXY)._replace(netloc=f"{server.server_address[0]}:{server.server_address[1]}").geturl()
+        card=SdCard(tmp,url,ctx.manifest["kosync"])
+        card.theme(UI_THEME_BOOKORBIT);card.settings["libraryListExpanded"]=0;card.save()
+        folder=card.crosspoint / "orbify";folder.mkdir(exist_ok=True)
+        (folder / "mirror.request").write_text("1\n")
+        full=ctx.sim.run(card,"complete",script="90000:QUIT",timeout_s=100,
+            env={"ORBIFY_SIM_QUIT_BULK_DONE":"1"})
+        after(full.output,"Full refresh: Done")
+        before=len(catalog.requests)
+        downs=lambda at,n:";".join(f"{at+i*240}:DOWN:100" for i in range(n))
+        run=ctx.sim.run(card,"saved-pages-online",boot_target=NetworkBootTarget.CATALOG,timeout_s=55,
+            script="6000:DOWN:100;6500:CONFIRM:100;"+downs(7500,89)+
+                   ";30000:BACK:100;31500:DOWN:100;32000:DOWN:100;32500:CONFIRM:100;"+downs(34000,49)+";48000:QUIT",
+            screenshots={28500:"saved-book-page-5",31000:"saved-root",46500:"saved-facet-page-3"})
+        after(run.output,"Listing page 5 from cache")
+        after(run.output,"Listing page 3 from cache")
+        assert len(catalog.requests)==before,"a completed catalog page attempted HTTP"
+        # This deliberately forced network boot may say Checking WiFi before opening
+        # the saved root. It must never paint a Loading frame for a catalog miss.
+        assert "Catalog blocking paint: Loading" not in run.output,"saved page showed Loading"
+        (ctx.artifacts / "saved-page-requests.json").write_text(json.dumps(catalog.requests[before:]))
+        after(run.output,"Screen open: catalog root")
+        after(run.output,"Screen open: facets")
+    finally:
+        server.shutdown();server.server_close()
+
+
+@scenario("x4-pro")
+def catalog_reopen_latency(ctx: Context, tmp: Path) -> None:
+    """Repeated root/list opens use SD even after the session-list files are cleared."""
+    card = ctx.card(tmp)
+    cx, cy, _, _ = open_catalog(ctx, card)
+    (card.crosspoint / "wifi.json").unlink(missing_ok=True)
+    ctx.faults("offline")
+    before = len(ctx.requests())
+    run = ctx.sim.run(card, "cached-reopens", timeout_s=26, quit_after_sync=False,
+        script=f"3000:SWIPE:0.8,0.5,0.2,0.5,250;4500:TAP:{cx},{cy};6000:DOWN:100;6500:CONFIRM:100;"
+               "8500:BACK:100;10000:DOWN:100;10500:CONFIRM:100;12500:BACK:100;14000:DOWN:100;14500:CONFIRM:100;18000:QUIT",
+        screenshots={7500: "cached-list", 9500: "cached-root", 15500: "cached-reopen"})
+    times = [(name, int(ms)) for name, ms in re.findall(r"Screen open: (catalog root|books|facets) elapsedMs=(\d+)", run.output)]
+    (ctx.artifacts / "screen-open-times.json").write_text(json.dumps(times, indent=2))
+    listing = after(run.output, "Listing page 1")
+    assert not ctx.requests()[before:], "cached reopen attempted HTTP"
+    assert "Catalog blocking paint:" not in listing, "cached reopen showed Loading"
+    assert len(times) >= 5, times
+    assert max(ms for _, ms in times) < 1000, times
+
+
+@scenario("x4-pro")
 def offline_cached_list_no_loading(ctx: Context, tmp: Path) -> None:
     """Ordinary refresh's 100-row SD sources, never-visited pages, both swipe directions.
 
@@ -1143,19 +1381,21 @@ def catalog_full_refresh_percent(ctx: Context, tmp: Path) -> None:
 
 @scenario("x4-pro")
 def home_full_refresh_percent(ctx: Context, tmp: Path) -> None:
-    """One progress number from Home (patch 0041): the sync tile's hold runs the Full refresh in the
-    refresh boot with one start popup, then its % in the corner; a press goes back to Home, whose
-    header keeps the % (the walk carries on in the catalog and at the sleep syncs); no "N/M"."""
+    """Home's hold opens live reader status and counts; Back keeps the same worker
+    running on Home, with monotone progress and eventual background completion."""
     card = ctx.card(tmp)
     card.theme(UI_THEME_BOOKORBIT)
     sx, sy = home_tile(ctx.sim.run(card, "home", script="3000:QUIT", timeout_s=10).output, "sync")
     ctx.faults([{"match": {"path": "/plugin/catalog/"}, "action": "delay", "ms": 400}])
-    run = ctx.sim.run(card, "hold", script=f"3000:TAP:{sx},{sy},1300", after_reboot="8000:TAP:240,700",
+    run = ctx.sim.run(card, "hold", script=f"3000:TAP:{sx},{sy},1300", after_reboot="8000:BACK:100",
                       timeout_s=140)
     after(run.output, "Full refresh: reboot notice suppressed")
-    walk = after(run.output, "Home refresh: Full refresh popup: about")
+    walk = after(run.output, "Entering activity: BookOrbitHomeRefresh")
+    assert re.search(r"Refresh status: Full refresh · \d+%(?: · about \d+ min left)?",walk),"no reader progress status"
+    assert re.search(r"Refresh counts: \d+ of \d+ lists · \d+ books saved",walk),"no reader list/book counts"
+    after(walk,"Refresh controls: Cancel | Start over | Back")
+    assert "Home refresh: Full refresh popup: about" not in walk,"obsolete startup popup returned"
     assert "saving for offline" not in run.output.lower(), "a per-step N/M was shown"
-    after(walk, "Home refresh: Full refresh popup closed")
     returned = re.search(r"Home refresh: Full refresh continues in background at (\d+)% \(a press\)", walk)
     assert returned, "a press did not return to Home"
     after(walk[returned.end():], "Entering activity: Home")

@@ -141,6 +141,7 @@ bool Catalog::pages(const std::string& endpoint,const std::string& q,const std::
       }
     }
     if(!save(marker,body.as<JsonVariantConst>()))return false;
+    if (endpoint=="/books" && !ids.empty()) tick(20 + std::min<size_t>(54, stats.booksSaved*55/ids.size()));
     if(page*pageSize>=total && body["hasNext"]!=true){++stats.listsDone;tick(shown);return true;}
   }
 }

@@ -10,6 +10,7 @@ CrossInk 2.x only; 1.6 is retired).
 
 | Outcome | Platforms | Status | Design |
 |---|---|---|---|
+| Full refresh waits for server route and heap, exposes retries/completion, and cached catalog screens reopen promptly. | X4 Pro, X4; Android unchanged; X3 has no bulk mirror | building (maintainer-requested repair of shipped refresh) | [X4-801 repair](docs/design/XTEINK-BUILD-NOTES.md#x4-pro-build-801-refresh-repair) |
 | Withdraw broken releases through a signed Android feed and require reader opening flows before publication. | Android | building (W35 implementation requested) | [release safety](docs/design/release-safety.md) |
 | Caller-verified companion commands and one tested plugin–companion contract, with file operations confined to BookSync data. | Android | building (approved design; caller checks merged) | [security](docs/design/security.md), [contract](android/docs/INTERFACE.md) |
 

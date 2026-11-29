@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "RefreshBadge.h"
+#include "RefreshRunner.h"
 
 #if CROSSINK_TAILNET_ORBIFY_MIRROR
 
@@ -27,6 +28,8 @@ void drawPreparing(const GfxRenderer& renderer, const bool popup) {
 }
 
 void drawStartPopup(const GfxRenderer& renderer, const unsigned percent) {
+  const auto state = OrbifyMirror::snapshot();
+  if (state.paused || state.finished) { drawMessage(renderer, OrbifyMirror::statusLine().c_str()); return; }
   char text[96];
   snprintf(text, sizeof(text), "Full refresh in progress \xC2\xB7 about %u%% \xC2\xB7 you can keep reading and browsing",
            percent);

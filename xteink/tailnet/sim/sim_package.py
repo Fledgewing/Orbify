@@ -138,6 +138,25 @@ def patch_storage(src_dir):
     return changed
 
 
+def patch_loading_capture(src_dir):
+    """Capture the real Loading frame on SDL's main thread before blocking HTTP."""
+    changed = []
+    hook = r'''
+// BookSync: deterministic Loading-frame capture, main thread only.
+extern "C" void orbify_sim_capture_loading() {
+  if (const char* path = std::getenv("ORBIFY_SIM_LOADING_SHOT")) {
+    display.presentIfNeeded();
+    saveRendererBmp(path);
+  }
+}
+'''
+    _edit(Path(src_dir) / "HalDisplay.cpp", "orbify_sim_capture_loading",
+          lambda text: text + hook if "void HalDisplay::presentIfNeeded()" in text and
+                                     "bool saveRendererBmp(" in text else text,
+          changed, "Loading-frame capture")
+    return changed
+
+
 def patch_flash(src_dir):
     src = Path(src_dir)
     (src / "orbify_sim_flash.h").write_text(FLASH_MODEL)
@@ -284,7 +303,7 @@ def _edit(path, marker, transform, changed, what):
 def patch(src_dir):
     """Patch the package sources in src_dir (.pio/libdeps/<env>/simulator/src). Returns what changed."""
     heap = Path(src_dir) / "esp_heap_caps.h"
-    changed = patch_input(src_dir) + patch_flash(src_dir) + patch_storage(src_dir)
+    changed = patch_input(src_dir) + patch_flash(src_dir) + patch_storage(src_dir) + patch_loading_capture(src_dir)
     clock = Path(src_dir) / WIFI_CLOCK_HEADER
     if not clock.exists() or clock.read_text() != WIFI_CLOCK:
         clock.write_text(WIFI_CLOCK)

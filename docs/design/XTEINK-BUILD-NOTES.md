@@ -537,3 +537,113 @@ PlatformIO flash-gate measurements at the pinned rc3 are:
 | `x4-pro` | 6,375,685 | 97.29% | 145,247 bytes |
 | `x4-classic` | 6,218,742 | 94.89% | 302,190 bytes |
 | `default` | 6,514,417 | 99.40% | 6,515 bytes |
+
+## X4 Pro build 801 refresh repair
+
+Maintainer-requested repair of the shipped X4 mirror (X4 Pro and X4 Classic;
+X3 does not build it). The supplied device log has 12 catalog heap-refusal lines (rather than the reported 16). The first
+bulk request runs immediately after Wi-Fi association while MicroLink is still
+connecting to its control plane. It fails before transferring any bytes. The
+S3 implementation of `tailnet_wait_ready` is a no-op; the worker's request floor
+also differs from the catalog's stricter 24 KiB internal floor.
+
+The worker resolves the configured server, proves a CGNAT server's tunnel is up,
+and waits for the catalog's internal free/largest-block floor before opening its
+session. Public/LAN servers use their ordinary resolved route. Each attempt waits
+up to 60 seconds (plus a bounded resolver/peer call already in progress), yields
+between probes, and retains the request with a 60-second retry backoff. The
+existing internal task stack and crash breaker remain. After admission, the
+worker uses the established transfer floor while TLS consumes the initial
+reserve; it does not demand the unused startup reserve throughout a transfer.
+
+The status screen says “Waiting for your server” for both admission waits,
+“Full refresh · N%” with an overall minutes-only estimate when measurable,
+“Paused: can't reach your server. Trying again at HH:MM”, “Cancelled”, or
+“Full refresh done at HH:MM”. Engine diagnostics retain the distinct network/heap
+reasons in the log. Counts read “10 of 29 lists · 0 books saved”; covers appear
+only for foreground work that actually saves covers. Done and Cancelled offer
+only Start over / Back; active, waiting and paused runs also offer Cancel. The
+physical-key hints match these controls. A compact checkpoint
+retains the highest percent; batches publish updates within the data phase.
+Reopening attaches a status view to the same request, including after Done.
+Cancel and Start over are explicit buttons. Back leaves work running. Opening an
+active/completed view does not reboot or reset the plan. The ordinary crash
+recovery warning still requires an explicit recovery action.
+
+Root cache probes now consult the exact write-through reply after the per-session
+list files have been cleared, matching the existing book/facet cache probes.
+Probes never connect. A genuine miss paints Loading even while a Full refresh is
+active; the previous suppression hid unavoidable blocking work. Logs time every
+activity's first paint and each paint, plus root/book/facet loads and page turns.
+These native measurements do not predict physical e-ink panel time.
+
+The separate `booksync-firmware` main at `855789d5` has no production Full refresh
+entry point or legacy worker. `src/booksync/services/Library.cpp:178` exposes only
+the local index in its catalog summary; `:309` refreshes that local scan.
+`CatalogJobs.cpp:20` coalesces an active run and `:63` advances bounded batches;
+`system/Admission.cpp:35` checks internal free/largest blocks before activation.
+55 catalog job/surface/state-machine host tests pass on that head. No 0.12 code
+was changed: enabling its future network catalog requires its own route-ready
+integration and hardware memory acceptance, as `docs/booksync-admission.md`
+already records.
+
+Only a maintainer should verify on hardware: on X4 Pro with a tailnet server,
+open Full refresh during a fresh connection. Expect “Waiting for your server”, then
+“Full refresh” with increasing batch counts/percent and timestamped completion. Reopen it during the wait,
+a retry and after completion: the run and generation must be retained. Explicit
+Cancel preserves the published catalog; explicit Start over starts a new stage.
+Return to catalog lists, cross saved page boundaries in both directions and
+reopen them: no request/Loading on a saved window. No cache reset is required.
+
+Native simulator measurements at the build-801/main baseline and repaired code,
+with the same seeded SD replies and repeated root → All books → Back navigation:
+
+| Operation | Before | After |
+|---|---:|---:|
+| Cached catalog root load | 0–4 ms | 0–1 ms |
+| Cached book-list load, three opens | 6 / 7 / 8 ms | 7 / 5 / 6 ms |
+| First catalog activity paint | 4 ms (Loading, then saved content) | 5 ms (saved content directly) |
+| HTTP during cached reopens | 0 | 0 |
+
+The baseline therefore does not reproduce an alternating cache-eviction delay.
+Its first root probe misses the session file and paints Loading before reading
+the durable reply; the repaired probe reads that reply directly. In the device
+log the unsaved page-5 attempt spans 18,764 ms from the offline miss to the final
+request failure. A deliberately uncached simulator request delayed by the fault
+proxy takes 5,024 ms and logs a Loading paint before HTTP; that wait is expected
+and visible. Completing the catalog, rather than evicting/refetching cached
+screens on each open, addresses the missing-page path. These are native SD/load
+and paint timings, not measured hardware panel latency or live tailnet throughput.
+
+Home had a separate stale-header path: its main-loop scheduler watched only
+percent/completion, and its retained-frame shortcut then skipped rendering when
+the page and selection had not changed. The scheduler now notices phase changes,
+and the Home renderer compares the refresh label and clears/repaints just the
+header when needed. The cached page stays intact. Simulator scenario
+`full_refresh_home_failure_state` observes Waiting → Failed at 0% without any input;
+`full_refresh_reopen_active` still passes with that header cache enabled.
+
+### Completed catalog pages (coordinator review)
+
+The complete bulk generation serves the root, five facet inventories, shelf
+entries and book windows directly from SD. The adapter slices ranks/memberships
+for the requested page, sort and filter, rather than relying on a finite browser
+session cache. A page not previously opened is still saved. The existing pure
+host inventory checks 22,400 identities and their later windows. The simulator
+`full_refresh_saved_pages_zero_http` completes a 180-book catalog, then opens
+root, book page 5 and facet page 3 with Wi-Fi available: zero HTTP and no Loading.
+This is the completed-refresh guarantee that removes alternating unsaved browse
+pages. Before the first successful completion, an absent saved page still needs
+a request and paints Loading… first. Typed Search and the explicit refresh
+control are new requests by design, not saved browse-page navigation (see
+`sqlite-cache.md`, “Typed searches remain online”).
+
+The active-reopen regression also exposed an account initialization race. At the
+CrossInk pin `0695f2e1456e2cfcaa7218027f1b3b71050a8f7b`,
+`lib/Serialization/PersistableStore.h:101` documents that the lazy-load attempt
+is marked before parsing; `:123` does so before filling the store. It is not a
+cross-task readiness barrier (`:46`). Home builds its account-dependent stop
+mapping from `src/components/themes/bookorbit/BookOrbitHomeModel.cpp:63`. The BookSync scheduler now forces that
+small store initialization on the main task before starting its worker, so Home
+cannot mistake a loading account for an absent one and route the sync tile to
+Library. No upstream store or account format is changed.
