@@ -51,6 +51,34 @@ class ReleaseTest(unittest.TestCase):
         """
         subprocess.run(['node','-e',script],input=HELPER,text=True,check=True,capture_output=True)
 
+    def test_stalled_snapshot_reboots_once_only_after_qemu_verification(self):
+        script=r"""
+        const vm=require('node:vm'),assert=require('node:assert/strict'),fs=require('node:fs');
+        let now=0,qemu='1',ready=false,commands=[];
+        const context={Date:{now:()=>now},console:{log:()=>{}},
+          __awaiter:(_t,_a,_p,create)=>new Promise((resolve,reject)=>{
+            const gen=create();const step=value=>{let r;try{r=gen.next(value)}catch(e){reject(e);return}
+              if(r.done)resolve(r.value);else Promise.resolve(r.value).then(step,reject)};step();}),
+          exec:{exec:async(command,_args,options)=>{commands.push(command);
+            if(command.endsWith(' reboot'))return;
+            const reply=command.endsWith('ro.kernel.qemu')?qemu:
+              command.includes('service check input')?'Service input: '+(ready?'found':'not found'):
+              command.includes('package path')?'package:/system/framework/framework-res.apk':'null';
+            options.listeners.stdout(Buffer.from(reply));}}
+        };
+        vm.runInNewContext(fs.readFileSync(0,'utf8')+';globalThis.probe=bookSyncServicesReady',context);
+        (async()=>{
+          assert.equal(await context.probe(5554),false);
+          now=31000;qemu='0';assert.equal(await context.probe(5554),false);
+          assert.equal(commands.filter(c=>c.endsWith(' reboot')).length,0);
+          qemu='1';assert.equal(await context.probe(5554),false);
+          now=62000;assert.equal(await context.probe(5554),false);
+          assert.deepEqual(commands.filter(c=>c.endsWith(' reboot')),['adb -s emulator-5554 reboot']);
+          ready=true;assert.equal(await context.probe(5554),true);
+        })().catch(error=>{console.error(error);process.exitCode=1});
+        """
+        subprocess.run(['node','-e',script],input=HELPER,text=True,check=True,capture_output=True)
+
     def test_snapshot_waits_for_qemu_to_close_its_files(self):
         with patch('snapshot.running',side_effect=[True,True,False]) as running,patch('time.sleep'):
             wait_stopped('booksync-release')

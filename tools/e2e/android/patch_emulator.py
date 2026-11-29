@@ -4,7 +4,8 @@
 
 A cross-runner quick-boot restore can expose sys.boot_completed before Binder
 services restart. The pinned action sends an input key immediately after that
-property. Extend its existing wait, before any input/settings mutation.
+property. Extend its existing wait, before any input/settings mutation. If a
+restored framework stays dead, reboot this verified emulator once before tests.
 """
 import argparse
 from pathlib import Path
@@ -13,6 +14,18 @@ NEEDLE="if (result.trim() === '1') {"
 REPLACEMENT="if (result.trim() === '1' && (yield bookSyncServicesReady(port))) {"
 HELPER=r'''
 // BookSync test-side shim: a boot property restored from RAM is not service readiness.
+const bookSyncBootState = new Map();
+function bookSyncRecoverBoot(port) {
+    return __awaiter(this, void 0, void 0, function* () {
+        const state = bookSyncBootState.get(port) || {since: Date.now(), rebooted: false};
+        bookSyncBootState.set(port, state);
+        if (!state.rebooted && Date.now() - state.since >= 30000) {
+            state.rebooted = true;
+            console.log('BookSync: restored Android framework unavailable for 30s; rebooting verified emulator once before app installation.');
+            yield exec.exec(`adb -s emulator-${port} reboot`, [], {silent: true});
+        }
+    });
+}
 function bookSyncServicesReady(port) {
     return __awaiter(this, void 0, void 0, function* () {
         const probes = [
@@ -28,9 +41,14 @@ function bookSyncServicesReady(port) {
                     silent: true,
                     listeners: { stdout: data => { output += data.toString(); } },
                 });
-            } catch (_) { console.log(`Waiting for Android readiness: ${command}`); return false; }
+            } catch (_) {
+                console.log(`Waiting for Android readiness: ${command}`);
+                if (command !== probes[0][0]) yield bookSyncRecoverBoot(port);
+                return false;
+            }
             if (!accepts(output.trim())) {
                 console.log(`Waiting for Android readiness (${command}): ${output.trim() || 'empty reply'}`);
+                if (command !== probes[0][0]) yield bookSyncRecoverBoot(port);
                 return false;
             }
         }
