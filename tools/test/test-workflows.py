@@ -160,6 +160,10 @@ if "run: ./gradlew --no-daemon testDebugUnitTest </dev/null" not in android_test
 emulator = reader_jobs.get("android-emulator", "")
 if not all(piece in emulator for piece in ("name: stage 3 android emulator", "arch: x86_64", "api-level: 30", "--tag release", "--serial emulator-5554", "assembleDebug", "persist-credentials: false")):
     errors.append("release-tests: real Android emulator stage must run every release scenario")
+if not all(piece in emulator for piece in ("repository: ReactiveCircus/android-emulator-runner",
+        "ref: 324029e2f414c084d8b15ba075288885e74aef9c", "patch_emulator.py",
+        "uses: ./upstream/android-emulator-runner")):
+    errors.append("release-tests: cached AVD boot requires the pinned runner's service-readiness shim")
 if not ("actions/cache/restore@" in emulator and "actions/cache/save@" in emulator and
         emulator.index("name: Wait for snapshot shutdown") < emulator.index("name: Save clean boot snapshot") < emulator.index("name: All release-tagged")):
     errors.append("release-tests: cache only the clean AVD before installing test apps")
