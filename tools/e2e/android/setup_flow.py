@@ -76,11 +76,11 @@ class Walk:
             nodes=[n for n in tree.iter('node') if n.get('text')==label and n.get('enabled')=='true' and n.get('package')==active]
             if nodes:return nodes[-1]
             if not scroll:break
-            self.d.shell('input','swipe','700','1500','700','950','450')
+            self.d.shell('input','swipe','20','1500','20','950','450')
         raise AssertionError(f'No visible {label!r}: {self.texts(tree)}')
     def tap(self,label,scroll=True):self.tap_node(self.find(label,scroll))
     def top(self):
-        for _ in range(5):self.d.shell('input','swipe','700','420','700','1600','150')
+        for _ in range(5):self.d.shell('input','swipe','20','420','20','1600','150')
     def row_action(self,label):
         self.top()
         node=self.find(label)
@@ -138,7 +138,7 @@ def review(d,apk,out):
     w.capture('Whole plan · first screen')
     for part in range(1,7):
         if 'Details' in w.texts():break
-        w.d.shell('input','swipe','700','1550','700','480','250');w.capture('Whole plan · part '+str(part+1))
+        w.d.shell('input','swipe','20','1550','20','480','250');w.capture('Whole plan · part '+str(part+1))
     w.thread=threading.Thread(target=w.monitor,daemon=True);w.thread.start()
     try:
         w.top();w.tap('Start')
@@ -170,13 +170,14 @@ def review(d,apk,out):
             if 'e2e.xml' not in d.shell('run-as',PACKAGE,'ls','shared_prefs'):return False
             return any(n.get('name')=='signedIn' and n.get('value')=='true' for n in w.prefs('e2e'))
         w.wait(signed_in,'Inline sign-in success')
+        w.wait(lambda:'Leave account off' not in w.texts(),'Successful sign-in collapses the one form')
         w.top();w.find('Server account');w.capture('Checklist · signed in once')
         w.row_action('Recommended settings');w.wait(lambda:'Save choices' in w.texts() or "Use BookSync's" in w.texts(),'Inline settings review')
         w.capture('Checklist · recommendation choices')
         w.tap('Keep mine')
         for part in range(1,12):
             if 'Save choices' in w.texts():break
-            d.shell('input','swipe','700','1550','700','480','250');w.capture('Recommendation choices · part '+str(part+1))
+            d.shell('input','swipe','20','1550','20','480','250');w.capture('Recommendation choices · part '+str(part+1))
         w.tap('Save choices');w.capture('Checklist · choices prepared, not applied')
         w.row_action('Home app');w.wait(lambda:(w.sample() or '').startswith('Android:'),'Home settings')
         w.capture('Android · choose Home');w.tap('BookSync Companion')
