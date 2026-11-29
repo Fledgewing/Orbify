@@ -556,8 +556,14 @@ existing internal task stack and crash breaker remain. After admission, the
 worker uses the established transfer floor while TLS consumes the initial
 reserve; it does not demand the unused startup reserve throughout a transfer.
 
-Snapshots expose Waiting for network, Waiting for memory, Running N%, failure
-with retry time, Cancelled, and Done with completion time. A compact checkpoint
+The status screen says “Waiting for your server” for both admission waits,
+“Full refresh · N%” with an overall minutes-only estimate when measurable,
+“Paused: can't reach your server. Trying again at HH:MM”, “Cancelled”, or
+“Full refresh done at HH:MM”. Engine diagnostics retain the distinct network/heap
+reasons in the log. Counts read “10 of 29 lists · 0 books saved”; covers appear
+only for foreground work that actually saves covers. Done and Cancelled offer
+only Start over / Back; active, waiting and paused runs also offer Cancel. The
+physical-key hints match these controls. A compact checkpoint
 retains the highest percent; batches publish updates within the data phase.
 Reopening attaches a status view to the same request, including after Done.
 Cancel and Start over are explicit buttons. Back leaves work running. Opening an
@@ -582,8 +588,8 @@ integration and hardware memory acceptance, as `docs/booksync-admission.md`
 already records.
 
 Only a maintainer should verify on hardware: on X4 Pro with a tailnet server,
-open Full refresh during a fresh connection. Expect Waiting for network, then
-Running with increasing batch counts/percent and Done. Reopen it during the wait,
+open Full refresh during a fresh connection. Expect “Waiting for your server”, then
+“Full refresh” with increasing batch counts/percent and timestamped completion. Reopen it during the wait,
 a retry and after completion: the run and generation must be retained. Explicit
 Cancel preserves the published catalog; explicit Start over starts a new stage.
 Return to catalog lists, cross saved page boundaries in both directions and
@@ -616,3 +622,18 @@ and the Home renderer compares the refresh label and clears/repaints just the
 header when needed. The cached page stays intact. Simulator scenario
 `full_refresh_home_failure_state` observes Waiting → Failed at 0% without any input;
 `full_refresh_reopen_active` still passes with that header cache enabled.
+
+### Completed catalog pages (coordinator review)
+
+The complete bulk generation serves the root, five facet inventories, shelf
+entries and book windows directly from SD. The adapter slices ranks/memberships
+for the requested page, sort and filter, rather than relying on a finite browser
+session cache. A page not previously opened is still saved. The existing pure
+host inventory checks 22,400 identities and their later windows. The simulator
+`full_refresh_saved_pages_zero_http` completes a 180-book catalog, then opens
+root, book page 5 and facet page 3 with Wi-Fi available: zero HTTP and no Loading.
+This is the completed-refresh guarantee that removes alternating unsaved browse
+pages. Before the first successful completion, an absent saved page still needs
+a request and paints Loading… first. Typed Search and the explicit refresh
+control are new requests by design, not saved browse-page navigation (see
+`sqlite-cache.md`, “Typed searches remain online”).

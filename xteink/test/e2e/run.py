@@ -185,6 +185,17 @@ def full_refresh_route_heap_states(ctx: Context, tmp: Path) -> None:
     running = after(network, "Full refresh state: Running")
     assert not re.search(r"\[HTTP\].*GET:", network[:network.index("Full refresh state: Running")]), "HTTP before readiness"
     after(running, "Full refresh: Done")
+    after(run.output, "Refresh status: Waiting for your server")
+    assert re.search(r"Refresh status: Full refresh · \d+%",run.output)
+    assert re.search(r"Refresh status: Full refresh done at \d{2}:\d{2}(?!:)",run.output)
+    after(run.output,"Refresh controls: Cancel | Start over | Back")
+    terminal=after(run.output,"Refresh status: Full refresh done")
+    after(terminal,"Refresh controls: Start over | Back")
+    assert "Refresh controls: Cancel" not in terminal
+    counts=re.findall(r"Refresh counts: (.*)",run.output)
+    assert counts and all(re.fullmatch(r"\d+ of \d+ lists · \d+ books saved",v) for v in counts),counts
+    statuses=re.findall(r"Refresh status: (.*)",run.output)
+    assert not any(re.search(r"memory|heap|\d{2}:\d{2}:\d{2}",v,re.I) for v in statuses),statuses
     pcts = [int(v) for v in re.findall(r"Full refresh progress: (\d+)%", run.output)]
     assert pcts and pcts == sorted(pcts) and any(0 < p < 100 for p in pcts), pcts
     before = len(ctx.requests())
@@ -208,8 +219,8 @@ def full_refresh_home_failure_state(ctx: Context, tmp: Path) -> None:
     (folder / "mirror.request").write_text("1\n")
     ctx.faults([{"match": {"path": "/plugin/catalog/manifest"}, "action": "status", "status": 503, "times": 2}])
     run = ctx.sim.run(card, "home-failed", script="12000:QUIT", timeout_s=20, screenshots={9000: "home-failed"})
-    after(run.output, "Full refresh state: Failed:")
-    after(run.output, "BookOrbit Home: Refresh failed; retrying in the header")
+    after(run.output, "Full refresh state: Paused:")
+    after(run.output, "BookOrbit Home: Refresh paused; trying again in the header")
     assert (folder / "mirror.request").exists()
 
 
@@ -253,6 +264,9 @@ def full_refresh_cancel_transfer(ctx: Context, tmp: Path) -> None:
     reopened = ctx.sim.run(card, "cancelled-reopen", script="6000:QUIT", timeout_s=12,
         boot_target=NetworkBootTarget.HOME_REFRESH, screenshots={4000: "cancelled-reopen"})
     after(reopened.output, "Full refresh badge 'Cancelled'")
+    terminal=after(reopened.output,"Refresh status: Cancelled")
+    after(terminal,"Refresh controls: Start over | Back")
+    assert "Refresh controls: Cancel" not in terminal
     assert len(ctx.requests()) == before and not (folder / "mirror.request").exists()
 
 
@@ -268,8 +282,8 @@ def full_refresh_failure_retry_cancel(ctx: Context, tmp: Path) -> None:
     run = ctx.sim.run(card, "failed-retrying", script="95000:QUIT", timeout_s=110,
         boot_target=NetworkBootTarget.HOME_REFRESH,
         screenshots={15000: "failed-retrying", 85000: "retry-done"})
-    failure = after(run.output, "Full refresh state: Failed:")
-    after(failure, "retrying at")
+    failure = after(run.output, "Full refresh state: Paused:")
+    assert re.search(r"Paused: can't reach your server\. Trying again at \d{2}:\d{2}(?!:)",failure)
     after(failure, "Full refresh: Done")
     assert run.output.count("Full refresh worker:") == 2
     # Explicit Cancel stops a waiting worker, retains the published generation.
@@ -1094,9 +1108,58 @@ def catalog_loading_during_refresh(ctx: Context, tmp: Path) -> None:
         env={"ORBIFY_SIM_ROUTE_DELAY_MS": "60000", "ORBIFY_SIM_LOADING_SHOT": str(card.root / "shots/loading.bmp")},
         screenshots={15000: "loaded"})
     after(run.output, "Full refresh state: Waiting for network")
-    after(run.output, "Catalog blocking paint: Loading")
+    after(run.output, "Catalog blocking paint: Loading…")
+    # Actual rendered pixels, not a timer capture of the preceding/following list.
+    shot=(card.root / "shots/loading.bmp").read_bytes()
+    assert dark_pixels(shot,140,370,210,70)>150,"Loading text has no ink in the body"
     assert (ctx.artifacts / "loading.png").exists(), "Loading frame was not captured"
     assert any(e["query"].get("readStatus") == "reading" for e in ctx.requests()), "no real cache miss"
+
+
+@scenario("x4-pro")
+def full_refresh_saved_pages_zero_http(ctx: Context, tmp: Path) -> None:
+    """After Done, never-visited book page 5 and facet page 3 are SD-only, even online."""
+    import importlib.util
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    from urllib.parse import urlsplit
+    spec=importlib.util.spec_from_file_location("bulk_fixture",ROOT / "xteink/test/bulk_bench.py")
+    module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
+    catalog=module.Catalog(180,0)  # 90 EPUBs: five 20-row browser pages.
+    class Handler(BaseHTTPRequestHandler):
+        protocol_version="HTTP/1.1"
+        def do_GET(self):
+            catalog.requests.append(self.path)
+            try: body=json.dumps(catalog.response(self.path)).encode();code=200
+            except Exception as error: body=json.dumps({"error":str(error)}).encode();code=500
+            self.send_response(code);self.send_header("Content-Length",str(len(body)));self.end_headers();self.wfile.write(body)
+        def log_message(self,*_): pass
+    server=ThreadingHTTPServer((urlsplit(kit.PROXY).hostname,0),Handler)
+    threading.Thread(target=server.serve_forever,daemon=True).start()
+    try:
+        url=urlsplit(kit.PROXY)._replace(netloc=f"{server.server_address[0]}:{server.server_address[1]}").geturl()
+        card=SdCard(tmp,url,ctx.manifest["kosync"])
+        card.theme(UI_THEME_BOOKORBIT);card.settings["libraryListExpanded"]=0;card.save()
+        folder=card.crosspoint / "orbify";folder.mkdir(exist_ok=True)
+        (folder / "mirror.request").write_text("1\n")
+        full=ctx.sim.run(card,"complete",script="90000:QUIT",timeout_s=100,
+            env={"ORBIFY_SIM_QUIT_BULK_DONE":"1"})
+        after(full.output,"Full refresh: Done")
+        before=len(catalog.requests)
+        downs=lambda at,n:";".join(f"{at+i*240}:DOWN:100" for i in range(n))
+        run=ctx.sim.run(card,"saved-pages-online",boot_target=NetworkBootTarget.CATALOG,timeout_s=55,
+            script="6000:DOWN:100;6500:CONFIRM:100;"+downs(7500,89)+
+                   ";30000:BACK:100;32000:DOWN:100;32500:CONFIRM:100;"+downs(34000,49)+";48000:QUIT",
+            screenshots={28500:"saved-book-page-5",31000:"saved-root",46500:"saved-facet-page-3"})
+        after(run.output,"Listing page 5 from cache")
+        after(run.output,"Listing page 3 from cache")
+        assert len(catalog.requests)==before,"a completed catalog page attempted HTTP"
+        assert "Catalog blocking paint:" not in run.output,"saved page showed Loading"
+        (ctx.artifacts / "saved-page-requests.json").write_text(json.dumps(catalog.requests[before:]))
+        after(run.output,"Screen open: catalog root")
+        after(run.output,"Screen open: facets")
+    finally:
+        server.shutdown();server.server_close()
 
 
 @scenario("x4-pro")
