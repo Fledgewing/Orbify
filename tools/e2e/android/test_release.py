@@ -31,7 +31,7 @@ class ReleaseTest(unittest.TestCase):
         script=r"""
         const vm=require('node:vm'),assert=require('node:assert/strict'),fs=require('node:fs');
         let replies=[],commands=[];
-        const context={
+        const context={console:{log:()=>{}},
           __awaiter:(_t,_a,_p,create)=>new Promise((resolve,reject)=>{
             const gen=create();const step=value=>{let r;try{r=gen.next(value)}catch(e){reject(e);return}
               if(r.done)resolve(r.value);else Promise.resolve(r.value).then(step,reject)};step();}),
@@ -45,6 +45,8 @@ class ReleaseTest(unittest.TestCase):
           commands=[];replies=['1','Service input: found','package:/system/framework/framework-res.apk','1'];
           assert.equal(await context.probe(5554),true);assert.equal(commands.length,4);
           assert(commands.every(c=>c.startsWith('adb -s emulator-5554 shell ')));
+          commands=[];replies=['1','Service input: found','package:/system/framework/framework-res.apk','null'];
+          assert.equal(await context.probe(5554),true);
         })().catch(error=>{console.error(error);process.exitCode=1});
         """
         subprocess.run(['node','-e',script],input=HELPER,text=True,check=True,capture_output=True)

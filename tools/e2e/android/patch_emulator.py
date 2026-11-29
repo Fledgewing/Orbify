@@ -19,7 +19,7 @@ function bookSyncServicesReady(port) {
             ['shell getprop ro.kernel.qemu', value => value === '1'],
             ['shell service check input', value => value.endsWith(': found')],
             ['shell cmd package path android', value => value.startsWith('package:')],
-            ['shell settings get global boot_count', value => /^\d+$/.test(value)],
+            ['shell settings get global boot_count', value => value === 'null' || /^[0-9]+$/.test(value)],
         ];
         for (const [command, accepts] of probes) {
             let output = '';
@@ -28,8 +28,11 @@ function bookSyncServicesReady(port) {
                     silent: true,
                     listeners: { stdout: data => { output += data.toString(); } },
                 });
-            } catch (_) { return false; }
-            if (!accepts(output.trim())) return false;
+            } catch (_) { console.log(`Waiting for Android readiness: ${command}`); return false; }
+            if (!accepts(output.trim())) {
+                console.log(`Waiting for Android readiness (${command}): ${output.trim() || 'empty reply'}`);
+                return false;
+            }
         }
         return true;
     });
