@@ -15,6 +15,8 @@ class FastCatalogRefresh(
     private val log: (String) -> Unit,
     private val clock: () -> Long = { System.nanoTime() / 1_000_000 },
     private val dataRoom: (Long) -> Boolean = { true },
+    private val workProgress: (String, Long, Long, Long?, Long?) -> Unit = { _, _, _, _, _ -> },
+    private val failureReason: (String) -> Unit = {},
 ) {
     private val db get() = store.db()
     private val base = "/koreader/plugin/catalog"
@@ -25,6 +27,23 @@ class FastCatalogRefresh(
     private var failures = 0L
     private var percent = 0
     private var phaseLimit = 0
+    private var idleMs = 0L
+    private fun activeMs() = clock() - idleMs
+    private val timedStages = listOf("Indexing books", "Publishing books", "secondary series", "finishing")
+    private var matchingHistory = false
+    private fun timingKey(name: String) = "bulk_timing_$name"
+    private fun remainingStages(name: String): Long? {
+        if (!matchingHistory || name !in timedStages) return null
+        val later = timedStages.dropWhile { it != name }.drop(1).map { store.meta(timingKey(it))?.toLongOrNull() }
+        return if (later.all { it != null }) later.filterNotNull().sum() else null
+    }
+    private fun measured(name: String, done: Int, total: Int, start: Long) {
+        val elapsed = activeMs() - start
+        val eta = if (done > 0 && elapsed >= 1000 && done < total) (total - done) * elapsed / done / 1000 else null
+        val future = remainingStages(name)
+        val overall = if (eta != null && future != null) eta + (future + 999) / 1000 else null
+        workProgress(name, done.toLong(), total.toLong(), eta, overall)
+    }
     private val old get() = store.meta("bulk_active")?.toLongOrNull()
     private fun key(s: String) = "bulk_stage_$s"
     private fun meta(s: String) = store.meta(key(s))
@@ -36,7 +55,9 @@ class FastCatalogRefresh(
     }
     private fun boundary() {
         check(!stopped()) { "stopped" }
+        val beforeIdle = clock()
         idle()
+        idleMs += clock() - beforeIdle
         check(!stopped()) { "stopped" }
         plan.limit?.let { check(store.fileBytes() < it) { "storage limit" } }
         check(dataRoom(1)) { "storage limit" }
@@ -61,8 +82,23 @@ class FastCatalogRefresh(
             "local indexing/publication" -> 89; "secondary series" -> 98
             else -> percent
         }
-        val start = clock(); val before = requests; val bytes = received; val failed = failures
-        try { return job() } finally {
+        workProgress(when (name) {
+            "manifest" -> "Loading books"
+            "section metadata" -> "Loading sections"
+            "memberships" -> "Loading lists"
+            "dynamic selections" -> "Updating reading lists"
+            "missing-row batches" -> "Loading book information"
+            "ordering sequences" -> "Ordering books"
+            "local indexing/publication" -> "Preparing offline library"
+            "secondary series" -> "Completing series"
+            else -> name
+        }, 0, 0, null, null)
+        val start = clock(); val activeStart = activeMs(); val before = requests; val bytes = received; val failed = failures
+        try {
+            val result = job()
+            store.setMeta(timingKey(name), maxOf(0L, activeMs() - activeStart))
+            return result
+        } finally {
             log("bulk: $name requests=${requests-before} bytes=${received-bytes} failures=${failures-failed} elapsedMs=${clock()-start}")
         }
     }
@@ -122,20 +158,31 @@ class FastCatalogRefresh(
             if (meta("reconcile") != null) { set("identity", null); error("catalog changed during enumeration") }
             phase("local indexing/publication") { derive(); publishBase() }; tick(90)
             phase("secondary series") { secondary() }; tick(99)
-            boundary()
-            store.transaction {
-                if (store.meta("run_op") == "full" || store.meta("full_at") == null) store.setMeta("full_at", stamp())
-                plan.m["lib_version"]?.let { store.setMeta("lib_version", LuaValue.text(it)) }
-                store.setMeta("bulk_complete", generation)
-                db.exec("DELETE FROM meta WHERE k LIKE 'bulk_stage_%'")
-                // Release old generations only after a complete successful run.
-                for (table in BulkCatalog.tables) db.exec("DELETE FROM $table WHERE g<>?", generation)
+            phase("finishing") {
+                boundary()
+                store.transaction {
+                    if (store.meta("run_op") == "full" || store.meta("full_at") == null) store.setMeta("full_at", stamp())
+                    plan.m["lib_version"]?.let { store.setMeta("lib_version", LuaValue.text(it)) }
+                    store.setMeta("bulk_complete", generation)
+                    db.exec("DELETE FROM meta WHERE k LIKE 'bulk_stage_%'")
+                    // Release old generations only after a complete successful run.
+                    for (table in BulkCatalog.tables) db.exec("DELETE FROM $table WHERE g<>?", generation)
+                }
+                store.retireLegacyCatalog()
             }
-            store.retireLegacyCatalog()
+            store.setMeta("bulk_timing_books", db.query("SELECT count(*) FROM bulk_books WHERE g=?", generation) { it.long(0) }.single())
             progress(100)
             outcome = "finished"
             return outcome
         } catch (e: Exception) {
+            failureReason(when {
+                e is android.database.sqlite.SQLiteFullException || e.message == "storage limit" -> "not enough space"
+                e is android.database.sqlite.SQLiteDatabaseLockedException -> "busy saving your library"
+                e is android.database.sqlite.SQLiteException -> "busy saving your library"
+                e is FetchFailure -> "can't reach your server"
+                e.message?.contains("watchdog") == true -> "can't reach your server"
+                else -> "can't reach your server"
+            })
             if (e.message?.contains("watchdog") == true || e.message == "page total changed during enumeration") {
                 log("bulk: no-progress watchdog; staged cursor discarded")
                 set("identity", null)
@@ -294,27 +341,37 @@ class FastCatalogRefresh(
     private fun derive() {
         if (meta("derived") != null) return
         val series = entries("series")
-        for (book in allBooks()) {
+        val books = allBooks()
+        matchingHistory = store.meta("bulk_timing_books")?.toLongOrNull() == books.size.toLong()
+        val started = activeMs()
+        for ((batchIndex, batch) in books.chunked(50).withIndex()) {
             boundary()
-            val id = (book["id"] as Number).toLong()
-            val name = book["seriesName"] as? String ?: continue
-            val sid = book["seriesId"]?.toString()
-            check(dataRoom(LuaValue.encode(context(book)).size * 4L + 16384)) { "storage limit" }
-            val matching = if (sid != null) series.filter { it["seriesId"].toString() == sid } else series.filter { it["title"] == name }
             store.transaction {
-                val c = context(book)
-                member("series", name.trim().lowercase(), id, c)
-                if (matching.size == 1) {
-                    val sid = matching.single()["seriesId"].toString()
-                    member("seriesId", sid, id, c); member("primarySeriesId", sid, id, c)
+                for (book in batch) {
+                    val id = (book["id"] as Number).toLong()
+                    val name = book["seriesName"] as? String ?: continue
+                    val sid = book["seriesId"]?.toString()
+                    check(dataRoom(LuaValue.encode(context(book)).size * 4L + 16384)) { "storage limit" }
+                    val matching = if (sid != null) series.filter { it["seriesId"].toString() == sid } else series.filter { it["title"] == name }
+                    val c = context(book)
+                    member("series", name.trim().lowercase(), id, c)
+                    if (matching.size == 1) {
+                        val matched = matching.single()["seriesId"].toString()
+                        member("seriesId", matched, id, c); member("primarySeriesId", matched, id, c)
+                    }
                 }
             }
+            val done = minOf(books.size, (batchIndex + 1) * 50)
+            measured("Indexing books", done, books.size, started)
+            tick(85 + if (books.isEmpty()) 2 else done * 2 / books.size)
         }
         set("derived", true)
+        store.setMeta(timingKey("Indexing books"), maxOf(0L, activeMs() - started))
     }
     private fun publishBase() {
         if (meta("base_published") != null) return
         boundary()
+        val publishStart = activeMs()
         val searches=allBooks().map { it["id"] to CacheStore.searchText(it) }
         val heads=old?.let { prior -> db.query("SELECT coalesce(sum(length(head)),0) FROM bulk_heads WHERE g=?",prior) {it.long(0)!!}.first() } ?: 0L
         check(dataRoom(searches.sumOf {it.second.toByteArray(Charsets.UTF_8).size.toLong()}*2+heads+16384)) { "storage limit" }
@@ -323,7 +380,14 @@ class FastCatalogRefresh(
             db.exec("UPDATE books SET detail=NULL,detail_at=NULL WHERE id IN (SELECT n.id FROM bulk_books n JOIN bulk_books o ON o.id=n.id WHERE n.g=? AND o.g=? AND (n.manifest<>o.manifest OR n.updated<>o.updated))", generation, old ?: 0L)
             db.exec("INSERT OR IGNORE INTO books(id) SELECT id FROM bulk_books WHERE g=?", generation)
             db.exec("UPDATE books SET item=NULL,item_at=? WHERE id IN (SELECT id FROM bulk_books WHERE g=?)", stamp(), generation)
-            for ((id,text) in searches) db.exec("UPDATE books SET search=? WHERE id=?", text, id)
+            val started = publishStart
+            for ((index, row) in searches.withIndex()) {
+                db.exec("UPDATE books SET search=? WHERE id=?", row.second, row.first)
+                if ((index + 1) % 100 == 0 || index + 1 == searches.size) {
+                    measured("Publishing books", index + 1, searches.size, started)
+                    tick(87 + (index + 1) * 2 / searches.size)
+                }
+            }
             db.exec("DELETE FROM books WHERE id NOT IN (SELECT id FROM bulk_books WHERE g=?)", generation)
             // Copy old secondary contexts before the base becomes visible.
             old?.takeIf { it != generation }?.let { prior ->
@@ -345,6 +409,7 @@ class FastCatalogRefresh(
             }
             store.setMeta("bulk_active", generation); store.setMeta("bulk_at", stamp()); set("base_published", true)
         }
+        store.setMeta(timingKey("Publishing books"), maxOf(0L, activeMs() - publishStart))
     }
     private fun seriesNames(prior: Long?) {
         for ((name, rows) in entries("series").groupBy { it["title"]?.toString()?.trim()?.lowercase() }) {

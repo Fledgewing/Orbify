@@ -296,6 +296,13 @@ function Mirror.poll()
             Mirror.query_wait = math.min(60, (Mirror.query_wait or Mirror.POLL_S) * 2)
             Companion.send(Companion.ACTION.MIRROR, { query_run = Mirror.run_id })
         end
+        if Mirror.retry_text then
+            local previous = Mirror.retry_done or (Mirror._status and Mirror._status.done) or 0
+            if (Mirror._status and Mirror._status.done or 0) > previous then
+                Mirror.retry_text, Mirror.retry_at, Mirror.retry_count = nil, nil, nil
+                Badge.text_now = nil
+            end
+        end
         Badge.update(Mirror._status)
         UIManager:scheduleIn(Mirror.POLL_S, tick)
     end
@@ -303,9 +310,9 @@ function Mirror.poll()
 end
 
 -- Starts a companion run (op: "full", "resume", "revalidate", "covers"); one at a time.
-function Mirror.launch(op, reason)
+function Mirror.launch(op, reason, manualStart)
     if Mirror.busy then
-        if op ~= "resume" then Mirror.next = { op = op, reason = reason } end
+        if op ~= "resume" then Mirror.next = { op = op, reason = reason, manual = manualStart } end
         return true
     end
     local problem = Companion.workerProblem()
@@ -370,7 +377,7 @@ function Mirror.launch(op, reason)
     UIManager:nextTick(advance)
     -- The progress: a Full refresh (or its run resumed) shows the badge; a Refresh's recheck doesn't.
     if Mirror.manual and op == "full" then Badge.start(true, Mirror._status)
-    elseif Mirror.manual and op == "resume" and Mirror.status().op == "full" and not Badge.running then Badge.start(true, Mirror.status()) end
+    elseif Mirror.manual and op == "resume" and Mirror.status().op == "full" and not Badge.running then Badge.start(manualStart == true, Mirror.status()) end
     return true
 end
 
@@ -380,8 +387,7 @@ function Mirror.ran(r)
     if type(r) ~= "table" or type(r.status) ~= "table" then
         log("mirror: the companion's run stopped without a summary")
         Mirror._status = nil
-        Mirror.stop("the run stopped")
-        UIManager:scheduleIn(60, function() Mirror.tick("retry") end)
+        Mirror.retry("companion stopped answering")
         return
     end
     Mirror._status = r.status
@@ -401,10 +407,10 @@ function Mirror.ran(r)
     end
     local nxt = Mirror.next
     Mirror.next = nil
-    if nxt then return Mirror.launch(nxt.op, nxt.reason) end
+    if nxt then return Mirror.launch(nxt.op, nxt.reason, nxt.manual) end
     if s.limit_note and s.limit_note.at and nowT() - s.limit_note.at < 60 then
         -- The storage limit stopped it: the badge says so (no other note).
-        Badge.finish(s.limit_note.text, s)
+        Badge.finish(_("Refresh paused: not enough space. Hold ⟳ to try again"), s)
         Mirror.manual = nil
     end
     if r.why == "storage limit" then
@@ -418,9 +424,40 @@ function Mirror.ran(r)
         return Mirror.stop("stopped")
     end
     if not NetworkMgr:isConnected() then return Mirror.stop("offline") end
-    -- Connected, but nothing answers: try again in a minute (the paused run keeps its place).
-    Mirror.stop(tostring(r.why))
-    UIManager:scheduleIn(60, function() Mirror.tick("retry") end)
+    -- Connected failures keep their place and share one bounded retry schedule.
+    Mirror.retry(tostring(s.failure_reason or r.why))
+end
+
+-- Failed attempts retain one badge and a bounded retry schedule. Network/Home events
+-- respect the same deadline; reopening a view must not bypass the backoff.
+function Mirror.retry(why)
+    local done = Mirror.status().done or 0
+    if Mirror.retry_done and done > Mirror.retry_done then Mirror.retry_count = nil end
+    Mirror.retry_done = done
+    Mirror.retry_count = (Mirror.retry_count or 0) + 1
+    local parked = Mirror.retry_count > 5
+    local wait = math.min(900, 60 * 2 ^ (Mirror.retry_count - 1))
+    Mirror.retry_at = parked and math.huge or nowT() + wait
+    Mirror.active, Mirror.notices = nil, nil
+    Wifi.release("mirror")
+    local reason
+    if why == "not enough space" or why == "storage limit" then reason = _("not enough space")
+    elseif why == "busy saving your library" or why:find("database", 1, true) or why == "companion work failed" then
+        reason = _("busy saving your library")
+    else reason = _("can't reach your server") end
+    Mirror.retry_text = parked and string.format(_("Refresh paused: %s. Hold ⟳ to try again"), reason)
+        or string.format(_("Refresh paused: %s. Trying again at %s"), reason, os.date("%H:%M", Mirror.retry_at))
+    if Mirror.manual or Badge.running then
+        if not Badge.running then Badge.start(false, Mirror.status()) end
+        Badge.text_now = Mirror.retry_text
+        Badge.expanded = nil
+        Badge.draw()
+    end
+    log("mirror: " .. Mirror.retry_text)
+    if not parked then
+        local deadline = Mirror.retry_at
+        UIManager:scheduleIn(wait, function() if Mirror.retry_at == deadline then Mirror.tick("retry") end end)
+    end
 end
 
 function Mirror.running() return Mirror.active == true end
@@ -439,7 +476,9 @@ end
 function Mirror.finish(r)
     local was = Mirror.active
     Mirror.active = nil
-    if r and r.why == "finished" then Badge.finish(nil, r.status)
+    if r and r.why == "finished" then
+        Mirror.retry_at, Mirror.retry_count, Mirror.retry_text, Mirror.retry_done = nil, nil, nil, nil
+        Badge.finish(nil, r.status)
     elseif Badge.running then Badge.running = nil; Badge.close() end
     if not was then return end
     Mirror.manual = nil
@@ -461,6 +500,7 @@ function Mirror.finish(r)
 end
 
 function Mirror.start(reason, manual)
+    if manual then Mirror.retry_at, Mirror.retry_count, Mirror.retry_text, Mirror.retry_done = nil, nil, nil, nil; Badge.text_now = nil end
     local cat = Mirror.catalog()
     if not (cat and cat.client) then
         log("mirror: no BookOrbit catalog yet; the Full refresh waits until BookOrbit opens")
@@ -492,7 +532,7 @@ function Mirror.start(reason, manual)
     -- A failed/paused bulk Full refresh still owns its durable pages and cursor.
     -- Pressing again resumes it just like network up or wake.
     local resume = s.engine == "bulk" and s.op == "full" and (s.left or 0) > 0
-    return Mirror.launch(resume and "resume" or "full", reason)
+    return Mirror.launch(resume and "resume" or "full", reason, manual)
 end
 
 -- Refresh's delta: every saved page of every mirrored list, rechecked by the companion.
@@ -537,6 +577,7 @@ end
 -- Online: a run left over resumes; otherwise a silent incremental probe checks changed books.
 -- Full refresh is manual only and cached rows never expire.
 function Mirror.tick(why)
+    if Mirror.retry_at and nowT() < Mirror.retry_at then return end
     if Mirror.busy or Mirror.active then return end
     local s = Mirror.status()
     if (s.left or 0) > 0 then

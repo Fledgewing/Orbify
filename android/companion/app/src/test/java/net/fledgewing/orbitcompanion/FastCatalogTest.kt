@@ -217,6 +217,53 @@ class FastCatalogTest {
         } finally { worker.store.close(); root.deleteRecursively() }
     }
 
+    @Test fun localIndexingReportsMeasuredRowsAndExcludesReadingPauses() {
+        val root = Files.createTempDirectory("bulk-phase-throughput").toFile()
+        var clock = 0L
+        val samples = arrayListOf<List<Any?>>()
+        try {
+            CacheStore(root, {}, ::JdbcSql).use { store ->
+                // Seed enough books for several indexing commits. Enumeration itself is not timed
+                // as indexing work; the injected clock advances only at a batch boundary.
+                val many = (1L..200L).map { mapOf("id" to it, "title" to "Book $it", "authors" to emptyList<String>(), "formats" to emptyList<String>()) }
+                fun refresh() = FastCatalogRefresh(store, plan(), { request ->
+                    val (endpoint, encoded) = MirrorLogic.splitPath(request)
+                    val query = MirrorLogic.parseQuery(encoded)
+                    when {
+                        endpoint.endsWith("/manifest") -> mapOf("items" to many, "hasNext" to false)
+                        endpoint.contains("/sections/") -> mapOf("items" to emptyList<Any>(), "total" to 0L)
+                        endpoint.endsWith("/books") -> {
+                            val selected = if (query["readStatus"] != null) emptyList() else many
+                            val page = query["page"]?.toInt() ?: 1
+                            val size = query["size"]?.toInt() ?: 100
+                            mapOf("items" to selected.drop((page-1)*size).take(size), "total" to selected.size.toLong())
+                        }
+                        else -> emptyMap<String, Any>()
+                    }
+                }, { clock += 60_000 }, { false }, { 1000 }, {}, {},
+                    clock = { clock.also { clock += 1000 } },
+                    workProgress = { name, done, total, eta, overall ->
+                        if (name == "Indexing books") samples.add(listOf(done, total, eta, overall))
+                    }).run()
+                assertEquals("finished", refresh())
+                assertTrue("a cold run has no invented tail cost", samples.all { it[3] == null })
+                assertEquals(listOf(50L, 100L, 150L, 200L), samples.map { it[0] })
+                assertTrue(samples.all { it[1] == 200L })
+                val firstEta = samples.first()[2] as Long
+                assertTrue("reading pauses must not inflate ETA: $firstEta", firstEta in 1..15)
+                assertNull(samples.last()[2])
+                samples.clear()
+                assertEquals("finished", refresh())
+                val forecast = samples.first { it[3] != null }
+                assertTrue("overall includes later stages", (forecast[3] as Long) >= (forecast[2] as Long))
+                store.setMeta("bulk_timing_books", 201L)
+                samples.clear()
+                assertEquals("finished", refresh())
+                assertTrue("a changed library invalidates timing history", samples.all { it[3] == null })
+            }
+        } finally { root.deleteRecursively() }
+    }
+
     @Test fun storageRetirementJoinsARunningMirrorTransaction() = nestedMirrorWrite(true)
     @Test fun patchJoinsARunningMirrorTransaction() = nestedMirrorWrite(false)
 

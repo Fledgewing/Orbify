@@ -3925,6 +3925,7 @@ function cacheTeardown()
     sh("rm -rf", cache.dir)
     E.OC.storage, E.OC.cover_dir = nil, nil
     E.Mirror.active, E.Mirror.busy, E.Mirror.manual, E.Mirror.notices, E.Mirror.preparing = nil, nil, nil, nil, nil
+    E.Mirror.retry_at, E.Mirror.retry_count, E.Mirror.retry_text, E.Mirror.retry_done = nil, nil, nil, nil
     E.Badge.running = nil; E.Badge.close()
     for _, k in ipairs({ "bookorbit_api", "bookorbit_catalog", "bookorbit_board_data", "bookorbit_list_view", "bookorbit_board_ui", "ui/trapper" }) do
         package.loaded[k] = nil
@@ -4994,7 +4995,7 @@ test("mirror: a second Full refresh keeps the run; a paused run resumes at netwo
         m = E.Mirror.status()
         ok(m.done >= done and m.total >= total and m.left > 0, "the run is kept, not restarted")
         local h = E.Badge.history or {}
-        ok((h[#h] or ""):find("^Full refresh · %d+%% · [%d,]+ of [%d,]+"), "the badge opens on its full message: " .. tostring(h[#h]))
+        ok((h[#h] or ""):find("^Full refresh · %d+%%"), "the badge opens on its full message: " .. tostring(h[#h]))
         ok(table.concat(W.logs, "\n"):find("Full refresh already running (pressed again); kept", 1, true), "logged")
         -- The network goes mid-run: paused; it comes back: resumed, no read needed.
         W.wifi = false
@@ -5008,6 +5009,112 @@ test("mirror: a second Full refresh keeps the run; a paused run resumes at netwo
         m = E.Mirror.status()
         ok(m.left == 0 and m.at, "finished")
     end)
+    cacheTeardown()
+end)
+
+test("mirror: failures retain one paused badge, back off and stop automatic retries", function()
+    local client, Cat = cacheSetup()
+    W.wifi = true
+    local cat = pluginCatalog(Cat, client)
+    local launch, launches = E.Mirror.launch, 0
+    E.Mirror.launch = function() launches = launches + 1; return true end
+    local success, err = pcall(function()
+        withHost(cat, function()
+            E.Mirror._status_dir = E.Mirror.dir()
+            E.Mirror._status = { engine="bulk", op="full", done=85, total=100, left=15, pct=85 }
+            E.Mirror.manual = true
+            local waits = {60,120,240,480,900}
+            for i, wait in ipairs(waits) do
+                E.Mirror.retry("database is busy")
+                eq(E.Mirror.retry_count, i)
+                eq(E.Mirror.retry_at, math.floor(W.clock) + wait)
+                eq(E.Badge.text_now, "Refresh paused: busy saving your library. Trying again at " .. os.date("%H:%M", E.Mirror.retry_at))
+                E.Mirror.tick("Home"); E.Mirror.tick("network up")
+                eq(launches, i - 1, "screen/network events cannot bypass backoff")
+                run(wait)
+                eq(launches, i)
+                ok(E.Badge.running and E.Badge.pct == 85, "one badge keeps its progress")
+            end
+            E.Mirror.retry("database is busy")
+            run(3600)
+            eq(launches, 5, "only five automatic attempts")
+            ok(E.Badge.text_now:find("Hold ⟳", 1, true), "parked failure explains recovery")
+            E.Mirror.start("Full refresh", true)
+            eq(launches, 6, "explicit action can retry")
+            ok(not E.Mirror.retry_at and not E.Mirror.retry_count)
+            E.Badge.finish(nil, {done=100, total=100, pct=100})
+            E.Mirror.manual = nil
+            E.Mirror.retry("database is busy")
+            eq(E.Badge.text_now, "Full refresh done at " .. os.date("%H:%M", E.OC.now()), "a failed background incremental cannot erase completion")
+            ok(not E.Badge.running, "background failure does not open a new badge")
+        end)
+    end)
+    E.Mirror.launch = launch
+    cacheTeardown()
+    ok(success, err)
+end)
+
+test("mirror: an automatic resume has no startup popup; leaving and returning keeps the run", function()
+    local client, Cat = cacheSetup()
+    W.wifi = true
+    local cat = pluginCatalog(Cat, client)
+    local oldhost, send, note = E.bookorbit, E.Companion.send, E.orbitNote
+    local host, launches, notices = {catalog_browser=cat}, 0, {}
+    E.bookorbit = function() return host end
+    E.Companion.send = function(action, extras)
+        if action == E.Companion.ACTION.MIRROR and not extras.query_run then launches = launches + 1 end
+        return true
+    end
+    E.orbitNote = function(text) notices[#notices+1] = text end
+    local success, err = pcall(function()
+        E.Mirror._status_dir = E.Mirror.dir()
+        E.Mirror._status = { engine="bulk", op="full", done=85, total=100, left=15, pct=85 }
+        E.Mirror.manual = true
+        E.Mirror.launch("resume", "retry")
+        run(1)
+        local id = E.Mirror.run_id
+        eq(#notices, 0, "automatic resume is silent")
+        eq(launches, 1)
+        cat.catalog_closed, host.catalog_browser = true, nil
+        E.Mirror.kick("Home"); run(2)
+        host.catalog_browser = pluginCatalog(Cat, client)
+        E.Mirror.kick("Home"); run(2)
+        eq(E.Mirror.run_id, id, "navigation retains the admitted run")
+        eq(launches, 1, "no replacement or resume")
+        ok(E.Mirror.busy and E.Mirror.active)
+        local stop = io.open(E.Mirror.stopFile())
+        ok(not stop, "navigation never writes a stop request")
+        if stop then stop:close() end
+    end)
+    E.bookorbit, E.Companion.send, E.orbitNote = oldhost, send, note
+    cacheTeardown()
+    ok(success, err)
+end)
+
+test("badge: reader words show only overall ETA and real local times", function()
+    local text = E.Badge.long({engine="bulk", done=85, total=100, eta_s=120,
+        phase="Indexing books", phase_done=500, phase_total=10000, phase_eta_s=1, errors=4}, 87)
+    eq(text, "Full refresh · 87% · about 2 min left")
+    eq(E.Badge.long({engine="bulk", phase_eta_s=120}, 87), "Full refresh · 87%", "unknown overall time stays off")
+    eq(E.Badge.long({eta_s=10}, 87), "Full refresh · 87% · about 1 min left")
+    local _, Cat = cacheSetup()
+    E.Mirror._status_dir = E.Mirror.dir()
+    E.Mirror._status = {engine="bulk", op="full", done=87, total=100, left=13, pct=87}
+    E.Mirror.manual = true
+    for _, pair in ipairs({{"database transaction failed", "busy saving your library"},
+        {"companion stopped answering", "can't reach your server"}, {"storage limit", "not enough space"}}) do
+        E.Mirror.retry_count = nil
+        E.Mirror.retry(pair[1])
+        eq(E.Badge.text_now, "Refresh paused: " .. pair[2] .. ". Trying again at " .. os.date("%H:%M", E.OC.now() + 60))
+        E.Mirror.retry_count = 5
+        E.Mirror.retry(pair[1])
+        eq(E.Badge.text_now, "Refresh paused: " .. pair[2] .. ". Hold ⟳ to try again")
+    end
+    E.Badge.finish(nil)
+    eq(E.Badge.text_now, "Full refresh done at " .. os.date("%H:%M", E.OC.now()))
+    E.Badge.start(false, {pct=99})
+    E.Badge.finish(nil, {beat=E.OC.now()-120, at=E.OC.now()-3600})
+    eq(E.Badge.text_now, "Full refresh done at " .. os.date("%H:%M", E.OC.now()-120), "a delayed result uses completion time, not receipt time or an older full-refresh stamp")
     cacheTeardown()
 end)
 
@@ -5184,8 +5291,9 @@ test("mirror: Full refresh suppresses loading, errors, direct notices and queued
     Toast.loading("Loading EPUB delivery preference…"):close()
     Toast.loading("Updating Home…"):close()
     local detail = E.Badge.long({}, 0)
-    ok(detail:find("Loading book...", 1, true) and detail:find("Loading EPUB delivery preference…", 1, true)
-        and detail:find("Updating Home…", 1, true), "suppressed loading goes into badge details")
+    eq(detail, "Full refresh · 0%", "suppressed notices do not leak into the reader's progress line")
+    local captured = table.concat(E.Badge.notices or {}, " | ")
+    ok(captured:find("Loading book...", 1, true) and captured:find("Updating Home…", 1, true), "suppressed notices remain internal")
     ok(pill and pill.close, "loading keeps its close handle")
     pill:close()
     Toast.show("saved")
@@ -5232,7 +5340,7 @@ test("mirror: Full refresh saves every book's details, outside the cap; covers o
         ok((m.cover_total or 0) >= 4, "every book's cover queued: " .. tostring(m.cover_total))
         -- One number on screen: the badge's %, never a count per kind; no other note.
         local odd
-        for _, t in ipairs(E.Badge.history or {}) do if not (t:match("^%d+%%$") or t == "Done") then odd = t end end
+        for _, t in ipairs(E.Badge.history or {}) do if not (t:match("^%d+%%$") or t:match("^Full refresh done at %d%d:%d%d$")) then odd = t end end
         ok(not odd and #notes <= 1, "only the %: " .. tostring(odd) .. " | " .. table.concat(notes, " | "))
         local a, other = cache.dir .. "/covers/1_1.jpg", cache.dir .. "/covers/999_x.jpg"
         io.open(a, "w"):close(); io.open(other, "w"):close()
@@ -5442,12 +5550,13 @@ test("storage limit: it stops the every-cover pass, then the run, and the Full r
         local note = m.limit_note and m.limit_note.text or ""
         ok(note:find("^Storage limit reached: %d+ of %d+ covers saved%. No room for new data; protected covers are kept%. Raise the limit in BookSync settings%.$"), "the stop: " .. note)
         local shown
-        for _, t in ipairs(E.Badge.history or {}) do if t == note then shown = true end end
+        for _, t in ipairs(E.Badge.history or {}) do if t == "Refresh paused: not enough space. Hold ⟳ to try again" then shown = true end end
         ok(shown, "the badge says it: " .. table.concat(E.Badge.history or {}, " | "))
         local c = m.covers
         ok((c.ok or 0) + (c.not_modified or 0) + (c.failed or 0) == 2, "two covers, then the pass stopped")
         ok(m.left == 0 and m.at, "the lists and details went on to the end")
         ok(E.Mirror.savedText():find("storage limit reached", 1, true), "the menu line says so")
+        ok(table.concat(E.Badge.history or {}, " | "):find("Refresh paused: not enough space. Hold ⟳ to try again", 1, true), "the badge uses reader words for storage pressure")
         -- Lists and details alone fill it: the whole run stops.
         kept = 2 * MB
         notes = {}
@@ -5456,7 +5565,7 @@ test("storage limit: it stops the every-cover pass, then the run, and the Full r
         note = m.limit_note and m.limit_note.text or ""
         ok(note:find("^Storage limit reached: 0 of %d+ lists and books saved"), "the run stops: " .. note)
         local h = E.Badge.history or {}
-        ok(m.left == 0 and h[#h] == note, "shown: " .. table.concat(h, " | "))
+        ok(m.left == 0 and h[#h] == "Refresh paused: not enough space. Hold ⟳ to try again", "shown: " .. table.concat(h, " | "))
     end)
     FC.storageItems, FC.COVER_BATCH = items, batch
     E.S.mirror_covers, E.S.storage_limit_mb = nil, 250
@@ -5614,7 +5723,7 @@ test("mirror: the Full refresh badge: a popup at the start, then one % that only
                 last = p or last
             end
         end
-        ok(h[#h] == "Done", "Done at the end: " .. tostring(h[#h]))
+        ok(h[#h]:match("^Full refresh done at %d%d:%d%d$"), "Done at the end: " .. tostring(h[#h]))
         ok(shown == 1, "one badge, changed in place: " .. shown)
         for i = 2, #dirties do ok(dirties[i].at - dirties[i - 1].at >= E.Badge.EVERY_S or i == #dirties, "at most every 3 s") end
         ok(dirties[1] and dirties[1].region and dirties[1].region.w and dirties[1].region.w < 600, "only its rectangle redrawn")
@@ -5627,7 +5736,7 @@ test("mirror: the Full refresh badge: a popup at the start, then one % that only
     E.Badge.draw()
     E.Badge.toggle()
     local h = E.Badge.history
-    ok(h[#h] == "Full refresh · 40% · 400 of 1,000 · about 10 min left · 2 errors", "unfolded: " .. h[#h])
+    ok(h[#h] == "Full refresh · 40% · about 10 min left", "unfolded: " .. h[#h])
     E.Badge.toggle()
     ok(h[#h] == "40%", "folded")
     E.Badge.running = nil; E.Badge.close()
