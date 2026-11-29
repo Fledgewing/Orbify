@@ -161,6 +161,7 @@ class StatusActivity : EinkActivity() {
 
     override fun onResume() {
         super.onResume()
+        if (SetupReturn.open(this)) return
         OrbitService.start(this)
         // Back from Android's install prompt: "Android is checking the update…" while it verifies.
         Updater.onPageResumed(this)
@@ -616,7 +617,7 @@ object Setup {
                     patchState == PatchRowState.RESTART -> "Installed; KOReader still runs $runningV. Close KOReader from recent apps and open it again."
                     patchState == PatchRowState.MISSING && prefs.patchInstallStatus.isNotEmpty() -> "Not installed: ${prefs.patchInstallStatus}"
                     patchState == PatchRowState.MISSING -> "Not installed"
-                    patchState == PatchRowState.OUTDATED -> "Older than this app (${BuildConfig.VERSION_NAME})"
+                    patchState == PatchRowState.OUTDATED -> "Does not match this app (${BuildConfig.VERSION_NAME})"
                     neverSeen -> "Checking… open KOReader once"
                     else -> "Version $patchV"
                 },
@@ -809,6 +810,16 @@ object Setup {
 
 /** The Setup page (docs/design/companion-checklist.md). Rows re-check on resume. */
 class SetupActivity : EinkActivity(), ChecklistUi.Actions {
+    override fun finish() {
+        SetupReturn.end(this)
+        super.finish()
+    }
+
+    override fun startActivity(intent: Intent, options: Bundle?) {
+        if (intent.component?.packageName == Koreader.PKG || intent.`package` == Koreader.PKG) SetupReturn.end(this)
+        super.startActivity(intent, options)
+    }
+
     private var test: NetTest? = null
 
     /** "Fix next": walking the open rows in order, each once (SetupWalk). */
@@ -828,6 +839,7 @@ class SetupActivity : EinkActivity(), ChecklistUi.Actions {
 
     override fun onResume() {
         super.onResume()
+        SetupReturn.begin(this)
         Mode.migrate(this, "setup page")
         if (!choiceShown && Prefs(this).mode == null) {
             choiceShown = true

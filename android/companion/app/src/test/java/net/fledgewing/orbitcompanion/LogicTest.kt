@@ -616,7 +616,7 @@ class PatchFileTest {
         assertTrue(PatchFile.needsInstall("0.2.0", "0.2.2"))
         assertTrue(PatchFile.needsInstall("0.0.0-dev", "0.2.2"))
         assertFalse(PatchFile.needsInstall("0.2.2", "0.2.2"))
-        assertFalse(PatchFile.needsInstall("0.3.0", "0.2.2"))
+        assertTrue(PatchFile.needsInstall("0.3.0", "0.2.2"))
     }
 }
 
@@ -718,6 +718,16 @@ class SetupAttentionTest {
 }
 
 class PatchRowTest {
+    @Test
+    fun retainedVersionsMustMatchTheCompanion() {
+        val app = "0.11.4-rc.2"
+        assertEquals(PatchRowState.OUTDATED, PatchRow.state("0.11.5-preview.68", "0.11.5-preview.68", app))
+        assertEquals(PatchRowState.OUTDATED, PatchRow.state("0.11.3", "0.11.3", app))
+        assertEquals(PatchRowState.RESTART, PatchRow.state(app, "0.11.5-preview.68", app))
+        assertEquals(PatchRowState.RESTART, PatchRow.state(app, "0.11.3", app))
+        assertEquals(PatchRowState.CURRENT, PatchRow.state(app, app, app))
+    }
+
     @Test
     fun fileDecidesOutdatedRunningDecidesRestart() {
         assertEquals(PatchRowState.MISSING, PatchRow.state(null, null, "0.3.1"))

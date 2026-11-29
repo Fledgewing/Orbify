@@ -2727,7 +2727,7 @@
       "platforms": {
         "android": {
           "status": "supported",
-          "note": "Installers, mode and recommendations",
+          "note": "Installers, mode and recommendations; setup returns from Android settings and detects mismatched BookSync versions",
           "reason": null,
           "evidence": [
             {
@@ -2747,8 +2747,8 @@
         },
         "x4_pro": {
           "status": "not_applicable",
-          "note": "Firmware image; no Android app/launcher setup",
-          "reason": "not applicable: Firmware image; no Android app/launcher setup",
+          "note": "Firmware image; no Android permission pages, launcher role or companion setup checklist",
+          "reason": "not applicable: Firmware image; no Android permission pages, launcher role or companion setup checklist",
           "evidence": [
             {
               "path": "xteink/scripts/apply.sh",
@@ -2759,8 +2759,8 @@
         },
         "x4": {
           "status": "not_applicable",
-          "note": "Firmware image; no Android app/launcher setup",
-          "reason": "not applicable: Firmware image; no Android app/launcher setup",
+          "note": "Firmware image; no Android permission pages, launcher role or companion setup checklist",
+          "reason": "not applicable: Firmware image; no Android permission pages, launcher role or companion setup checklist",
           "evidence": [
             {
               "path": "xteink/scripts/apply.sh",
@@ -2771,8 +2771,8 @@
         },
         "x3": {
           "status": "not_applicable",
-          "note": "Firmware image; no Android app/launcher setup",
-          "reason": "not applicable: Firmware image; no Android app/launcher setup",
+          "note": "Firmware image; no Android permission pages, launcher role or companion setup checklist",
+          "reason": "not applicable: Firmware image; no Android permission pages, launcher role or companion setup checklist",
           "evidence": [
             {
               "path": "xteink/scripts/apply.sh",

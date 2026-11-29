@@ -758,9 +758,8 @@ object PatchRow {
         if (file == null && running == null) return PatchRowState.MISSING
         val have = file ?: running
         if (PatchFile.needsInstall(have, app)) return PatchRowState.OUTDATED
-        val f = file?.let { Version.parse(it) } ?: return PatchRowState.CURRENT
-        val r = running?.let { Version.parse(it) } ?: return PatchRowState.CURRENT
-        return if (r < f) PatchRowState.RESTART else PatchRowState.CURRENT
+        if (file == null || running == null) return PatchRowState.CURRENT
+        return if (running != file) PatchRowState.RESTART else PatchRowState.CURRENT
     }
 
     /** The running patch can restart KOReader on the companion's command. */
@@ -784,7 +783,8 @@ object UpdateFlow {
      * (never a downgrade of a newer patch-only update; a first install is Setup's step).
      */
     fun patchAfterUpdate(file: String?, app: String): Boolean =
-        file != null && Version.parse(app) != null && PatchFile.needsInstall(file, app)
+        file != null && Version.parse(app) != null &&
+            (Version.parse(file)?.let { it < Version.parse(app)!! } ?: true)
 
     /** The running patch loads a newer file by itself. */
     fun autoRestart(running: String?): Boolean {
@@ -958,11 +958,11 @@ object PatchFile {
     /** PATCH_VERSION declared in the file's text, or null. */
     fun version(text: String?): String? = text?.let { VERSION.find(it)?.groupValues?.get(1) }
 
-    /** Install or update when missing, unreadable or older than the app's release. */
+    /** Setup installs the matching release, including over newer retained files. */
     fun needsInstall(installed: String?, app: String): Boolean {
-        val a = Version.parse(app) ?: return installed == null
-        val i = installed?.let { Version.parse(it) } ?: return true
-        return i < a
+        if (Version.parse(app) == null) return installed == null
+        if (installed?.let { Version.parse(it) } == null) return true
+        return installed != app
     }
 }
 

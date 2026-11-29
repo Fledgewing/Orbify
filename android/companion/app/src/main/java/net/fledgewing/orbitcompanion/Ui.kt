@@ -134,12 +134,25 @@ abstract class EinkActivity : Activity() {
     fun tryStart(intent: Intent, what: String): Boolean = try {
         // Started while unlocked (a Setup Fix, a page from Settings): it joins the unlock.
         if (Pin.unlocked()) intent.resolveActivity(packageManager)?.packageName?.takeIf { it != packageName }?.let { Pin.opened(it) }
-        startActivity(intent)
+        if (SetupReturn.active(this) && (this is SetupActivity || this is SetupBatteryActivity)) {
+            // Grant, denial and Back all return to the checklist, including from Battery.
+            intent.flags = intent.flags and Intent.FLAG_ACTIVITY_NEW_TASK.inv()
+            @Suppress("DEPRECATION")
+            startActivityForResult(intent, SetupReturn.SETTINGS_REQUEST)
+        } else startActivity(intent)
         OLog.i("opened $what")
         true
     } catch (e: Exception) {
         OLog.w("could not open $what", e)
         false
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == SetupReturn.SETTINGS_REQUEST && SetupReturn.active(this)) {
+            if (this is SetupActivity) refresh() else SetupReturn.open(this)
+        }
     }
 
     /** [scroll]: long pages (settings, setup) scroll; the rest are fixed, one e-ink redraw. */
