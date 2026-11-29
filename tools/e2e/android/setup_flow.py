@@ -88,13 +88,14 @@ class Walk:
         target=next(n for n in tree.iter('node') if n.get('text')==label)
         # Click the row's action instead of assuming all verbs are unique.
         parents={child:parent for parent in tree.iter() for child in parent}
-        row=target
-        while row in parents:
-            row=parents[row]
-            buttons=[n for n in row.iter('node') if n.get('class')=='android.widget.Button' and n.get('enabled')=='true']
-            if len(buttons)>1:return False
-            if buttons:self.tap_node(buttons[0]);return True
-        return False
+        # Ui.row owns a text column plus its action. Controls are TextViews in the
+        # restored 0.11 style; never search the whole page for a similarly named verb.
+        column=parents.get(target)
+        row=parents.get(column)
+        if row is None:return False
+        buttons=[n for n in row.iter('node') if n.get('clickable')=='true' and n.get('text') and n is not target and n.get('enabled')=='true']
+        if len(buttons)!=1:return False
+        self.tap_node(buttons[0]);return True
     def back(self):self.d.shell('input','keyevent','BACK');self.foreground('Setup')
     def prefs(self,name):
         return ET.fromstring(self.d.adb('shell','run-as',PACKAGE,'cat','shared_prefs/'+name+'.xml'))
