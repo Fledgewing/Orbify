@@ -113,7 +113,7 @@ void publish(const std::string& result, bool paused = false, bool failed = false
   write("/.crosspoint/orbify/refresh.status", result);
   LOG_INF("ORB", "Full refresh state: %s (%u%%)", result.c_str(), percent);
 }
-void retry(const char* reason) {
+void retryLater(const char* reason) {
   retryAt.store(millis() + 60000);
   write("/.crosspoint/orbify/refresh.retry", std::to_string(time(nullptr)+60));
   publish(std::string("Failed: ") + reason + "; retrying at " + clockText(time(nullptr)+60), true, true);
@@ -162,7 +162,7 @@ bool readyForRequest() {
     if (message != previous) { publish(message, true); previous = message; }
     delay(250);
   }
-  if (!interrupted()) retry(previous && std::string(previous)=="Waiting for memory" ? "low memory" : "network unavailable");
+  if (!interrupted()) retryLater(previous && std::string(previous)=="Waiting for memory" ? "low memory" : "network unavailable");
   return false;
 }
 void runTask() {
@@ -172,7 +172,7 @@ void runTask() {
   const auto start = attempt.begin();
   if (start == ResumedWork::Start::Exhausted) { quarantine(); return; }
   if (start == ResumedWork::Start::StorageError) {
-    retry("cannot save worker marker");
+    retryLater("cannot save worker marker");
     LOG_ERR("ORB", "Full refresh: cannot save worker marker; request retained, retrying later");
     return;
   }
@@ -211,7 +211,7 @@ void runTask() {
     OrbifyWifi::Hold radio(OrbifyWifi::Owner::Refresh);
     publish("Waiting for network", true);
     if (!OrbifyWifi::connect("refresh", &interrupted)) {
-      if (!interrupted()) retry("Wi-Fi unavailable");
+      if (!interrupted()) retryLater("Wi-Fi unavailable");
       return;
     }
     if (!readyForRequest()) return;
@@ -259,7 +259,7 @@ void runTask() {
         LOG_INF("ORB","%s",result.c_str());
         std::lock_guard<std::mutex> lock(stateMutex);state.finished=true;state.result=result;state.failures=1;
       } else {
-        if (!interrupted()) retry(OrbifyHeap::starved() ? "low memory" : "network or server error");
+        if (!interrupted()) retryLater(OrbifyHeap::starved() ? "low memory" : "network or server error");
       }
     }
     LOG_INF("ORB","Full refresh worker: ok=%d requests=%lu elapsedMs=%lu",ok,requestCount.load(),millis()-began);
@@ -386,6 +386,7 @@ void freshRequest() {
   cancelling.store(false);
   { std::lock_guard<std::mutex> lock(stateMutex); write(REQUEST, "1\n"); }
   if (running.load()) { fresh.store(true); return; }
+  Storage.remove("/.crosspoint/orbify/refresh.status");
   attempt.complete();
   bootAttempt.complete();
   Storage.remove(CRASHED);
@@ -443,7 +444,7 @@ void service() {
       loadedResult = true;
       const auto result = read(RESULT);
       std::lock_guard<std::mutex> lock(stateMutex);
-      if (!state.active && (result.find("Stopped at ") == 0 || result == "Done")) {
+      if (!state.active && (result.find("Stopped at ") == 0 || result == "Done" || result == "Cancelled")) {
         state.result = result == "Done" ? "Done " + clockText(OrbifyMirror::savedAt()) : result;
         if (result == "Done") state.percent = 100;
         state.finished = true;
@@ -471,7 +472,7 @@ void service() {
                                            MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
   if (created != pdPASS) {
     running.store(false);
-    retryAt.store(millis() + 60000);
+    retryLater("cannot start worker");
     LOG_ERR("ORB", "Full refresh: couldn't start worker; request retained");
   }
 }
@@ -486,6 +487,9 @@ void credentialsChanging() {
   Storage.remove(CHECKPOINT);
   Storage.remove(RESULT);
   Storage.remove("/.crosspoint/orbify/mirror.state");
+  Storage.remove("/.crosspoint/orbify/refresh.status");
+  Storage.remove("/.crosspoint/orbify/refresh.retry");
+  Storage.remove("/.crosspoint/orbify/mirror.view");
   terminalThisBoot.store(true);incrementalRequested.store(false);
   std::lock_guard<std::mutex> lock(stateMutex);
   state = Snapshot{};

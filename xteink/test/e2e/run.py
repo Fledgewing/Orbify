@@ -233,6 +233,12 @@ def full_refresh_cancel_transfer(ctx: Context, tmp: Path) -> None:
     assert not (folder / "mirror.request").exists()
     assert (folder / "walk.result").read_text() == "Cancelled"
     assert "Full refresh: Done" not in run.output
+    before = len(ctx.requests())
+    (folder / "mirror.view").write_text("1\n")
+    reopened = ctx.sim.run(card, "cancelled-reopen", script="6000:QUIT", timeout_s=12,
+        boot_target=NetworkBootTarget.HOME_REFRESH, screenshots={4000: "cancelled-reopen"})
+    after(reopened.output, "Full refresh badge 'Cancelled'")
+    assert len(ctx.requests()) == before and not (folder / "mirror.request").exists()
 
 
 @scenario(*X4S)
