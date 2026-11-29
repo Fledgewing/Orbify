@@ -49,7 +49,7 @@ class ModeLogicTest {
         assertEquals("", PluginReport.recommended("bogus"))
         assertEquals(2, PluginReport.conflicts("2"))
         assertEquals(0, PluginReport.conflicts("-3"))
-        assertEquals(setOf("signed_in", "recommended", "conflicts"), PluginReport.KEPT)
+        assertEquals(setOf("signed_in", "recommended", "conflicts", "setup_session"), PluginReport.KEPT)
     }
 
     @Test

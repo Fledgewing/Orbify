@@ -22,6 +22,12 @@ class SetupSession(ctx: Context) {
         set(value) { check(store.edit().putString("account_message", value).commit()) }
     val createdAt get() = store.getLong("created", 0L)
     val confirmationAfter get() = maxOf(createdAt, store.getLong("saved_at", 0L))
+    val token: String get() = if (saved) store.getString("token", "").orEmpty() else ""
+    val confirmed: Boolean get() = token.isNotEmpty() && store.getString("reported_token", "") == token
+    fun report(token: String?, version: String?): Boolean {
+        if (token.isNullOrEmpty() || token != this.token || version != BuildConfig.VERSION_NAME || confirmed) return false
+        check(store.edit().putString("reported_token", token).commit()); return true
+    }
     val current: String get() = store.getString("current", "").orEmpty()
     val reviewSaved get() = store.getBoolean("review_saved", false)
     fun plan(rows: List<Check>, ignored: Set<String>): List<String> = rows.filter {
@@ -41,7 +47,7 @@ class SetupSession(ctx: Context) {
     fun start() { check(store.edit().putBoolean("active", true).putBoolean("saved", false).commit()) }
     fun request(row: String, key: String = row) { check(store.edit().putString("current", row).putStringSet("attempted", attempted + key).commit()) }
     fun reviewed() { check(store.edit().putBoolean("review_saved", true).commit()) }
-    fun save() { check(store.edit().putBoolean("saved", true).putLong("saved_at", System.currentTimeMillis()).commit()) }
+    fun save() { check(store.edit().putBoolean("saved", true).putLong("saved_at", System.currentTimeMillis()).putString("token", UUID.randomUUID().toString()).remove("reported_token").commit()) }
     fun leave() { check(store.edit().putBoolean("active", false).commit()) }
     fun restartPlan() { check(store.edit().clear().commit()) }
     companion object {

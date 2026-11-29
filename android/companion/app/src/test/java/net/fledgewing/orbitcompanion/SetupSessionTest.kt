@@ -29,6 +29,17 @@ class SetupSessionTest {
         restored.save(); assertTrue(SetupSession(app).saved)
         restored.leave(); assertFalse(SetupSession.owns(app))
     }
+    @Test fun onlyTheCurrentSaveTokenAndExactBundleCanConfirmSetup() {
+        val app=RuntimeEnvironment.getApplication()
+        val session=SetupSession(app);session.restartPlan();session.prepare(emptyList(),emptySet());session.save()
+        val old=session.token
+        assertFalse(session.report("another-session",BuildConfig.VERSION_NAME))
+        assertFalse(session.report(old,"99.0.0"));assertFalse(session.confirmed)
+        assertTrue(session.report(old,BuildConfig.VERSION_NAME));assertTrue(SetupSession(app).confirmed)
+        session.save();assertFalse(session.confirmed)
+        assertFalse(session.report(old,BuildConfig.VERSION_NAME))
+        assertTrue(session.report(session.token,BuildConfig.VERSION_NAME))
+    }
     @Test fun coldSetupIncludesRecommendationReviewBeforeAnyReaderReport() {
         val app=RuntimeEnvironment.getApplication()
         SettingsStore.useSchema(SettingsSchema.parse(java.io.File("../../../shared/settings/schema.json").readText()))

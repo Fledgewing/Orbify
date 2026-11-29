@@ -634,7 +634,7 @@ object Setup {
         val patchState = PatchRow.state(fileV, runningV, BuildConfig.VERSION_NAME)
         val patchV = fileV ?: runningV
         // D8: never answered yet: "Checking…" until KOReader has run it once.
-        val neverSeen = patchState == PatchRowState.CURRENT && (prefs.patchSeenAt <= 0L || prefs.reportAt < SetupSession(ctx).confirmationAfter)
+        val neverSeen = patchState == PatchRowState.CURRENT && (prefs.patchSeenAt <= 0L || (SetupSession(ctx).id.isNotEmpty() && !SetupSession(ctx).confirmed))
         list.add(
             Check(
                 "BookSync plugin",
@@ -681,7 +681,7 @@ object Setup {
         })
         val prepared = SetupSession(ctx).reviewSaved
         val rec = PluginReport.recommendedRow(prefs.reportRecommended, prefs.reportConflicts, runningV)
-        val recPending = prepared && (rec.pending || prefs.reportAt < SetupSession(ctx).confirmationAfter || SettingsStore.get(ctx, "recommended_choice").isNotEmpty())
+        val recPending = prepared && (rec.pending || (SetupSession(ctx).id.isNotEmpty() && !SetupSession(ctx).confirmed) || SettingsStore.get(ctx, "recommended_choice").isNotEmpty())
         list.add(Check("Recommended settings", (!rec.pending && rec.done) || recPending,
             when { prepared && rec.pending -> "Prepared for first start"; rec.pending -> "Review before first start"; rec.done -> "Reviewed"; else -> "${prefs.reportConflicts} of yours differ" },
             pending = recPending, action = if (recPending) null else "Review", id = "recommended") { a ->
@@ -856,8 +856,13 @@ class SetupActivity : EinkActivity(), ChecklistUi.Actions {
         val app = applicationContext
         preflightTask = preflight.submit {
             val result = runCatching {
-                val snapshot = Setup.checks(app)
-                if (SetupSession.owns(app)) Attention.evaluate(app, "setup checklist", notify = false)
+                val owner = SetupSession(app)
+                owner.prepare(Setup.checks(app), Prefs(app).setupIgnored)
+                var snapshot = Setup.checks(app)
+                if (!owner.saved && Checklist.count(Setup.items(app, snapshot)) == 0) {
+                    owner.save(); snapshot = Setup.checks(app)
+                }
+                if (owner.active) Attention.evaluate(app, "setup checklist", notify = false)
                 snapshot
             }
             runOnUiThread {
@@ -909,7 +914,10 @@ class SetupActivity : EinkActivity(), ChecklistUi.Actions {
                 !(id in setOf("plugin", "patch") && !PatchInstaller.hasPermission(this))
         }
         val next = session.ids.firstOrNull { candidate(it) != null }
-        if (next == null) { session.save(); render(); return }
+        if (next == null) {
+            if (Checklist.count(Setup.items(this, checks)) == 0) session.save() else session.leave()
+            render(); return
+        }
         val c = candidate(next) ?: return
         session.request(next, c.id)
         render()
@@ -944,8 +952,13 @@ class SetupActivity : EinkActivity(), ChecklistUi.Actions {
         }
     }
 
+    private fun backFromSetup() {
+        if (inline.surface != null) { inline.surface = null; refresh() }
+        else { session.leave(); finish() }
+    }
+
     @Deprecated("Deprecated in Java")
-    override fun onBackPressed() { session.leave(); super.onBackPressed() }
+    override fun onBackPressed() = backFromSetup()
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
@@ -987,7 +1000,7 @@ class SetupActivity : EinkActivity(), ChecklistUi.Actions {
         val p = Prefs(this)
         if (checks.isEmpty()) {
             val root = page()
-            root.addView(Ui.header(this, "Setup", "‹ Back") { session.leave(); finish() })
+            root.addView(Ui.header(this, "Setup", "‹ Back", ::backFromSetup))
             root.addView(Ui.text(this, "Preparing setup…", 22f))
             return
         }
@@ -1003,7 +1016,7 @@ class SetupActivity : EinkActivity(), ChecklistUi.Actions {
         val model = Checklist.page(items, firstRun = p.setupWelcome && !session.active, walk = walk, locked = locked)
         this.model = model
         val root = page(scroll = true)
-        root.addView(Ui.header(this, "Setup", "‹ Back") { session.leave(); finish() })
+        root.addView(Ui.header(this, "Setup", "‹ Back", ::backFromSetup))
         val tips = checks.filter { it.advisory }
         val modeName = when (p.mode) { OrbitMode.ADDON -> "Add-on mode"; OrbitMode.FULL -> "Full mode"; null -> "No mode chosen yet" }
         val frame = ChecklistUi.Frame(
@@ -1023,7 +1036,8 @@ class SetupActivity : EinkActivity(), ChecklistUi.Actions {
                 items.firstOrNull { it.id == selected }?.let { item -> root.addView(ChecklistUi.itemRow(this, item, locked, null, null)) }
                 inline.draw(root)
             } else session.ids.forEachIndexed { n, id ->
-                val c = checks.firstOrNull { it.id == id || it.id.substringBefore(':') == id } ?: return@forEachIndexed
+                val c = (if (id == "battery") checks.firstOrNull { it.battery != null && !it.done } ?: checks.firstOrNull { it.battery != null }
+                    else checks.firstOrNull { it.id == id }) ?: return@forEachIndexed
                 val item = items.firstOrNull { it.id == id || id in it.row.ids } ?: Checklist.items(listOf(c.row())).first()
                 if (id == "recommended") checks.firstOrNull { it.id == "server_account" }?.let { account ->
                     val i = Checklist.items(listOf(account.row())).first()

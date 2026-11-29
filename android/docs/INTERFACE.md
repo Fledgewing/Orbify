@@ -852,3 +852,12 @@ A prepared Sleep checkpoints its response before the one-use native intent, whil
 retaining the visible sheet grant until native success or retirement. Duplicate
 preparation cannot issue another intent. A failed native attempt still permits
 Got it or a durable snooze; a fresh explicit Sleep may retry the native intent.
+
+### Setup receipt (0.12.1)
+
+The status and Add-on status file publish `setup_session`, an opaque token generated for
+each saved setup configuration. The plugin echoes it in REPORT alongside its existing
+`patch_version`. Only the current token and exact companion bundle version acknowledge
+the configuration. Saving again rotates the token. This contains no account or credentials;
+old or missing receipts cannot turn Checking into All set. Recommendation choices still
+need their normal worker acknowledgement and compare-before-write backups.

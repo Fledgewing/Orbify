@@ -178,8 +178,8 @@ def review(d,apk,out):
         if w.sample()!='Setup':w.back()
         w.foreground('Setup');w.capture('Checklist · Home returns here')
         # Android 14 notification settings; this may already be granted for a legacy-target app.
-        w.top();tree=w.ui()
-        if 'Notifications' in w.texts(tree):
+        session_ids=next(n.text for n in w.prefs('setup_session') if n.get('name')=='ids')
+        if 'notifications' in json.loads(session_ids):
             w.row_action('Notifications')
             if w.sample()!='Setup':
                 w.capture('Android · notifications')
@@ -200,7 +200,8 @@ def review(d,apk,out):
         w.capture('Android · screen lock')
         tree=w.ui();label=next(t for t in w.texts(tree) if t.startswith('Activate this device admin'))
         w.tap(label);w.foreground('Setup');w.capture('Checklist · permissions complete')
-        w.tap('Continue');w.wait(lambda:'Open KOReader' in w.texts(),'Setup saved before reader launch')
+        if 'Open KOReader' not in w.texts():w.tap('Continue')
+        w.wait(lambda:'Open KOReader' in w.texts(),'Setup saved before reader launch')
         w.top();w.capture('Setup saved · Checking, explicit Open KOReader')
         assert 'KOReader' not in w.receipt(),'Reader opened before configuration was saved'
         session=w.prefs('setup_session')
@@ -215,7 +216,9 @@ def review(d,apk,out):
         w.tap(next(t for t in w.texts() if t.startswith('Setup:')));w.foreground('Setup')
         w.wait(lambda:'All set' in w.texts(),'Matching first reader report produces All set')
         w.capture('Checklist · confirmed All set')
-        assert all(c not in w.receipt() for c in ['Companion','Companion:AttentionActivity'])
+        first_reader=next(i for i,c in enumerate(w.contexts) if c['context']=='KOReader')
+        assert not any(c['context'].startswith('Companion:') for c in w.contexts[:first_reader]),w.contexts
+        assert not any('AttentionActivity' in c['context'] for c in w.contexts),w.contexts
         assert w.receipt().count('KOReader')==1
         assert not w.error,w.error
     finally:w.finish()
