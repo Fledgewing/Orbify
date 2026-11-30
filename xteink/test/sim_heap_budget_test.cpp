@@ -7,8 +7,9 @@ int main(){
   orbify_sim_wifi::began();orbify_sim_alloc::start();
   const auto initial=heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
   const bool psram=heap_caps_get_total_size(MALLOC_CAP_SPIRAM)>0;
-  assert(initial==(psram?16936:53248));
-  assert(!heap_caps_malloc(psram?7500:49000,MALLOC_CAP_INTERNAL));
+  const bool connected=std::getenv("ORBIFY_SIM_CONNECTED_LOAD");
+  assert(initial==(psram?(connected?16936:21504):53248));
+  assert(!heap_caps_malloc(psram?(connected?7500:11000):49000,MALLOC_CAP_INTERNAL));
   auto* cpp=new char[4096];
   assert(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)==initial-4096);
   delete[] cpp;

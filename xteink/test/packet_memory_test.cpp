@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <cstdio>
 #include "SdkPacketAllocator.h"
+#include "../orbify/core/HeapBudget.h"
 int main() {
   orbify_sim_wifi::began();
   const auto internal=heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
@@ -50,7 +51,14 @@ int main() {
     assert(orbify_sim_heap::networkMinimum.load()==free-1024); // 16,936 - 2,196 retained - 4,096 extra DMA reserve.
     assert(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL)==2292);
     assert(tailnet_packet_bytes()==requestedBefore+128+8832+1436);
-    std::printf("connected policy: transfer floor=%zu reserve margin=%zu\n",free,free-8192);
+    orbify_sim_heap::catalogStackCredit.store(orbify::heap::BULK_MEASURED_STACK-orbify::heap::bulkStackBytes(true));
+    assert(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)==free+2048);
+    setenv("ORBIFY_SIM_HEAP","w0:16936/7156",1);
+    assert(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)==free); // exact fault schedules get no credit
+    unsetenv("ORBIFY_SIM_HEAP");
+    assert(orbify_sim_heap::networkMinimum.load()==free-1024); // credit cannot erase a previous trough
+    orbify_sim_heap::catalogStackCredit.store(0);
+    std::printf("connected policy: transfer floor=%zu reserve margin=%zu stack saving=2048\n",free,free-8192);
   }
   assert(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)==internal);
   assert(heap_caps_get_free_size(MALLOC_CAP_SPIRAM)==external);

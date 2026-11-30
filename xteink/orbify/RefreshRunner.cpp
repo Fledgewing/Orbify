@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "RefreshRunner.h"
 #include "core/RefreshStatus.h"
+#include "core/HeapBudget.h"
 #if CROSSINK_TAILNET_ORBIFY_MIRROR
 #include <Arduino.h>
 #include <HalStorage.h>
@@ -11,9 +12,7 @@
 #include <freertos/task.h>
 #include <freertos/idf_additions.h>
 #include "ResumedWork.h"
-#ifndef SIMULATOR
 #include <esp_heap_caps.h>
-#endif
 #include <memory>
 #include <atomic>
 #include <cstdlib>
@@ -325,6 +324,12 @@ void runTask() {
   workerTask.store(nullptr);
 }
 void task(void*) {
+#ifdef SIMULATOR
+  // The measured connected baseline included the old 16 KiB internal stack.
+  // Host threads do not charge that stack; credit only the actual S3 reduction.
+  orbify_sim_heap::catalogStackCredit.store(orbify::heap::BULK_MEASURED_STACK-
+      orbify::heap::bulkStackBytes(CROSSINK_TAILNET_TLS_PSRAM));
+#endif
   runTask();
   // All request buffers, TLS and journal frames have unwound before reporting a pause.
   if ((tailnetPriority.load() || tailnetWait.load()) && !terminalThisBoot.load()) {
@@ -346,6 +351,9 @@ void task(void*) {
       write(REQUEST, "1\n"); terminalThisBoot.store(false); retryAt.store(0);
       state = Snapshot{}; state.active = true;
     }
+#ifdef SIMULATOR
+    orbify_sim_heap::catalogStackCredit.store(0);
+#endif
     running.store(false);  // All RAII work from runTask has unwound.
   }
 #ifdef SIMULATOR
@@ -601,7 +609,7 @@ void service() {
   // This task can reach flash writes (Wi-Fi PHY / Tailscale peer NVS).
   // Its stack must remain accessible with the flash/PSRAM cache disabled.
   // Library-sized JSON and indexes still use the separate PSRAM arena.
-  const auto created = xTaskCreateWithCaps(task, "orb_catalog", 16 * 1024, nullptr, 1,
+  const auto created = xTaskCreateWithCaps(task, "orb_catalog", orbify::heap::bulkStackBytes(CROSSINK_TAILNET_TLS_PSRAM), nullptr, 1,
 #ifdef SIMULATOR
                                            nullptr,
 #else

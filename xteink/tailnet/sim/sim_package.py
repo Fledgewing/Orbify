@@ -226,7 +226,7 @@ SCRIPTED_HEAP = """\
 // BookSync: the scripted heap (xteink/tailnet/sim/sim_package.py).
 namespace orbify_sim_heap {
 // HTTP fixture phase: same fragmentation cap applies before/after the repair.
-inline std::atomic<size_t> networkBlock{0}, networkMinimum{SIZE_MAX};
+inline std::atomic<size_t> networkBlock{0}, networkMinimum{SIZE_MAX}, catalogStackCredit{0};
 struct Step {
   unsigned long atMs;
   size_t free;
@@ -239,7 +239,13 @@ inline std::vector<Step> parse() {
   const char *spec = std::getenv("ORBIFY_SIM_HEAP");
   if(!spec) {
     const char* profile=std::getenv("ORBIFY_SIM_PROFILE_BUDGET");
-    if(profile) spec=std::strcmp(profile,"x3")==0?"w0:53248/48128":"w0:16936/7156";
+    if(profile) {
+      // Build 967 measured a running tailnet beside a catalog worker, not an
+      // ordinary Wi-Fi-only Home/sleep sync. Keep that stricter context explicit.
+      spec=std::strcmp(profile,"x3")==0?"w0:53248/48128":
+          (std::getenv("ORBIFY_SIM_CONNECTED_LOAD") || std::getenv("ORBIFY_SIM_TAILSCALE"))?
+          "w0:16936/7156":"w0:21504/10240";
+    }
   }
   while (spec && *spec) {
     char *end = nullptr;
@@ -286,7 +292,10 @@ inline size_t cap(const simulator_heap::Pool &pool, const bool largest, const si
   }
   const size_t used=pool.total-pool.free;
   const size_t extra=used>usedAtStep?used-usedAtStep:0;
-  const size_t available=current->free>extra?current->free-extra:0;
+  // Separate the measured input from savings in the real firmware stack size.
+  // Explicit fault schedules already specify the exact available heap.
+  const size_t capacity=current->free+(std::getenv("ORBIFY_SIM_HEAP")?0:catalogStackCredit.load());
+  const size_t available=capacity>extra?capacity-extra:0;
   const size_t fragmented = networkBlock.load();
   if(fragmented && !largest) {
     size_t lowest=networkMinimum.load();
@@ -363,7 +372,8 @@ inline void start(){
 '''
 def patch_budget(src_dir):
     root=Path(src_dir);changed=[]
-    (root/"orbify_sim_alloc.h").write_text(ALLOCATOR_GUARD)
+    guard=root/"orbify_sim_alloc.h"
+    if not guard.exists() or guard.read_text()!=ALLOCATOR_GUARD:guard.write_text(ALLOCATOR_GUARD)
     wifi=root/"WiFi.h"
     _edit(wifi,"orbify_sim_alloc::start",lambda t:t.replace('#include "orbify_sim_wifi.h"', '#include "orbify_sim_wifi.h"\n#include "orbify_sim_alloc.h"').replace('    orbify_sim_wifi::began();','    orbify_sim_wifi::began();\n    orbify_sim_alloc::start();').replace('    currentStatus = WL_DISCONNECTED;\n    return true;','    if(wifioff) orbify_sim_wifi::enabled.store(false);\n    currentStatus = WL_DISCONNECTED;\n    return true;',1).replace('    currentMode = mode;','    currentMode = mode;\n    if(mode==WIFI_OFF)orbify_sim_wifi::enabled.store(false);'),changed,"profile radio lifetime")
     display=root/"HalDisplay.cpp"
@@ -393,8 +403,23 @@ def patch_budget(src_dir):
         at=text.index(marker);brace=text.index("{",at)+1
         if "orbify_sim_alloc::Scope modelScope;" not in text[brace:brace+90]:
             text=text[:brace]+"\n  orbify_sim_alloc::Scope modelScope;"+text[brace:]
-    heap.write_text(text)
+    if heap.read_text()!=text:heap.write_text(text)
     return changed
+
+def refresh_scripted_heap(heap):
+    """Replace our complete block once; unchanged package headers keep their mtime."""
+    text=heap.read_text()
+    marker="namespace orbify_sim_heap {\n"
+    start=text.index(marker)
+    prefix="// BookSync: the scripted heap (xteink/tailnet/sim/sim_package.py).\n"
+    # Older local caches duplicated this prefix on every build.
+    while text[:start].endswith(prefix):start-=len(prefix)
+    end=text.index("}  // namespace orbify_sim_heap",start)+len("}  // namespace orbify_sim_heap")
+    updated=text[:start]+SCRIPTED_HEAP.rstrip()+text[end:]
+    if updated==text:return False
+    heap.write_text(updated)
+    return True
+
 
 def patch(src_dir):
     """Patch the package sources in src_dir (.pio/libdeps/<env>/simulator/src). Returns what changed."""
@@ -427,8 +452,7 @@ def patch(src_dir):
     text=heap.read_text()
     marker="namespace orbify_sim_heap {\n"
     if marker in text:
-        start=text.index(marker);end=text.index("}  // namespace orbify_sim_heap",start)+len("}  // namespace orbify_sim_heap")
-        heap.write_text(text[:start]+SCRIPTED_HEAP.rstrip()+text[end:])
+        if refresh_scripted_heap(heap):changed.append("scripted heap model update")
     else:
         _edit(heap, "orbify_sim_heap", scripted, changed, "scripted heap (ORBIFY_SIM_HEAP)")
     changed += patch_budget(src_dir)

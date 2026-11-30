@@ -69,7 +69,25 @@ with tempfile.TemporaryDirectory(prefix="booksync-packet-test-") as directory:
     at=source.index("// BookSync external HTTP header tables")
     end=source.index("class SecureHttpClient {",at)
     (tmp/"SdkPacketAllocator.h").write_text("#include <string>\n#include <cstdlib>\n#include <cstdint>\n"+source[at:end]+"\n} // namespace freeink\n")
-    headers=next(p.parent for p in sorted((checkout/".pio/libdeps").glob("*/simulator/src/orbify_sim_alloc.h")) if "networkBlock" in (p.parent/"esp_heap_caps.h").read_text())
+    headers=next(p.parent for p in sorted((checkout/".pio/libdeps").glob("*/simulator/src/orbify_sim_alloc.h")) if "catalogStackCredit" in (p.parent/"esp_heap_caps.h").read_text())
+    sim_spec=importlib.util.spec_from_file_location("sim_package",root/"xteink/tailnet/sim/sim_package.py")
+    sim_module=importlib.util.module_from_spec(sim_spec);sim_spec.loader.exec_module(sim_module)
+    heap=tmp/"esp_heap_caps.h"
+    model=sim_module.SCRIPTED_HEAP
+    prefix=model[:model.index("namespace orbify_sim_heap {\n")]
+    heap.write_text(prefix+prefix+model+"\n// next header declaration\n")
+    assert sim_module.refresh_scripted_heap(heap)
+    assert heap.read_text().count(prefix)==1
+    before=heap.stat().st_mtime_ns
+    assert not sim_module.refresh_scripted_heap(heap)
+    assert heap.stat().st_mtime_ns==before
+    budget=tmp/"budget-package";budget.mkdir()
+    for name in ("esp_heap_caps.h","WiFi.h","HalDisplay.cpp"):
+        (budget/name).write_text((headers/name).read_text())
+    sim_module.patch_budget(budget)
+    mtimes={p.name:p.stat().st_mtime_ns for p in budget.iterdir()}
+    sim_module.patch_budget(budget)
+    assert mtimes=={p.name:p.stat().st_mtime_ns for p in budget.iterdir()}
     program=tmp/"packet-test"
     subprocess.run([os.environ.get("CXX","c++"),"-std=c++17","-pthread","-DSIMULATOR","-DBOARD_HAS_PSRAM",
         "-I"+str(headers),"-I"+str(tmp),str(root/"xteink/test/packet_memory_test.cpp"),"-x","c++",

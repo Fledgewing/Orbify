@@ -683,7 +683,7 @@ Without that arena the startup gate reserves 36 KiB/24 KiB for the documented
 24 KiB handshake peak plus request reserve. No PSRAM allocation is attempted.
 
 Simulator allocations now enforce per-profile free/block limits after Wi-Fi
-starts: build 942 used S3 21 KiB/10 KiB (superseded by the connected-tailnet
+starts: Wi-Fi-only S3 uses build 942's 21 KiB/10 KiB (connected/sign-in contexts use the
 16,936 B / 7,156 B budget in [the build-967 repair](xteink-full-refresh-sd.md#connected-tailnet-reserve-build-967-round-2)); C3 52 KiB/47 KiB from
 the X3 OTA log above. C3's figure is a conservative existing device observation,
 not a new measurement with this firmware and MicroLink. Simulated application
@@ -717,7 +717,7 @@ matching device ownership. The fresh S3 sync gate uses the same 12 KiB internal
 request reserve now that wolfSSL allocation is strictly external; C3's fresh TLS
 reserve is unchanged. Lent S3 catalog requests check the 8 KiB remaining transfer
 reserve after their auth headers exist, rather than reserving those bytes twice.
-That repair enforced a 21 KiB/10 KiB budget; build 967 supersedes it as linked above. A negative sync scenario
+That repair enforced a 21 KiB/10 KiB budget; build 967 supplies the tailnet-context budget linked above. A negative sync scenario
 rejects HTTP below the reserve. Restart/sleep coverage now drives successive
 real firmware restarts with separate scripts and drains the still-live memory
 wait through Power instead of killing it and treating that as an orderly exit.

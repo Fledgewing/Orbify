@@ -215,7 +215,7 @@ def full_refresh_tailnet_connected(ctx: Context, tmp: Path) -> None:
         floors=[int(n) for n in re.findall(r"SIMNETWORK transfer floor free=(\d+)",run.output)]
         assert floors and min(floors)>=8192, floors
         minima=[int(n) for n in re.findall(r"SIMNETWORK observed minimum free=(\d+)",run.output)]
-        assert minima and 8192<=min(minima)<16936, minima
+        assert minima and 9728<=min(minima)<16936, minima
         assert "Bulk transfer reserve:" not in run.output
         assert "Full refresh state: Waiting for memory" not in run.output
         assert "SIMRESOURCE allocation denied" not in run.output
@@ -234,7 +234,7 @@ def full_refresh_device_heap_budget(ctx: Context, tmp: Path) -> None:
     run=ctx.sim.run(card,"memory-then-done",script="600000:QUIT",timeout_s=615,
         boot_target=NetworkBootTarget.HOME_REFRESH,
         env={"ORBIFY_SIM_HEAP_DELAY_MS":"65000","ORBIFY_SIM_QUIT_BULK_DONE":"1",
-             **({"ORBIFY_SIM_C3_PARKED":"1"} if ctx.profile=="x3" else {})},
+             **({"ORBIFY_SIM_C3_PARKED":"1"} if ctx.profile=="x3" else {"ORBIFY_SIM_CONNECTED_LOAD":"1"})},
         screenshots={5000:"waiting",45000:"still-waiting",70000:"running"})
     after(run.output,"Full refresh state: Waiting for memory")
     after(run.output,"Refresh status: Waiting to save your library")
