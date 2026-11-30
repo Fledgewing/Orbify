@@ -433,7 +433,7 @@ def _process_project_deps_with_tailnet(env):
     ml_env = env.Clone()
     ml_env.Append(
         CPPPATH=[os.path.join(ml_dir, "include"), os.path.join(ml_dir, "src"), wg_dir,
-                 os.path.join(wg_dir, "crypto", "refc")],
+                 os.path.join(wg_dir, "crypto", "refc"), shim_dir],
         # The framework compiles logs below ERROR out; MicroLink and the shim
         # keep INFO so TailnetLog.cpp can show them on the Tailscale screen.
         CPPDEFINES=["WIREGUARD_CRYPTO_REFC", ("LOG_LOCAL_LEVEL", 3)],
@@ -454,9 +454,13 @@ def _process_project_deps_with_tailnet(env):
 
     build_dir = os.path.join(env.subst("$BUILD_DIR"), "tailnet")
     objs = []
+    from pathlib import Path
     for name in ML_SRCS:
+        source = os.path.join(ml_dir, "src", name)
+        if has_psram and name in packet_api["SOURCES"]:
+            source = str(packet_api["prepare"](Path(source), Path(build_dir)/"packet-src"/name))
         objs.append(ml_env.Object(os.path.join(build_dir, "ml", name.replace(".c", ".o")),
-                                  os.path.join(ml_dir, "src", name)))
+                                  source))
     for name in WG_SRCS:
         objs.append(ml_env.Object(os.path.join(build_dir, "wg", name.replace(".c", ".o")),
                                   os.path.join(wg_dir, name)))
@@ -499,12 +503,28 @@ def _process_project_deps_with_tailnet(env):
                           # TailnetLwipLock.c: no new socket before the TCP/IP stack exists
                           # (Wi-Fi never started: the core lock is NULL and lwIP asserts)
                           "-Wl,--wrap=lwip_socket"])
+    if has_psram:
+        # CPU-owned lwIP pbuf/TCP/WireGuard allocations, not the Wi-Fi DMA allocator.
+        env.Append(LINKFLAGS=["-Wl,--wrap=mem_malloc", "-Wl,--wrap=mem_calloc"])
     if SWITCH_VALUES.get("TAILNET_TASK_STACK_WRAP"):
         # TailnetStacks.c: task stack sizes by name, and the timer task's. CrossInk 2.x
         # wraps xTaskCreatePinnedToCore itself; its wrapper calls the shim's hooks (CrossInk
         # patch 0020) instead of a second wrapper.
         env.Append(LINKFLAGS=["-Wl,--wrap=vApplicationGetTimerTaskMemory"])
 
+
+# Load by absolute path: other PlatformIO scripts may replace sys.path before LDF.
+packet_api = runpy.run_path(os.path.join(here,"packet_sources.py"))
+if has_psram and not SIMULATOR:
+    def _network_rx_psram(node_env,node):
+        from pathlib import Path
+        source=Path(node.srcnode().get_abspath())
+        output=Path(env.subst("$BUILD_DIR"))/"tailnet/packet-src/NetworkClient.cpp"
+        generated=packet_api["prepare_network"](source,output)
+        compile_env=node_env.Clone()
+        compile_env.Append(CPPPATH=[str(source.parent)])
+        return compile_env.Object(target=node.get_path()+".booksync.o",source=str(generated))
+    env.AddBuildMiddleware(_network_rx_psram,"*Network/src/NetworkClient.cpp")
 
 # BookSync's guarded edit of its fetched SDK, for physical and simulator builds.
 import sys

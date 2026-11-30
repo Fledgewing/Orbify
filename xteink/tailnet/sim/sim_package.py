@@ -225,6 +225,8 @@ inline void *heap_caps_realloc(void *pointer, const size_t bytes, const uint32_t
 SCRIPTED_HEAP = """\
 // BookSync: the scripted heap (xteink/tailnet/sim/sim_package.py).
 namespace orbify_sim_heap {
+// HTTP fixture phase: same fragmentation cap applies before/after the repair.
+inline std::atomic<size_t> networkBlock{0}, networkMinimum{SIZE_MAX};
 struct Step {
   unsigned long atMs;
   size_t free;
@@ -237,7 +239,7 @@ inline std::vector<Step> parse() {
   const char *spec = std::getenv("ORBIFY_SIM_HEAP");
   if(!spec) {
     const char* profile=std::getenv("ORBIFY_SIM_PROFILE_BUDGET");
-    if(profile) spec=std::strcmp(profile,"x3")==0?"w0:53248/48128":"w0:21504/10240";
+    if(profile) spec=std::strcmp(profile,"x3")==0?"w0:53248/48128":"w0:16936/7156";
   }
   while (spec && *spec) {
     char *end = nullptr;
@@ -285,7 +287,13 @@ inline size_t cap(const simulator_heap::Pool &pool, const bool largest, const si
   const size_t used=pool.total-pool.free;
   const size_t extra=used>usedAtStep?used-usedAtStep:0;
   const size_t available=current->free>extra?current->free-extra:0;
-  return std::min(modeled,largest?std::min(current->largest,available):available);
+  const size_t fragmented = networkBlock.load();
+  if(fragmented && !largest) {
+    size_t lowest=networkMinimum.load();
+    while(available<lowest && !networkMinimum.compare_exchange_weak(lowest,available)){}
+  }
+  const size_t block = fragmented ? std::min(current->largest,fragmented) : current->largest;
+  return std::min(modeled,largest?std::min(block,available):available);
 }
 }  // namespace orbify_sim_heap
 
@@ -377,6 +385,10 @@ def patch_budget(src_dir):
         return t
     _edit(heap,"BookSync enforced allocation budget",admission,changed,"enforced profile allocations")
     text=heap.read_text()
+    if "BookSync network phase minimum" not in text:
+        anchor="    pool.minimumFree = std::min(pool.minimumFree, pool.free);"
+        if text.count(anchor)!=1:raise RuntimeError("simulator allocation minimum anchor changed")
+        text=text.replace(anchor,anchor+"\n    if(!poolIsPsram)orbify_sim_heap::cap(pool,false,pool.free); // BookSync network phase minimum")
     for marker in ["inline void initialize() {", "inline void *allocate(const size_t bytes", "inline void *allocateDefaultMalloc(", "inline void release(void *pointer)"]:
         at=text.index(marker);brace=text.index("{",at)+1
         if "orbify_sim_alloc::Scope modelScope;" not in text[brace:brace+90]:
@@ -413,7 +425,7 @@ def patch(src_dir):
 
     # This is our owned block; update old local package caches as well as cold builds.
     text=heap.read_text()
-    marker="namespace orbify_sim_heap {\nstruct Step"
+    marker="namespace orbify_sim_heap {\n"
     if marker in text:
         start=text.index(marker);end=text.index("}  // namespace orbify_sim_heap",start)+len("}  // namespace orbify_sim_heap")
         heap.write_text(text[:start]+SCRIPTED_HEAP.rstrip()+text[end:])

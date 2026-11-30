@@ -25,10 +25,19 @@ bool simAdmission() {
 }
 std::atomic<tailnet_status_t> simStatus{TAILNET_OFF};
 unsigned long startAt = 0;
+std::atomic<bool> catalogTransportHeld{false};
 void* loginMemory[3]{};
 void admissionTick() {
   if (!simAdmission() || millis() < 5000 || simStatus == TAILNET_CONNECTED || simStatus == TAILNET_FAILED) return;
   if (!startAt) {
+    // Drive user intent from a reached precondition, not host HTTP speed.
+    const char* mode=std::getenv("ORBIFY_SIM_TAILSCALE");
+    if (!std::strcmp(mode,"handoff")) {
+      if(!catalogTransportHeld.load()) return;
+    } else {
+      const auto state=OrbifyMirror::snapshot();
+      if(state.result.find("Paused:")!=0) return;
+    }
     // Scripted user sign-in drives the same nonblocking admission contract as startMl.
     if (!OrbifyMirror::prepareTailnetStart()) return;
     for (auto& block : loginMemory) block = heap_caps_malloc(4096, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
@@ -59,16 +68,18 @@ bool simJoined() {
 
 extern "C" {
 
-tailnet_status_t tailnet_status(void) { return simAdmission() ? simStatus.load() : TAILNET_OFF; }
+void orbify_sim_catalog_transport_held(void) { catalogTransportHeld.store(true); }
+
+tailnet_status_t tailnet_status(void) { return std::getenv("ORBIFY_SIM_CONNECTED_LOAD") ? TAILNET_CONNECTED : simAdmission() ? simStatus.load() : TAILNET_OFF; }
 bool tailnet_login_url(char* buf, size_t len) {
   if (buf && len) buf[0] = '\0';
   return false;
 }
 uint32_t tailnet_ip(void) { return 0; }
 uint32_t tailnet_generation(void) { return 0; }
-bool tailnet_enabled(void) { return simAdmission() || simJoined(); }
+bool tailnet_enabled(void) { return std::getenv("ORBIFY_SIM_CONNECTED_LOAD") || simAdmission() || simJoined(); }
 void tailnet_set_enabled(bool) {}
-bool tailnet_joined(void) { return simStatus == TAILNET_CONNECTED || simJoined(); }
+bool tailnet_joined(void) { return std::getenv("ORBIFY_SIM_CONNECTED_LOAD") || simStatus == TAILNET_CONNECTED || simJoined(); }
 void tailnet_logout(void) {}
 bool tailnet_wait_connected(uint32_t) { return false; }
 bool tailnet_wait_connected_for(const char*, uint32_t) { return false; }

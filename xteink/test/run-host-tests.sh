@@ -85,6 +85,7 @@ if [ -f "$sim_headers/orbify_sim_alloc.h" ]; then
   "${CXX:-c++}" -std=c++17 -pthread -I"$sim_headers" "$here/sim_heap_budget_test.cpp" "$repo/xteink/tailnet/sim/Allocation.cpp" -o "$out/sim_heap_budget_test"
   CROSSINK_SIMULATOR_DEFAULT_PSRAM_THRESHOLD=4096 ORBIFY_SIM_PROFILE_BUDGET=x4-pro CROSSINK_SIMULATOR_PSRAM_TOTAL=8388608 CROSSINK_SIMULATOR_PSRAM_FREE=7663980 CROSSINK_SIMULATOR_PSRAM_LARGEST=7602164 "$out/sim_heap_budget_test"
   CROSSINK_SIMULATOR_DEFAULT_PSRAM_THRESHOLD=4096 ORBIFY_SIM_PROFILE_BUDGET=x3 CROSSINK_SIMULATOR_PSRAM_TOTAL=0 "$out/sim_heap_budget_test"
+  python3 "$here/test-packet-memory.py" "$up"
 fi
 
 python3 - "$repo/xteink/tailnet/sdk_package.py" "$up" "$out" <<'PYSDK'
@@ -97,6 +98,9 @@ relative="freeink-sdk/libs/network/SecureNet/include/SecureHttpClient.h"
 import subprocess
 header=subprocess.check_output(["git","show","HEAD:libs/network/SecureNet/include/SecureHttpClient.h"],cwd=Path(sys.argv[2])/"freeink-sdk",text=True)
 p=root/relative;p.parent.mkdir(parents=True);p.write_text(header)
+client=root/"freeink-sdk/libs/network/SecureNet/src/SecureClient.cpp"
+client.parent.mkdir(parents=True,exist_ok=True)
+client.write_text(subprocess.check_output(["git","show","HEAD:libs/network/SecureNet/src/SecureClient.cpp"],cwd=Path(sys.argv[2])/"freeink-sdk",text=True))
 module.patch(root);first=p.read_text();module.patch(root);assert first==p.read_text()
 assert first.count("__attribute__((noinline))")==2
 assert "c.read(buf, capacity)" in first

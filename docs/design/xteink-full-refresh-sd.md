@@ -136,3 +136,86 @@ sign-in needs 12 KiB of temporary internal startup memory. It must reclaim the
 catalog before starting, then resume without replaying its saved manifest. Separate
 cases cover a known missing route and a real dropped HTTP connection. This is
 host allocation evidence, not a measurement of MicroLink's device heap usage.
+
+## Connected tailnet reserve (build 967, round 2)
+
+The new device log shows a different failure after sign-in: successful TLS 1.3
+handshakes followed by an 8 KiB transfer-reserve rejection. Before bulk HTTP the
+stable samples reach 16,936 B internal free / 7,156 B largest, with about 7.56 MB
+PSRAM free. Typical reserve checks have 5,160–8,040 B free / 3,572–4,596 B largest.
+The full log also has 17,060 → 4,596 B (12,464 B consumed) and 2,292 B largest.
+The historic minimum of 368 B spans earlier activity too; these aggregate
+logs cannot identify a separate byte count for every allocator or prove a new
+device minimum without a subsequent device run.
+
+The wolfSSL hook is working (31,972 B PSRAM peak). It does not own socket RX,
+lwIP software pbuf/TCP allocations, or the tunnel's queue/crypto copies:
+
+- Pinned MicroLink `ca6ea5c02dfabe47404b95fa1a7a5abe3bb334d4`,
+  `components/microlink/src/ml_net_io.c:169` copies received UDP data with malloc;
+  `src/ml_wg_mgr.c:2181` then allocates another owned PBUF_RAM before releasing
+  that copy; `src/ml_derp.c:1004` copies received relay payloads. The paths are
+  below `components/microlink/`. WireGuard's
+  `components/wireguard_lwip/src/wireguardif.c:384` allocates its transport pbuf
+  through lwIP as well. These buffers can overlap the TCP receive window.
+- The Arduino 3.3.11 `Network/src/NetworkClient.cpp` used by the pinned platform
+  `libraries/Network/src/NetworkClient.cpp:67` allocates the CPU RX buffer with
+  malloc in `fillBuffer`; `:93` defaults its size to 1,436 B.
+- The pinned platform's ESP32-S3 lwIP config has MSS 1,436 / receive window
+  5,760. Its `lwip/port/include/lwipopts.h:1708` already supports the PSRAM-first
+  software allocation domain when configured. Inspection of its actual
+  `liblwip.a(mem.c.obj)` confirms the installed binary instead calls malloc and
+  calloc; mem_free calls free and mem_trim is a no-op.
+
+On S3, BookSync wraps mem_malloc/mem_calloc with strict PSRAM allocation and
+builds local copies of the three MicroLink sources with their CPU malloc calls
+redirected to the same policy. A build-local NetworkClient copy moves only the
+RX buffer allocation; the shared installed framework is never edited. The SDK
+request/response header vector tables and the retained catalog client control
+object also use PSRAM (the object has a matching placement destructor/caps free),
+and transient request/status/header/chunk-line text use the same allocator.
+Public string values, request bytes, framing and API remain unchanged. Every SDK consumer uses the same table type; the
+linked allocation policy chooses S3 PSRAM versus C3 internal storage, avoiding
+inconsistent inline class definitions in library/simulator builds. Free and
+pointer ABI stay unchanged. Exhausted PSRAM returns failure without borrowing
+internal RAM. Wi-Fi DMA allocations, stacks, and nonrelocated HTTP/control nodes
+remain internal. X3 keeps its original allocation domain. No server lookup,
+resolver, connect expression, TLS verification, or transfer floor changes.
+Build setup also repairs copied PlatformIO relative-SDK dependency cache roots
+to this checkout before patching; an old checkout must not silently supply the
+unpatched headers. The patch tests cover that repair and its idempotence.
+Three diagnostic probes report before TCP / after TCP / after TLS internal free,
+largest block and cumulative successful software PSRAM allocation bytes. That
+counter is requested bytes, not live retained memory.
+
+The previous 21 KiB / 10 KiB simulator input came from #304's build-942 range
+(18–23 KiB free / 7–10 KiB largest), documented in XTEINK-BUILD-NOTES. It did not
+charge the post-handshake software network envelope. Both S3 profile defaults
+now use the new measured low starting pair, 16,936 / 7,156 B. Classic uses the
+Pro observation conservatively; no new Classic device measurement is claimed.
+The connected fixture charges three or four 1,536 B software pbuf slots, two
+1,344 B tunnel copies, the native 1,436 B RX buffer, and a retained internal
+HTTP/control allowance. The total envelope is 8,896 B for the 8,040 B trough,
+or 12,464 B for the worst observed delta (conservatively applied to 16,936 B,
+which produces a 4,472 B baseline trough). This is an allocation model fitted to
+the aggregate log, not an exact per-category device heap trace.
+
+The fixture calls the actual hardware allocation policy. Its largest-block caps
+are 4,596 / 2,292 B even after relocation; an additional 4,096 B internal burst is
+held through each real host HTTP transfer. In the standalone worst-case policy
+test, 10,268 B of software storage uses PSRAM, leaving 14,740 B after handshake
+and 10,644 B with the extra burst: 2,452 B above the unchanged 8,192 B floor.
+A further 1 KiB allocate/free probe verifies that the counter remembers the
+9,620 B transient minimum rather than just the later free snapshot.
+Full firmware scenarios also charge their real HTTP/auth allocations and record
+the minimum after every internal allocation during the network phase; they must
+stay above that floor through completion. Host minima are regression evidence,
+not a claim of physical device acceptance or an exact device minimum.
+
+Round-2 final connected scenarios complete on both profiles. Recorded minima are
+10,436 / 8,236 B on Pro (typical/worst) and 10,452 / 8,420 B on Classic, with
+the extra 4 KiB still held. The worst-case clearance above the floor is only
+44 B / 228 B respectively; these results retain approximately 8 KiB internal
+headroom, but do not establish additional physical-device margin. The same
+connected scenario on main's unchanged refresh worker enters Waiting for memory
+on both profiles (reserve checks below 3 KiB), rather than completing.

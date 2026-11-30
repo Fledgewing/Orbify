@@ -178,7 +178,7 @@ def full_refresh_tailnet_handoff(ctx: Context, tmp: Path) -> None:
         ctx.faults([{"match": {"path": "/plugin/catalog/manifest"}, "action": "drop", "times": 1}]
                    if mode == "failure" else [])
         before = len(ctx.requests("/plugin/catalog/manifest"))
-        run = ctx.sim.run(card, mode, script="120000:QUIT", timeout_s=135,
+        run = ctx.sim.run(card, mode, script="600000:QUIT", timeout_s=615,
             boot_target=NetworkBootTarget.HOME_REFRESH,
             env={"ORBIFY_SIM_TAILSCALE": mode, "ORBIFY_SIM_QUIT_BULK_DONE": "1"})
         if mode == "handoff":
@@ -199,15 +199,39 @@ def full_refresh_tailnet_handoff(ctx: Context, tmp: Path) -> None:
         assert not (folder / "mirror.request").exists()
 
 
+@scenario(*X4S)
+def full_refresh_tailnet_connected(ctx: Context, tmp: Path) -> None:
+    """967: joined tailnet, measured handshake trough and an extra 4 KiB DMA burst."""
+    # Host wall time is not device acceptance; memory checks remain strict on every request.
+    for worst in (0, 1):
+        card=ctx.card(tmp / str(worst))
+        folder=card.crosspoint / "orbify";folder.mkdir(exist_ok=True)
+        (folder / "mirror.request").write_text("1\n")
+        run=ctx.sim.run(card,"connected-"+str(worst),script="600000:QUIT",timeout_s=615,
+            boot_target=NetworkBootTarget.HOME_REFRESH,
+            env={"ORBIFY_SIM_CONNECTED_LOAD":str(worst),"ORBIFY_SIM_QUIT_BULK_DONE":"1"})
+        after(run.output,"Full refresh: Done")
+        after(run.output,"ORBIFY_SIM_HEAP t=w0 free=16936 largest=7156")
+        floors=[int(n) for n in re.findall(r"SIMNETWORK transfer floor free=(\d+)",run.output)]
+        assert floors and min(floors)>=8192, floors
+        minima=[int(n) for n in re.findall(r"SIMNETWORK observed minimum free=(\d+)",run.output)]
+        assert minima and 8192<=min(minima)<16936, minima
+        assert "Bulk transfer reserve:" not in run.output
+        assert "Full refresh state: Waiting for memory" not in run.output
+        assert "SIMRESOURCE allocation denied" not in run.output
+        assert (folder / "walk.result").read_text()=="Done"
+        assert not (folder / "mirror.request").exists()
+
+
 @scenario(*ALL)
 def full_refresh_device_heap_budget(ctx: Context, tmp: Path) -> None:
-    """942's S3 21K/10K internal cap, or C3's 52K/47K, enforced on allocations."""
+    """967's S3 16,936/7,156 B cap, or C3's legacy 52K/47K, enforced on allocations."""
     card=ctx.card(tmp);card.theme(UI_THEME_BOOKORBIT)
     card.settings["libraryListExpanded"]=0;card.save()
     folder=card.crosspoint / "orbify";folder.mkdir(exist_ok=True)
     (folder / "mirror.request").write_text("1\n")
     # Deliberately outlast the former 30-second memory deadline. Network remains held.
-    run=ctx.sim.run(card,"memory-then-done",script="240000:QUIT",timeout_s=255,
+    run=ctx.sim.run(card,"memory-then-done",script="600000:QUIT",timeout_s=615,
         boot_target=NetworkBootTarget.HOME_REFRESH,
         env={"ORBIFY_SIM_HEAP_DELAY_MS":"65000","ORBIFY_SIM_QUIT_BULK_DONE":"1",
              **({"ORBIFY_SIM_C3_PARKED":"1"} if ctx.profile=="x3" else {})},
