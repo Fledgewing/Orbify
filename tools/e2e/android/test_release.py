@@ -96,7 +96,7 @@ class ReleaseTest(unittest.TestCase):
 
     def test_departure_waits_for_the_initial_asynchronous_announcement(self):
         run=object.__new__(Release)
-        run.companion_pids=set()
+        run.app_pids=set()
         run.call=Mock();run.logs=Mock(return_value='')
         run.status=Mock(side_effect=[{'run':'old','starts':0},
             {'run':'new','running':True,'starts':0},
@@ -138,15 +138,15 @@ class ReleaseTest(unittest.TestCase):
                 'PID NAME\n1100 com.android.providers.media.module\n']
             run=Release(device,Path(directory))
             try:
-                run.track_companion()
-                self.assertEqual({2100,2101},run.companion_pids)
-                run.track_companion()
-                run.track_companion()
-                self.assertEqual({2100,2101,4100},run.companion_pids)
+                run.track_apps()
+                self.assertEqual({2100,2101},run.app_pids)
+                run.track_apps()
+                run.track_apps()
+                self.assertEqual({2100,2101,4100},run.app_pids)
                 for pid in (2100,2101,4100):
                     with self.subTest(pid=pid),self.assertRaisesRegex(AssertionError,'SQLITE_BUSY'):
-                        assert_clean(f'11-29 12:34:56.789 {pid} 5000 E SQLiteLog: SQLITE_BUSY', run.companion_pids)
-                assert_clean('11-29 12:34:56.789 3100 2100 E SQLiteLog: SQLITE_BUSY', run.companion_pids)
+                        assert_clean(f'11-29 12:34:56.789 {pid} 5000 E SQLiteLog: SQLITE_BUSY', run.app_pids)
+                assert_clean('11-29 12:34:56.789 3100 2100 E SQLiteLog: SQLITE_BUSY', run.app_pids)
                 for call in device.shell.call_args_list:
                     self.assertEqual(('ps','-A','-o','PID,NAME'),call.args)
             finally:
@@ -161,6 +161,29 @@ class ReleaseTest(unittest.TestCase):
             try:
                 with self.assertRaisesRegex(AssertionError,'SQLITE_BUSY'):
                     run.logs()
+            finally:
+                run.events.close()
+
+    def test_koreader_restart_and_subprocess_locks_are_caught(self):
+        with tempfile.TemporaryDirectory() as directory:
+            out=Path(directory)
+            log='11-29 12:34:56.789 1100 2100 W MediaProvider: database is locked\n'
+            (out/'logcat.txt').write_text(log)
+            device=Mock()
+            device.shell.side_effect=[
+                f'PID NAME\n2100 {PACKAGE}\n2200 org.koreader.launcher\n'
+                '2201 org.koreader.launcher:worker\n3100 org.koreader.launcher.other', '',
+                f'PID NAME\n2100 {PACKAGE}\n4200 org.koreader.launcher', '']
+            run=Release(device,out)
+            try:
+                assert_clean(run.logs(),run.app_pids)
+                self.assertEqual({2100,2200,2201},run.app_pids)
+                assert_clean(run.logs(),run.app_pids)
+                self.assertEqual({2100,2200,2201,4200},run.app_pids)
+                for pid in (2200,2201,4200):
+                    with self.subTest(pid=pid),self.assertRaisesRegex(AssertionError,'SQLITE_BUSY'):
+                        assert_clean(log+f'11-29 12:34:56.789 {pid} 5000 E SQLiteLog: database is locked',run.app_pids)
+                assert_clean('11-29 12:34:56.789 3100 2200 E SQLiteLog: SQLITE_BUSY',run.app_pids)
             finally:
                 run.events.close()
 

@@ -21,6 +21,7 @@ import bofault
 
 SCENARIOS = {name: {'release'} for name in ('full-refresh-contention', 'resume', 'leave-return', 'network-drop')}
 LOCK = re.compile(r'SQLITE_BUSY|database (?:is )?locked|SQLiteDatabaseLockedException', re.I)
+APP_PACKAGES = (PACKAGE, 'org.koreader.launcher')
 THREADTIME = re.compile(r'^\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}\.\d+\s+(\d+)\s+\d+\s+[VDIWEF]\s+')
 
 
@@ -29,9 +30,9 @@ def assert_no_locks(log):
     assert not hits, 'SQLITE_BUSY shared-cache contention: ' + '\n'.join(hits[:12])
 
 
-def assert_clean(log, companion_pids):
+def assert_clean(log, app_pids):
     assert_no_locks('\n'.join(line for line in log.splitlines()
-        if (match := THREADTIME.match(line)) and int(match[1]) in companion_pids))
+        if (match := THREADTIME.match(line)) and int(match[1]) in app_pids))
 
 
 def assert_no_pauses(log):
@@ -43,16 +44,17 @@ class Release:
         self.device, self.out = device, out
         out.mkdir(parents=True, exist_ok=True)
         self.rows = []
-        self.companion_pids = set()
+        self.app_pids = set()
         self.events = (out / 'events.jsonl').open('a')
 
-    def track_companion(self):
-        # pidof PACKAGE misses :subprocesses. Retain retired PIDs because logcat
+    def track_apps(self):
+        # Track both sides of shared-cache contention, including :subprocesses.
+        # Retain retired PIDs because logcat
         # contains the whole run, including errors immediately before a restart.
         for line in self.device.shell('ps', '-A', '-o', 'PID,NAME').splitlines():
             fields = line.split()
-            if len(fields) == 2 and (fields[1] == PACKAGE or fields[1].startswith(PACKAGE+':')):
-                self.companion_pids.add(int(fields[0]))
+            if len(fields) == 2 and any(fields[1] == package or fields[1].startswith(package+':') for package in APP_PACKAGES):
+                self.app_pids.add(int(fields[0]))
 
     def call(self, code):
         return self.device.command(code)
@@ -64,7 +66,7 @@ class Release:
         return state
 
     def logs(self):
-        self.track_companion()
+        self.track_apps()
         # Continuous logcat is retained separately, including process death/restart.
         logs = (self.out/'logcat.txt').read_text(errors='replace')
         try:
@@ -82,7 +84,7 @@ class Release:
             self.call('ReleaseE2e.loop(true);return true')
         try:
             while time.monotonic() < deadline:
-                assert_clean(self.logs(), self.companion_pids)
+                assert_clean(self.logs(), self.app_pids)
                 s = self.status()
                 if predicate(s):
                     return s
@@ -151,8 +153,9 @@ class Release:
                 else:
                     raise AssertionError('companion survived force-stop')
                 self.device.shell('am', 'start', '-W', '-n', PACKAGE+'/.LauncherActivity')
-                self.track_companion()
+                self.track_apps()
                 self.device.shell('am', 'start', '-n', 'org.koreader.launcher/.MainActivity')
+                self.track_apps()
                 self.device.wait_driver(30)
                 # Let the real liveness poll retire the dead admission before the
                 # explicit retry. Do not clear plugin flags or restart KOReader.
@@ -167,6 +170,7 @@ class Release:
                 self.device.shell('input', 'keyevent', 'KEYCODE_HOME')
                 time.sleep(3)
                 self.device.shell('am', 'start', '-n', 'org.koreader.launcher/.MainActivity')
+                self.track_apps()
                 self.device.wait_driver()
                 self.call('ReleaseE2e.home();return true')
                 current = self.status()
@@ -185,7 +189,7 @@ class Release:
                 assert "can't reach" in paused['pause_label'], 'pause omitted network reason'
                 self.proxy.state.set_rules(self.delays)
                 self.done(timeout=180, announce=False, browse=True, allow_pause=True)
-            assert_clean(self.logs(), self.companion_pids)
+            assert_clean(self.logs(), self.app_pids)
             self.rows.append({'scenario': name, 'tags': ['release'], 'verdict': 'PASS', 'seconds': round(time.monotonic()-started, 1)})
         except Exception as error:
             self.rows.append({'scenario': name, 'tags': ['release'], 'verdict': 'FAIL', 'error': str(error), 'seconds': round(time.monotonic()-started, 1)})
@@ -229,7 +233,7 @@ def main():
     with (args.out/'logcat.txt').open('w') as log:
         capture = subprocess.Popen(['adb', '-s', device.serial, 'logcat', '-v', 'threadtime'], stdout=log, stderr=subprocess.STDOUT)
         try:
-            run.track_companion()
+            run.track_apps()
             device.wait_driver(45);device.wait_companion(30)
             run.name='setup'
             if (ROOT/'android/koreader/orbit.koplugin/ko/library.lua').exists():
