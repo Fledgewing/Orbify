@@ -181,6 +181,7 @@ orbify_test copy_check "$core/CopyCheck.cpp"
 orbify_test copy_queue "$core/CopyQueue.cpp" "$core/CopyCheck.cpp"
 orbify_test mirror "$core/Mirror.cpp"
 orbify_test sleep_sync_deadline
+bash "$here/test-saved-wifi.sh" "$up"
 orbify_test wifi_holds
 orbify_test refresh_plan "$core/Mirror.cpp"
 orbify_test bulk_refresh "$core/BulkCatalog.cpp" "$core/CatalogCache.cpp"
