@@ -30,6 +30,11 @@ bool recoveryPending();
 // Main-loop scheduling only: no network, parsing, scans, or waiting on the UI
 // task.
 void service();
+// Tailnet worker: request quiescence without blocking its event loop.
+bool prepareTailnetStart();
+void releaseTailnetStart();
+// A transport failure without an HTTP response may need a missing tailnet.
+void catalogNetworkFailed();
 void statusViewOpened();
 void statusViewClosed();
 bool keepsParkedNetwork();
@@ -45,6 +50,9 @@ bool catalogTask();
 inline void bootBegin() {}
 inline void bootComplete() {}
 inline void service() {}
+inline bool prepareTailnetStart() { return true; }
+inline void releaseTailnetStart() {}
+inline void catalogNetworkFailed() {}
 inline void beforeRestart() {}
 inline void stopForSleep() {}
 inline bool busy() { return false; }

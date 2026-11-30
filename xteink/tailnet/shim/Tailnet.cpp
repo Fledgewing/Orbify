@@ -2,6 +2,7 @@
 // callbacks only post requests to it, because microlink_stop() can block for
 // up to CONFIG_ML_STOP_TIMEOUT_MS and must not run on Arduino's event task.
 #include "Tailnet.h"
+#include "../../orbify/RefreshRunner.h"
 
 #include <WiFi.h>
 #include <esp_heap_caps.h>
@@ -60,6 +61,7 @@ enum Request : uint8_t { REQ_WIFI_UP, REQ_WIFI_DOWN, REQ_RECHECK, REQ_LOGOUT, RE
 
 QueueHandle_t s_queue = nullptr;
 microlink_t* s_ml = nullptr;  // owned by the worker task
+bool s_waiting_catalog = false;  // worker only; poll only while draining catalog
 bool s_running = false;       // worker task only
 // MicroLink's tasks are alive: set once microlink_start() succeeds, cleared once
 // microlink_stop() has returned. Read by tailnet_stop_before_wifi_off() on other tasks.
@@ -440,6 +442,13 @@ bool startKeptOrCatalog(int catalog) {
 
 void startMl() {
   if (s_running) return;
+  // Never allocate MicroLink beside a catalog request or its unreaped internal stack.
+  s_waiting_catalog = !OrbifyMirror::prepareTailnetStart();
+  if (s_waiting_catalog) return;
+  struct Admission {
+    bool started = false;
+    ~Admission() { if (!started) OrbifyMirror::releaseTailnetStart(); }
+  } admission;
 #if CONFIG_ML_LITE
   const int catalog = s_catalog_mode.exchange(TAILNET_CATALOG_NONE);
   if (catalog != TAILNET_CATALOG_NONE || s_unparked.load()) {
@@ -469,6 +478,7 @@ void startMl() {
     return;
   }
   s_running = true;
+  admission.started = true;
   s_ml_live = true;
   TLOGI("MicroLink started");
 }
@@ -481,6 +491,9 @@ void reconcile() {
 #endif
   if (want && !s_running) startMl();
   if (!want && s_running) stopMl();
+  if (!want || (s_running && (tailnet_status() == TAILNET_CONNECTED || tailnet_status() == TAILNET_FAILED)))
+    OrbifyMirror::releaseTailnetStart();
+  if (!want) s_waiting_catalog = false;
 #if CONFIG_ML_LITE
   // A start made while parked (TAILNET_PARK_DURING_CONNECT) allowed MicroLink's
   // own control fallback. Once the framebuffer is back (tailnet_probe_permit_unparked
@@ -515,7 +528,7 @@ void workerTask(void*) {
 #if TAILNET_LAZY_WORKER
     // Nothing running and nothing held: leave. post() starts a new worker
     // when a request needs one.
-    if (!s_running && !s_ml) {
+    if (!s_running && !s_ml && !s_waiting_catalog) {
       xSemaphoreTake(s_worker_lock, portMAX_DELAY);
       if (uxQueueMessagesWaiting(s_queue) == 0) {
         TLOGI("Worker idle; exiting (stack: %u of %u bytes never used)", (unsigned)uxTaskGetStackHighWaterMark(nullptr),
@@ -529,7 +542,8 @@ void workerTask(void*) {
 #endif
     // While running, wake every second to pick up states MicroLink does not
     // report through its callback (NEEDS_LOGIN, the URL, the VPN address).
-    const TickType_t wait = s_running ? pdMS_TO_TICKS(1000) : portMAX_DELAY;
+    const TickType_t wait = s_waiting_catalog ? pdMS_TO_TICKS(100)
+                            : s_running ? pdMS_TO_TICKS(1000) : portMAX_DELAY;
     if (xQueueReceive(s_queue, &r, wait) == pdTRUE) {
       switch (r) {
         case REQ_WIFI_UP:
@@ -583,6 +597,8 @@ void workerTask(void*) {
           break;
       }
       reconcile();
+    } else if (s_waiting_catalog) {
+      reconcile();  // The worker may have unwound/reaped without posting a queue event.
     }
 #if CONFIG_ML_LITE
     if (s_running) {
@@ -612,6 +628,8 @@ void workerTask(void*) {
     }
 #endif
     refreshFromHandle();
+    if (s_running && (tailnet_status() == TAILNET_CONNECTED || tailnet_status() == TAILNET_FAILED))
+      OrbifyMirror::releaseTailnetStart();
     if (s_running && tailnet_status() == TAILNET_CONNECTED) {
       matchServerRegion();
       if (!s_running) reconcile();

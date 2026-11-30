@@ -44,6 +44,7 @@ constexpr const char* REQUEST = "/.crosspoint/orbify/mirror.request";
 std::atomic<bool> running{false}, stopping{false}, fresh{false}, sleeping{false}, terminalThisBoot{false};
 std::atomic<bool> incrementalRequested{false}, quiet{false}, cancelling{false};
 std::atomic<bool> c3StatusOpen{false};
+std::atomic<bool> tailnetPriority{false}, tailnetWait{false}, stackReleased{true};
 std::atomic<unsigned long> retryAt{0}, requestCount{0};
 std::atomic<TaskHandle_t> workerTask{nullptr};
 std::mutex stateMutex;
@@ -81,6 +82,7 @@ void reap() {
   if (taskHandle && eTaskGetState(taskHandle) == eSuspended) {
     vTaskDeleteWithCaps(taskHandle);
     taskHandle = nullptr;
+    stackReleased.store(true);
   }
 }
 #endif
@@ -99,7 +101,7 @@ bool write(const char* path, const std::string& text) {
 std::string read(const char* path) {
   char text[512]{};Storage.readFileToBuffer(path,text,sizeof(text));return text;
 }
-bool interrupted() { return stopping.load() || fresh.load(); }
+bool interrupted() { return stopping.load() || fresh.load() || tailnetPriority.load() || tailnetWait.load(); }
 bool stop() { return interrupted(); }
 std::string clockText(time_t at) {
   if (at < 1700000000) return "";
@@ -133,6 +135,12 @@ void retryLater(const char* reason) {
 // catalog's stricter heap guard. Wi-Fi association is not a tailnet route.
 bool routeReady() {
 #ifdef SIMULATOR
+  if (const char* mode = std::getenv("ORBIFY_SIM_TAILSCALE")) {
+    if (std::string(mode) == "required" && tailnet_status() != TAILNET_CONNECTED) {
+      tailnetWait.store(true);
+      return false;
+    }
+  }
   static const auto began = millis();
   if (const char* delay = std::getenv("ORBIFY_SIM_ROUTE_DELAY_MS"))
     return millis()-began >= strtoul(delay, nullptr, 10);
@@ -142,11 +150,11 @@ bool routeReady() {
   HttpRedirectPolicy::Url url;
   if (!HttpRedirectPolicy::parseUrl(BOOKORBIT_STORE.getBaseUrl(), url)) return false;
   IPAddress address;
-  if (!WiFi.hostByName(url.host.c_str(), address)) return false;
+  if (WiFi.hostByName(url.host.c_str(), address) != 1) return false;
   const uint32_t ip = (uint32_t(address[0])<<24) | (uint32_t(address[1])<<16) |
                       (uint32_t(address[2])<<8) | address[3];
   if ((ip & 0xffc00000u) != 0x64400000u) return true;
-  if (tailnet_status() != TAILNET_CONNECTED) return false;
+  if (tailnet_status() != TAILNET_CONNECTED) { tailnetWait.store(true); return false; }
   // ensure_peer repairs a missing priority peer; peer_ready also proves tunnel readiness.
   return tailnet_ensure_peer(ip, 1000) && tailnet_peer_ready(ip, 1000);
 #endif
@@ -318,6 +326,13 @@ void runTask() {
 }
 void task(void*) {
   runTask();
+  // All request buffers, TLS and journal frames have unwound before reporting a pause.
+  if ((tailnetPriority.load() || tailnetWait.load()) && !terminalThisBoot.load()) {
+    if (quiet.load()) incrementalRequested.store(true);
+    BookOrbitCatalogClient::closeBootSession("Tailscale handoff");
+    publish(!tailnet_joined() ? "Paused: sign in to Tailscale to reach your server"
+                             : "Paused: waiting for Tailscale to reach your server", true);
+  }
   workerTask.store(nullptr);
   {
     std::lock_guard<std::mutex> lock(stateMutex);
@@ -334,6 +349,7 @@ void task(void*) {
     running.store(false);  // All RAII work from runTask has unwound.
   }
 #ifdef SIMULATOR
+  stackReleased.store(true);
   vTaskDelete(nullptr);
 #else
   // The main task deletes this suspended task with the matching caps API. It
@@ -383,6 +399,16 @@ Snapshot snapshot() {
   return state;
 }
 bool busy() { return running.load(); }
+bool prepareTailnetStart() {
+  std::lock_guard<std::mutex> lock(stateMutex);
+  tailnetPriority.store(true);
+  return !running.load() && stackReleased.load();
+}
+void releaseTailnetStart() { tailnetPriority.store(false); }
+void catalogNetworkFailed() {
+  if (catalogTask() && tailnet_enabled() && tailnet_status() != TAILNET_CONNECTED)
+    tailnetWait.store(true);
+}
 void countCatalogRequest() {
   if (xTaskGetCurrentTaskHandle() == workerTask.load()) ++requestCount;
 }
@@ -434,6 +460,7 @@ void cancel() {
   if (!running.load()) { cancelling.store(false); write(RESULT, "Cancelled"); }
 }
 void freshRequest() {
+  tailnetWait.store(false);
   cancelling.store(false);
   { std::lock_guard<std::mutex> lock(stateMutex); write(REQUEST, "1\n"); }
   if (running.load()) { fresh.store(true); return; }
@@ -522,6 +549,12 @@ void service() {
       return;
     }
   }
+  if (tailnetWait.load()) {
+    if (tailnet_status() != TAILNET_CONNECTED) return;
+    tailnetWait.store(false);
+    retryAt.store(0);
+  }
+  if (tailnetPriority.load()) return;
   const auto retry = retryAt.load();
   if (sleeping.load() || terminalThisBoot.load() || running.load() || !Storage.ready() ||
       (retry && static_cast<int32_t>(millis() - retry) < 0))
@@ -557,7 +590,13 @@ void service() {
   // the worker and Home can ask for the account concurrently. Otherwise Home
   // can wire the sync tile as an account-less Library action until reopened.
   (void)BOOKORBIT_STORE.hasCredentials();
-  running.store(true);
+  {
+    // Serialize worker admission against MicroLink requesting the same internal RAM.
+    std::lock_guard<std::mutex> lock(stateMutex);
+    if (tailnetPriority.load() || tailnetWait.load()) return;
+    running.store(true);
+    stackReleased.store(false);
+  }
   stopping.store(false);
   // This task can reach flash writes (Wi-Fi PHY / Tailscale peer NVS).
   // Its stack must remain accessible with the flash/PSRAM cache disabled.
@@ -570,6 +609,7 @@ void service() {
 #endif
                                            MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
   if (created != pdPASS) {
+    stackReleased.store(true);
     running.store(false);
     publish("Waiting for memory", true);
     retryAt.store(millis()+1000);
@@ -593,6 +633,7 @@ void credentialsChanging() {
   Storage.remove("/.crosspoint/orbify/refresh.retry");
   Storage.remove("/.crosspoint/orbify/mirror.view");
   terminalThisBoot.store(true);incrementalRequested.store(false);
+  tailnetWait.store(false);
   std::lock_guard<std::mutex> lock(stateMutex);
   state = Snapshot{};
 }

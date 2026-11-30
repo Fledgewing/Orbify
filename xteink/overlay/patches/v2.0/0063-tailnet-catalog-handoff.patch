@@ -1,0 +1,46 @@
+--- a/src/network/BookOrbitCatalogClient.cpp
++++ b/src/network/BookOrbitCatalogClient.cpp
+@@ -248,6 +248,9 @@
+   options.bodyBuffer=bulkBody.get();options.bodyBufferSize=bulkBody?2048:0;
+ #if CROSSINK_TAILNET_ORBIFY_MIRROR
+   options.shouldCancel = [] { return !catalogHeapReady(true) || OrbifyMirror::cancelCatalogRequest(); };
++  // A missing tailnet must release this request before any retry allocates again.
++  if (OrbifyMirror::catalogTask() && tailnet_enabled() && tailnet_status() != TAILNET_CONNECTED)
++    options.maxAttempts = 1;
+ #endif
+   // wolfSSL rather than mbedTLS: the latter needs more heap than this chip has to spare
+   // while parsing a modern certificate chain, which is what makes catalog fetches fail with
+@@ -281,6 +284,22 @@
+     if(!tlsWorking){OrbifyHeap::noteBulkMemoryFailure();return false;}
+   }
+ #endif
++#ifdef SIMULATOR
++  if (OrbifyMirror::catalogTask()) {
++    const char* mode = std::getenv("ORBIFY_SIM_TAILSCALE");
++    if (mode && std::string(mode) == "handoff" && url.find("/manifest") == std::string::npos && tailnet_status() != TAILNET_CONNECTED) {
++      // Model 12 KiB of retained socket/transport memory beside the PSRAM TLS buffer.
++      std::unique_ptr<uint8_t,void(*)(void*)> held[3] = {
++        {static_cast<uint8_t*>(heap_caps_malloc(4096,MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT)),heap_caps_free},
++        {static_cast<uint8_t*>(heap_caps_malloc(4096,MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT)),heap_caps_free},
++        {static_cast<uint8_t*>(heap_caps_malloc(4096,MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT)),heap_caps_free}};
++      if (!held[0] || !held[1] || !held[2]) { OrbifyHeap::noteBulkMemoryFailure(); return false; }
++      LOG_INF("ORB", "SIMRESOURCE catalog transport waiting for tailnet");
++      while (!OrbifyMirror::cancelCatalogRequest()) delay(10);
++      return false;
++    }
++  }
++#endif
+   HttpDownloader::DownloadError err = HttpDownloader::HTTP_ERROR;
+ #if TAILNET_PROBE_CATALOG_LIVE
+   // Catalog requests go through HttpDownloader: a fresh wolfSSL session each, no heap
+@@ -300,6 +319,10 @@
+ #endif
+     err = HttpDownloader::downloadToFile(url, TMP_PATH, nullptr, nullptr, "", "", options);
+     if (err == HttpDownloader::OK) break;
++#if CROSSINK_TAILNET_ORBIFY_MIRROR
++    if (HttpDownloader::lastHttpStatus == 0 && err != HttpDownloader::ABORTED && !OrbifyHeap::bulkMemoryBlocked())
++      OrbifyMirror::catalogNetworkFailed();
++#endif
+     LOG_ERR("BookOrbit", "Catalog fetch attempt %d failed (err=%d, http=%d)", attempt + 1, static_cast<int>(err),
+             HttpDownloader::lastHttpStatus);
+   }

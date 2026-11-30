@@ -2,12 +2,16 @@
 //
 // Built only by tailnet_build.py's simulator mode (xteink/test/e2e/), never into a reader's
 // firmware. Tailscale does not run on a host: the simulator reaches the test server directly, so
-// every call reports "Tailscale off" and nothing parks. The firmware then takes the same paths it
-// takes on a reader with Tailscale turned off in Settings.
+// defaults to "Tailscale off" and nothing parks. Opt-in admission scenarios model startup
+// allocations and connection state, without running MicroLink or contacting a real tailnet.
+#include <atomic>
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <Arduino.h>
+#include <esp_heap_caps.h>
+#include "../../orbify/RefreshRunner.h"
 
 #include "Tailnet.h"
 #include "TailnetNetPhase.h"
@@ -15,6 +19,35 @@
 namespace {
 // ORBIFY_SIM_TAILSCALE=joined: the Tailscale settings screen of a reader that is on and logged in,
 // for the layout scenario (xteink/test/e2e/run.py tailscale_layout). Nothing connects either way.
+bool simAdmission() {
+  const char* mode = std::getenv("ORBIFY_SIM_TAILSCALE");
+  return mode && (!std::strcmp(mode, "handoff") || !std::strcmp(mode, "required") || !std::strcmp(mode, "failure"));
+}
+std::atomic<tailnet_status_t> simStatus{TAILNET_OFF};
+unsigned long startAt = 0;
+void* loginMemory[3]{};
+void admissionTick() {
+  if (!simAdmission() || millis() < 5000 || simStatus == TAILNET_CONNECTED || simStatus == TAILNET_FAILED) return;
+  if (!startAt) {
+    // Scripted user sign-in drives the same nonblocking admission contract as startMl.
+    if (!OrbifyMirror::prepareTailnetStart()) return;
+    for (auto& block : loginMemory) block = heap_caps_malloc(4096, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    if (!loginMemory[0] || !loginMemory[1] || !loginMemory[2]) {
+      simStatus = TAILNET_FAILED;
+      std::fprintf(stderr, "SIMRESOURCE tailnet start failed\n");
+      return;
+    }
+    startAt = millis();
+    simStatus = TAILNET_NEEDS_LOGIN;
+    std::fprintf(stderr, "SIMRESOURCE tailnet sign-in started within profile budget\n");
+  } else if (millis() - startAt >= 1000) {
+    // The existing profile budget already includes the steady-state joined tailnet.
+    for (auto& block : loginMemory) { heap_caps_free(block); block = nullptr; }
+    simStatus = TAILNET_CONNECTED;
+    OrbifyMirror::releaseTailnetStart();
+    std::fprintf(stderr, "SIMRESOURCE tailnet connected\n");
+  }
+}
 bool simJoined() {
   static const bool joined = [] {
     const char* v = std::getenv("ORBIFY_SIM_TAILSCALE");
@@ -26,16 +59,16 @@ bool simJoined() {
 
 extern "C" {
 
-tailnet_status_t tailnet_status(void) { return TAILNET_OFF; }
+tailnet_status_t tailnet_status(void) { return simAdmission() ? simStatus.load() : TAILNET_OFF; }
 bool tailnet_login_url(char* buf, size_t len) {
   if (buf && len) buf[0] = '\0';
   return false;
 }
 uint32_t tailnet_ip(void) { return 0; }
 uint32_t tailnet_generation(void) { return 0; }
-bool tailnet_enabled(void) { return simJoined(); }
+bool tailnet_enabled(void) { return simAdmission() || simJoined(); }
 void tailnet_set_enabled(bool) {}
-bool tailnet_joined(void) { return simJoined(); }
+bool tailnet_joined(void) { return simStatus == TAILNET_CONNECTED || simJoined(); }
 void tailnet_logout(void) {}
 bool tailnet_wait_connected(uint32_t) { return false; }
 bool tailnet_wait_connected_for(const char*, uint32_t) { return false; }
@@ -99,6 +132,7 @@ bool tailnet_display_render_gate(void) { return true; }
 void orbify_sim_c3_park_tick(void);
 #endif
 void tailnet_display_tick(void) {
+  admissionTick();
 #if CROSSINK_TAILNET_ORBIFY_MIRROR
   if(std::getenv("ORBIFY_SIM_C3_PARKED"))orbify_sim_c3_park_tick();
 #endif

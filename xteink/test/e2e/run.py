@@ -167,6 +167,38 @@ def mirror_urls(ctx: Context, tmp: Path) -> None:
 
 
 
+@scenario(*X4S)
+def full_refresh_tailnet_handoff(ctx: Context, tmp: Path) -> None:
+    """Signed-out tailnet start must reclaim a live catalog transfer before allocating."""
+    for mode in ("handoff", "required", "failure"):
+        card = ctx.card(tmp / mode)
+        folder = card.crosspoint / "orbify"
+        folder.mkdir(exist_ok=True)
+        (folder / "mirror.request").write_text("1\n")
+        ctx.faults([{"match": {"path": "/plugin/catalog/manifest"}, "action": "drop", "times": 1}]
+                   if mode == "failure" else [])
+        before = len(ctx.requests("/plugin/catalog/manifest"))
+        run = ctx.sim.run(card, mode, script="120000:QUIT", timeout_s=135,
+            boot_target=NetworkBootTarget.HOME_REFRESH,
+            env={"ORBIFY_SIM_TAILSCALE": mode, "ORBIFY_SIM_QUIT_BULK_DONE": "1"})
+        if mode == "handoff":
+            after(run.output, "SIMRESOURCE catalog transport waiting for tailnet")
+        assert "SIMRESOURCE tailnet start failed" not in run.output, "tailnet allocation raced retained catalog RAM"
+        pause = run.output.index("Paused: sign in to Tailscale to reach your server")
+        start = run.output.index("SIMRESOURCE tailnet sign-in started within profile budget")
+        connected = run.output.index("SIMRESOURCE tailnet connected")
+        done = run.output.index("Full refresh: Done")
+        assert pause < start < connected < done
+        if mode == "handoff":
+            assert "Full refresh progress: 15%" in run.output[:pause]
+            assert len(ctx.requests("/plugin/catalog/manifest")) - before == 1, "saved manifest replayed"
+        if mode == "failure":
+            assert len([e for e in ctx.requests("/plugin/catalog/manifest")[before:] if e["action"] == "drop"]) == 1
+        assert "SIMRESOURCE allocation denied" not in run.output
+        assert (folder / "walk.result").read_text() == "Done"
+        assert not (folder / "mirror.request").exists()
+
+
 @scenario(*ALL)
 def full_refresh_device_heap_budget(ctx: Context, tmp: Path) -> None:
     """942's S3 21K/10K internal cap, or C3's 52K/47K, enforced on allocations."""

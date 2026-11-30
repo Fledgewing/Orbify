@@ -1,5 +1,7 @@
 # Roadmap
 
+- Tailscale startup reclaims catalog RAM and disconnected tailnet refreshes resume their saved journal (X4 Pro, X4; shared X3 admission; Android companion unchanged; building, maintainer-requested repair).
+
 - Build-942 Full refresh: fit tailnet memory on X4 Pro, X4 Classic and X3 using PSRAM or bounded streaming; retain the radio during memory waits and report the real reason (building; maintainer-requested repair).
 
 Outcomes BookSync plans, in order. A design doc and mockups need the user's approval before an item
