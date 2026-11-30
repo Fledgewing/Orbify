@@ -10,7 +10,7 @@ from pathlib import Path
 import xml.etree.ElementTree as ET
 from unittest.mock import patch, Mock
 from release import assert_clean, assert_no_pauses, Release, SCENARIOS
-from run import Emulator
+from run import Emulator, PACKAGE
 from snapshot import is_avd, wait_stopped
 from patch_emulator import patch as patch_emulator, NEEDLE, REPLACEMENT, HELPER
 
@@ -96,6 +96,7 @@ class ReleaseTest(unittest.TestCase):
 
     def test_departure_waits_for_the_initial_asynchronous_announcement(self):
         run=object.__new__(Release)
+        run.app_pids=set()
         run.call=Mock();run.logs=Mock(return_value='')
         run.status=Mock(side_effect=[{'run':'old','starts':0},
             {'run':'new','running':True,'starts':0},
@@ -120,8 +121,71 @@ class ReleaseTest(unittest.TestCase):
         for line in ('E SQLiteLog: (5) database is locked', 'OrbitAndroid: SQLITE_BUSY',
                      'SQLiteDatabaseLockedException', 'sqlite: database locked'):
             with self.subTest(line=line),self.assertRaisesRegex(AssertionError,'SQLITE_BUSY'):
-                assert_clean(line)
-        assert_clean('bulk: finish result=finished\nFull refresh done')
+                assert_clean('11-29 12:34:56.789  2100  2101 E OrbitAndroid: '+line, {2100})
+        assert_clean('11-29 12:34:56.789 2100 2101 I OrbitAndroid: bulk: finish result=finished', {2100})
+
+    def test_system_media_provider_lock_is_ignored(self):
+        assert_clean('11-29 12:34:56.789  1100  2100 W MediaProvider: '
+                     'android.database.sqlite.SQLiteDatabaseLockedException: database is locked', {2100})
+
+    def test_companion_restart_and_subprocess_locks_are_caught(self):
+        with tempfile.TemporaryDirectory() as directory:
+            device=Mock()
+            device.shell.side_effect=[
+                f'PID NAME\n1100 com.android.providers.media.module\n2100 {PACKAGE}\n'
+                f'2101 {PACKAGE}:worker\n3100 {PACKAGE}.other',
+                f'PID NAME\n1100 com.android.providers.media.module\n4100 {PACKAGE}\n',
+                'PID NAME\n1100 com.android.providers.media.module\n']
+            run=Release(device,Path(directory))
+            try:
+                run.track_apps()
+                self.assertEqual({2100,2101},run.app_pids)
+                run.track_apps()
+                run.track_apps()
+                self.assertEqual({2100,2101,4100},run.app_pids)
+                for pid in (2100,2101,4100):
+                    with self.subTest(pid=pid),self.assertRaisesRegex(AssertionError,'SQLITE_BUSY'):
+                        assert_clean(f'11-29 12:34:56.789 {pid} 5000 E SQLiteLog: SQLITE_BUSY', run.app_pids)
+                assert_clean('11-29 12:34:56.789 3100 2100 E SQLiteLog: SQLITE_BUSY', run.app_pids)
+                for call in device.shell.call_args_list:
+                    self.assertEqual(('ps','-A','-o','PID,NAME'),call.args)
+            finally:
+                run.events.close()
+
+    def test_native_crash_log_lock_remains_fatal(self):
+        with tempfile.TemporaryDirectory() as directory:
+            out=Path(directory);(out/'logcat.txt').write_text('')
+            device=Mock()
+            device.shell.side_effect=[f'PID NAME\n2100 {PACKAGE}', 'sqlite: database locked']
+            run=Release(device,out)
+            try:
+                with self.assertRaisesRegex(AssertionError,'SQLITE_BUSY'):
+                    run.logs()
+            finally:
+                run.events.close()
+
+    def test_koreader_restart_and_subprocess_locks_are_caught(self):
+        with tempfile.TemporaryDirectory() as directory:
+            out=Path(directory)
+            log='11-29 12:34:56.789 1100 2100 W MediaProvider: database is locked\n'
+            (out/'logcat.txt').write_text(log)
+            device=Mock()
+            device.shell.side_effect=[
+                f'PID NAME\n2100 {PACKAGE}\n2200 org.koreader.launcher\n'
+                '2201 org.koreader.launcher:worker\n3100 org.koreader.launcher.other', '',
+                f'PID NAME\n2100 {PACKAGE}\n4200 org.koreader.launcher', '']
+            run=Release(device,out)
+            try:
+                assert_clean(run.logs(),run.app_pids)
+                self.assertEqual({2100,2200,2201},run.app_pids)
+                assert_clean(run.logs(),run.app_pids)
+                self.assertEqual({2100,2200,2201,4200},run.app_pids)
+                for pid in (2200,2201,4200):
+                    with self.subTest(pid=pid),self.assertRaisesRegex(AssertionError,'SQLITE_BUSY'):
+                        assert_clean(log+f'11-29 12:34:56.789 {pid} 5000 E SQLiteLog: database is locked',run.app_pids)
+                assert_clean('11-29 12:34:56.789 3100 2200 E SQLiteLog: SQLITE_BUSY',run.app_pids)
+            finally:
+                run.events.close()
 
     def test_http_exception_is_debug_only_and_limited_to_loopback(self):
         root=Path(__file__).resolve().parents[3]/'android/companion/app/src'
