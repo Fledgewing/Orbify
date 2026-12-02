@@ -37,6 +37,10 @@ void releaseTailnetStart();
 void catalogNetworkFailed();
 // A bulk request received 401: retain its checkpoint, wait for explicit sign-in/retry.
 void catalogAuthFailed();
+// The catalog worker owns static storage-step labels. Deadline polling performs no SD IO.
+bool beginCatalogStorage(const char* step);
+void catalogStorageStep(const char* step);
+void endCatalogStorage();
 void statusViewOpened();
 void statusViewClosed();
 bool keepsParkedNetwork();

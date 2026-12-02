@@ -158,6 +158,9 @@ bool Catalog::manifest() {
   while(!cursor.complete) {
     JsonDocument page(arena);
     if(!ask(BASE+"/manifest?size=200"+(cursor.cursor.empty()?"":"&cursor="+encode(cursor.cursor)),page))return false;
+    // Discovery has begun; retaining 0 until the whole manifest commits hides
+    // slow SD work. One percent is a phase marker, not a guessed book total.
+    tick(1);
     const auto next=page["nextCursor"].as<std::string>();
     if(!next.empty() && fs.exists(root()+"cursors/"+encode(next))) {error="manifest cursor loop";return false;}
     if(!cursor.accept(page.as<JsonVariantConst>(),error))return false;
@@ -166,12 +169,15 @@ bool Catalog::manifest() {
       ids.clear();if(!writeIds(root()+"ids",ids))return false;
     } else {
       for(JsonObjectConst row:page["items"].as<JsonArrayConst>()) {
+        if(cancelled()){error="cancelled while saving manifest";return false;}
         const int64_t id=row["id"]|int64_t(0);
         if(id<=0) {error="invalid book id";return false;}
         // The manifest body is retained separately for exact incremental comparison.
-        if(!save(root()+"manifest/"+leaf(id),row)||!save(record(id),row))return false;
+        if(!save(root()+"manifest/"+leaf(id),row))return false;
+        if(cancelled()){error="cancelled while saving manifest";return false;}
+        if(!save(record(id),row))return false;
         if(!fs.room(2*(ids.size()+1)*sizeof(int64_t))){error="PSRAM budget";return false;}
-        ids.push_back(id);
+        ids.push_back(id);stats.rows=ids.size();tick(shown);
       }
       std::sort(ids.begin(),ids.end());ids.erase(std::unique(ids.begin(),ids.end()),ids.end());
       if(!writeIds(root()+"ids",ids))return false;

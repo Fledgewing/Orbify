@@ -46,10 +46,47 @@ constexpr const char* AUTH_PAUSE = "Paused: sign in to BookOrbit to reach your s
 std::atomic<bool> incrementalRequested{false}, quiet{false}, cancelling{false};
 std::atomic<bool> c3StatusOpen{false};
 std::atomic<bool> tailnetPriority{false}, tailnetWait{false}, stackReleased{true};
-std::atomic<unsigned long> retryAt{0}, requestCount{0};
+std::atomic<unsigned long> retryAt{0}, requestCount{0}, admissionWaitAt{0};
 std::atomic<TaskHandle_t> workerTask{nullptr};
 std::mutex stateMutex;
 Snapshot state;
+constexpr uint32_t STORAGE_STEP_TIMEOUT_MS = 30000;
+std::mutex storageStepMutex;
+const char* storageStep = nullptr;
+uint32_t storageStepAt = 0;
+bool storageWaitLogged = false;
+std::atomic<bool> storageTimedOut{false};
+constexpr const char* STORAGE_PAUSE = "Paused: catalog storage timed out";
+constexpr const char* MEMORY_PAUSE = "Paused: not enough working memory. Start over to retry";
+// Main-task monitoring must remain independent of every filesystem/cache lock.
+void checkStorageDeadline() {
+  const char* step;
+  uint32_t elapsed;
+  {
+    std::unique_lock<std::mutex> lock(storageStepMutex, std::try_to_lock);
+    if (!lock || !storageStep || storageTimedOut.load()) return;
+    elapsed = millis() - storageStepAt;
+    if (elapsed < 1000) return;
+    step = storageStep;
+    if (!storageWaitLogged) {
+      storageWaitLogged = true;
+      LOG_INF("ORB", "Catalog storage waiting: step=%s timeoutMs=%lu", step,
+              static_cast<unsigned long>(STORAGE_STEP_TIMEOUT_MS));
+    }
+    if (elapsed < STORAGE_STEP_TIMEOUT_MS) return;
+    storageTimedOut.store(true);
+  }
+  stopping.store(true); terminalThisBoot.store(true); retryAt.store(0);
+  {
+    std::lock_guard<std::mutex> lock(stateMutex);
+    state.active = !quiet.load(); state.paused = true; state.failures = 1;
+    state.retryAt = 0; state.result = STORAGE_PAUSE;
+  }
+  // No SD write here: the worker may be blocked inside the storage driver.
+  LOG_ERR("ORB", "Catalog storage timed out: step=%s elapsedMs=%lu; checkpoint retained",
+          step, static_cast<unsigned long>(elapsed));
+  OrbifyHeap::logHeap("catalog storage timeout");
+}
 bool write(const char* path, const std::string& text);
 ResumedWork attempt("/.crosspoint/orbify/refresh.inflight");
 ResumedWork bootAttempt("/.crosspoint/orbify/refresh-boot.inflight");
@@ -182,10 +219,16 @@ bool readyForRequest() {
       publish("Running");return true;
     }
     const char* message=route?"Waiting for memory":"Waiting for network";
-    if(message!=previous) { publish(message,true);previous=message; }
+    if(message!=previous) { publish(message,true);if(route)OrbifyHeap::logHeap("bulk admission waiting");previous=message; }
     // Memory pressure is not a failed server. Keep the radio/tunnel and the
-    // request alive; only a continuous real route failure has a deadline.
+    // checkpoint while admitting a bounded recovery window.
     if(!route && millis()-networkSince>=60000) {retryLater("network unavailable");return false;}
+    if (route && millis()-began >= 120000) {
+      terminalThisBoot.store(true);
+      publish(MEMORY_PAUSE, true, true);
+      OrbifyHeap::logHeap("bulk admission timed out after 120000 ms");
+      return false;
+    }
     delay(250);
   }
   return false;
@@ -208,6 +251,7 @@ void runTask() {
 #endif
   workerTask.store(xTaskGetCurrentTaskHandle());
   authRejected.store(false);
+  storageTimedOut.store(false);
   requestCount.store(0);
   { std::lock_guard<std::mutex> lock(stateMutex);
     state.active = requested(); state.finished = false;
@@ -339,6 +383,11 @@ void task(void*) {
       orbify::heap::bulkStackBytes(CROSSINK_TAILNET_TLS_PSRAM));
 #endif
   runTask();
+  if (storageTimedOut.load()) {
+    // Persist the pause only after the blocking call and all its locks unwind.
+    write("/.crosspoint/orbify/refresh.status", STORAGE_PAUSE);
+    Storage.remove("/.crosspoint/orbify/refresh.retry");
+  }
   // All request buffers, TLS and journal frames have unwound before reporting a pause.
   if ((tailnetPriority.load() || tailnetWait.load()) && !terminalThisBoot.load()) {
     if (quiet.load()) incrementalRequested.store(true);
@@ -425,6 +474,22 @@ void catalogNetworkFailed() {
   if (catalogTask() && tailnet_enabled() && tailnet_status() != TAILNET_CONNECTED)
     tailnetWait.store(true);
 }
+bool beginCatalogStorage(const char* step) {
+  if (!workerTask.load() || !catalogTask()) return false;
+  std::lock_guard<std::mutex> lock(storageStepMutex);
+  if (storageStep) return false;
+  storageStep = step; storageStepAt = millis(); storageWaitLogged = false;
+  return true;
+}
+void catalogStorageStep(const char* step) {
+  std::lock_guard<std::mutex> lock(storageStepMutex);
+  if (!storageStep) return;
+  storageStep = step; storageStepAt = millis(); storageWaitLogged = false;
+}
+void endCatalogStorage() {
+  std::lock_guard<std::mutex> lock(storageStepMutex);
+  storageStep = nullptr;
+}
 void catalogAuthFailed() { authRejected.store(true); }
 void countCatalogRequest() {
   if (xTaskGetCurrentTaskHandle() == workerTask.load()) ++requestCount;
@@ -466,6 +531,7 @@ std::string statusLine() {
   return s.result;
 }
 void cancel() {
+  admissionWaitAt.store(0);
   cancelling.store(true);
   fresh.store(false);
   stopping.store(true);
@@ -477,6 +543,7 @@ void cancel() {
   if (!running.load()) { cancelling.store(false); write(RESULT, "Cancelled"); }
 }
 void freshRequest() {
+  admissionWaitAt.store(0);
   tailnetWait.store(false);
   cancelling.store(false);
   { std::lock_guard<std::mutex> lock(stateMutex); write(REQUEST, "1\n"); }
@@ -531,6 +598,7 @@ bool keepsParkedNetwork() {
   return state.active && !state.finished && !state.failures;
 }
 void service() {
+  checkStorageDeadline();
 #if !CROSSINK_TAILNET_TLS_PSRAM
   if(OrbifyQuiet::reading())return;
 #endif
@@ -548,9 +616,11 @@ void service() {
       std::lock_guard<std::mutex> lock(stateMutex);
       state.active = true; state.result = read("/.crosspoint/orbify/refresh.status");
       state.percent = strtoul(read(CHECKPOINT).c_str(),nullptr,10);
+      if (state.result == MEMORY_PAUSE) terminalThisBoot.store(true);
+      if (state.result == STORAGE_PAUSE) { storageTimedOut.store(true); terminalThisBoot.store(true); }
       if (state.result == AUTH_PAUSE) { authRejected.store(true); terminalThisBoot.store(true); }
       state.paused = state.result.find("Waiting") == 0 || state.result.find("Paused") == 0;
-      state.failures = state.result == AUTH_PAUSE || state.result.find("Paused: can't reach your server") == 0 ? 1 : 0;
+      state.failures = state.result == MEMORY_PAUSE || state.result == STORAGE_PAUSE || state.result == AUTH_PAUSE || state.result.find("Paused: can't reach your server") == 0 ? 1 : 0;
     }
   }
   static bool recoveryChecked = false;
@@ -600,9 +670,18 @@ void service() {
 #endif
   if (fresh.load() && !requested()) write(REQUEST, "1\n");
   if (incrementalRequested.load() && !requested() && WiFi.status()!=WL_CONNECTED) return;
-  if (!OrbifyHeap::roomForRequest("Full refresh worker")) {
-    publish("Waiting for memory", true); retryAt.store(millis()+1000); return;
+  if (ESP.getFreeHeap() < OrbifyHeap::KEPT_CONNECTION_MIN_FREE) {
+    const auto since = admissionWaitAt.load();
+    if (!since) {
+      admissionWaitAt.store(millis());
+      OrbifyHeap::roomForRequest("Full refresh worker");  // one numeric reason per wait
+      publish("Waiting for memory", true);
+    } else if (millis()-since >= 120000) {
+      terminalThisBoot.store(true); publish(MEMORY_PAUSE, true, true); return;
+    }
+    retryAt.store(millis()+1000); return;
   }
+  admissionWaitAt.store(0);
   // The upstream lazy store marks its load attempted before populating fields;
   // it is not a cross-task initialization barrier. Load on the main task before
   // the worker and Home can ask for the account concurrently. Otherwise Home
@@ -668,7 +747,7 @@ void stopForSleep() {
   stopping.store(true);
   // Never shut down the SD filesystem underneath a TLS transfer or queue
   // checkpoint.
-  while (running.load()) delay(20);
+  while (running.load()) { checkStorageDeadline(); delay(20); }
 #ifndef SIMULATOR
   while (taskHandle) {
     reap();

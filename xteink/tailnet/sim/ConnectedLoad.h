@@ -4,6 +4,7 @@
 #include "../shim/TailnetPacketMemory.h"
 #include <cstdlib>
 #include <cstdio>
+#include <cstring>
 
 extern "C" void orbify_sim_catalog_transport_held(void);
 
@@ -20,6 +21,12 @@ class OrbifySimConnectedLoad {
   OrbifySimConnectedLoad() {
     const char* spec = std::getenv("ORBIFY_SIM_CONNECTED_LOAD");
     if (!spec) return;
+    // An explicit recorded heap already includes the connected tailnet. Do
+    // not charge the older build-967 envelope or fragmentation a second time.
+    if (!std::strcmp(spec,"measured") && std::getenv("ORBIFY_SIM_HEAP")) {
+      std::fprintf(stderr,"SIMNETWORK measured connected heap (no duplicate charge)\n");
+      return;
+    }
     active = true;
     const bool worst = std::atoi(spec) != 0;
     // Software TCP window pbufs (MSS 1436 plus pbuf/IP/WG overhead), then

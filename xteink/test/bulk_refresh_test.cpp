@@ -13,11 +13,12 @@
 struct MemoryFiles : orbify::bulk::Files {
   std::map<std::string,std::string> files;
   bool failWrites=false, failRoom=false;
+  std::function<void(const std::string&)> onWrite;
   uint32_t clock=1700000000;
   uint32_t now() const override {return clock;}
   bool room(size_t) override {return !failRoom;}
   bool read(const std::string& p,std::string& out) override {auto at=files.find(p);if(at==files.end())return false;out=at->second;return true;}
-  bool write(const std::string& p,const std::string& s) override {if(failWrites)return false;files[p]=s;return true;}
+  bool write(const std::string& p,const std::string& s) override {if(failWrites)return false;files[p]=s;if(onWrite)onWrite(p);return true;}
   bool exists(const std::string& p) override {return files.count(p);}
   bool erase(const std::string& p) override {for(auto at=files.begin();at!=files.end();)if(at->first==p||at->first.find(p)==0)at=files.erase(at);else ++at;return true;}
 };
@@ -185,8 +186,26 @@ int main(int argc, char** argv) {
   std::string still;CHECK(disk.read("bulk/active",still)&&still==published);
   unsigned manifestRequests=0;
   CHECK(catalog.refresh("account-device-variant",[&](const std::string& path,JsonDocument& out){manifestRequests+=path.find("/manifest?")!=std::string::npos;return fetch(path,out);},[]{return false;},[](unsigned){}));
-  CHECK(manifestRequests==0);  // durable manifest checkpoint, then resume
+  CHECK(manifestRequests==1);  // cancelled before checkpoint: replay the incomplete page
   CHECK(disk.read("bulk/active",published));
+  // A cancellation during a row save cannot run silently to the end of the
+  // page or publish its cursor. Resume must replay the durable partial rows.
+  {
+    MemoryFiles partial;
+    bool cancelled=false;
+    unsigned recordWrites=0,phase=0;
+    partial.onWrite=[&](const std::string& path) {
+      if(path.find("/manifest/")!=std::string::npos)cancelled=true;
+      if(path.find("/books/")!=std::string::npos)++recordWrites;
+    };
+    orbify::bulk::Catalog interrupted(partial);
+    CHECK(!interrupted.refresh("partial-fixture",fetch,[&]{return cancelled;},[&](unsigned p){phase=p;}));
+    CHECK(recordWrites==0);
+    CHECK(phase==1);
+    CHECK(!partial.exists("bulk/a/manifest.state"));
+    CHECK(!partial.exists("bulk/active"));
+    CHECK(interrupted.error=="cancelled while saving manifest");
+  }
   disk.failWrites=true;
   CHECK(!catalog.refresh("account-device-variant",fetch,[]{return false;},[](unsigned){}));
   disk.failWrites=false;CHECK(disk.read("bulk/active",still)&&still==published);

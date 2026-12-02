@@ -99,6 +99,24 @@ def sleep_sync(ctx: Context, card: SdCard, name: str, **kw):
 
 
 @scenario("x4-pro")
+def catalog_storage_stall(ctx: Context, tmp: Path) -> None:
+    """985: real manifest at recorded connected heap; a blocked write is bounded."""
+    import subprocess
+    subprocess.run([sys.executable, str(HERE.parent / "catalog_stall_test.py"),
+                    str(ctx.sim.program)], check=True)
+    subprocess.run([sys.executable, str(HERE.parent / "catalog_stall_test.py"),
+                    str(ctx.sim.program), "--slow-only"], check=True)
+
+
+@scenario("x4-pro")
+def catalog_memory_timeout(ctx: Context, tmp: Path) -> None:
+    """A permanent admission wait fails clearly instead of holding forever."""
+    import subprocess
+    subprocess.run([sys.executable, str(HERE.parent / "catalog_stall_test.py"),
+                    str(ctx.sim.program), "--memory-only"], check=True)
+
+
+@scenario("x4-pro")
 def catalog_auth_wire(ctx: Context, tmp: Path) -> None:
     """Real SDK headers on regular/bulk paths, single 401, durable sign-in pause."""
     import subprocess
