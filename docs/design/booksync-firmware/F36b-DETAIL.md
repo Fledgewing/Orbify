@@ -1,13 +1,13 @@
-# BookSync F36b book detail — NEEDS APPROVAL
+# BookSync F36b book detail — APPROVED 2026-12-01 (maintainer, approved as a whole; bugs found in the hardware run-through are fixed after)
 
 27 November 2026. Docs-only missing-state proposal for PLAN.md F36b, the
 `F36a–c` detail/actions increment. No firmware code, Library contract, build input,
 submodule pin or shipped feature cell changes. No release or device work.
 
-[Gallery](f36b-detail.html) · [screen inventory](SCREENS.md#f36b-detail-additions--needs-approval).
+[Gallery](f36b-detail.html) · [screen inventory](SCREENS.md#f36b).
 Every proposed scene has X4 Pro touch, Classic button and bounded X3 text views.
-Existing Home revision-16 approval is unchanged. This proposal does **not** grant
-approval to any of these additions.
+Existing Home revision-16 approval is unchanged. The maintainer approved these
+additions as a whole on 2026-12-01 (PT); hardware run-through bugs are fixed after.
 
 ## Why implementation remains off
 
@@ -17,7 +17,7 @@ detail layout. There is no X3 detail example and no complete three-profile
 inventory of detail offline/download/error/removal/Back states in the approved
 firmware gallery. `PLAN.md` section 5 requires the exact illustrated state and
 approval for additional states. Build neither a speculative X3 adaptation nor
-new recovery dialogs. These missing states prevent a complete F36b presentation.
+new recovery dialogs. These states now have design approval; implementation and hardware acceptance remain separate.
 
 At firmware base `f4eacdaa`, `src/booksync/interface/Library.h:17–65` exposes
 bounded queries, cover acquisition, Open and download methods, but no detail,
@@ -58,7 +58,7 @@ hardware font/physical fit measurements.
 
 ## Proposed scene inventory
 
-All rows are **NEEDS APPROVAL** on all three profiles. Normal X4 detail is a
+All rows are **APPROVED 2026-12-01 (maintainer, approved as a whole; bugs found in the hardware run-through are fixed after)** on all three profiles. Normal X4 detail is a
 context drawing; existing approval remains authoritative. Initial focus below
 applies to button readers. Back closes the current choice and restores its
 caller; on detail itself it restores the original list/page/book focus.
@@ -98,7 +98,7 @@ caller; on detail itself it restores the original list/page/book focus.
 
 Undo is proposed only for an F20 status intent, never file removal. Unknown
 finish delivery, pending compensation and unavailable prior values belong to
-[the separate F20 proposal](https://github.com/Fledgewing/Orbify/pull/240), also
+the separate F20 proposal (PR #240), also
 NEEDS APPROVAL; this gallery neither duplicates nor approves those scenes.
 Series destination/download-next belongs to F36c and lists/search to F36a.
 The Back drawing specifies the return contract, not a replacement list design.
@@ -128,8 +128,8 @@ Build `x4-pro`, `x4-classic` and `default`, reporting actual app bytes, map and
 static-RAM delta, plus simulator allocation/stack measurements where meaningful.
 Each image must leave at least 131,072 bytes of the 6,553,600-byte app slot.
 This docs-only proposal provides no firmware binary, host/simulator pass claim
-or size measurement. Firmware implementation remains blocked by the missing
-approvals and public contracts, not by an assumed size saving.
+or size measurement. Firmware implementation still requires the public contracts and acceptance gates;
+this design approval does not enable any presentation.
 
 Maintainer hardware verification after implementation: on Pro touch, Classic
 buttons and X3, open detail offline, restore the same list focus with Back,
