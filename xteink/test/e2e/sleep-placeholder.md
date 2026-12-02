@@ -8,7 +8,7 @@ BookSync patches, unless explicitly labelled as overlay source.
 - Before the restart, pinned `src/activities/boot_sleep/SleepActivity.cpp:601`
   (`onEnter()`) calls `renderSleepScreen()`.
   Patch `0039-orbify-sleep-screen.patch` installs the BookOrbit Pick branch;
-  `0044-orbify-feedback-hooks.patch:21` replaces its native-cover fallback with
+  `0044-orbify-feedback-hooks.patch:5` replaces its native-cover fallback with
   `OrbifySleep::drawPlaceholder()`. `SleepScreen.cpp:402` clears the drawing
   buffer and draws the two existing centered messages plus configured extras.
   It does not refresh the display. Before this fix the caller returned without
@@ -70,3 +70,15 @@ Negative control: with `SleepScreen.cpp`/`.h` and the SleepActivity caller resto
 from `origin/main` (the capture hooks and assertions unchanged), all four transport
 cases fail the panel assertion and the retained-cover seed fails. The old panel
 contains no submitted placeholder. Both fixed X4 Pro and X4 Classic runs pass all nine checks.
+
+## Overlay stack validation
+
+Patch 0044 is generated with `git diff --full-index` against the index tree after
+patches 0000–0043. Its SleepActivity change appears once. The previous duplicate
+leading hunk and stale preimage hash could pass in an object-rich local checkout
+but fail in CI's fresh checkout when the three-way base blob was absent.
+
+Validate from a fresh shallow clone at the pinned CrossInk commit, running
+`xteink/scripts/apply.sh` from the intended BookSync worktree. Verify both #311
+alone and the #308/#310/#311 integration tree; a clean Git merge of patch files
+is not sufficient evidence that their generated-source changes apply.
