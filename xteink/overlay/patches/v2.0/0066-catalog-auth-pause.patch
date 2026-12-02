@@ -1,0 +1,16 @@
+--- a/src/network/BookOrbitCatalogClient.cpp
++++ b/src/network/BookOrbitCatalogClient.cpp
+@@ -348,6 +348,13 @@
+ #endif
+     err = HttpDownloader::downloadToFile(url, TMP_PATH, nullptr, nullptr, "", "", options);
+     if (err == HttpDownloader::OK) break;
++    // Authentication rejection is final; retrying can lock out a valid account.
++    if (HttpDownloader::lastHttpStatus == 401) {
++#if CROSSINK_TAILNET_ORBIFY_MIRROR
++      if (OrbifyMirror::catalogTask()) OrbifyMirror::catalogAuthFailed();
++#endif
++      break;
++    }
+ #if CROSSINK_TAILNET_ORBIFY_MIRROR
+     if (HttpDownloader::lastHttpStatus == 0 && err != HttpDownloader::ABORTED && !OrbifyHeap::bulkMemoryBlocked())
+       OrbifyMirror::catalogNetworkFailed();

@@ -98,6 +98,14 @@ def sleep_sync(ctx: Context, card: SdCard, name: str, **kw):
 # --- Scenarios ------------------------------------------------------------------------------------
 
 
+@scenario("x4-pro")
+def catalog_auth_wire(ctx: Context, tmp: Path) -> None:
+    """Real SDK headers on regular/bulk paths, single 401, durable sign-in pause."""
+    import subprocess
+    subprocess.run([sys.executable, str(HERE.parent / "catalog_wire_test.py"),
+                    str(ctx.sim.program), str(ctx.sim.program), "--auth-pause"], check=True)
+
+
 @scenario(*ALL)
 def update_channels(ctx: Context, tmp: Path) -> None:
     """Stored opt-in migration and the real Settings Confirm cycle/save/reload path."""

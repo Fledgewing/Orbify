@@ -41,6 +41,8 @@ constexpr const char* CHECKPOINT = "/.crosspoint/orbify/walk.state";
 constexpr const char* RESULT = "/.crosspoint/orbify/walk.result";
 constexpr const char* REQUEST = "/.crosspoint/orbify/mirror.request";
 std::atomic<bool> running{false}, stopping{false}, fresh{false}, sleeping{false}, terminalThisBoot{false};
+std::atomic<bool> authRejected{false};
+constexpr const char* AUTH_PAUSE = "Paused: sign in to BookOrbit to reach your server";
 std::atomic<bool> incrementalRequested{false}, quiet{false}, cancelling{false};
 std::atomic<bool> c3StatusOpen{false};
 std::atomic<bool> tailnetPriority{false}, tailnetWait{false}, stackReleased{true};
@@ -205,6 +207,7 @@ void runTask() {
   if (std::getenv("ORBIFY_SIM_CRASH_REFRESH")) { std::fflush(nullptr); std::_Exit(86); }
 #endif
   workerTask.store(xTaskGetCurrentTaskHandle());
+  authRejected.store(false);
   requestCount.store(0);
   { std::lock_guard<std::mutex> lock(stateMutex);
     state.active = requested(); state.finished = false;
@@ -312,6 +315,11 @@ void runTask() {
         const auto result=stopText(terminal,requestCount.load(),requestCount.load());write(RESULT,result);Storage.remove(REQUEST);terminalThisBoot.store(true);
         LOG_INF("ORB","%s",result.c_str());
         std::lock_guard<std::mutex> lock(stateMutex);state.finished=true;state.result=result;state.failures=1;
+      } else if (authRejected.load()) {
+        terminalThisBoot.store(true);
+        retryAt.store(0);
+        Storage.remove("/.crosspoint/orbify/refresh.retry");
+        publish(AUTH_PAUSE, true, true);
       } else {
         if (!interrupted()) retryLater("network or server error");
       }
@@ -417,6 +425,7 @@ void catalogNetworkFailed() {
   if (catalogTask() && tailnet_enabled() && tailnet_status() != TAILNET_CONNECTED)
     tailnetWait.store(true);
 }
+void catalogAuthFailed() { authRejected.store(true); }
 void countCatalogRequest() {
   if (xTaskGetCurrentTaskHandle() == workerTask.load()) ++requestCount;
 }
@@ -539,8 +548,9 @@ void service() {
       std::lock_guard<std::mutex> lock(stateMutex);
       state.active = true; state.result = read("/.crosspoint/orbify/refresh.status");
       state.percent = strtoul(read(CHECKPOINT).c_str(),nullptr,10);
+      if (state.result == AUTH_PAUSE) { authRejected.store(true); terminalThisBoot.store(true); }
       state.paused = state.result.find("Waiting") == 0 || state.result.find("Paused") == 0;
-      state.failures = state.result.find("Paused: can't reach your server") == 0 ? 1 : 0;
+      state.failures = state.result == AUTH_PAUSE || state.result.find("Paused: can't reach your server") == 0 ? 1 : 0;
     }
   }
   static bool recoveryChecked = false;
@@ -626,6 +636,7 @@ void service() {
 }
 void credentialsChanging() {
   stopForSleep();
+  authRejected.store(false);
   // Quiesce the task before the settings callback mutates shared credentials.
   // An old account's queued inventory is never resumed on a different account.
   attempt.complete();

@@ -35,6 +35,8 @@ bool prepareTailnetStart();
 void releaseTailnetStart();
 // A transport failure without an HTTP response may need a missing tailnet.
 void catalogNetworkFailed();
+// A bulk request received 401: retain its checkpoint, wait for explicit sign-in/retry.
+void catalogAuthFailed();
 void statusViewOpened();
 void statusViewClosed();
 bool keepsParkedNetwork();

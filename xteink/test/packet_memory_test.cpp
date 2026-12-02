@@ -6,6 +6,7 @@
 #include <cassert>
 #include <cstdint>
 #include <cstdio>
+#include <vector>
 #include "SdkPacketAllocator.h"
 #include "../orbify/core/HeapBudget.h"
 int main() {
@@ -32,6 +33,28 @@ int main() {
     const auto colon=line.find(':');
     assert(std::string(line.data(),colon)=="content-type");
     assert(std::string(line.data()+colon+1,line.size()-colon-1)==" application/json");
+  }
+  assert(heap_caps_get_free_size(MALLOC_CAP_SPIRAM)==external);
+  // Header tables own their strings. Force reallocation and exercise allocator
+  // copy/move/swap; all external storage must return to the same free domain.
+  {
+    using Headers=std::vector<std::string,freeink::BookSyncPacketAllocator<std::string>>;
+    Headers headers;
+    for(unsigned n=0;n<64;++n) {
+      std::string temporary="X-Fixture-"+std::to_string(n)+": "+std::string(128,'x')+"\r\n";
+      headers.push_back(temporary);
+      temporary.assign(512,'z');
+    }
+    const Headers copied=headers;
+    Headers moved=std::move(headers);
+    Headers assigned;assigned=copied;
+    headers=std::move(assigned);headers.swap(moved);
+    assert(headers==copied && moved==copied);
+    freeink::BookSyncPacketString request;
+    for(const auto& line:headers)request+=line;
+    std::string expected;
+    for(const auto& line:copied)expected+=line;
+    assert(std::string(request.data(),request.size())==expected);
   }
   assert(heap_caps_get_free_size(MALLOC_CAP_SPIRAM)==external);
   const auto requestedBefore=tailnet_packet_bytes();
