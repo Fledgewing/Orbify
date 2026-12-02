@@ -7,6 +7,7 @@ enum wl_status_t { WL_IDLE_STATUS, WL_NO_SSID_AVAIL, WL_SCAN_COMPLETED, WL_CONNE
 constexpr int WIFI_OFF=0, WIFI_STA=1, WIFI_FAST_SCAN=0, WIFI_ALL_CHANNEL_SCAN=1;
 constexpr int WIFI_CONNECT_AP_BY_SIGNAL=0, WIFI_SCAN_RUNNING=-1;
 struct TestWifi {
+  void (*beforeOff)() = nullptr;
   int modeValue = WIFI_OFF;
   unsigned long beganAt = 0, associationMs = 3000;
   bool joining = false, stale = false, pinned = false;
@@ -17,7 +18,7 @@ struct TestWifi {
   unsigned attempts = 0, scans = 0, disconnects = 0;
   std::string ssid;
   std::vector<std::string> networks{"Saved", "Other", "Guest"};
-  bool mode(int m) { modeValue = m; return true; }
+  bool mode(int m) { if (m == WIFI_OFF && beforeOff) beforeOff(); modeValue = m; return true; }
   int getMode() { return modeValue; }
   void persistent(bool) {}
   bool disconnect(bool off=false, bool=false, unsigned long=100) {
