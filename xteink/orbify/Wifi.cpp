@@ -13,6 +13,7 @@
 #include <mutex>
 
 #include "Settings.h"
+#include <Tailnet.h>
 #include "HeapFloor.h"
 #include "network/BookOrbitCatalogClient.h"
 #include "core/WifiPolicy.h"
@@ -25,6 +26,8 @@ orbify::wifi::Holds holds;
 orbify::wifi::Policy policy;
 bool switchingOff = false, heapEmergency = false;
 bool managedRadio = false, currentBrowsing = false;
+bool tailnetAttempted = false, tailnetHeld = false;
+unsigned long tailnetBegan = 0;
 std::atomic<bool> switching{false}, networkBusy{false};
 void offTask(void*) {
   {
@@ -58,7 +61,7 @@ void restoreTask(void*) {
   vTaskDelete(nullptr);
 }
 const char* name(Owner owner) {
-  constexpr const char* names[] = {"catalog", "refresh", "sleep sync", "offline miss", "background sync"};
+  constexpr const char* names[] = {"catalog", "refresh", "sleep sync", "offline miss", "background sync", "tailnet"};
   return names[static_cast<unsigned>(owner)];
 }
 }  // namespace
@@ -84,6 +87,33 @@ void release(Owner owner) {
     policy.wifiOff();
     managedRadio = false;
   }
+}
+void tailnetStarting() {
+  std::lock_guard<std::recursive_mutex> lock(mutex);
+  if (tailnetAttempted) return;
+  tailnetAttempted = tailnetHeld = true;
+  tailnetBegan = millis();
+  acquire(Owner::Tailnet);
+}
+void tailnetSettled() {
+  std::lock_guard<std::recursive_mutex> lock(mutex);
+  if (!tailnetHeld) return;
+  tailnetHeld = false;
+  release(Owner::Tailnet);
+}
+void tailnetTick() {
+  std::lock_guard<std::recursive_mutex> lock(mutex);
+  if (tailnetHeld && millis() - tailnetBegan >= TAILNET_START_WAIT_MS) tailnetSettled();
+}
+void tailnetWifiDown() {
+  std::lock_guard<std::recursive_mutex> lock(mutex);
+  tailnetSettled();
+  tailnetAttempted = false;
+}
+void cancelTailnetWait() {
+  std::lock_guard<std::recursive_mutex> lock(mutex);
+  tailnetAttempted = true;
+  tailnetSettled();
 }
 #ifdef SIMULATOR
 void simulatorIdleOffProbe() {
@@ -114,6 +144,9 @@ void tick(bool reading, bool browsing, bool busy) {
     policy.idleSeconds = idle;
     policy.activity = millis() / 1000;
   }
+  // Reuse the resolver's startup deadline, even if MicroLink never reports failure.
+  // Do not renew on admission retries or on repeated STARTING notifications.
+  tailnetTick();
   currentBrowsing = browsing;
   const bool on = WiFi.getMode() != WIFI_OFF;
   const bool restore = policy.book(reading, on);
