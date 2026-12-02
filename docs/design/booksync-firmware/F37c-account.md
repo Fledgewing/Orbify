@@ -1,16 +1,17 @@
 # F37c: independent logins and sign-out
 
-Status: **NEEDS APPROVAL**. [Review gallery](f37c-account.html) ·
-[approved screens](SCREENS.md) · [plan](PLAN.md).
+Status: **APPROVED 2026-12-01 (maintainer, approved as a whole; bugs found in the hardware run-through are fixed after)**. [Review gallery](f37c-account.html) ·
+[approved screens](SCREENS.md) · plan: `PLAN.md` on `feature/0.12` at `c137af08^`.
 
 F37b firmware PR #48 implements the eleven approved server-account presentations.
 Its approval does not cover independent sync/OPDS entry, login-origin review,
 removal or account sign-out on all three readers. The Home revision-16 X4 examples
 are semantic/visual references, not missing X3 approval. This docs-only proposal
-adds those states; none is enabled in firmware. Merging this PR is not approval.
+adds those states, approved as a whole by the maintainer on 2026-12-01 (PT);
+hardware run-through bugs are fixed after. No firmware presentation is enabled.
 No firmware source, integration pin, feature claim or release changes.
 
-## Review captures — NEEDS APPROVAL
+## Review captures — APPROVED 2026-12-01 (maintainer, approved as a whole; bugs found in the hardware run-through are fixed after)
 
 The complete gallery remains the state inventory. These representative captures
 show all three actual product frames directly in GitHub:
@@ -69,7 +70,7 @@ transient fields. Errors remain inline in the selected form; the five isolated
 error views review wording, not extra destinations. Done acknowledges origin
 results and returns to the same summary. No completion popup or automatic retry.
 
-## Proposed states — all NEEDS APPROVAL
+## Proposed states — all APPROVED 2026-12-01 (maintainer, approved as a whole; bugs found in the hardware run-through are fixed after)
 
 Every state has X4 Pro touch, X4 Classic buttons and X3 bounded-text views.
 The gallery has **31 states / 93 device views**.
