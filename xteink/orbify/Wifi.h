@@ -12,11 +12,23 @@ bool connect(const char* reason, bool (*stop)());
 void acquire(Owner owner);
 void tick(bool reading, bool browsing = false, bool busy = false);
 void release(Owner owner);
+// Startup owns the radio independently of clients that unwind for heap admission.
+// One bounded attempt per Wi-Fi session; cancellation never renews that attempt.
+void tailnetStarting();
+void tailnetSettled();
+void tailnetTick();
+void tailnetWifiDown();
+void cancelTailnetWait();
 void turnOff(const char* reason, void (*off)());
 #else
 inline void acquire(Owner) {}
 inline void tick(bool, bool = false, bool = false) {}
 inline void release(Owner) {}
+inline void tailnetStarting() {}
+inline void tailnetSettled() {}
+inline void tailnetTick() {}
+inline void tailnetWifiDown() {}
+inline void cancelTailnetWait() {}
 inline void turnOff(const char*, void (*off)()) { off(); }
 #endif
 #ifdef SIMULATOR

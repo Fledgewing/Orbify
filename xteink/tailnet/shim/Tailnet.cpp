@@ -3,6 +3,7 @@
 // up to CONFIG_ML_STOP_TIMEOUT_MS and must not run on Arduino's event task.
 #include "Tailnet.h"
 #include "../../orbify/RefreshRunner.h"
+#include "../../orbify/Wifi.h"
 
 #include <WiFi.h>
 #include <esp_heap_caps.h>
@@ -442,6 +443,7 @@ bool startKeptOrCatalog(int catalog) {
 
 void startMl() {
   if (s_running) return;
+  OrbifyWifi::tailnetStarting();
   // Never allocate MicroLink beside a catalog request or its unreaped internal stack.
   s_waiting_catalog = !OrbifyMirror::prepareTailnetStart();
   if (s_waiting_catalog) return;
@@ -458,6 +460,7 @@ void startMl() {
     // C3 cannot hold both, so no framebuffer parked, no MicroLink.
     if (!tailnet_display_park || !tailnet_display_park()) {
       TLOGW("Not starting: the display framebuffer could not be parked");
+      OrbifyWifi::tailnetSettled();
       return;
     }
     TLOGI("Starting%s (internal heap free %u, largest %u)", s_register_only.load() ? " for login" : "",
@@ -490,6 +493,9 @@ void reconcile() {
   const bool want = s_wifi_up && loadEnabled();
 #endif
   if (want && !s_running) startMl();
+  const auto status = tailnet_status();
+  if (!want || status == TAILNET_CONNECTED || status == TAILNET_FAILED || status == TAILNET_NEEDS_LOGIN)
+    OrbifyWifi::tailnetSettled();
   if (!want && s_running) stopMl();
   if (!want || (s_running && (tailnet_status() == TAILNET_CONNECTED || tailnet_status() == TAILNET_FAILED)))
     OrbifyMirror::releaseTailnetStart();
@@ -540,6 +546,7 @@ void workerTask(void*) {
       xSemaphoreGive(s_worker_lock);
     }
 #endif
+    OrbifyWifi::tailnetTick();
     // While running, wake every second to pick up states MicroLink does not
     // report through its callback (NEEDS_LOGIN, the URL, the VPN address).
     const TickType_t wait = s_waiting_catalog ? pdMS_TO_TICKS(100)
@@ -551,6 +558,7 @@ void workerTask(void*) {
           break;
         case REQ_WIFI_DOWN:
           s_wifi_up = false;
+          OrbifyWifi::tailnetWifiDown();
           s_relay_matched = false;
           portENTER_CRITICAL(&s_tried_lock);
           memset(s_tried, 0, sizeof(s_tried));
@@ -621,6 +629,7 @@ void workerTask(void*) {
         s_low_memory = true;
         stopMl();
         setStatus(TAILNET_FAILED);
+        OrbifyWifi::tailnetSettled();
         continue;
       }
     } else {
@@ -630,6 +639,9 @@ void workerTask(void*) {
     refreshFromHandle();
     if (s_running && (tailnet_status() == TAILNET_CONNECTED || tailnet_status() == TAILNET_FAILED))
       OrbifyMirror::releaseTailnetStart();
+    const auto status = tailnet_status();
+    if (status == TAILNET_CONNECTED || status == TAILNET_FAILED || status == TAILNET_NEEDS_LOGIN)
+      OrbifyWifi::tailnetSettled();
     if (s_running && tailnet_status() == TAILNET_CONNECTED) {
       matchServerRegion();
       if (!s_running) reconcile();
@@ -747,6 +759,7 @@ extern "C" bool tailnet_wait_connected_for(const char* what, uint32_t timeout_ms
   const TickType_t start = xTaskGetTickCount();
   if (tailnet_status() == TAILNET_CONNECTED) return true;
   if (!mayWaitForTailscale()) return false;
+  OrbifyWifi::Hold radio(OrbifyWifi::Owner::Tailnet);
   bool logged = false;
   for (;;) {
     const tailnet_status_t st = tailnet_status();

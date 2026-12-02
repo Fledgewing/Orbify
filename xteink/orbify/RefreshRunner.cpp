@@ -532,6 +532,7 @@ std::string statusLine() {
 }
 void cancel() {
   admissionWaitAt.store(0);
+  OrbifyWifi::cancelTailnetWait();
   cancelling.store(true);
   fresh.store(false);
   stopping.store(true);
@@ -569,6 +570,7 @@ void statusViewOpened() {
 #endif
 }
 void statusViewClosed() {
+  OrbifyWifi::cancelTailnetWait();
 #if !CROSSINK_TAILNET_TLS_PSRAM
   if (!c3StatusOpen.exchange(false)) return;
   // Quiesce SD/TLS and free the internal worker stack before foreground use.
@@ -743,6 +745,7 @@ void beforeRestart() {
   sleeping.store(false);
 }
 void stopForSleep() {
+  OrbifyWifi::cancelTailnetWait();
   sleeping.store(true);
   stopping.store(true);
   // Never shut down the SD filesystem underneath a TLS transfer or queue
