@@ -28,6 +28,7 @@ bool switchingOff = false, heapEmergency = false;
 bool managedRadio = false, currentBrowsing = false;
 bool tailnetAttempted = false, tailnetHeld = false;
 unsigned long tailnetBegan = 0;
+std::atomic<bool> tailnetResetPending{false};
 std::atomic<bool> switching{false}, networkBusy{false};
 void offTask(void*) {
   {
@@ -89,26 +90,39 @@ void release(Owner owner) {
   }
 }
 void tailnetStarting() {
+  // Called before MicroLink is live: an in-progress radio shutdown cannot be
+  // waiting for this worker yet. Take ownership before catalog admission.
   std::lock_guard<std::recursive_mutex> lock(mutex);
+  if (tailnetResetPending.exchange(false)) {
+    tailnetSettled();
+    tailnetAttempted = false;
+  }
   if (tailnetAttempted) return;
   tailnetAttempted = tailnetHeld = true;
   tailnetBegan = millis();
   acquire(Owner::Tailnet);
 }
 void tailnetSettled() {
-  std::lock_guard<std::recursive_mutex> lock(mutex);
+  // offTask holds mutex while waiting for MicroLink to stop. The worker must
+  // still reach stopMl; a later tick can finish any skipped bookkeeping.
+  std::unique_lock<std::recursive_mutex> lock(mutex, std::try_to_lock);
+  if (!lock.owns_lock()) return;
   if (!tailnetHeld) return;
   tailnetHeld = false;
   release(Owner::Tailnet);
 }
 void tailnetTick() {
-  std::lock_guard<std::recursive_mutex> lock(mutex);
+  std::unique_lock<std::recursive_mutex> lock(mutex, std::try_to_lock);
+  if (!lock.owns_lock()) return;
+  if (tailnetResetPending.exchange(false)) {
+    tailnetSettled();
+    tailnetAttempted = false;
+  }
   if (tailnetHeld && millis() - tailnetBegan >= TAILNET_START_WAIT_MS) tailnetSettled();
 }
 void tailnetWifiDown() {
-  std::lock_guard<std::recursive_mutex> lock(mutex);
-  tailnetSettled();
-  tailnetAttempted = false;
+  tailnetResetPending.store(true);
+  tailnetTick();
 }
 void cancelTailnetWait() {
   std::lock_guard<std::recursive_mutex> lock(mutex);
