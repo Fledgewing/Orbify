@@ -1,14 +1,15 @@
-# F42 cached sleep scenes — NEEDS APPROVAL
+# F42 cached sleep scenes — APPROVED 2026-12-01 (maintainer, approved as a whole; bugs found in the hardware run-through are fixed after)
 
 Proposed 28 November 2026. [Review all device scenes](F42-sleep-mockups.html).
-This is a docs-only proposal into `feature/0.12`. It grants no firmware UI
-approval and changes no shipped feature cells or firmware pin.
+This is a docs-only design approval rebased onto `main`. The maintainer approved
+the scenes as a whole on 2026-12-01 (PT); hardware run-through bugs are fixed after.
+No firmware presentation is enabled and no shipped feature cell or firmware pin changes.
 
 The [sleep design](../lock-screen.md) defines cached cover, optional text and
 battery behavior, but its referenced `lockscreen.html` is absent on this branch.
-Neither the approved [firmware gallery](mockups.html) nor Home revision 16
+Neither the approved firmware gallery on `feature/0.12` at `da75fc8c^` nor Home revision 16
 illustrates the sleep states below. F42 retains native sleep screens and leaves
-these new BookSync presentations off until this proposal is approved.
+these new BookSync presentations off pending implementation and hardware acceptance.
 
 The supplied 0.11 X4 Home photo is the density reference: compact UI text, thin
 rules, small gaps and substantial book artwork, rather than oversized cards or
