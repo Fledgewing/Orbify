@@ -12,3 +12,9 @@ approval remains unchanged. Firmware F36b presentation stays off; implementation
 still requires the public Library detail/F20/removal contracts and acceptance gates. F36a/F36c and
 F20 recovery proposals remain separate. No firmware pin or shipped feature cell
 changes are included.
+
+## F42 sleep additions — APPROVED 2026-12-01 (maintainer, approved as a whole; bugs found in the hardware run-through are fixed after)
+
+[Device scenes](F42-sleep-mockups.html) and [contract](F42-sleep.md) fill the
+missing sleep gallery without changing B1–B5 or Home approvals. New BookSync sleep
+artwork and extras remain off. Existing native sleep and wake behavior is retained.
