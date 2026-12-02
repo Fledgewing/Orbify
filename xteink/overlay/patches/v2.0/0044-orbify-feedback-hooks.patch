@@ -1,6 +1,6 @@
 --- a/src/activities/boot_sleep/SleepActivity.cpp
 +++ b/src/activities/boot_sleep/SleepActivity.cpp
-@@ -714,8 +714,9 @@
+@@ -714,8 +714,11 @@
    if (OrbifySleep::active()) {
      display.setInverted(false);
      if (renderOrbifyPick()) return;
@@ -8,6 +8,8 @@
 -    return renderCoverSleepScreen();
 +    // A visible empty state: BookOrbit Pick never silently becomes the open book's cover.
 +    OrbifySleep::drawPlaceholder(renderer, pass == SleepScreenPass::Redraw);
++    renderer.displayBuffer(HalDisplay::HALF_REFRESH, TURN_OFF_SCREEN_AFTER_SLEEP_REFRESH);
++    monochromeFrame = true;
 +    return;
    }
  #endif
@@ -16,7 +18,7 @@ diff --git a/src/activities/boot_sleep/SleepActivity.cpp b/src/activities/boot_s
 index 4c94a984..6d6b320f 100644
 --- a/src/activities/boot_sleep/SleepActivity.cpp
 +++ b/src/activities/boot_sleep/SleepActivity.cpp
-@@ -714,8 +714,9 @@ void SleepActivity::renderSleepScreen() {
+@@ -714,8 +714,11 @@ void SleepActivity::renderSleepScreen() {
    if (OrbifySleep::active()) {
      display.setInverted(false);
      if (renderOrbifyPick()) return;
@@ -24,6 +26,8 @@ index 4c94a984..6d6b320f 100644
 -    return renderCoverSleepScreen();
 +    // A visible empty state: BookOrbit Pick never silently becomes the open book's cover.
 +    OrbifySleep::drawPlaceholder(renderer, pass == SleepScreenPass::Redraw);
++    renderer.displayBuffer(HalDisplay::HALF_REFRESH, TURN_OFF_SCREEN_AFTER_SLEEP_REFRESH);
++    monochromeFrame = true;
 +    return;
    }
  #endif
