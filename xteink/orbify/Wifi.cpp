@@ -28,7 +28,7 @@ bool switchingOff = false, heapEmergency = false;
 bool managedRadio = false, currentBrowsing = false;
 bool tailnetAttempted = false, tailnetHeld = false;
 unsigned long tailnetBegan = 0;
-std::atomic<bool> tailnetResetPending{false};
+std::atomic<bool> tailnetResetPending{false}, tailnetSettlePending{false};
 std::atomic<bool> switching{false}, networkBusy{false};
 void offTask(void*) {
   {
@@ -106,7 +106,8 @@ void tailnetSettled() {
   // offTask holds mutex while waiting for MicroLink to stop. The worker must
   // still reach stopMl; a later tick can finish any skipped bookkeeping.
   std::unique_lock<std::recursive_mutex> lock(mutex, std::try_to_lock);
-  if (!lock.owns_lock()) return;
+  if (!lock.owns_lock()) { tailnetSettlePending.store(true); return; }
+  tailnetSettlePending.store(false);
   if (!tailnetHeld) return;
   tailnetHeld = false;
   release(Owner::Tailnet);
@@ -114,6 +115,7 @@ void tailnetSettled() {
 void tailnetTick() {
   std::unique_lock<std::recursive_mutex> lock(mutex, std::try_to_lock);
   if (!lock.owns_lock()) return;
+  if (tailnetSettlePending.exchange(false)) tailnetSettled();
   if (tailnetResetPending.exchange(false)) {
     tailnetSettled();
     tailnetAttempted = false;
