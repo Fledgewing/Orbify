@@ -1,22 +1,8 @@
---- a/src/activities/boot_sleep/SleepActivity.cpp
-+++ b/src/activities/boot_sleep/SleepActivity.cpp
-@@ -714,8 +714,9 @@
-   if (OrbifySleep::active()) {
-     display.setInverted(false);
-     if (renderOrbifyPick()) return;
--    // No ready cover: the book's own cover, then the default screen (F1).
--    return renderCoverSleepScreen();
-+    // A visible empty state: BookOrbit Pick never silently becomes the open book's cover.
-+    OrbifySleep::drawPlaceholder(renderer, pass == SleepScreenPass::Redraw);
-+    return;
-   }
- #endif
- 
 diff --git a/src/activities/boot_sleep/SleepActivity.cpp b/src/activities/boot_sleep/SleepActivity.cpp
-index 4c94a984..6d6b320f 100644
+index 56d47bec4e6a725708e6ba00cf49408d1662b8af..d9a66fb36a33e3f2cdea17a22318ab9df53aa696 100644
 --- a/src/activities/boot_sleep/SleepActivity.cpp
 +++ b/src/activities/boot_sleep/SleepActivity.cpp
-@@ -714,8 +714,9 @@ void SleepActivity::renderSleepScreen() {
+@@ -714,8 +714,11 @@ void SleepActivity::renderSleepScreen() {
    if (OrbifySleep::active()) {
      display.setInverted(false);
      if (renderOrbifyPick()) return;
@@ -24,12 +10,14 @@ index 4c94a984..6d6b320f 100644
 -    return renderCoverSleepScreen();
 +    // A visible empty state: BookOrbit Pick never silently becomes the open book's cover.
 +    OrbifySleep::drawPlaceholder(renderer, pass == SleepScreenPass::Redraw);
++    renderer.displayBuffer(HalDisplay::HALF_REFRESH, TURN_OFF_SCREEN_AFTER_SLEEP_REFRESH);
++    monochromeFrame = true;
 +    return;
    }
  #endif
  
 diff --git a/src/activities/browser/bookorbit/BookOrbitCatalogBrowserActivity.cpp b/src/activities/browser/bookorbit/BookOrbitCatalogBrowserActivity.cpp
-index 19b78c9c..157bfa8a 100644
+index 19b78c9c04fc6b1f8a5d1f36ef179b9e7bf9a748..157bfa8af02a2734f52b284f6d2947d9f801b0c7 100644
 --- a/src/activities/browser/bookorbit/BookOrbitCatalogBrowserActivity.cpp
 +++ b/src/activities/browser/bookorbit/BookOrbitCatalogBrowserActivity.cpp
 @@ -64,6 +64,8 @@
@@ -262,7 +250,7 @@ index 19b78c9c..157bfa8a 100644
  void BookOrbitCatalogBrowserActivity::syncMirrorShown() {
    RenderLock lock(*this);
 diff --git a/src/activities/browser/bookorbit/BookOrbitCatalogBrowserActivity.h b/src/activities/browser/bookorbit/BookOrbitCatalogBrowserActivity.h
-index 00bb39d2..a93eb212 100644
+index 00bb39d2cef80641e8b7bb611c26d67ef8199633..a93eb212e205654d8f8b227cf5dd9ced9fe8e811 100644
 --- a/src/activities/browser/bookorbit/BookOrbitCatalogBrowserActivity.h
 +++ b/src/activities/browser/bookorbit/BookOrbitCatalogBrowserActivity.h
 @@ -212,6 +212,10 @@ class BookOrbitCatalogBrowserActivity final : public Activity {
@@ -277,7 +265,7 @@ index 00bb39d2..a93eb212 100644
  #endif
    std::string errorMessage;
 diff --git a/src/activities/network/BookOrbitHomeRefreshActivity.cpp b/src/activities/network/BookOrbitHomeRefreshActivity.cpp
-index e066ba6c..6d294cef 100644
+index e066ba6cb6a927ee7bbad3794c7b6a9326b475eb..6d294cefa99ae02f0a8784b8dcb4517dcbfd4b12 100644
 --- a/src/activities/network/BookOrbitHomeRefreshActivity.cpp
 +++ b/src/activities/network/BookOrbitHomeRefreshActivity.cpp
 @@ -12,12 +12,14 @@
@@ -406,7 +394,7 @@ index e066ba6c..6d294cef 100644
          std::max(OrbifyRefreshBadge::badgeWidth(renderer), renderer.getTextWidth(SMALL_FONT_ID, badge));
      mirrorBadgeH = renderer.getLineHeight(SMALL_FONT_ID);
 diff --git a/src/activities/network/BookOrbitHomeRefreshActivity.h b/src/activities/network/BookOrbitHomeRefreshActivity.h
-index 94095ee4..c716322b 100644
+index 94095ee418faf74e5610c2b20e2351050b9dff10..c716322b2f7c69b5e58381a5b8c2caa8bf291ef1 100644
 --- a/src/activities/network/BookOrbitHomeRefreshActivity.h
 +++ b/src/activities/network/BookOrbitHomeRefreshActivity.h
 @@ -52,6 +52,7 @@ class BookOrbitHomeRefreshActivity final : public Activity {
@@ -418,7 +406,7 @@ index 94095ee4..c716322b 100644
    size_t mirrorFailures = 0;
    unsigned long mirrorPopupUntil = 0;
 diff --git a/src/activities/reader/bookorbit/BookOrbitSyncActivity.cpp b/src/activities/reader/bookorbit/BookOrbitSyncActivity.cpp
-index e7a38ecb..2d699fed 100644
+index e7a38ecbbaf1157eced2a18ef2358bf39f582d39..2d699fed168b4ff5d3302802bfca09c5b6af2b62 100644
 --- a/src/activities/reader/bookorbit/BookOrbitSyncActivity.cpp
 +++ b/src/activities/reader/bookorbit/BookOrbitSyncActivity.cpp
 @@ -1,4 +1,5 @@
@@ -467,7 +455,7 @@ index e7a38ecb..2d699fed 100644
    // A manual sync: the radio is off now, so a cover it fetched is decoded before the book comes back.
    if (!sleepSync && !backgroundSync && OrbifyFinish::nextCoverPending()) OrbifyFinish::decodeNextCovers(nullptr);
 diff --git a/src/components/themes/bookorbit/BookOrbitHomeUi.cpp b/src/components/themes/bookorbit/BookOrbitHomeUi.cpp
-index cf3a603b..cd3ade04 100644
+index cf3a603b4c96cf1a4f40c2105a85a092b2719cb5..cd3ade048e129698252fbfbbd0461f1d770de2a8 100644
 --- a/src/components/themes/bookorbit/BookOrbitHomeUi.cpp
 +++ b/src/components/themes/bookorbit/BookOrbitHomeUi.cpp
 @@ -159,12 +159,13 @@ void BookOrbitHomeUi::drawTopBar() const {
@@ -486,7 +474,7 @@ index cf3a603b..cd3ade04 100644
    }
  #endif
 diff --git a/src/main.cpp b/src/main.cpp
-index f1e11595..fe06586d 100644
+index f1e11595d759fffcc39077291fe8cfaaba6dfd23..fe06586d45484330328faca5afdb02bd85f38647 100644
 --- a/src/main.cpp
 +++ b/src/main.cpp
 @@ -1738,6 +1738,11 @@ static void takeWakePress(const bool isSleepSyncWake) {
@@ -510,7 +498,7 @@ index f1e11595..fe06586d 100644
    const bool restartFrontlightOn = (silentRebootTarget & SILENT_REBOOT_FRONTLIGHT_ON) != 0;
    silentRebootTarget &= ~(SILENT_REBOOT_FRONTLIGHT_VALID | SILENT_REBOOT_FRONTLIGHT_ON);
 diff --git a/src/network/BookOrbitCatalogClient.cpp b/src/network/BookOrbitCatalogClient.cpp
-index e2260c17..6309a79f 100644
+index e2260c17518e606f406f07ce0bdf3f3adab198e7..6309a79f8b775974e5fb97879280ba0e9ede9709 100644
 --- a/src/network/BookOrbitCatalogClient.cpp
 +++ b/src/network/BookOrbitCatalogClient.cpp
 @@ -1,4 +1,5 @@
@@ -529,7 +517,7 @@ index e2260c17..6309a79f 100644
    // catalog (0038) runs with Wi-Fi never started; a request then panicked in lwIP (X4 Pro, .194,
    // a list's next page). The caller connects (connectForMiss) or shows its error.
 diff --git a/src/network/SavedWifiConnect.cpp b/src/network/SavedWifiConnect.cpp
-index 8aed5099..9067f0fc 100644
+index 8aed50992e340e11788d03e035f14106e4687d0e..9067f0fcc0f7e5e365540a91810344100aea0fca 100644
 --- a/src/network/SavedWifiConnect.cpp
 +++ b/src/network/SavedWifiConnect.cpp
 @@ -1,4 +1,5 @@
