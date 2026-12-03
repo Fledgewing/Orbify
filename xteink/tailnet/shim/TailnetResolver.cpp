@@ -32,6 +32,7 @@
 #include <atomic>
 
 #include "Tailnet.h"
+#include "../../orbify/RefreshNetwork.h"
 
 namespace {
 constexpr uint32_t WAIT_MS = 20000;
@@ -75,7 +76,7 @@ extern "C" int __wrap_lwip_getaddrinfo(const char* nodename, const char* servnam
       tailnet_start_on_demand(nodename);  // lite builds: a boot that starts Tailscale only when needed
       char what[64];
       snprintf(what, sizeof(what), "resolve %.48s", nodename);
-      if (tailnet_wait_connected_for(what, WAIT_MS)) ip = tailnet_resolve(nodename);
+      if (tailnet_wait_connected_for(what, booksync_http_budget_ms()?booksync_http_budget_ms():WAIT_MS)) ip = tailnet_resolve(nodename);
     }
     if (ip) {
       char lit[16];
@@ -120,7 +121,9 @@ extern "C" int __wrap_lwip_connect(int s, const struct sockaddr* name, socklen_t
     tailnet_log_emit("W (%lu) tailnet: connect %u.%u.%u.%u:%u%s\n",
                   (unsigned long)esp_log_timestamp(), (unsigned)(ip >> 24) & 0xff, (unsigned)(ip >> 16) & 0xff,
                   (unsigned)(ip >> 8) & 0xff, (unsigned)ip & 0xff, port, isTailnetAddr(ip) ? " (tailnet)" : "");
-    if (isTailnetAddr(ip) && !tailnet_ensure_peer(ip, WAIT_MS)) {
+    if (isTailnetAddr(ip) && (!tailnet_ensure_peer(ip, booksync_http_budget_ms()?booksync_http_budget_ms():WAIT_MS) ||
+        !tailnet_peer_ready(ip, 0))) {
+      OrbifyRefreshNetwork::fail(OrbifyRefreshNetwork::Failure::Tunnel);
       // Connected but not a peer (MicroLink would drop the packets), or
       // Tailscale is not up in this boot (the packets would go out over WiFi
       // to nowhere): the caller would wait out its whole timeout. Fail now.

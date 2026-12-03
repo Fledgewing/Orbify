@@ -63,7 +63,7 @@ def capture(program, server, bulk, auth_pause=False):
         folder.mkdir()
         if bulk:
             (folder / "mirror.request").write_text("1\n")
-        env = dict(os.environ, SDL_VIDEODRIVER="dummy", SDL_RENDER_DRIVER="software",
+        env = dict(os.environ, CROSSPOINT_SIM_SILENT_REBOOT_MAGIC=str(SILENT_REBOOT_MAGIC), CROSSPOINT_SIM_SILENT_REBOOT_TARGET="36", CROSSPOINT_SIM_SILENT_REBOOT_PAYLOAD="0", SDL_VIDEODRIVER="dummy", SDL_RENDER_DRIVER="software",
                    CROSSINK_SIMULATOR_PSRAM_TOTAL="8388608", CROSSINK_SIMULATOR_PSRAM_FREE="7663980",
                    CROSSINK_SIMULATOR_PSRAM_LARGEST="7602164", ORBIFY_SIM_PROFILE_BUDGET="x4-pro",
                    CROSSINK_SIMULATOR_DEFAULT_PSRAM_THRESHOLD="4096", ORBIFY_SIM_TLS_PEAK_BYTES="65536",

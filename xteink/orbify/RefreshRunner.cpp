@@ -1,6 +1,8 @@
 #include <CrossInkTailnetCuts.h>
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "RefreshRunner.h"
+#include "HomeRefresh.h"
+#include "RefreshNetwork.h"
 #include "core/RefreshStatus.h"
 #include "core/HeapBudget.h"
 #if CROSSINK_TAILNET_ORBIFY_MIRROR
@@ -41,7 +43,8 @@ constexpr const char* CHECKPOINT = "/.crosspoint/orbify/walk.state";
 constexpr const char* RESULT = "/.crosspoint/orbify/walk.result";
 constexpr const char* REQUEST = "/.crosspoint/orbify/mirror.request";
 std::atomic<bool> running{false}, stopping{false}, fresh{false}, sleeping{false}, terminalThisBoot{false};
-std::atomic<bool> authRejected{false};
+std::atomic<bool> authRejected{false}, userAuthorized{false}, resumeIntent{false};
+OrbifyRefreshNetwork::Context fullNetwork;
 constexpr const char* AUTH_PAUSE = "Paused: sign in to BookOrbit to reach your server";
 std::atomic<bool> incrementalRequested{false}, quiet{false}, cancelling{false};
 std::atomic<bool> c3StatusOpen{false};
@@ -159,15 +162,13 @@ void publish(const std::string& result, bool paused = false, bool failed = false
   LOG_INF("ORB", "Full refresh state: %s (%u%%)", result.c_str(), percent);
 }
 void retryLater(const char* reason) {
-  retryAt.store(millis() + 60000);
-  write("/.crosspoint/orbify/refresh.retry", std::to_string(time(nullptr)+60));
-  const char* words = std::string(reason).find("marker") != std::string::npos || std::string(reason).find("worker") != std::string::npos
-      ? "busy saving your library" : "can't reach your server";
-  const auto at = clockText(time(nullptr)+60);
-  publish(std::string("Paused: ") + words + (at.empty() ? ". Trying again soon" : ". Trying again at " + at), true, true);
-  LOG_INF("ORB", "Full refresh retry reason: %s", reason);
-  std::lock_guard<std::mutex> lock(stateMutex);
-  state.retryAt = time(nullptr) > 1700000000 ? time(nullptr)+60 : 0;
+  terminalThisBoot.store(true);retryAt.store(0);userAuthorized.store(false);
+  const auto failure=fullNetwork.failure.load();
+  const bool local=std::string(reason).find("marker")!=std::string::npos || std::string(reason).find("worker")!=std::string::npos;
+  const auto words=local?"Refresh couldn't save its checkpoint. Press Retry":OrbifyRefreshNetwork::message(failure);
+  publish(words,true,true);
+  {std::lock_guard<std::mutex> lock(stateMutex);state.retryable=true;state.finished=true;state.retryAt=0;}
+  LOG_INF("ORB","Refresh stopped: reason=%u automaticRetries=0",unsigned(failure));
 }
 // Resolving/bringing up the server route belongs to the worker, before the
 // catalog's stricter heap guard. Wi-Fi association is not a tailnet route.
@@ -188,13 +189,15 @@ bool routeReady() {
   HttpRedirectPolicy::Url url;
   if (!HttpRedirectPolicy::parseUrl(BOOKORBIT_STORE.getBaseUrl(), url)) return false;
   IPAddress address;
-  if (WiFi.hostByName(url.host.c_str(), address) != 1) return false;
+  if (WiFi.hostByName(url.host.c_str(), address) != 1) {OrbifyRefreshNetwork::fail(OrbifyRefreshNetwork::Failure::Dns);return false;}
   const uint32_t ip = (uint32_t(address[0])<<24) | (uint32_t(address[1])<<16) |
                       (uint32_t(address[2])<<8) | address[3];
   if ((ip & 0xffc00000u) != 0x64400000u) return true;
   if (tailnet_status() != TAILNET_CONNECTED) { tailnetWait.store(true); return false; }
   // ensure_peer repairs a missing priority peer; peer_ready also proves tunnel readiness.
-  return tailnet_ensure_peer(ip, 1000) && tailnet_peer_ready(ip, 1000);
+  const bool ready=tailnet_ensure_peer(ip, 5000) && tailnet_peer_ready(ip, 0);
+  if(!ready)OrbifyRefreshNetwork::fail(OrbifyRefreshNetwork::Failure::Tunnel);
+  return ready;
 #endif
 }
 bool readyForRequest() {
@@ -204,6 +207,7 @@ bool readyForRequest() {
   while (!interrupted()) {
     const bool route=routeReady();
     if (interrupted()) return false;
+    if(fullNetwork.failure.load()!=OrbifyRefreshNetwork::Failure::None){retryLater("server unreachable");return false;}
     if(route) networkSince=millis();
     bool heap=false;
     if(route) {
@@ -242,7 +246,7 @@ void runTask() {
   if (start == ResumedWork::Start::Exhausted) { quarantine(); return; }
   if (start == ResumedWork::Start::StorageError) {
     retryLater("cannot save worker marker");
-    LOG_ERR("ORB", "Full refresh: cannot save worker marker; request retained, retrying later");
+    LOG_ERR("ORB", "Full refresh: cannot save worker marker; request retained; explicit Retry required");
     return;
   }
   struct Completed { ~Completed() { attempt.complete(); } } completed;
@@ -250,6 +254,8 @@ void runTask() {
   if (std::getenv("ORBIFY_SIM_CRASH_REFRESH")) { std::fflush(nullptr); std::_Exit(86); }
 #endif
   workerTask.store(xTaskGetCurrentTaskHandle());
+  fullNetwork.cancel.store(false);fullNetwork.failure.store(OrbifyRefreshNetwork::Failure::None);fullNetwork.requestAt.store(0);
+  OrbifyRefreshNetwork::Scope networkScope(fullNetwork);
   authRejected.store(false);
   storageTimedOut.store(false);
   requestCount.store(0);
@@ -517,7 +523,7 @@ bool requestIncremental() {
     state = Snapshot{};
     state.active = true;
   }
-  incrementalRequested.store(true);terminalThisBoot.store(false);retryAt.store(0);sleeping.store(false);
+  userAuthorized.store(true);incrementalRequested.store(true);terminalThisBoot.store(false);retryAt.store(0);sleeping.store(false);
   return true;
 }
 std::string statusLine() {
@@ -531,6 +537,7 @@ std::string statusLine() {
   return s.result;
 }
 void cancel() {
+  resumeIntent.store(false);userAuthorized.store(false);fullNetwork.cancel.store(true);
   admissionWaitAt.store(0);
   cancelling.store(true);
   fresh.store(false);
@@ -543,6 +550,7 @@ void cancel() {
   if (!running.load()) { cancelling.store(false); write(RESULT, "Cancelled"); }
 }
 void freshRequest() {
+  userAuthorized.store(true);
   admissionWaitAt.store(0);
   tailnetWait.store(false);
   cancelling.store(false);
@@ -560,6 +568,14 @@ void freshRequest() {
   std::lock_guard<std::mutex> lock(stateMutex);
   state = Snapshot{};
   state.active = true;
+}
+void resumeRequested() {
+  if(running.load()){resumeIntent.store(true);stopping.store(true);return;}
+  userAuthorized.store(true);terminalThisBoot.store(false);sleeping.store(false);
+  stopping.store(false);retryAt.store(0);admissionWaitAt.store(0);
+  fullNetwork.cancel.store(false);fullNetwork.failure.store(OrbifyRefreshNetwork::Failure::None);
+  {std::lock_guard<std::mutex> lock(stateMutex);state.retryable=false;state.finished=false;state.failures=0;state.result="Waiting for network";}
+  LOG_INF("ORB","Full refresh explicitly resumed by user");
 }
 void statusViewOpened() {
 #if !CROSSINK_TAILNET_TLS_PSRAM
@@ -598,6 +614,7 @@ bool keepsParkedNetwork() {
   return state.active && !state.finished && !state.failures;
 }
 void service() {
+  OrbifyHomeRefresh::service();
   checkStorageDeadline();
 #if !CROSSINK_TAILNET_TLS_PSRAM
   if(OrbifyQuiet::reading())return;
@@ -606,6 +623,7 @@ void service() {
   reap();
   if (taskHandle) return;
 #endif
+  if(!running.load()&&resumeIntent.exchange(false))resumeRequested();
   static bool restored = false;
   if (!restored && Storage.ready()) {
     restored = true;
@@ -616,6 +634,10 @@ void service() {
       std::lock_guard<std::mutex> lock(stateMutex);
       state.active = true; state.result = read("/.crosspoint/orbify/refresh.status");
       state.percent = strtoul(read(CHECKPOINT).c_str(),nullptr,10);
+      if(!userAuthorized.load()){
+        state.result="Paused: refresh interrupted. Press Retry to continue";state.paused=true;state.retryable=true;state.finished=true;
+        LOG_INF("ORB","Retained refresh checkpoint: idle until explicit user Retry");
+      }
       if (state.result == MEMORY_PAUSE) terminalThisBoot.store(true);
       if (state.result == STORAGE_PAUSE) { storageTimedOut.store(true); terminalThisBoot.store(true); }
       if (state.result == AUTH_PAUSE) { authRejected.store(true); terminalThisBoot.store(true); }
@@ -665,6 +687,10 @@ void service() {
     }
     return;
   }
+  if(!userAuthorized.load())return;
+  // A foreground Home request can still be draining after Back. Never share
+  // the catalog temp file or retained transport with a replacement worker.
+  if(OrbifyHomeRefresh::busy()){OrbifyHomeRefresh::cancel();return;}
 #if !CROSSINK_TAILNET_TLS_PSRAM
   if(!c3StatusOpen.load())return;
 #endif

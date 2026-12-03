@@ -19,7 +19,7 @@ import threading
 import time
 
 sys.path.insert(0, str(Path(__file__).parent / "e2e"))
-from sim import SdCard
+from sim import SdCard, SILENT_REBOOT_MAGIC
 
 
 class Server(socketserver.ThreadingTCPServer):
@@ -68,7 +68,7 @@ def run(program, blocked, memory_wait=False, slow=False):
         folder = card.crosspoint / "orbify"
         folder.mkdir()
         (folder / "mirror.request").write_text("1\n")
-        env = dict(os.environ, SDL_VIDEODRIVER="dummy", SDL_RENDER_DRIVER="software",
+        env = dict(os.environ, CROSSPOINT_SIM_SILENT_REBOOT_MAGIC=str(SILENT_REBOOT_MAGIC), CROSSPOINT_SIM_SILENT_REBOOT_TARGET="36", CROSSPOINT_SIM_SILENT_REBOOT_PAYLOAD="0", SDL_VIDEODRIVER="dummy", SDL_RENDER_DRIVER="software",
                    ORBIFY_SIM_HEAP="w0:28392/16372", ORBIFY_SIM_CONNECTED_LOAD="measured",
                    ORBIFY_SIM_PROFILE_BUDGET="x4-pro", CROSSINK_SIMULATOR_DEFAULT_PSRAM_THRESHOLD="4096",
                    CROSSINK_SIMULATOR_PSRAM_TOTAL="8388608", CROSSINK_SIMULATOR_PSRAM_FREE="7448220",

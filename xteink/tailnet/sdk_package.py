@@ -7,6 +7,7 @@ def patch(root):
     patch_packet_probes(root)
     patch_packet_vectors(root)
     patch_transient_text(root)
+    patch_refresh_transport(root)
     p=Path(root)/"freeink-sdk/libs/network/SecureNet/include/SecureHttpClient.h"
     s=p.read_text()
     if "BookSync bulk body buffer" in s:
@@ -145,4 +146,32 @@ def patch_transient_text(root):
     chunk=s.index("  bool readChunked(")
     at=s.index("    std::string line;",chunk)
     s=s[:at]+s[at:].replace("    std::string line;","    BookSyncPacketString line;",1)
+    p.write_text(s)
+
+
+def patch_refresh_transport(root):
+    base=Path(root)/"freeink-sdk/libs/network/SecureNet"
+    p=base/"include/SecureHttpClient.h";s=p.read_text()
+    if "BookSync bounded refresh transport" not in s:
+        marker="namespace freeink {"
+        s=s.replace(marker,'// BookSync bounded refresh transport: absent hooks preserve non-refresh behavior.\nextern "C" unsigned booksync_http_budget_ms() __attribute__((weak));\nextern "C" void booksync_http_connected() __attribute__((weak));\nextern "C" void booksync_http_failure(unsigned) __attribute__((weak));\n'+marker,1)
+        anchor="for (int attempt = 0; attempt < 2; ++attempt) {"
+        if s.count(anchor)!=1:raise RuntimeError("SDK request retry anchor changed")
+        s=s.replace(anchor,"for (int attempt = 0; attempt < (booksync_http_budget_ms && booksync_http_budget_ms()?1:2); ++attempt) {")
+        s=s.replace("if (connectionMatches()) return true;", "if (connectionMatches()) { if(booksync_http_connected)booksync_http_connected();return true; }")
+        s=s.replace("      if (!_secure.connect(_host.c_str(), _port)) {", "      if (!_secure.connect(_host.c_str(), _port)) {\n        if(booksync_http_failure)booksync_http_failure(2);")
+        anchor="      if (!hostResolves(_host.c_str()) || !_plain.connect(_host.c_str(), _port)) return false;"
+        if s.count(anchor)!=1:raise RuntimeError("SDK plain connect anchor changed")
+        s=s.replace(anchor,"      if (!hostResolves(_host.c_str()) || !_plain.connect(_host.c_str(), _port)) { if(booksync_http_failure)booksync_http_failure(3);return false; }")
+        s=s.replace("    _connHost = _host;", "    if(booksync_http_connected)booksync_http_connected();\n    _connHost = _host;")
+        p.write_text(s)
+    p=base/"src/SecureClient.cpp";s=p.read_text()
+    if "BookSync refresh failure classification" in s:return
+    s=s.replace('#include "SecureClient.h"','#include "SecureClient.h"\n// BookSync refresh failure classification; no host or credential data.\nextern "C" void booksync_http_failure(unsigned) __attribute__((weak));',1)
+    anchor="  if (!_transport.connect(host, port)) {"
+    if s.count(anchor)!=1:raise RuntimeError("SDK TCP failure anchor changed")
+    s=s.replace(anchor,anchor+"\n    if(booksync_http_failure)booksync_http_failure(3);",1)
+    anchor='  if (Serial) Serial.printf("[SecureNet] DNS lookup failed: %s\\n", host);'
+    if s.count(anchor)!=1:raise RuntimeError("SDK DNS failure anchor changed")
+    s=s.replace(anchor,"  if(booksync_http_failure)booksync_http_failure(1);\n"+anchor)
     p.write_text(s)

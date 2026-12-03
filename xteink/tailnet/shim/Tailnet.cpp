@@ -2,6 +2,7 @@
 // callbacks only post requests to it, because microlink_stop() can block for
 // up to CONFIG_ML_STOP_TIMEOUT_MS and must not run on Arduino's event task.
 #include "Tailnet.h"
+#include "../../orbify/RefreshNetwork.h"
 #include "../../orbify/RefreshRunner.h"
 
 #include <WiFi.h>
@@ -825,7 +826,7 @@ static bool bringUpTunnel(uint32_t ip, uint32_t timeout_ms) {
   const uint32_t limit = timeout_ms < 15000 ? timeout_ms : 15000;
   uint32_t waited = 0;
   tailnet_ml_request_handshake(s_ml, ip);
-  while (!tailnet_ml_tunnel_up(s_ml, ip) && waited < limit && s_ml) {
+  while (!tailnet_ml_tunnel_up(s_ml, ip) && waited < limit && s_ml && !booksync_http_cancelled()) {
     vTaskDelay(pdMS_TO_TICKS(250));
     waited += 250;
     if (waited % 2500 == 0) tailnet_ml_request_handshake(s_ml, ip);
@@ -871,7 +872,7 @@ static bool refreshControl(uint32_t timeout_ms, const char* why) {
 // fetch a fresh one once per WiFi session and try again.
 static void bringUpTunnelOrRefresh(uint32_t ip, uint32_t timeout_ms) {
   if (bringUpTunnel(ip, timeout_ms)) return;
-  if (!microlink_control_oneshot() || s_tunnel_refreshed.exchange(ip) == ip) return;
+  if (booksync_http_budget_ms() || !microlink_control_oneshot() || s_tunnel_refreshed.exchange(ip) == ip) return;
   TLOGW("tunnel to %u.%u.%u.%u: refreshing the map and retrying", IP_ARGS(ip));
   if (refreshControl(timeout_ms, "no WireGuard handshake")) bringUpTunnel(ip, timeout_ms);
 }
@@ -890,18 +891,19 @@ extern "C" bool tailnet_ensure_peer(uint32_t ip, uint32_t timeout_ms) {
 #if CONFIG_ML_LITE
   // Let a running control session finish first: its memory comes back when
   // it closes, and the caller's TLS handshake is next.
-  for (uint32_t waited = 0; s_ml && microlink_control_busy(s_ml) && waited < timeout_ms; waited += 50) {
+  for (uint32_t waited = 0; s_ml && microlink_control_busy(s_ml) && waited < timeout_ms && !booksync_http_cancelled(); waited += 50) {
     vTaskDelay(pdMS_TO_TICKS(50));
   }
 #endif
   // A fresh map may still be filling the table just after CONNECTED.
-  for (int i = 0; i < 30 && !peerKnown(ip); i++) vTaskDelay(pdMS_TO_TICKS(100));
+  for (int i = 0; i < 30 && !peerKnown(ip) && !booksync_http_cancelled(); i++) vTaskDelay(pdMS_TO_TICKS(100));
+  if(booksync_http_cancelled())return false;
   if (peerKnown(ip)) {
     rememberServer(ip);
     bringUpTunnelOrRefresh(ip, timeout_ms);
     return true;
   }
-  if (ip == s_pin.load() || !markTried(ip)) {
+  if (booksync_http_budget_ms() || ip == s_pin.load() || !markTried(ip)) {
     TLOGW("connect %u.%u.%u.%u: not a peer of this reader (check ACLs)", IP_ARGS(ip));
     return false;
   }

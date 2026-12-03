@@ -16,6 +16,7 @@ else
 fi
 
 python3 "$repo/tools/test/test-product-names.py"
+python3 "$here/tailnet_unreachable_test.py"
 
 # Exercise the generated simulator clock and its guarded/idempotent package edit.
 python3 - "$repo/xteink/tailnet/sim/sim_package.py" "$out" <<'PY'

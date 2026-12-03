@@ -7,14 +7,14 @@
 #include <string>
 namespace OrbifyMirror {
 struct Snapshot {
-  bool active = false, finished = false, paused = false;
+  bool active = false, finished = false, paused = false, retryable = false;
   unsigned percent = 0;
   uint32_t retryAt = 0, progressBegan = 0;
   unsigned progressStart = 0;
   size_t done = 0, total = 0, failures = 0;
   size_t books = 0;
   std::string result;
-  bool terminalControls() const { return finished && (result == "Cancelled" || result.find("Full refresh done") == 0); }
+  bool terminalControls() const { return finished && (retryable || result == "Cancelled" || result.find("Full refresh done") == 0); }
   bool stopped() const { return finished && failures != 0; }
 };
 #if CROSSINK_TAILNET_ORBIFY_MIRROR
@@ -22,6 +22,8 @@ void bootBegin();
 void bootComplete();
 Snapshot snapshot();
 void freshRequest();
+// Explicit user intent for this boot; retains the existing generation/cursor.
+void resumeRequested();
 void cancel();
 std::string statusLine();
 // Returns true when the bulk worker owns this normal refresh (including recovery).
