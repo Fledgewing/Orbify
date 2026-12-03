@@ -634,7 +634,7 @@ void service() {
       std::lock_guard<std::mutex> lock(stateMutex);
       state.active = true; state.result = read("/.crosspoint/orbify/refresh.status");
       state.percent = strtoul(read(CHECKPOINT).c_str(),nullptr,10);
-      if(!userAuthorized.load()){
+      if(!userAuthorized.load() && state.result!=AUTH_PAUSE){
         state.result="Paused: refresh interrupted. Press Retry to continue";state.paused=true;state.retryable=true;state.finished=true;
         LOG_INF("ORB","Retained refresh checkpoint: idle until explicit user Retry");
       }

@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).parent / 'e2e'))
 from sim import SdCard, SILENT_REBOOT_MAGIC
 
 
-def run(program, mode, script='7500:QUIT', delay=1000, boot=True, bulk=False):
+def run(program, mode, script='7500:QUIT', delay=1000, boot=True, bulk=False, view=False, saved_status='Running'):
     with tempfile.TemporaryDirectory() as directory:
         card = SdCard(Path(directory), 'http://' + socket.gethostbyname('localhost') + ':9',
                       {'username': secrets.token_hex(16), 'password': secrets.token_hex(16)})
@@ -21,7 +21,9 @@ def run(program, mode, script='7500:QUIT', delay=1000, boot=True, bulk=False):
             folder = card.crosspoint / 'orbify'
             folder.mkdir()
             (folder / 'mirror.request').write_text('1\n')
-            (folder / 'refresh.status').write_text('Running')
+            (folder / 'refresh.status').write_text(saved_status)
+            if view:
+                (folder / 'mirror.view').write_text('1\n')
         env = dict(os.environ, SDL_VIDEODRIVER='dummy', SDL_RENDER_DRIVER='software',
                    CROSSINK_SIMULATOR_DEFAULT_PSRAM_THRESHOLD='4096',
                    ORBIFY_SIM_PROFILE_BUDGET='x4-pro',
@@ -86,6 +88,11 @@ def main():
     out = run(args.program, 'no_session', '2000:BACK:100;6500:QUIT', delay=5000)
     assert 2000 <= at(out, 'Home refresh Back handled; cancellation queued') <= 2300, 'Back blocked on transport'
     print('PASS immediate Back during pending transport')
+    out = run(args.program, 'no_session', bulk=True, view=True,
+              saved_status='Paused: sign in to BookOrbit to reach your server')
+    assert 'Refresh status: Paused: sign in to BookOrbit to reach your server' in out
+    assert 'SIMREFRESH transport failed:' not in out, 'auth pause replayed on status reopen'
+    print('PASS retained 401 pause preserves sign-in wording without networking')
     out = run(args.program, 'no_session', boot=False)
     assert 'Retained refresh checkpoint: idle until explicit user Retry' in out
     assert 'Home refresh explicitly started:' not in out
