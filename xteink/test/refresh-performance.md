@@ -58,8 +58,10 @@ the 50 rows/s target, but physical Pro throughput is not claimed without a
 device test. Run `manifest_benchmark.py BEFORE_PROGRAM AFTER_PROGRAM --repeat 3` to reproduce;
 raw firmware logs, request bytes, account data and addresses remain in memory.
 
-Controls have running actions Back, Start over, Cancel, and terminal actions
-Start over, Back. Back is always the initial focus. Direction keys move focus;
+The active screen retains a framed status/estimate, count and percentage block
+above the running-only explanation. Terminal screens show the result without
+claiming the refresh continues. Controls have running actions Back, Start over,
+Cancel, and terminal actions Back, Start over. Back is always the initial focus. Direction keys move focus;
 Confirm activates only the focused action, the Back key leaves, and touch
 activates the selected button directly. The body is the single translated line
 “Full refresh keeps going if you go back.” Standard Back / Select / Previous /
@@ -101,6 +103,8 @@ five-second gate, unchanged text, tick wraparound, all focus actions, relative
 13-minute labels, configured offsets, explicit UTC and midnight rollover.
 `refresh_controls_test.py` drives real buttons/touch and a real loopback 503,
 checks no replay, and verifies configured/local and relative completion wording.
+Done, Cancelled and failed terminal views omit the running explanation; terminal
+Confirm activates the leftmost/default Back without starting another request.
 The old simulator fails the default-Confirm safety check, the 503 busy/startup
 wording assertion, and the configured-clock assertion with process time forced
 to UTC. Existing unreachable,
@@ -114,3 +118,12 @@ X3-sized `simulator-X3` / default profile) are under
 `~/booksync-review/captures/refresh-controls/`. These deliberately use a stable
 memory wait to inspect controls without contacting a server. Images contain
 only synthetic UI state; no device-log information is shown.
+
+The coordinator-review captures add before/after mid-progress and failed states
+for both layouts. A loopback fixture drives real catalog work, then keeps a
+response pending while the screen is captured: Pro reaches 37% with 62 books
+saved; the C3 small-catalog path reaches 65% with 74 books saved. The status,
+remaining-time estimate, counts and progress bar share one framed block. The
+theme's percentage caption is included in its height. Failed frames use a
+loopback 503. Existing after frames are updated; reviewed frames are retained
+with a `reviewed-` prefix. No injected progress snapshot or device data is used.

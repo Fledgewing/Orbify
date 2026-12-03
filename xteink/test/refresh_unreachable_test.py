@@ -77,7 +77,7 @@ def main():
                          ('errno113', 'the connection failed')]:
         out = run(args.program, mode, bulk=True)
         assert at(out, "Refresh status: Can't reach your server: " + reason) < 6500
-        assert 'Refresh controls: Start over | Back' in out
+        assert 'Refresh controls: Back | Start over' in out
         assert out.count('SIMREFRESH transport failed:') == 1
         print('PASS Full refresh bounded failure: ' + mode)
     out = run(args.program, 'no_session', '3500:CONFIRM:100;7500:QUIT')

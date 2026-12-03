@@ -8,7 +8,7 @@ int main(){
  Controls c;CHECK(c.action(c.focus)==Action::Back);
  c.move(1);CHECK(c.action(c.focus)==Action::StartOver);c.move(1);CHECK(c.action(c.focus)==Action::Cancel);
  c.move(1);CHECK(c.action(c.focus)==Action::Back);c.move(-1);CHECK(c.action(c.focus)==Action::Cancel);
- c.mode(true);CHECK(c.size()==2 && c.action(c.focus)==Action::Back);
+ c.mode(true);CHECK(c.size()==2 && c.focus==0 && c.action(0)==Action::Back && c.action(1)==Action::StartOver);
  c.move(-1);CHECK(c.action(c.focus)==Action::StartOver);c.mode(false);CHECK(c.action(c.focus)==Action::Back);
  PaintGate gate;CHECK(gate.due("0%",0));gate.painted("0%",0);
  for(unsigned now=1;now<5000;++now){CHECK(!gate.due("1%",now));CHECK(!gate.due("0%",now));}

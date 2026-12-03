@@ -300,7 +300,7 @@ def full_refresh_device_heap_budget(ctx: Context, tmp: Path) -> None:
     done=ctx.sim.run(card,"done",script="5000:QUIT",timeout_s=12,
         boot_target=NetworkBootTarget.HOME_REFRESH,screenshots={3500:"done"})
     after(done.output,"Refresh status: Full refresh done")
-    after(done.output,"Refresh controls: Start over | Back")
+    after(done.output,"Refresh controls: Back | Start over")
     assert "Refresh controls: Cancel" not in done.output
     assert len(ctx.requests())==before, "reopening Done made HTTP requests"
     later=";".join(f"{6500+i*200}:DOWN:100" for i in range(41))
@@ -364,9 +364,9 @@ def full_refresh_route_heap_states(ctx: Context, tmp: Path) -> None:
     assert re.search(r"Refresh status: Full refresh done at \d{2}:\d{2}(?!:)",run.output)
     after(run.output,"Refresh controls: Back | Start over | Cancel")
     terminal=after(run.output,"Refresh status: Full refresh done")
-    after(terminal,"Refresh controls: Start over | Back")
+    after(terminal,"Refresh controls: Back | Start over")
     assert "Refresh controls: Cancel" not in terminal
-    assert dark_pixels((card.root / "shots/done.bmp").read_bytes(),20,110,430,90)==0,"terminal badge/popup repeats Done"
+    assert dark_pixels((card.root / "shots/done.bmp").read_bytes(),20,110,430,90)>0,"terminal result block is missing"
     counts=re.findall(r"Refresh counts: (.*)",run.output)
     assert counts and all(re.fullmatch(r"\d+ of \d+ lists · \d+ books saved",v) for v in counts),counts
     statuses=re.findall(r"Refresh status: (.*)",run.output)
@@ -441,9 +441,9 @@ def full_refresh_cancel_transfer(ctx: Context, tmp: Path) -> None:
     reopened = ctx.sim.run(card, "cancelled-reopen", script="6000:QUIT", timeout_s=12,
         boot_target=NetworkBootTarget.HOME_REFRESH, screenshots={4000: "cancelled-reopen"})
     terminal=after(reopened.output,"Refresh status: Cancelled")
-    after(terminal,"Refresh controls: Start over | Back")
+    after(terminal,"Refresh controls: Back | Start over")
     assert "Refresh controls: Cancel" not in terminal
-    assert dark_pixels((card.root / "shots/cancelled-reopen.bmp").read_bytes(),20,110,430,90)==0,"terminal badge/popup repeats Cancelled"
+    assert dark_pixels((card.root / "shots/cancelled-reopen.bmp").read_bytes(),20,110,430,90)>0,"terminal result block is missing"
     assert len(ctx.requests()) == before and not (folder / "mirror.request").exists()
 
 
@@ -460,7 +460,7 @@ def full_refresh_failure_retry_cancel(ctx: Context, tmp: Path) -> None:
     run = ctx.sim.run(card, "failed-awaiting-user", script="9000:QUIT", timeout_s=16,
         boot_target=NetworkBootTarget.HOME_REFRESH)
     after(run.output, "Your server isn't ready yet (busy or starting up)")
-    after(run.output, "Refresh controls: Start over | Back")
+    after(run.output, "Refresh controls: Back | Start over")
     assert len(ctx.requests("/plugin/catalog/manifest")) - before == 1
     assert "Full refresh: Done" not in run.output
     (folder / "mirror.view").write_text("1\n")

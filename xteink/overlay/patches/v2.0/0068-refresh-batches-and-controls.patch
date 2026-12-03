@@ -180,7 +180,14 @@
  #endif
        break;
      case State::DecodingCovers:
-@@ -430,7 +402,8 @@
+@@ -424,13 +396,15 @@
+   GUI.drawHeader(renderer, Rect{screen.x, screen.y + metrics.topPadding, screen.width, metrics.headerHeight},
+                  "BookSync");
+   int y = screen.y + screen.height / 2 - 40;
++  if (state != State::Mirroring) {
+   y += UITheme::drawCenteredWrappedText(renderer, text, UI_10_FONT_ID, y, status, 3, true, EpdFontFamily::BOLD) + gap;
+   if ((state==State::Refreshing || state==State::Mirroring) && refreshTotal) {
+     size_t lists=refreshLists, count=refreshTotal, books=refreshBooks;
  #if CROSSINK_TAILNET_ORBIFY_MIRROR
      if (state==State::Mirroring) { const auto s=OrbifyMirror::snapshot(); lists=s.done; count=s.total; books=s.books; }
  #endif
@@ -190,8 +197,11 @@
      LOG_INF("ORB","Refresh counts: %s",counts.c_str());
      y += UITheme::drawCenteredWrappedText(renderer,text,UI_10_FONT_ID,y,counts.c_str(),2)+gap;
      if (state!=State::Mirroring && refreshCovers) {
-@@ -454,41 +427,25 @@
+@@ -452,43 +426,48 @@
+     if (!showSummary || summary.empty()) continue;
+     y += UITheme::drawCenteredWrappedText(renderer, text, UI_10_FONT_ID, y, summary.c_str(), 3) + gap;
    }
++  }
  #if CROSSINK_TAILNET_ORBIFY_MIRROR
    if (state == State::Mirroring) {
 -    const auto controlState=OrbifyMirror::snapshot();
@@ -204,7 +214,27 @@
 -      const Rect button{screen.x+i*screen.width/columns, actionY, screen.width/columns, 64};
 +    const auto snap=OrbifyMirror::snapshot();
 +    mirrorControls.mode(snap.finished || snap.stopped());
-+    UITheme::drawCenteredWrappedText(renderer,text,UI_10_FONT_ID,y,tr(STR_ORBIFY_REFRESH_CONTINUES),1);
++    // Keep the current step, estimate, counts and percentage together above
++    // the explanation. The same visible-state gate throttles this whole block.
++    const int frameY=screen.y+metrics.topPadding+metrics.headerHeight+3*gap;
++    const Rect progressText{text.x+gap,frameY,text.width-2*gap,text.height};
++    y=frameY+gap;
++    y+=UITheme::drawCenteredWrappedText(renderer,progressText,UI_12_FONT_ID,y,status,4,true,EpdFontFamily::BOLD)+gap;
++    if(!mirrorControls.terminal){
++      char countText[160];snprintf(countText,sizeof(countText),tr(STR_ORBIFY_COUNTS_FORMAT),unsigned(snap.done),unsigned(snap.total),unsigned(snap.books));
++      y+=UITheme::drawCenteredWrappedText(renderer,progressText,UI_10_FONT_ID,y,countText,2)+gap;
++      LOG_INF("ORB","Refresh counts: %s",countText);
++      GUI.drawProgressBar(renderer,Rect{progressText.x,y,progressText.width,PROGRESS_BAR_HEIGHT},snap.percent,100);
++      y+=PROGRESS_BAR_HEIGHT+15+lineHeight+gap; // Theme includes a percentage caption below the bar.
++    }
++    renderer.drawRect(text.x,frameY,text.width,y-frameY);
++    y+=gap;
++    if(!mirrorControls.terminal){
++      UITheme::drawCenteredWrappedText(renderer,text,UI_10_FONT_ID,y,tr(STR_ORBIFY_REFRESH_CONTINUES),1);
++      LOG_INF("ORB","Full refresh body: %s",tr(STR_ORBIFY_REFRESH_CONTINUES));
++    }else{
++      LOG_INF("ORB","Full refresh terminal result: %s",status);
++    }
 +    const auto safe=refreshControlsArea(renderer);
 +    const int actionY=safe.y+safe.height-60,columns=mirrorControls.size();
 +    for(int i=0;i<columns;++i){
@@ -245,12 +275,12 @@
 +    const auto key=refreshResult+"|"+std::to_string(snap.percent)+"|"+orbify::refresh::counts(snap.done,snap.total,snap.books)+"|"+std::to_string(snap.finished);
 +    mirrorPaint.painted(key,millis());
 +    LOG_INF("ORB","Full refresh paint: partial percent=%u focus=%u terminal=%d",snap.percent,mirrorControls.focus,mirrorControls.terminal);
-+    LOG_INF("ORB","Refresh controls: %s",mirrorControls.terminal?"Start over | Back":"Back | Start over | Cancel");
++    LOG_INF("ORB","Refresh controls: %s",mirrorControls.terminal?"Back | Start over":"Back | Start over | Cancel");
 +
    }
  #endif
    if(homeJob || preparing) {
-@@ -496,5 +453,5 @@
+@@ -496,5 +475,5 @@
      for(int i=0;i<2;++i){const Rect button{screen.x+i*screen.width/2,actionY,screen.width/2,64};renderer.drawRect(button.x+2,button.y+2,button.width-4,button.height-4);UITheme::drawCenteredText(renderer,button,UI_10_FONT_ID,actionY+20,i?"Back":networkFailed?"Retry":"Cancel");}
      LOG_INF("ORB","Refresh controls: %s",networkFailed?"Retry | Back":"Cancel | Back");
    }

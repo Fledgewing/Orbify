@@ -8,8 +8,8 @@ struct Controls {
   bool terminal=false;
   unsigned focus=0;
   unsigned size()const{return terminal?2:3;}
-  Action action(unsigned index)const{return terminal?(index==0?Action::StartOver:Action::Back):(index==0?Action::Back:index==1?Action::StartOver:Action::Cancel);}
-  void mode(bool done){if(done!=terminal){terminal=done;focus=done?1:0;}}
+  Action action(unsigned index)const{return index==0?Action::Back:index==1?Action::StartOver:Action::Cancel;}
+  void mode(bool done){if(done!=terminal){terminal=done;focus=0;}}
   void move(int delta){focus=(focus+size()+delta)%size();}
 };
 struct PaintGate {
