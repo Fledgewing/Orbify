@@ -14,7 +14,7 @@ import threading
 import time
 from datetime import datetime,timezone
 sys.path.insert(0,str(Path(__file__).parent/'e2e'))
-from sim import SdCard,SILENT_REBOOT_MAGIC
+from sim import SdCard,SILENT_REBOOT_MAGIC,dark_pixels
 class Server(socketserver.ThreadingTCPServer):
     allow_reuse_address=True;daemon_threads=True
     def handle_error(self,*_):self.failed=True
@@ -25,7 +25,7 @@ class Handler(socketserver.StreamRequestHandler):
         self.server.attempts+=1
         self.wfile.write(b'HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 2\r\n\r\n{}')
         self.wfile.flush()
-def run(program,script,waiting=True,completed=None,offset=48,known=False,start_over=False):
+def run(program,script,waiting=True,completed=None,offset=48,known=False,start_over=False,check_unknown=False):
     with Server(('localhost',0),Handler) as server,tempfile.TemporaryDirectory() as directory:
         server.attempts=0;server.failed=False
         threading.Thread(target=server.serve_forever,daemon=True).start()
@@ -43,10 +43,16 @@ def run(program,script,waiting=True,completed=None,offset=48,known=False,start_o
             ORBIFY_SIM_PROFILE_BUDGET='x4-pro',CROSSINK_SIMULATOR_DEFAULT_PSRAM_THRESHOLD='4096',
             CROSSINK_SIMULATOR_PSRAM_TOTAL='8388608',CROSSINK_SIMULATOR_PSRAM_FREE='7663980',CROSSINK_SIMULATOR_PSRAM_LARGEST='7602164')
         if waiting:env['ORBIFY_SIM_HEAP_DELAY_MS']='60000'
+        if check_unknown:env['CROSSPOINT_SIM_SCREENSHOTS']='2000:'+str(Path(directory)/'waiting.bmp')
         proc=subprocess.Popen([str(program.resolve())],cwd=directory,env=env,stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
         try:raw,_=proc.communicate(timeout=18)
         except subprocess.TimeoutExpired:proc.kill();proc.communicate();raise AssertionError('input was blocked (raw output suppressed)') from None
         output=raw.decode(errors='replace');assert proc.returncode==0 and not server.failed,'simulator failed (raw output suppressed)'
+        if check_unknown:
+            assert 'Refresh counts:' not in output,'unknown total rendered placeholder counts'
+            # Below the waiting status/explanation: the old empty bar and 0%
+            # occupied this band. Keep the real rendered frame blank here.
+            assert dark_pixels((Path(directory)/'waiting.bmp').read_bytes(),20,265,430,60)==0,'unknown total rendered an empty progress bar'
         result=(folder/'walk.result').read_text() if(folder/'walk.result').exists() else ''
         retained=(folder/'mirror.request').exists();attempts=server.attempts;server.shutdown()
         if start_over:assert not (folder/'walk.state').exists() or (folder/'walk.state').read_text()!='37','Start over retained the old checkpoint'
@@ -62,11 +68,11 @@ def terminal_back(program):
 
 def main():
     p=argparse.ArgumentParser();p.add_argument('program',type=Path);args=p.parse_args()
-    out,retained,result,_=run(args.program,'2500:CONFIRM:100;4500:QUIT')
+    out,retained,result,_=run(args.program,'2500:CONFIRM:100;4500:QUIT',check_unknown=True)
     assert 'Full refresh Back selected; progress retained' in out and retained and result!='Cancelled','default Confirm must activate Back'
     assert 'Confirm: Cancel' not in out and 'Right: Start over' not in out,'key mapping prose remains'
     assert 'Full refresh body: Full refresh keeps going if you go back.' in out
-    print('PASS default focus Back; Confirm leaves without cancellation')
+    print('PASS waiting hides unknown counts and bar; default Confirm goes Back')
     out,retained,result,_=run(args.program,'2000:RIGHT:100;2500:DOWN:100;3000:CONFIRM:100;6000:QUIT')
     assert not retained and result=='Cancelled','focused Cancel was not activated'
     assert 'focus=2 terminal=0' in out,'next/down did not select Cancel'

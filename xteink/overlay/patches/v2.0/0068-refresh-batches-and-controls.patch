@@ -220,7 +220,7 @@
 +    const Rect progressText{text.x+gap,frameY,text.width-2*gap,text.height};
 +    y=frameY+gap;
 +    y+=UITheme::drawCenteredWrappedText(renderer,progressText,UI_12_FONT_ID,y,status,4,true,EpdFontFamily::BOLD)+gap;
-+    if(!mirrorControls.terminal){
++    if(!mirrorControls.terminal && snap.total>0){
 +      char countText[160];snprintf(countText,sizeof(countText),tr(STR_ORBIFY_COUNTS_FORMAT),unsigned(snap.done),unsigned(snap.total),unsigned(snap.books));
 +      y+=UITheme::drawCenteredWrappedText(renderer,progressText,UI_10_FONT_ID,y,countText,2)+gap;
 +      LOG_INF("ORB","Refresh counts: %s",countText);
