@@ -28,6 +28,10 @@ static std::map<std::string,std::string> params(const std::string& p) {
 }
 int main(int argc, char** argv) {
   if (argc < 2) return 2;
+  CHECK(orbify::bulk::compatibleOwner("fixture|bulk-v1","fixture|bulk-v2"));
+  CHECK(orbify::bulk::compatibleOwner("fixture|bulk-v2","fixture|bulk-v2"));
+  CHECK(!orbify::bulk::compatibleOwner("other|bulk-v1","fixture|bulk-v2"));
+  CHECK(!orbify::bulk::compatibleOwner("fixture|bulk-v3","fixture|bulk-v2"));
   JsonDocument source, filter, projected;
   deserializeJson(source,R"({"sections":[{"section":"series","title":"Series","unused":7}],"total":1})");
   filter["sections"][0]["section"]=true; filter["sections"][0]["title"]=true; filter["total"]=true;
@@ -117,6 +121,44 @@ int main(int argc, char** argv) {
   CHECK(catalog.refresh("account-device-variant",fetch,[]{return false;},[&](unsigned p){shown.push_back(p);disk.clock=started+300;if(p>=90){baseReady=true;orbify::bulk::Catalog offline(disk);JsonDocument base;CHECK(offline.reply("/plugin/catalog/books?sort=title&size=100",base));CHECK(base["items"].size()==8);}}));
   if(!catalog.error.empty())std::printf("engine error: %s\n",catalog.error.c_str());
   CHECK(catalog.stats.seriesRequests==2);
+  // Manifest rows are one durable page, not two synced files per row.
+  {
+    MemoryFiles batched;unsigned payloads=0;bool inspected=false;
+    batched.onWrite=[&](const std::string& path){if(path.find("/manifest/")!=std::string::npos)++payloads;};
+    orbify::bulk::Catalog run(batched);
+    CHECK(run.refresh("batch-fixture",[&](const std::string& path,JsonDocument& out){
+      if(!inspected && path.find("/manifest?")==std::string::npos){
+        inspected=true;CHECK(payloads==1);CHECK(batched.exists("bulk/a/manifest.index"));
+        for(const auto& file:batched.files)CHECK(file.first.find("/books/")==std::string::npos);
+      }
+      return fetch(path,out);
+    },[]{return false;},[&](unsigned value){if(value>=90)baseReady=true;}));
+    CHECK(inspected);
+    // Power loss at each durable page boundary must replay safely. The active
+    // generation never points at an incomplete new page/index/checkpoint.
+    for(const char* boundary:{"manifest/pages/0","manifest.index","ids","manifest.state"}){
+      MemoryFiles interrupted;bool stopped=false,armed=true;
+      interrupted.onWrite=[&](const std::string& path){if(armed&&path==std::string("bulk/a/")+boundary){stopped=true;armed=false;}};
+      orbify::bulk::Catalog crash(interrupted);
+      CHECK(!crash.refresh("batch-crash",fetch,[&]{return stopped;},[](unsigned){}));
+      CHECK(!interrupted.exists("bulk/active"));stopped=false;interrupted.onWrite={};
+      orbify::bulk::Catalog resumed(interrupted);
+      const bool resumedOk=resumed.refresh("batch-crash",fetch,[]{return false;},[&](unsigned value){if(value>=90)baseReady=true;});
+      CHECK_NAMED((std::string(boundary)+": "+resumed.error).c_str(),resumedOk);
+      JsonDocument detail;CHECK(resumed.reply("/plugin/catalog/books/1",detail));CHECK(detail["id"]==1);
+    }
+  }
+  {
+    MemoryFiles legacy=disk;
+    legacy.erase("bulk/a/manifest/pages/");legacy.erase("bulk/a/manifest.index");
+    for(JsonObjectConst row:books){
+      const auto id=row["id"].as<int64_t>();const auto leaf=std::to_string(uint64_t(id)&255)+"/"+std::to_string(id);
+      CHECK(legacy.writeJson("bulk/a/manifest/"+leaf,row));
+      if(!legacy.exists("bulk/a/books/"+leaf+".json"))CHECK(legacy.writeJson("bulk/a/books/"+leaf+".json",row));
+    }
+    orbify::bulk::Catalog installed(legacy);JsonDocument item;
+    CHECK(installed.reply("/plugin/catalog/books/1",item));CHECK(item["id"]==1);
+  }
   std::string finished;CHECK(disk.read("bulk/a/at",finished));CHECK(finished==std::to_string(started+300));
   CHECK(catalog.stats.listsDone==catalog.stats.listsTotal);
   CHECK(std::is_sorted(shown.begin(),shown.end()) && shown.back()==100);

@@ -89,7 +89,8 @@ SeriesKey seriesKey(int64_t id,JsonVariantConst row,size_t title) {
   return {id,row["seriesIndex"].isNull(),strtod(ix.substr(0,dot).c_str(),nullptr),dot==std::string::npos?-1:strtod(ix.substr(dot+1).c_str(),nullptr),ix,title};
 }
 }
-Catalog::Catalog(Files& files, ArduinoJson::Allocator* a):fs(files),arena(a?a:&defaultArena),ids(IndexAllocator<int64_t>(a?a:&defaultArena)) {}
+Catalog::Catalog(Files& files, ArduinoJson::Allocator* a):fs(files),arena(a?a:&defaultArena),ids(IndexAllocator<int64_t>(a?a:&defaultArena)),
+ manifestIndex(IndexAllocator<ManifestEntry>(a?a:&defaultArena)),previousIndex(IndexAllocator<ManifestEntry>(a?a:&defaultArena)) {}
 std::string Catalog::root(const std::string& gen) const {return "bulk/"+(gen.empty()?generation:gen)+"/";}
 std::string Catalog::record(int64_t id,const std::string& gen) const {return root(gen)+"books/"+leaf(id)+".json";}
 bool Catalog::save(const std::string& path,JsonVariantConst value) {return fs.writeJson(path,value);}
@@ -102,7 +103,33 @@ bool Catalog::readIds(const std::string& path,Ids& out) {
 bool Catalog::writeIds(const std::string& path,const Ids& values) {
   return fs.writeBytes(path,values.data(),values.size()*sizeof(int64_t));
 }
-bool Catalog::book(int64_t id,JsonDocument& out,const std::string& gen) {return load(record(id,gen),out);}
+bool Catalog::manifestBook(int64_t id,JsonDocument& out,const std::string& gen) {
+  const auto g=gen.empty()?generation:gen;
+  auto& index=gen.empty()||gen==generation?manifestIndex:previousIndex;
+  auto& indexed=gen.empty()||gen==generation?indexedGeneration:previousIndexedGeneration;
+  if(indexed!=g){
+    index.clear();const auto path=root(g)+"manifest.index";
+    if(fs.exists(path)){
+      const size_t size=fs.size(path);
+      if(size%sizeof(ManifestEntry)||!fs.room(size))return false;
+      index.resize(size/sizeof(ManifestEntry));
+      if(!fs.readIds(path,index.data(),size)){index.clear();return false;}
+      if(!std::is_sorted(index.begin(),index.end(),[](const auto& a,const auto& b){return a.id<b.id;}))return false;
+    }
+    indexed=g;
+  }
+  const auto at=std::lower_bound(index.begin(),index.end(),id,[](const auto& row,int64_t value){return row.id<value;});
+  if(at!=index.end()&&at->id==id)return fs.readRow(root(g)+"manifest/pages/"+std::to_string(at->page),at->offset,at->length,out);
+  return load(root(g)+"manifest/"+leaf(id),out); // Existing installed catalogs remain readable.
+}
+bool Catalog::sameManifest(int64_t id){
+  JsonDocument a(arena),b(arena);if(!manifestBook(id,a)||!manifestBook(id,b,previous))return false;
+  // Full-field equality in the page arena; no SRAM-sized serialized copies.
+  return a.as<JsonVariantConst>()==b.as<JsonVariantConst>();
+}
+bool Catalog::book(int64_t id,JsonDocument& out,const std::string& gen) {
+  return fs.exists(record(id,gen))?load(record(id,gen),out):manifestBook(id,out,gen);
+}
 bool Catalog::active() const {return fs.exists("bulk/active");}
 void Catalog::tick(unsigned n) {shown=std::max(shown,std::min(99u,n));progress(shown);if(observe)observe(stats);}
 bool Catalog::ask(const std::string& path,JsonDocument& out) {
@@ -147,6 +174,7 @@ bool Catalog::pages(const std::string& endpoint,const std::string& q,const std::
   }
 }
 bool Catalog::manifest() {
+  ids.clear();
   ManifestCursor cursor;
   JsonDocument checkpoint(arena);
   if(load(root()+"manifest.state",checkpoint)) {
@@ -154,6 +182,7 @@ bool Catalog::manifest() {
     cursor.restarts=checkpoint["restarts"]|0;
     if(!readIds(root()+"ids",ids))return false;
   }
+  uint64_t pageNumber=checkpoint["page"]|uint64_t(0);
   if(cursor.complete){stats.rows=ids.size();for(auto id:ids)if(fs.exists(root()+"rich/"+leaf(id)))++stats.booksSaved;return true;}
   while(!cursor.complete) {
     JsonDocument page(arena);
@@ -161,28 +190,48 @@ bool Catalog::manifest() {
     // Discovery has begun; retaining 0 until the whole manifest commits hides
     // slow SD work. One percent is a phase marker, not a guessed book total.
     tick(1);
-    const auto next=page["nextCursor"].as<std::string>();
-    if(!next.empty() && fs.exists(root()+"cursors/"+encode(next))) {error="manifest cursor loop";return false;}
+    const std::string next=page["nextCursor"]|"";
+    const auto requestCursor=cursor.cursor;
+    if(!next.empty() && fs.exists(root()+"manifest-seen/"+encode(next))) {error="manifest cursor loop";return false;}
     if(!cursor.accept(page.as<JsonVariantConst>(),error))return false;
     if(page["restartRequired"]==true) {
       if(!fs.erase(root()))return false;
-      ids.clear();if(!writeIds(root()+"ids",ids))return false;
+      ids.clear();manifestIndex.clear();indexedGeneration.clear();pageNumber=0;if(!writeIds(root()+"ids",ids))return false;
     } else {
-      for(JsonObjectConst row:page["items"].as<JsonArrayConst>()) {
+      // The page body is synced/published once. Offsets retain bounded single-row
+      // reads, including before rich hydration; no JSON page is decoded for a book.
+      const auto rows=page["items"].as<JsonArrayConst>();
+      if(!rows.isNull() && !rows.size() && page["hasNext"]==true){error="empty manifest page";return false;}
+      JsonDocument ignored(arena);
+      if(!ids.empty() && indexedGeneration!=generation && !manifestBook(ids.front(),ignored))return false;
+      uint64_t offset=0;
+      ManifestIndex entries{IndexAllocator<ManifestEntry>(arena)};
+      for(JsonObjectConst row:rows) {
         if(cancelled()){error="cancelled while saving manifest";return false;}
-        const int64_t id=row["id"]|int64_t(0);
-        if(id<=0) {error="invalid book id";return false;}
-        // The manifest body is retained separately for exact incremental comparison.
-        if(!save(root()+"manifest/"+leaf(id),row))return false;
-        if(cancelled()){error="cancelled while saving manifest";return false;}
-        if(!save(record(id),row))return false;
-        if(!fs.room(2*(ids.size()+1)*sizeof(int64_t))){error="PSRAM budget";return false;}
-        ids.push_back(id);stats.rows=ids.size();tick(shown);
+        const int64_t id=row["id"]|int64_t(0);const auto length=measureJson(row);
+        if(id<=0 || offset+length+1>UINT32_MAX){error="invalid manifest row";return false;}
+        entries.push_back({id,pageNumber,static_cast<uint32_t>(offset),static_cast<uint32_t>(length)});offset+=length+1;
       }
+      if(!fs.writeRows(root()+"manifest/pages/"+std::to_string(pageNumber),rows))return false;
+      if(cancelled()){error="cancelled while saving manifest";return false;}
+      if(!fs.room(2*(manifestIndex.size()+entries.size())*sizeof(ManifestEntry))){error="PSRAM budget";return false;}
+      for(auto& entry:entries){
+        ids.push_back(entry.id);
+        const auto old=std::lower_bound(manifestIndex.begin(),manifestIndex.end(),entry.id,[](const auto& x,int64_t id){return x.id<id;});
+        if(old!=manifestIndex.end()&&old->id==entry.id){*old=entry;entry.id=0;}
+      }
+      for(const auto& entry:entries)if(entry.id)manifestIndex.push_back(entry);
+      std::sort(manifestIndex.begin(),manifestIndex.end(),[](const auto& a,const auto& b){return a.id<b.id;});
+      if(!fs.writeBytes(root()+"manifest.index",manifestIndex.data(),manifestIndex.size()*sizeof(ManifestEntry)))return false;
+      indexedGeneration=generation;
+      stats.rows=ids.size();tick(shown);
+      if(cancelled()){error="cancelled while saving manifest";return false;}
       std::sort(ids.begin(),ids.end());ids.erase(std::unique(ids.begin(),ids.end()),ids.end());
       if(!writeIds(root()+"ids",ids))return false;
-      if(!next.empty()&&!fs.write(root()+"cursors/"+encode(next),"1"))return false;
+      if(!requestCursor.empty()&&!fs.write(root()+"manifest-seen/"+encode(requestCursor),"1"))return false;
     }
+    if(cancelled()){error="cancelled while saving manifest";return false;}
+    checkpoint["page"]=++pageNumber;
     checkpoint["cursor"]=cursor.cursor;checkpoint["complete"]=cursor.complete;checkpoint["restarts"]=cursor.restarts;
     if(!save(root()+"manifest.state",checkpoint.as<JsonVariantConst>()))return false;
   }
@@ -318,9 +367,9 @@ bool Catalog::secondary() {
       // exact manifest records for every known old/primary member.
       Ids affected=primary;affected.insert(affected.end(),saved.begin(),saved.end());
       for(int64_t id:affected) {
-        JsonDocument a(arena),b(arena);std::string ma,mb;
+        JsonDocument a(arena),b(arena);
         if(!book(id,a)||!book(id,b,previous)||text(a["updatedAt"])!=text(b["updatedAt"])||
-           !fs.read(root()+"manifest/"+leaf(id),ma)||!fs.read(root(previous)+"manifest/"+leaf(id),mb)||ma!=mb){unchanged=false;break;}
+           !sameManifest(id)){unchanged=false;break;}
       }
     }
     if(unchanged) {
@@ -370,9 +419,9 @@ bool Catalog::seriesNames() {
         readIds(root(previous)+"members/"+encode("series-name-ids:"+name),oldSeries)&&oldSeries==series&&
         readIds(root(previous)+"members/"+encode(key),oldNames)&&oldNames==expected;
       if(reuse)for(int64_t id:expected) {
-        JsonDocument a(arena),b(arena);std::string ma,mb;
+        JsonDocument a(arena),b(arena);
         if(!book(id,a)||!book(id,b,previous)||text(a["updatedAt"])!=text(b["updatedAt"])||
-          !fs.read(root()+"manifest/"+leaf(id),ma)||!fs.read(root(previous)+"manifest/"+leaf(id),mb)||ma!=mb){reuse=false;break;}
+          !sameManifest(id)){reuse=false;break;}
       }
       if(reuse) {
         for(int64_t id:expected) {
@@ -406,6 +455,7 @@ bool Catalog::seriesNames() {
 }
 bool Catalog::refresh(const std::string& owner,const Fetch& transport,const std::function<bool()>& cancel,
                       const std::function<void(unsigned)>& notify,bool fresh,bool manual) {
+  manifestIndex.clear();previousIndex.clear();indexedGeneration.clear();previousIndexedGeneration.clear();
   fetch=transport;cancelled=cancel;progress=notify;identity=owner;manualRun=manual;stats={};error.clear();shown=0;
   std::string stageOwner;fs.read("bulk/active",previous);fs.read("bulk/stage-owner",stageOwner);
   if(!fresh&&stageOwner==owner&&fs.read("bulk/stage",generation)) {
@@ -513,7 +563,9 @@ bool Catalog::reply(const std::string& requested,JsonDocument& out) {
   auto q=query(requested);
   if(path=="/root"||path=="/dashboard"||path.find("/dashboard/")==0)return load(root()+"entries/"+encode(path),out);
   if(path.find("/books/")==0) {
-    const auto id=strtoll(path.substr(7).c_str(),nullptr,10);return id>0&&book(id,out);
+    const auto id=strtoll(path.substr(7).c_str(),nullptr,10);
+    Ids present{IndexAllocator<int64_t>(arena)};
+    return id>0&&readIds(root()+"ids",present)&&std::binary_search(present.begin(),present.end(),id)&&book(id,out);
   }
   const size_t size=std::max(1,std::min(200,q["size"].empty()?static_cast<int>(catalog::BROWSE_SIZE):atoi(q["size"].c_str())));
   const size_t page=std::max(1,q["page"].empty()?1:atoi(q["page"].c_str()));

@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <Logging.h>
+#include <I18n.h>
 namespace OrbifyRefreshNetwork {
 namespace {
 struct Slot { TaskHandle_t task=nullptr;Context* context=nullptr; } slots[2];
@@ -42,6 +43,7 @@ const char* message(Failure value){
     case Failure::Tunnel:return "Can't reach your server: your server isn't answering on Tailscale";
     case Failure::Timeout:return "Can't reach your server: the connection timed out";
     case Failure::Auth:return "Sign in to BookOrbit to refresh";
+    case Failure::Busy:return tr(STR_ORBIFY_SERVER_BUSY);
     case Failure::Response:return "Your server couldn't complete the refresh";
     default:return "Can't reach your server: the connection failed";
   }

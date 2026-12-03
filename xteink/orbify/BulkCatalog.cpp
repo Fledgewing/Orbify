@@ -25,6 +25,7 @@
 #include "RefreshRunner.h"
 #include "HeapFloor.h"
 #include "core/BulkCatalog.h"
+#include "core/BufferedSink.h"
 #include "network/BookOrbitCatalogClient.h"
 namespace OrbifyBulk {
 namespace {
@@ -64,7 +65,7 @@ uint64_t treeBytes(const std::string& path) {
   return total;
 }
 std::string owner() {
-  return BOOKORBIT_STORE.getBaseUrl()+"|"+BOOKORBIT_STORE.getUsername()+"|"+BookOrbitSyncClient::deviceId()+"|bulk-v1";
+  return BOOKORBIT_STORE.getBaseUrl()+"|"+BOOKORBIT_STORE.getUsername()+"|"+BookOrbitSyncClient::deviceId()+"|bulk-v2";
 }
 class StorageStep {
   bool owned;
@@ -174,6 +175,32 @@ class SdFiles final:public orbify::bulk::Files {
     StorageStep step("catalog JSON sizing");
     const size_t length=measureJson(value);return put(p,length,[&](HalFile& f){return serializeJson(value,f)==length;});
   }
+  bool writeRows(const std::string& p,JsonArrayConst rows) override {
+    struct Scratch {uint8_t* data=static_cast<uint8_t*>(heap_caps_malloc(4096,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT));~Scratch(){heap_caps_free(data);}} scratch;
+    if(!scratch.data){OrbifyHeap::noteBulkMemoryFailure();return false;}
+    size_t length=0;for(JsonVariantConst row:rows)length+=measureJson(row)+1;
+    const auto began=millis();
+    const bool ok=put(p,length,[&](HalFile& file){
+      orbify::bulk::BufferedSink<HalFile> output(file,scratch.data,4096);
+      for(JsonVariantConst row:rows){
+        if(OrbifyMirror::cancelCatalogRequest())return false;
+        if(serializeJson(row,output)!=measureJson(row)||output.write(uint8_t('\n'))!=1)return false;
+      }
+      return output.flush();
+    });
+    LOG_INF("ORB","Manifest page save: rows=%u bytes=%u elapsedMs=%lu durableFiles=1",unsigned(rows.size()),unsigned(length),millis()-began);
+    return ok;
+  }
+  bool readRow(const std::string& p,uint32_t offset,uint32_t length,JsonDocument& out) override {
+    StorageStep step("catalog packed row read");
+    HalFile file;if(!Storage.openFileForRead("ORBB",path(p),file)||offset>file.fileSize()||length>file.fileSize()-offset||!file.seekSet(offset))return false;
+    struct Reader {
+      HalFile& file;size_t left;
+      int read(){if(!left)return -1;--left;return file.read();}
+      size_t readBytes(char* buffer,size_t n){n=std::min(n,left);const int got=file.read(buffer,n);if(got>0)left-=got;return got>0?got:0;}
+    } reader{file,length};
+    return !deserializeJson(out,reader)&&!out.overflowed();
+  }
   bool erase(const std::string& p) override {
     StorageStep step("catalog cleanup");
     const auto file=path(p);if(!Storage.exists(file.c_str()))return true;
@@ -191,7 +218,7 @@ uint64_t bytes(){
   }
   return diskBytes.load();
 }
-bool active(){std::string saved;return files.exists("bulk/active")&&files.read("bulk/owner",saved)&&saved==owner();}
+bool active(){std::string saved;return files.exists("bulk/active")&&files.read("bulk/owner",saved)&&orbify::bulk::compatibleOwner(saved,owner());}
 std::string generation(){std::string g;if(active())files.read("bulk/active",g);return g;}
 uint32_t savedAt(){const auto g=generation();std::string at;return !g.empty()&&files.read("bulk/"+g+"/at",at)?strtoul(at.c_str(),nullptr,10):0;}
 bool wasObserved(const std::string& url,const std::string& g){return !g.empty()&&files.exists("bulk/"+g+"/observed/"+std::to_string(orbify::cache::keyHash(url)));}

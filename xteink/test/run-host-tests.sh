@@ -86,7 +86,7 @@ if [ -f "$sim_headers/orbify_sim_alloc.h" ]; then
   "${CXX:-c++}" -std=c++17 -pthread -I"$sim_headers" "$here/sim_heap_budget_test.cpp" "$repo/xteink/tailnet/sim/Allocation.cpp" -o "$out/sim_heap_budget_test"
   CROSSINK_SIMULATOR_DEFAULT_PSRAM_THRESHOLD=4096 ORBIFY_SIM_PROFILE_BUDGET=x4-pro CROSSINK_SIMULATOR_PSRAM_TOTAL=8388608 CROSSINK_SIMULATOR_PSRAM_FREE=7663980 CROSSINK_SIMULATOR_PSRAM_LARGEST=7602164 "$out/sim_heap_budget_test"
   CROSSINK_SIMULATOR_DEFAULT_PSRAM_THRESHOLD=4096 ORBIFY_SIM_PROFILE_BUDGET=x3 CROSSINK_SIMULATOR_PSRAM_TOTAL=0 "$out/sim_heap_budget_test"
-  ORBIFY_SIM_CONNECTED_LOAD=1 ORBIFY_SIM_PROFILE_BUDGET=x4-pro CROSSINK_SIMULATOR_PSRAM_TOTAL=8388608 "$out/sim_heap_budget_test"
+  CROSSINK_SIMULATOR_DEFAULT_PSRAM_THRESHOLD=4096 ORBIFY_SIM_CONNECTED_LOAD=1 ORBIFY_SIM_PROFILE_BUDGET=x4-pro CROSSINK_SIMULATOR_PSRAM_TOTAL=8388608 "$out/sim_heap_budget_test"
   python3 "$here/test-packet-memory.py" "$up"
 fi
 
@@ -174,6 +174,8 @@ signing="$repo/shared/fixtures/release-signing"
 "$out/ota_signature_test" "$signing"
 # shared/fixtures/REGISTRY.json: these tests read every rule table that names "cpp" (registry_test.cpp).
 orbify_test registry
+orbify_test buffered_sink
+orbify_test refresh_presentation
 orbify_test status_format
 orbify_test finish "$core/FinishQueue.cpp"
 orbify_test end_of_book "$core/SeriesCard.cpp" "$core/EndPagePlan.cpp" "$core/FinishQueue.cpp" "$core/NextCover.cpp" \

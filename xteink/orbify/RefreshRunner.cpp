@@ -3,10 +3,12 @@
 #include "RefreshRunner.h"
 #include "HomeRefresh.h"
 #include "RefreshNetwork.h"
+#include "RefreshTime.h"
 #include "core/RefreshStatus.h"
 #include "core/HeapBudget.h"
 #if CROSSINK_TAILNET_ORBIFY_MIRROR
 #include <Arduino.h>
+#include <I18n.h>
 #include <HalStorage.h>
 #include <Logging.h>
 #include <WiFi.h>
@@ -144,17 +146,12 @@ std::string read(const char* path) {
 }
 bool interrupted() { return stopping.load() || fresh.load() || tailnetPriority.load() || tailnetWait.load(); }
 bool stop() { return interrupted(); }
-std::string clockText(time_t at) {
-  if (at < 1700000000) return "";
-  char text[24]; tm local{}; localtime_r(&at, &local);
-  strftime(text, sizeof(text), "%H:%M", &local); return text;
-}
 void publish(const std::string& result, bool paused = false, bool failed = false) {
   unsigned percent;
   {
     std::lock_guard<std::mutex> lock(stateMutex);
     if (stopping.load()) return;
-    state.active = !quiet.load(); state.paused = paused; state.result = result;
+    state.active = !quiet.load(); state.paused = paused; state.result = result; state.complete=false;state.completedAt=0;
     state.failures = failed ? 1 : 0; percent = state.percent;
   }
   // UI snapshots never wait for the SD card's sync while holding this mutex.
@@ -357,7 +354,8 @@ void runTask() {
       write("/.crosspoint/orbify/mirror.state",std::to_string(now>1700000000?now:0)+"\t"+OrbifyCopyRefresh::libraryVersion()+"\n");
       write(RESULT,"Done");Storage.remove(REQUEST);terminalThisBoot.store(true);
       LOG_INF("ORB","Full refresh: Done");LOG_INF("ORB","Mirror: saved for offline");
-      std::lock_guard<std::mutex> lock(stateMutex);state.active=true;state.finished=true;state.percent=100;state.result="Full refresh done" + (clockText(time(nullptr)).empty() ? "" : " at " + clockText(time(nullptr)));
+      const auto doneText=OrbifyRefreshTime::done(now);
+      std::lock_guard<std::mutex> lock(stateMutex);state.active=true;state.finished=true;state.percent=100;state.complete=true;state.completedAt=now>1700000000?uint32_t(now):0;state.result=doneText;
       } else {terminalThisBoot.store(true);}
     } else {
       const auto terminal=OrbifyCache::storageStop();
@@ -408,7 +406,7 @@ void task(void*) {
       // Serialize the last result write with Cancel observing running=false.
       // Transport/callbacks have drained; only one writer owns the SD temp file.
       Storage.remove(REQUEST); write(RESULT, "Cancelled");
-      state.active = true; state.finished = true; state.paused = false; state.failures = 0; state.result = "Cancelled";
+      state.active = true; state.finished = true; state.paused = false; state.failures = 0; state.complete=false;state.completedAt=0;state.result = "Cancelled";
     } else if (fresh.load()) {
       // Start over can arrive just as the previous generation publishes.
       write(REQUEST, "1\n"); terminalThisBoot.store(false); retryAt.store(0);
@@ -528,9 +526,15 @@ bool requestIncremental() {
 }
 std::string statusLine() {
   const auto s = snapshot();
-  if (s.result == "Running" || (s.result.empty() && s.active))
-    return orbify::refresh::running(s.percent, s.progressBegan ? millis()-s.progressBegan : 0,
-                                    s.percent > s.progressStart ? s.percent-s.progressStart : 0);
+  if(s.finished && s.complete)return OrbifyRefreshTime::done(s.completedAt);
+  if(s.result=="Running"||(s.result.empty()&&s.active)){
+    char text[160];snprintf(text,sizeof(text),tr(STR_ORBIFY_RUNNING_FORMAT),s.percent);
+    std::string result=text;
+    if(const auto minutes=orbify::refresh::remainingMinutes(s.percent,s.progressBegan?millis()-s.progressBegan:0,s.percent>s.progressStart?s.percent-s.progressStart:0)){
+      snprintf(text,sizeof(text),tr(STR_ORBIFY_ETA_FORMAT),minutes);result+=text;
+    }
+    return result;
+  }
   if (s.result == "Waiting for memory") return "Waiting to save your library";
   if (s.result.find("Waiting") == 0) return "Waiting for your server";
   if (s.result.find("Stopped at ") == 0) return "Paused: not enough space. Start over when space is available";
@@ -544,12 +548,14 @@ void cancel() {
   stopping.store(true);
   incrementalRequested.store(false); terminalThisBoot.store(true);
   std::lock_guard<std::mutex> lock(stateMutex);
+  Storage.remove("/.crosspoint/orbify/mirror.start");
   Storage.remove(REQUEST);
   state.active = true; state.finished = true; state.paused = false;
-  state.failures = 0; state.result = "Cancelled";
+  state.failures = 0; state.complete=false;state.completedAt=0;state.result = "Cancelled";
   if (!running.load()) { cancelling.store(false); write(RESULT, "Cancelled"); }
 }
 void freshRequest() {
+  Storage.remove("/.crosspoint/orbify/mirror.start");
   userAuthorized.store(true);
   admissionWaitAt.store(0);
   tailnetWait.store(false);
@@ -677,9 +683,11 @@ void service() {
     if (!loadedResult) {
       loadedResult = true;
       const auto result = read(RESULT);
+      const auto at=result=="Done"?OrbifyMirror::savedAt():0;
+      const auto words=result=="Done"?OrbifyRefreshTime::done(at):result;
       std::lock_guard<std::mutex> lock(stateMutex);
       if (!state.active && (result.find("Stopped at ") == 0 || result == "Done" || result == "Cancelled")) {
-        state.result = result == "Done" ? "Full refresh done" + (clockText(OrbifyMirror::savedAt()).empty() ? "" : " at " + clockText(OrbifyMirror::savedAt())) : result;
+        state.result = words;state.complete=result=="Done";state.completedAt=at;
         if (result == "Done") state.percent = 100;
         state.finished = true;
         state.active = true;

@@ -7,14 +7,14 @@
 #include <string>
 namespace OrbifyMirror {
 struct Snapshot {
-  bool active = false, finished = false, paused = false, retryable = false;
+  bool active = false, finished = false, paused = false, retryable = false, complete = false;
   unsigned percent = 0;
-  uint32_t retryAt = 0, progressBegan = 0;
+  uint32_t retryAt = 0, progressBegan = 0, completedAt = 0;
   unsigned progressStart = 0;
   size_t done = 0, total = 0, failures = 0;
   size_t books = 0;
   std::string result;
-  bool terminalControls() const { return finished && (retryable || result == "Cancelled" || result.find("Full refresh done") == 0); }
+  bool terminalControls() const { return finished && (retryable || result == "Cancelled" || complete); }
   bool stopped() const { return finished && failures != 0; }
 };
 #if CROSSINK_TAILNET_ORBIFY_MIRROR

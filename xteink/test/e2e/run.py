@@ -99,6 +99,13 @@ def sleep_sync(ctx: Context, card: SdCard, name: str, **kw):
 
 
 @scenario("x4-pro")
+def refresh_controls(ctx: Context, tmp: Path) -> None:
+    """Focused controls, paint bounds, 503 wording and local-time status."""
+    import subprocess
+    subprocess.run([sys.executable,str(HERE.parent / "refresh_controls_test.py"),str(ctx.sim.program)],check=True)
+
+
+@scenario("x4-pro")
 def refresh_unreachable(ctx: Context, tmp: Path) -> None:
     """996: unreachable transport never blocks input or silently replays at boot."""
     import subprocess
@@ -355,7 +362,7 @@ def full_refresh_route_heap_states(ctx: Context, tmp: Path) -> None:
     after(run.output, "Refresh status: Waiting for your server")
     assert re.search(r"Refresh status: Full refresh · \d+%",run.output)
     assert re.search(r"Refresh status: Full refresh done at \d{2}:\d{2}(?!:)",run.output)
-    after(run.output,"Refresh controls: Cancel | Start over | Back")
+    after(run.output,"Refresh controls: Back | Start over | Cancel")
     terminal=after(run.output,"Refresh status: Full refresh done")
     after(terminal,"Refresh controls: Start over | Back")
     assert "Refresh controls: Cancel" not in terminal
@@ -388,7 +395,7 @@ def full_refresh_home_failure_state(ctx: Context, tmp: Path) -> None:
     ctx.faults([{"match": {"path": "/plugin/catalog/manifest"}, "action": "status", "status": 503, "times": 2}])
     run = ctx.sim.run(card, "home-failed", script="3000:BACK:100;12000:QUIT", timeout_s=20,
                       boot_target=NetworkBootTarget.HOME_REFRESH, screenshots={9000: "home-failed"})
-    after(run.output, "Your server couldn't complete the refresh")
+    after(run.output, "Your server isn't ready yet (busy or starting up)")
     assert "trying again" not in run.output.lower()
     assert (folder / "mirror.request").exists()
 
@@ -403,7 +410,7 @@ def full_refresh_reopen_active(ctx: Context, tmp: Path) -> None:
     folder.mkdir(exist_ok=True)
     (folder / "mirror.request").write_text("1\n")
     run = ctx.sim.run(card, "reopen-active", timeout_s=26,
-        script=f"3000:TAP:{sx},{sy},1300;6000:CONFIRM:100;8000:BACK:150;10000:TAP:{sx},{sy},1300;15000:CONFIRM:150;20000:QUIT",
+        script=f"3000:TAP:{sx},{sy},1300;5500:LEFT:100;6000:CONFIRM:100;8000:BACK:150;10000:TAP:{sx},{sy},1300;14000:RIGHT:100;14500:RIGHT:100;15000:CONFIRM:150;20000:QUIT",
         env={"ORBIFY_SIM_ROUTE_DELAY_MS": "60000"},
         screenshots={6000: "active-first-open", 13000: "active-reopen", 18000: "active-cancelled"})
     assert run.output.count("Entering activity: BookOrbitHomeRefresh") == 2, "did not reopen the status view"
@@ -423,7 +430,7 @@ def full_refresh_cancel_transfer(ctx: Context, tmp: Path) -> None:
     folder.mkdir(exist_ok=True)
     (folder / "mirror.request").write_text("1\n")
     ctx.faults([{"match": {"path": "/plugin/catalog/"}, "action": "delay", "ms": 2000}])
-    run = ctx.sim.run(card, "cancel-transfer", script="4000:RIGHT:150;8000:CONFIRM:150;14000:QUIT", timeout_s=22,
+    run = ctx.sim.run(card, "cancel-transfer", script="4000:RIGHT:150;4500:CONFIRM:100;7000:RIGHT:100;7500:RIGHT:100;8000:CONFIRM:150;14000:QUIT", timeout_s=22,
         boot_target=NetworkBootTarget.HOME_REFRESH, screenshots={12000: "transfer-cancelled"})
     assert run.output.count("Wi-Fi hold + refresh") == 2, "Start over did not replace the active worker"
     assert not (folder / "mirror.request").exists()
@@ -452,18 +459,18 @@ def full_refresh_failure_retry_cancel(ctx: Context, tmp: Path) -> None:
     before = len(ctx.requests("/plugin/catalog/manifest"))
     run = ctx.sim.run(card, "failed-awaiting-user", script="9000:QUIT", timeout_s=16,
         boot_target=NetworkBootTarget.HOME_REFRESH)
-    after(run.output, "Your server couldn't complete the refresh")
-    after(run.output, "Refresh controls: Retry | Back")
+    after(run.output, "Your server isn't ready yet (busy or starting up)")
+    after(run.output, "Refresh controls: Start over | Back")
     assert len(ctx.requests("/plugin/catalog/manifest")) - before == 1
     assert "Full refresh: Done" not in run.output
     (folder / "mirror.view").write_text("1\n")
-    retry = ctx.sim.run(card, "explicit-retry", script="4000:CONFIRM:150;18000:QUIT", timeout_s=25,
+    retry = ctx.sim.run(card, "explicit-retry", script="3500:LEFT:100;4000:CONFIRM:150;18000:QUIT", timeout_s=25,
         boot_target=NetworkBootTarget.HOME_REFRESH)
     after(retry.output, "Full refresh: Done")
     # Explicit Cancel stops a waiting worker, retains the published generation.
     generation = (card.crosspoint / "orbify-catalog/bulk/active").read_bytes()
     (folder / "mirror.request").write_text("1\n")
-    canceled = ctx.sim.run(card, "cancel-wait", script="9000:CONFIRM:150;14000:QUIT", timeout_s=20,
+    canceled = ctx.sim.run(card, "cancel-wait", script="8000:RIGHT:100;8500:RIGHT:100;9000:CONFIRM:150;14000:QUIT", timeout_s=20,
         boot_target=NetworkBootTarget.HOME_REFRESH,
         env={"ORBIFY_SIM_ROUTE_DELAY_MS": "60000"}, screenshots={12000: "cancelled"})
     assert not (folder / "mirror.request").exists()
@@ -471,7 +478,7 @@ def full_refresh_failure_retry_cancel(ctx: Context, tmp: Path) -> None:
     assert (folder / "walk.result").read_text() == "Cancelled"
     # Only the explicit Start over control creates another generation.
     (folder / "mirror.view").write_text("1\n")
-    restarted = ctx.sim.run(card, "explicit-start-over", script="6000:RIGHT:150;25000:QUIT", timeout_s=32,
+    restarted = ctx.sim.run(card, "explicit-start-over", script="5500:LEFT:100;6000:CONFIRM:150;25000:QUIT", timeout_s=32,
         boot_target=NetworkBootTarget.HOME_REFRESH, screenshots={20000: "start-over-done"})
     after(restarted.output, "Full refresh: Done")
     assert not (folder / "mirror.request").exists()
@@ -647,7 +654,7 @@ def full_refresh_network_entry(ctx: Context, tmp: Path, entry: str) -> None:
     assert run.returncode == 0
     assert_refresh_completed(ctx, card, folder, run.output)
     # A moving on-screen percentage, rather than only a worker success log.
-    percentages = [int(p) for p in re.findall(r"Full refresh badge '(\d+)%'", run.output)]
+    percentages = [int(p) for p in re.findall(r"Full refresh paint: partial percent=(\d+)", run.output)]
     assert any(0 < p < 100 for p in percentages), f"no visible progress: {percentages}"
     assert (card.fs / book.lstrip("/")).read_bytes() == before
     assert (card.crosspoint / "bookorbit.json").read_bytes() == credentials
@@ -691,8 +698,8 @@ def full_refresh_network_restart_and_sleep(ctx: Context, tmp: Path) -> None:
     paused = ctx.sim.run(card, "requested-network-restart", script=script,
                          timeout_s=45, env={**tight,"ORBIFY_SIM_REBOOT_SCRIPTS":"1000:BACK:120|2500:POWER:120"})
     after(paused.output, "Minimal network boot ready: target=36")
-    after(paused.output, "Home refresh: Full refresh continues in background")
-    after(after(paused.output, "Home refresh: Full refresh continues in background"), "Entering activity: Home")
+    after(paused.output, "Full refresh Back selected; progress retained")
+    after(after(paused.output, "Full refresh Back selected; progress retained"), "Entering activity: Home")
     assert "crash breaker" not in paused.output
     assert not (folder / "refresh.inflight").exists()
     assert (folder / "mirror.request").exists()
@@ -1566,20 +1573,20 @@ def home_full_refresh_percent(ctx: Context, tmp: Path) -> None:
     sx, sy = home_tile(ctx.sim.run(card, "home", script="3000:QUIT", timeout_s=10).output, "sync")
     ctx.faults([{"match": {"path": "/plugin/catalog/"}, "action": "delay", "ms": 400}])
     run = ctx.sim.run(card, "hold", script=f"3000:TAP:{sx},{sy},1300", after_reboot="8000:BACK:100",
-                      timeout_s=140)
+                      timeout_s=140,env={"ORBIFY_SIM_QUIT_BULK_DONE":"1"})
     after(run.output, "Full refresh: reboot notice suppressed")
     walk = after(run.output, "Entering activity: BookOrbitHomeRefresh")
     assert re.search(r"Refresh status: Full refresh · \d+%(?: · about \d+ min left)?",walk),"no reader progress status"
     assert re.search(r"Refresh counts: \d+ of \d+ lists · \d+ books saved",walk),"no reader list/book counts"
-    after(walk,"Refresh controls: Cancel | Start over | Back")
+    after(walk,"Refresh controls: Back | Start over | Cancel")
     assert "Home refresh: Full refresh popup: about" not in walk,"obsolete startup popup returned"
     assert "saving for offline" not in run.output.lower(), "a per-step N/M was shown"
-    returned = re.search(r"Home refresh: Full refresh continues in background at (\d+)% \(a press\)", walk)
+    returned = re.search(r"Full refresh Back selected; progress retained", walk)
     assert returned, "a press did not return to Home"
     after(walk[returned.end():], "Entering activity: Home")
     after(walk[returned.end():], "Full refresh: Done")
     assert "open catalog to resume" not in walk
-    pcts = [int(p) for p in re.findall(r"Full refresh badge '(\d+)%'", walk[:returned.end()])]
+    pcts = [int(p) for p in re.findall(r"Full refresh paint: partial percent=(\d+)", walk[:returned.end()])]
     assert pcts and pcts == sorted(pcts), f"the % went down: {pcts}"
 
 

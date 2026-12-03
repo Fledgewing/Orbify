@@ -9,6 +9,14 @@
 #include <vector>
 
 namespace orbify::bulk {
+// New readers accept the old layout; older firmware must ignore packed catalogs.
+inline bool compatibleOwner(const std::string& saved,const std::string& current){
+  if(saved==current)return true;
+  const std::string suffix="|bulk-v2";
+  if(current.size()<suffix.size()||current.compare(current.size()-suffix.size(),suffix.size(),suffix)!=0)return false;
+  auto legacy=current;legacy.back()='1';return saved==legacy;
+}
+
 void project(JsonVariantConst value, JsonVariantConst filter, JsonVariant out);
 // The same engine runs on the reader and in the host/simulator tests. Only the
 // storage/transport adapter knows about FreeRTOS, credentials or HalStorage.
@@ -25,6 +33,16 @@ struct Files {
   }
   virtual bool writeJson(const std::string& path, JsonVariantConst value) {
     std::string body; serializeJson(value,body); return write(path,body);
+  }
+  // One durable page publication, not one filesystem transaction per book.
+  virtual bool writeRows(const std::string& path, JsonArrayConst rows) {
+    std::string body;
+    for(JsonVariantConst row:rows){std::string encoded;serializeJson(row,encoded);body+=encoded;body+='\n';}
+    return write(path,body);
+  }
+  virtual bool readRow(const std::string& path, uint32_t offset, uint32_t length, JsonDocument& out) {
+    std::string body;if(!read(path,body)||offset>body.size()||length>body.size()-offset)return false;
+    return !deserializeJson(out,body.data()+offset,length);
   }
   virtual bool readIds(const std::string& path, void* out, size_t length) {
     std::string body; if(!read(path,body)||body.size()!=length)return false;
@@ -49,6 +67,8 @@ template<class T> struct IndexAllocator {
   template<class U> bool operator!=(const IndexAllocator<U>& a) const { return !(*this == a); }
 };
 using Ids = std::vector<int64_t, IndexAllocator<int64_t>>;
+struct ManifestEntry { int64_t id;uint64_t page;uint32_t offset,length; };
+using ManifestIndex=std::vector<ManifestEntry,IndexAllocator<ManifestEntry>>;
 struct Stats {
   uint64_t requests = 0, bytes = 0, seriesRequests = 0, rows = 0;
   size_t peakPageBytes = 0, peakJsonBytes = 0;
@@ -82,6 +102,10 @@ class Catalog {
   unsigned shown = 0;
   bool manualRun = true;
   Ids ids;
+  ManifestIndex manifestIndex,previousIndex;
+  std::string indexedGeneration,previousIndexedGeneration;
+  bool manifestBook(int64_t id,JsonDocument& out,const std::string& gen="");
+  bool sameManifest(int64_t id);
   bool ask(const std::string& path, JsonDocument& out);
   bool save(const std::string& path, JsonVariantConst value);
   bool load(const std::string& path, JsonDocument& out);

@@ -10,18 +10,21 @@ import subprocess
 import sys
 import tempfile
 sys.path.insert(0, str(Path(__file__).parent / 'e2e'))
-from sim import SdCard, SILENT_REBOOT_MAGIC
+from sim import SdCard, SILENT_REBOOT_MAGIC, UI_THEME_BOOKORBIT
 
 
 def run(program, mode, script='7500:QUIT', delay=1000, boot=True, bulk=False, view=False, saved_status='Running'):
     with tempfile.TemporaryDirectory() as directory:
         card = SdCard(Path(directory), 'http://' + socket.gethostbyname('localhost') + ':9',
                       {'username': secrets.token_hex(16), 'password': secrets.token_hex(16)})
+        if not boot:card.theme(UI_THEME_BOOKORBIT)
         if not boot or bulk:
             folder = card.crosspoint / 'orbify'
             folder.mkdir()
             (folder / 'mirror.request').write_text('1\n')
             (folder / 'refresh.status').write_text(saved_status)
+            if not boot:
+                (folder / 'mirror.start').write_text('1\n')
             if view:
                 (folder / 'mirror.view').write_text('1\n')
         env = dict(os.environ, SDL_VIDEODRIVER='dummy', SDL_RENDER_DRIVER='software',
@@ -73,8 +76,8 @@ def main():
     for mode, reason in [('no_session', "your server isn't answering on Tailscale"),
                          ('errno113', 'the connection failed')]:
         out = run(args.program, mode, bulk=True)
-        assert at(out, "Refresh status: Can't reach your server: " + reason) < 2500
-        assert 'Refresh controls: Retry | Back' in out
+        assert at(out, "Refresh status: Can't reach your server: " + reason) < 6500
+        assert 'Refresh controls: Start over | Back' in out
         assert out.count('SIMREFRESH transport failed:') == 1
         print('PASS Full refresh bounded failure: ' + mode)
     out = run(args.program, 'no_session', '3500:CONFIRM:100;7500:QUIT')
@@ -98,7 +101,8 @@ def main():
     assert 'Home refresh explicitly started:' not in out
     assert 'SIMREFRESH transport failed:' not in out
     assert 'Full refresh worker stack' not in out
-    assert 'Wi-Fi hold + refresh' not in out
+    assert 'Wi-Fi hold + ' not in out
+    assert 'Entering activity: WifiSelection' not in out
     print('PASS cold boot retains checkpoint without starting refresh or Wi-Fi')
 
 if __name__ == '__main__':

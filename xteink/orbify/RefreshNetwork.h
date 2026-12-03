@@ -3,7 +3,7 @@
 #include <atomic>
 #include <cstdint>
 namespace OrbifyRefreshNetwork {
-enum class Failure : unsigned { None, Dns, Tls, Connect, Tunnel, Timeout, Auth, Response };
+enum class Failure : unsigned { None, Dns, Tls, Connect, Tunnel, Timeout, Auth, Response, Busy };
 struct Context {
   std::atomic<bool> cancel{false};
   std::atomic<Failure> failure{Failure::None};
