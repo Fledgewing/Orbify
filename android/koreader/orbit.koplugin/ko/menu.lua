@@ -377,6 +377,9 @@ function OrbitAndroid:menuItems()
             action("Advanced: open companion app", Library.companion.openStatus),
         } end),
     }
+    if Library.privateConnection then
+        table.insert(items,2,{text=_("Private connection"),callback=function() PrivateConnectionView.open() end})
+    end
     assert(#items <= Budgets.get("screens", "settings").rows, "Settings row budget exceeded")
     finish()
     return items

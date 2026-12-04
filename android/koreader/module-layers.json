@@ -559,5 +559,16 @@
       "Library"
     ],
     "purpose": "Device composition and lifecycle services behind the neutral Library interface."
+  },
+  "ko/library_private_connection.lua": {
+    "layer": "interface",
+    "purpose": "Native private-connection state and transient pairing session behind Library.",
+    "public": [
+      "Library"
+    ]
+  },
+  "ko/private_connection.lua": {
+    "layer": "ui",
+    "purpose": "Explicit private-connection settings and transient native QR dialog."
   }
 }

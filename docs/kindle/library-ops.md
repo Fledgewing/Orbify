@@ -4942,3 +4942,51 @@ The hand file covers state, capabilities, browse/detail/Home projections,
 download prepare/start/completion, activation/capture/decision/answer/drain,
 verification and unsupported results. Export equivalent cases from the daemon
 encoder; do not turn hand bytes into a claimed encoder export by relabeling them.
+
+
+## Kindle private connection extension (2026-12-04)
+
+Two BASIC runtime commands extend the original 178-row Android audit. They use
+command 32's existing `{kind="command",owner,op,args={}}` envelope and return one
+final Lua literal, at most 4 KiB. They are device operations, not server adapter
+protocol. Android retains its existing setup and receives no new settings entry.
+
+| Operation | Phase | Request | Response | Daemon source |
+|---|---|---|---|---|
+| `network.status` | BASIC | empty args | `{state=string}` or `{error="unavailable"/"invalid"}`; never a challenge | `host/kindle/library/Bridge.cpp:802`, `host/kindle/library/Tailnet.cpp:152` |
+| `network.pair` | BASIC | empty args | `{state=string,login_url?=string}` or `{error="unavailable"/"invalid"}`; URL at most 2048 bytes | `host/kindle/library/Bridge.cpp:802`, `host/kindle/library/Tailnet.cpp:143` |
+
+Source inspected in the firmware worktree: `Supervisor.cpp` starts userspace
+Tailscale only when a default Wi-Fi route exists. The current tree dispatches
+these operations in `library/Bridge.cpp`, rather than a separate `Dispatch.cpp`.
+`Tailnet.cpp` owns interactive login, its 120-second throttle, and validation of
+the challenge. The plugin neither calls Tailscale directly nor persists its URL.
+
+The Kindle-only **Private connection** settings page maps `Running` to Connected,
+`NeedsLogin` to Needs sign-in, `Stopped`/`NoState` to Not set up, and other states
+to Connecting. Native Wi-Fi-off and unavailable-service messages take priority.
+Opening the page requests status asynchronously; Connect requests pairing. Only
+that explicitly opened, still-visible page may show KOReader's native QRMessage.
+It checks status every two seconds until connected. While an explicit pairing
+request is awaiting its challenge, another pairing request may retrieve it;
+the daemon owns interactive-login throttling. Dismissing the QR stops challenge
+retrieval, while status polling continues on the page. Closing the page cancels
+polling and retires late callbacks. Successful connection closes the QR.
+
+The challenge is removed from the decoded response before presentation and is
+excluded from read-model caching/publication. QR text, its nested widget text,
+and its bitmap references are released on dismissal, connection, timeout or page
+close. No login URL is written to a file or logged. Lua immutable strings cannot
+promise physical zeroing of allocator pages; the implementation removes retained
+references. Sign-in opens pairing before collecting credentials when disconnected,
+and checks again before dispatching credentials.
+
+The current daemon export in
+`~/booksync-review/wt/kindle-013/test/fixtures/kindle-library-ops/library-ops.json`
+passes the same fixture consumer (explicit path argument); it has no network
+cases. Four **hand-authored** cases in `shared/fixtures/kindle/library-ops-hand.json`
+cover status, connected status, unavailable pairing and the challenge field shape.
+The challenge fixture is a synthetic non-URL token, never a real login challenge.
+The real-loader test separately drives native QR presentation, dismissal, late
+reply cancellation, polling completion, Wi-Fi-off and sign-in gating with a
+synthetic test-only challenge. These are host checks, not device acceptance.

@@ -27,6 +27,11 @@ function AccountView:close()
     if settings and settings.alive and UIManager:getTopmostVisibleWidget()==settings.dialog then settings:paint() end
 end
 function AccountView:form(kind)
+    if kind=="account" and Library.privateConnection and not Library.privateConnection().connected then
+        self.password=nil
+        PrivateConnectionView.open()
+        return
+    end
     self.kind=kind; self.page="form"; self.error=nil; self.edited={}
     local l=kind=="account" and self.state or AccountPlan.login(self.state,kind)
     self.server,self.username,self.password=l.server or "",l.username or "",nil
@@ -45,6 +50,11 @@ function AccountView:back()
 end
 function AccountView:command(op,args)
     if self.busy then return end
+    if op=="account.signIn" and Library.privateConnection and not Library.privateConnection().connected then
+        self.password=nil;args.password=nil
+        PrivateConnectionView.open()
+        return
+    end
     self:retireCommand()
     self.busy=true; self.error=nil
     local before=self.state

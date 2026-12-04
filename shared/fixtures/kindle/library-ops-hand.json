@@ -538,6 +538,59 @@
       "expect": {
         "error": "unsupported"
       }
+    },
+    {
+      "name": "network-status-unpaired",
+      "request": {
+        "kind": "command",
+        "op": "network.status",
+        "args": {},
+        "owner": "device-local"
+      },
+      "response_hex": "7b73746174653d224e656564734c6f67696e227d",
+      "expect": {
+        "state": "NeedsLogin"
+      }
+    },
+    {
+      "name": "network-status-connected",
+      "request": {
+        "kind": "command",
+        "op": "network.status",
+        "args": {},
+        "owner": "device-local"
+      },
+      "response_hex": "7b73746174653d2252756e6e696e67227d",
+      "expect": {
+        "state": "Running"
+      }
+    },
+    {
+      "name": "network-pair-unavailable",
+      "request": {
+        "kind": "command",
+        "op": "network.pair",
+        "args": {},
+        "owner": "device-local"
+      },
+      "response_hex": "7b6572726f723d22756e617661696c61626c65227d",
+      "expect": {
+        "error": "unavailable"
+      }
+    },
+    {
+      "name": "network-pair-challenge-synthetic",
+      "request": {
+        "kind": "command",
+        "op": "network.pair",
+        "args": {},
+        "owner": "device-local"
+      },
+      "response_hex": "7b73746174653d224e656564734c6f67696e222c6c6f67696e5f75726c3d2273796e7468657469632d71722d6368616c6c656e6765227d",
+      "expect": {
+        "state": "NeedsLogin",
+        "login_url": "synthetic-qr-challenge"
+      }
     }
   ]
 }

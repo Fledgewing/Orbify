@@ -49,7 +49,9 @@ local function reply(request)
     if request.kind=='state' then return env.Cache.encode{signedIn=true,owner='fixture-owner',sync={set=true,available=true},opds={available=true},catalog={canRefresh=true,cachedDetail=true}} end
     if request.kind=='command' then
         W.commands[#W.commands+1]=request.op
-        if request.op=='sync.activate' then return '{ok=true,imported=0}' end
+        if request.op=='network.status' then return env.Cache.encode{state=W.network_state or 'NeedsLogin'} end
+        if request.op=='network.pair' then return env.Cache.encode{state=W.network_state or 'NeedsLogin',login_url=W.challenge} end
+        if request.op=='sync.activate'  then return '{ok=true,imported=0}' end
         if request.op=='sync.capture' then return '{queued=true,document="fixture-digest"}' end
         if request.op=='sync.drain' then return '{remaining=0}' end
         return '{error="unsupported"}'
@@ -221,6 +223,69 @@ end)
 test('daemon recovery and restart fence old writer/cache lifetimes',function()
     W.daemon=true;epoch=C.uint(8,8);run(7)
     assert(env.KindleRuntime.state=='ok' and not env.LibraryAdapter.views[savedKey])
+end)
+test('private connection settings are native, Wi-Fi aware and transient',function()
+    h.ReaderUI.instance=nil;W.wifi=false
+    local before=#W.commands
+    local s=env.Library.privateConnection()
+    assert(not s.wifi and s.message:find('Wi-Fi is off',1,true))
+    local entry
+    for _,row in ipairs(reader:menuItems()) do if row.text=='Private connection' then entry=row end end
+    assert(entry,'private connection is exposed in the real settings menu')
+    entry.callback()
+    local v=env.PrivateConnectionView.active;run(.2)
+    assert(#W.commands==before and not v.qr)
+    v:close();W.wifi=true
+    local originalClose=UI.close
+    UI.close=function(self,w)
+        if w and w.onCloseWidget and w.is_pair_qr then
+            local image=w[1][1][1]
+            if image.onCloseWidget then image:onCloseWidget() end -- native child-first event delivery
+            w:onCloseWidget()
+        end
+        return originalClose(self,w)
+    end
+    package.preload['ui/widget/qrmessage']=function() return {new=function(_,o)
+        local buffer={free=function(self) assert(not self.freed,'QR buffer freed twice');self.freed=true end}
+        local image={text=o.text,image=buffer}
+        local qr={text=o.text,is_pair_qr=true,[1]={[1]={[1]=image}},onCloseWidget=function() end}
+        return qr
+    end} end
+    W.challenge='https:'..'//'..'pairing.invalid/'..'synthetic-challenge'
+    W.network_state='NeedsLogin'
+    v=env.PrivateConnectionView.open();run(.2)
+    assert(env.Library.privateConnection().label=='Needs sign-in' and not v.qr)
+    v.session.connect();run(.2)
+    local qr=v.qr;assert(qr and qr.text==W.challenge)
+    local image=qr[1][1][1];local buffer=image.image
+    for _,cached in pairs(env.LibraryAdapter.views) do assert(not cached:find('synthetic-challenge',1,true)) end
+    UI:close(qr)
+    assert(qr.text==nil and image.text==nil and image.image==nil and buffer.freed and not v.qr)
+    run(2.2);assert(not v.qr,'status polling never recreates a dismissed QR')
+    v.session.connect();run(.2);assert(v.qr)
+    W.wifi=false;run(2.2)
+    assert(not v.qr and env.Library.privateConnection().message:find('Wi-Fi is off',1,true))
+    W.wifi=true;run(2.2);v.session.connect();run(.2);assert(v.qr)
+    local old=v.qr;W.network_state='Running';run(2.2)
+    assert(env.Library.privateConnection().connected and not v.qr and old.text==nil)
+    before=#W.commands;run(4.2);assert(#W.commands==before,'polling stops once connected')
+    v:close()
+    W.network_state='NeedsLogin'
+    v=env.PrivateConnectionView.open();run(.2)
+    v.session.connect();v:close();run(.2)
+    assert(not v.qr,'closed initiating screen never receives a challenge')
+    local account=env.AccountView.open()
+    account:form('account')
+    assert(env.PrivateConnectionView.active,'sign-in form guides pairing before asking for credentials')
+    env.PrivateConnectionView.active:close()
+    account.password='synthetic-secret'
+    before=#W.commands
+    account:command('account.signIn',{password='synthetic-secret'})
+    assert(account.password==nil and env.PrivateConnectionView.active)
+    assert(#W.commands==before,'sign-in guides pairing without submitting credentials')
+    env.PrivateConnectionView.active:close();account:close()
+    for _,line in ipairs(W.logs) do assert(not line:find('synthetic-challenge',1,true)) end
+    W.challenge=nil;UI.close=originalClose
 end)
 test(mode=='--shutdown-timeout' and 'shutdown deadline reports unconfirmed delivery without claiming success' or 'final reader capture reaches daemon before quit stops its supervisor',function()
     local book={file='fixture.epub',getCurrentPage=function() return 42 end}

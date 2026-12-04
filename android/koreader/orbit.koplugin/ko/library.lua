@@ -1179,3 +1179,8 @@ function Library.remindersCommand(op,args,done)
         return deviceCommand("reminders."..op,args,function() end,done,(op=="draft" or op=="claimDue") and 1024 or 8192)
     end)
 end
+
+-- Explicit transient device commands; results never enter the read-model cache.
+function Library.networkCommand(op,done)
+    return command(op,function() return LibraryAdapter.command(op,{},done,{kind="device",maxBytes=4096,transient=true}) end)
+end

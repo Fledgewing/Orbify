@@ -155,7 +155,7 @@ return function(o)
                     settle(result)
                 end)
             else
-                if not result.error then A.reset();publish() end
+                if not result.error and not policy.transient then A.reset();publish() end
                 settle(result)
             end
         end

@@ -38,7 +38,7 @@ local KO = {
     "ko/wifi_backend.lua", "ko/endsheet.lua", "ko/finish.lua",
     "ko/db.lua", "ko/store.lua", "ko/badge.lua", "ko/sleep_backend.lua", "ko/sleepscreen.lua",
     "ko/sqlite_stress.lua", "ko/library.lua", "ko/position_prompt.lua", "ko/position_sync.lua", "ko/covers.lua", "ko/account.lua", "ko/reader_companion_service.lua", "ko/reader_companion.lua", "ko/reading_style.lua", "ko/custom_reading.lua", "ko/reader_panel.lua", "ko/filter_sheet.lua", "ko/reading_stats.lua", "ko/home_widgets.lua", "ko/storage.lua", "ko/clock.lua", "ko/library_local_widgets.lua", "ko/local_widgets.lua", "ko/battery.lua", "ko/home_host.lua", "ko/series.lua", "ko/home_editor.lua", "ko/booklist_config.lua", "ko/settings_view.lua", "ko/local_reading_settings.lua",
-    "ko/library_reminders.lua", "ko/reminders.lua", "ko/status_layout.lua", "ko/notices.lua", "ko/platform.lua", "ko/main_loop.lua",
+    "ko/library_reminders.lua", "ko/reminders.lua", "ko/status_layout.lua", "ko/notices.lua", "ko/platform.lua", "ko/library_private_connection.lua", "ko/private_connection.lua", "ko/main_loop.lua",
 }
 
 -- This plugin's folder: PluginLoader dofile()s <folder>/main.lua (frontend/pluginloader.lua:244).

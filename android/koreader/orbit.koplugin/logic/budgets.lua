@@ -9,6 +9,9 @@ for _, id in ipairs({"home", "library", "details", "series", "settings", "batter
     Budgets.screens[id] = budget(id == "home" and 128 or 32, id == "home" and 131072 or 32768,
         id == "home" and 500 or id == "editor" and 100 or 50)
 end
+Budgets.screens["private-connection"] = budget(3, 4096, 50)
+Budgets.screens["private-connection"].roundTrips = 0
+Budgets.screens["private-connection"].displayRows = 3
 Budgets.screens["account"] = budget(3, 16384, 50)
 -- Upgrade news is five static rows, with no read-model or worker access.
 Budgets.screens["whats-new"] = budget(5, 0, 50)
