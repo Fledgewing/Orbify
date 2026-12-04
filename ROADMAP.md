@@ -12,7 +12,7 @@ CrossInk 2.x only; 1.6 is retired).
 
 | Outcome | Platforms | Status | Design |
 |---|---|---|---|
-| Kindle 0.13: browse, download and read over required on-device Tailscale; PW11/Oasis first, older Paperwhites after validation; no button-only models. | Kindle; Android/X4 Pro/X4/X3 unchanged | designing (owner scope decided 2026-12-04; vault/UI approval pending) | [Kindle design and K2 proof](docs/design/kindle/DESIGN.md) |
+| Kindle 0.13: browse, download and read over required on-device Tailscale; PW11/Oasis first, older Paperwhites after validation; no button-only models. | Kindle; Android/X4 Pro/X4/X3 unchanged | designing (owner scope decided 2026-12-04; secrets approved 2026-12-04; UI approval pending) | [Kindle design and K2 proof](docs/design/kindle/DESIGN.md) |
 | Full refresh waits for server route and heap, exposes retries/completion, and cached catalog screens reopen promptly. | X4 Pro, X4; Android unchanged; X3 has no bulk mirror | building (maintainer-requested repair of shipped refresh) | [X4-801 repair](docs/design/XTEINK-BUILD-NOTES.md#x4-pro-build-801-refresh-repair) |
 | Withdraw broken releases through a signed Android feed and require reader opening flows before publication. | Android | building (W35 implementation requested) | [release safety](docs/design/release-safety.md) |
 | Caller-verified companion commands and one tested plugin–companion contract, with file operations confined to BookSync data. | Android | building (approved design; caller checks merged) | [security](docs/design/security.md), [contract](android/docs/INTERFACE.md) |

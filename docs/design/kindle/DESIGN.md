@@ -1,7 +1,8 @@
 # BookSync on jailbroken Kindle: 0.13 study
 
 **Status: designing; owner scope decisions recorded 2026-12-04.** Original research: 2026-11-27.
-Toolchain experiments are authorized; secret policy and affected UI mockups still need approval.
+Toolchain experiments are authorized; the secrets design was owner-approved 2026-12-04.
+Affected UI mockups still need approval.
 Documentation only: no implementation, mockup approval, device operation, release,
 Amazon firmware change or support promise. Merging this study does not move it to building.
 
@@ -173,8 +174,8 @@ cannot be transplanted as-is.
 ### Credential storage without Android Keystore
 
 A jailbroken Kindle has no equivalent hardware-backed app sandbox. FAT-visible USB
-storage cannot enforce Unix permission bits. Proposed vault: encrypted authenticated
-records in BookSync-owned storage, key in a private non-exported filesystem directory
+storage cannot enforce Unix permission bits. Approved vault (owner, 2026-12-04):
+device-bound authenticated encrypted records in BookSync-owned storage, key in a private non-exported filesystem directory
 with mode 0700 and files 0600, created via a narrowly scoped installer operation.
 Verify mount type, permissions and USB invisibility on each accepted firmware; exact
 private location is **unverified**. Bind records to slot/origin/account using AAD, use
@@ -182,14 +183,14 @@ OS CSPRNG, atomic save and secret redaction. Do not derive a key from a serial o
 an adjacent file as secure encryption. Same-device root compromise can recover the key;
 state this limitation plainly.
 
-Owner proposal (2026-12-04), **pending OK**: persist only a per-Kindle scoped, revocable
+Owner-approved (2026-12-04): persist only a per-Kindle scoped, revocable
 server key, never the password, and use no passphrase by default. Server provisioning and
 revocation support still need verification. If no private key location can be validated,
 stop persistent-secret implementation for an owner decision; do not silently save plaintext
 on USB storage or substitute a passphrase policy. Export excludes secrets;
 sign-out retires credentials, never deletes pending reading events. Account switch
 isolates old queues and preserves them for explicit recovery. This threat-model choice
-needs approval before any persistent-secret implementation (§10).
+is approved (§10); private storage and device binding still require implementation validation.
 
 ## 5. Architecture and lifecycle
 
@@ -439,7 +440,8 @@ publishes nothing and never calls sideload tools.
 Estimates are **worker-days**, not elapsed time or approved work. Re-estimated 2026-12-04
 for browse/download/read on PW11 and Oasis, with mandatory on-device Tailscale. These are
 planning ranges, conditional on supported kernels, reusable merged services and approval
-of the vault and basic UI. They exclude approval/device waiting and full Android parity.
+of the basic UI. The secrets design is approved; its implementation still needs validation.
+They exclude approval/device waiting and full Android parity.
 
 | Slice | Basic-release outcome / dependency | Days |
 |---|---|---:|
@@ -447,7 +449,7 @@ of the vault and basic UI. They exclude approval/device waiting and full Android
 | K1 | POSIX storage + IPC foundation, supervisor and recovery; existing worker owns implementation | 4–6 |
 | K2 | Both pinned toolchains, neutral-service link/size/ABI proof; then complete transport/RSS/loader proof | 2–3 |
 | K3 | Mandatory current on-device Tailscale kernel/RSS/reconnect/suspend feasibility; stop per unsupported device | 2–4 |
-| K4 | Approve basic browse/download/status/login mockups and pending scoped-key vault policy | 1–2 |
+| K4 | Approve basic browse/download/status/login mockups; scoped-key vault policy approved 2026-12-04 | 1–2 |
 | K5 | Bounded neutral catalog windows, cached browse and Library transport | 3–5 |
 | K6 | Streaming authenticated download, digest/space/cancel/recovery and native read/open path | 3–5 |
 | K7 | Scoped-key provisioning/revocation, private authenticated vault and TLS/proxy trust | 2–4 |
@@ -460,8 +462,8 @@ of the vault and basic UI. They exclude approval/device waiting and full Android
 
 K2 downloads and host cross-compilation are explicitly authorized by the owner. K1 is already
 being built by a separate worker on `kindle/0.13-foundation`; this docs work does not modify
-that branch. Pending vault decisions and Kindle UI mockup approval remain gates for their
-affected implementation. No devices are authorized here. Full Home/widgets/account parity
+that branch. The vault design is approved; Kindle UI mockup approval remains a gate for affected
+UI implementation. No devices are authorized here. Full Home/widgets/account parity
 and button-only navigation are excluded, rather than hidden inside the smaller estimate.
 If current Tailscale cannot run on an owned kernel, re-estimate or narrow the supported
 matrix with the owner; no gateway or obsolete runtime substitution is approved.
@@ -498,12 +500,12 @@ Owner decisions recorded **2026-12-04**, superseding the study's assumptions:
    Paperwhites. Priority PW11 + Oasis. No button-only Kindles; exact older PW models unknown.
 2. **Network decided:** Tailscale on-device is required. A LAN Tailnet gateway is not an
    accepted substitute. Current-runtime kernel compatibility is a per-device release gate.
-3. **Secrets PENDING owner OK:** per-Kindle scoped, revocable server key; never persist the
-   password; private non-USB-visible directory 0700/files 0600; authenticated encryption with
-   AAD; documented same-device root limitation; no passphrase by default. This records a
-   proposal, not consent or evidence that server provisioning/revocation already exists.
-   The §4 vault alternatives are research; do not implement their password/passphrase
-   fallback or freeze a format before this decision. Validate the private mount/location.
+3. **Secrets APPROVED by the owner, 2026-12-04:** per-Kindle scoped, revocable server key;
+   never store the password; private non-USB-visible directory 0700/files 0600;
+   device-bound authenticated encryption with AAD; documented same-device root limitation;
+   no passphrase by default. This approval settles the secrets design, while server
+   provisioning/revocation, device binding and the private mount/location still require
+   implementation validation. No password/passphrase fallback is authorized.
 4. **First-release scope decided:** browse books, download, read; reading progress sync only
    if cheap. No fancy UI/provider/account parity requirement for the first release. Preserve
    native books, sidecars, settings and history, including unsupported records and queues.
@@ -513,8 +515,9 @@ Owner decisions recorded **2026-12-04**, superseding the study's assumptions:
 
 Next evidence: complete private inventory of exact model/year, full firmware, loader/ABI,
 kernel, jailbreak/hotfix/launcher and KOReader versions, free space and battery condition;
-resolve on-device Tailscale on those kernels; approve the pending secrets proposal and
-basic-flow mockups; integrate K1 only after review; measure the complete daemon with TLS,
+resolve on-device Tailscale on those kernels; approve basic-flow mockups; validate the
+approved secrets design in implementation; integrate K1 only after review; measure the
+complete daemon with TLS,
 IPC and Tailnet memory before maintainer device acceptance. No personal identifiers,
 serials, secrets, hostnames, account names or network addresses belong in evidence.
 

@@ -210,11 +210,29 @@ a working compiler proves tailscaled, pairing, RSS, DNS, DERP or suspend behavio
 Owner-required on-device Tailscale is unresolved for **all listed devices** on this evidence;
 there is no approved LAN-gateway or obsolete Go/Tailscale fallback.
 
+## Separate on-device Tailscale feasibility note
+
+The firmware worker's [Tailscale feasibility note on `kindle/0.13-tailscale`](https://github.com/Fledgewing/booksync-firmware/blob/kindle/0.13-tailscale/docs/kindle/tailscale.md)
+([inspected revision `e4167b69`](https://github.com/Fledgewing/booksync-firmware/blob/e4167b691992011e061976b237dbeca70fc0b052/docs/kindle/tailscale.md))
+records offline inspection of the official **1.106.4 static ARM EABI5 soft-float** build
+(`GOARM=5`, `CGO_ENABLED=0`). The two unmodified binaries total **70,653,097 bytes
+(67.38 MiB)**; this is additional to the C++ daemon. **RSS is unmeasured**: no successful
+ARM32 execution, pairing or device acceptance is reported.
+
+That note assesses **PW11, Oasis 2 and PW4 as plausible**, and **Oasis 1 and PW1–3 as
+likely kernel-blocked**, conditional on its explicitly unverified kernel-family
+recollections. These are hypotheses pending actual device kernel checks, not new kernel
+facts from KOReader or support claims. The unknown entries above remain unknown.
+The note's Go-floor discussion was not freshly verified there; the separately cited Go
+requirements above provide this document's source for the ≥3.2 floor. No binaries or
+libraries were downloaded for this documentation update.
+
 ## Next gates
 
 1. Inventory exact models, numeric firmware and already-known kernel/loader facts privately;
    do not collect identifiers or connect a device in this task.
-2. Review K1 foundation separately; approve pending scoped-key storage and basic UI mockups.
+2. Review K1 foundation separately; validate the owner-approved (2026-12-04) secrets design
+   in implementation and obtain basic UI mockup approval.
 3. Build the actual daemon including portable wolfSSL, hashing and proxy-aware HTTP, then
    repeat binary/private-library totals and ABI-floor checks. Verify the real server can
    provision/revoke per-device keys without storing passwords.
