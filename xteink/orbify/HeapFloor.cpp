@@ -1,5 +1,6 @@
 #include <CrossInkTailnetCuts.h>
 #include "HeapFloor.h"
+#include "RefreshAdmission.h"
 #include "core/HeapBudget.h"
 
 #include <Arduino.h>
@@ -27,9 +28,10 @@ constexpr uint32_t INTERNAL_CAPS = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
 
 class CatalogAllocator final : public ArduinoJson::Allocator {
  public:
-  void* allocate(size_t size) override { auto* p=heap_caps_malloc(size,(CROSSINK_TAILNET_TLS_PSRAM?PSRAM_CAPS:INTERNAL_CAPS));if(!p)noteBulkMemoryFailure();return p; }
-  void deallocate(void* ptr) override { heap_caps_free(ptr); }
+  void* allocate(size_t size) override { if(OrbifyRefreshAdmission::jsonOwner()){auto* p=OrbifyRefreshAdmission::jsonAllocate(size);if(!p)noteBulkMemoryFailure();return p;}auto* p=heap_caps_malloc(size,(CROSSINK_TAILNET_TLS_PSRAM?PSRAM_CAPS:INTERNAL_CAPS));if(!p)noteBulkMemoryFailure();return p; }
+  void deallocate(void* ptr) override { if(OrbifyRefreshAdmission::jsonOwns(ptr))OrbifyRefreshAdmission::jsonFree(ptr);else heap_caps_free(ptr); }
   void* reallocate(void* ptr, size_t size) override {
+    if(OrbifyRefreshAdmission::jsonOwns(ptr)){auto* p=OrbifyRefreshAdmission::jsonReallocate(ptr,size);if(!p&&size)noteBulkMemoryFailure();return p;}
     auto* result=heap_caps_realloc(ptr,size,(CROSSINK_TAILNET_TLS_PSRAM?PSRAM_CAPS:INTERNAL_CAPS));
     if(!result && size)noteBulkMemoryFailure();
     return result;
@@ -80,6 +82,7 @@ bool bulkArenaReserved() {
 #endif
 }
 bool roomForBulk() {
+  if(OrbifyRefreshAdmission::ready())return bulkTransferReady();
   const bool psram = CROSSINK_TAILNET_TLS_PSRAM;
   const auto free=heap_caps_get_free_size(INTERNAL_CAPS),block=heap_caps_get_largest_free_block(INTERNAL_CAPS);
   const auto external=heap_caps_get_free_size(PSRAM_CAPS),externalBlock=heap_caps_get_largest_free_block(PSRAM_CAPS);
@@ -90,7 +93,7 @@ bool roomForBulk() {
 }
 bool bulkTransferReady() {
   const auto free=heap_caps_get_free_size(INTERNAL_CAPS),block=heap_caps_get_largest_free_block(INTERNAL_CAPS);
-  const bool ok=orbify::heap::transferFits(free,block,CROSSINK_TAILNET_TLS_PSRAM);
+  const bool ok=orbify::heap::transferFits(free,block,CROSSINK_TAILNET_TLS_PSRAM||OrbifyRefreshAdmission::ready());
   if(!ok){LOG_INF("ORB","Bulk transfer reserve: free=%u largest=%u",unsigned(free),unsigned(block));noteBulkMemoryFailure();}return ok;
 }
 bool roomForRequest(const char* what) {

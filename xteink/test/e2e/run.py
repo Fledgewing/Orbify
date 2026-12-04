@@ -98,6 +98,13 @@ def sleep_sync(ctx: Context, card: SdCard, name: str, **kw):
 # --- Scenarios ------------------------------------------------------------------------------------
 
 
+@scenario(*ALL)
+def refresh_early_reserve(ctx: Context, tmp: Path) -> None:
+    """No PSRAM required: real pages at 2–7 KiB fragmentation, bounded fallback."""
+    import subprocess
+    subprocess.run([sys.executable,str(HERE.parent/"refresh_reservation_test.py"),str(ctx.sim.program),"--profile","x3" if ctx.profile=="x3" else "x4-pro"],check=True)
+
+
 @scenario("x4-pro")
 def refresh_device_1008(ctx: Context, tmp: Path) -> None:
     """Bounded session startup and post-TLS memory regression from device 1008."""
@@ -218,34 +225,32 @@ def mirror_urls(ctx: Context, tmp: Path) -> None:
 
 @scenario(*X4S)
 def full_refresh_tailnet_handoff(ctx: Context, tmp: Path) -> None:
-    """Signed-out tailnet start must reclaim a live catalog transfer before allocating."""
+    """Prepaid refresh permits initial tailnet startup without a memory handoff."""
     for mode in ("handoff", "required", "failure"):
-        card = ctx.card(tmp / mode)
-        folder = card.crosspoint / "orbify"
-        folder.mkdir(exist_ok=True)
+        ctx.faults([{"match":{"path":"/plugin/catalog/manifest"},"action":"drop","times":1}] if mode=="failure" else [])
+        before=len(ctx.requests("/plugin/catalog/manifest"))
+        card=ctx.card(tmp / mode)
+        folder=card.crosspoint / "orbify";folder.mkdir(exist_ok=True)
         (folder / "mirror.request").write_text("1\n")
-        ctx.faults([{"match": {"path": "/plugin/catalog/manifest"}, "action": "drop", "times": 1}]
-                   if mode == "failure" else [])
-        before = len(ctx.requests("/plugin/catalog/manifest"))
-        run = ctx.sim.run(card, mode, script="600000:QUIT", timeout_s=615,
+        run=ctx.sim.run(card,mode,script="14000:QUIT" if mode=="failure" else "600000:QUIT",timeout_s=25 if mode=="failure" else 615,
             boot_target=NetworkBootTarget.HOME_REFRESH,
-            env={"ORBIFY_SIM_TAILSCALE": mode, "ORBIFY_SIM_QUIT_BULK_DONE": "1"})
-        if mode == "handoff":
-            after(run.output, "SIMRESOURCE catalog transport waiting for tailnet")
-        assert "SIMRESOURCE tailnet start failed" not in run.output, "tailnet allocation raced retained catalog RAM"
-        pause = run.output.index("Paused: sign in to Tailscale to reach your server")
-        start = run.output.index("SIMRESOURCE tailnet sign-in started within profile budget")
-        connected = run.output.index("SIMRESOURCE tailnet connected")
-        done = run.output.index("Full refresh: Done")
-        assert pause < start < connected < done
-        if mode == "handoff":
-            assert "Full refresh progress: 15%" in run.output[:pause]
-            assert len(ctx.requests("/plugin/catalog/manifest")) - before == 1, "saved manifest replayed"
-        if mode == "failure":
-            assert len([e for e in ctx.requests("/plugin/catalog/manifest")[before:] if e["action"] == "drop"]) == 1
+            env={"ORBIFY_SIM_TAILSCALE":mode,**({} if mode=="failure" else {"ORBIFY_SIM_QUIT_BULK_DONE":"1"})})
+        after(run.output,"Refresh reserve ready before networking:")
+        after(run.output,"SIMRESOURCE tailnet sign-in started within profile budget")
+        connected=after(run.output,"SIMRESOURCE tailnet connected")
+        if mode=="failure":
+            requests=ctx.requests("/plugin/catalog/manifest")[before:]
+            assert len(requests)==1 and requests[0]["action"]=="drop", "failed transport silently retried"
+            after(connected,"Refresh stopped:")
+            assert (folder/"mirror.request").exists()
+            assert "Full refresh: Done" not in connected
+            continue
+        after(connected,"Full refresh: Done")
+        assert "SIMRESOURCE tailnet start failed" not in run.output
+        assert "Tailscale handoff" not in run.output
         assert "SIMRESOURCE allocation denied" not in run.output
-        assert (folder / "walk.result").read_text() == "Done"
-        assert not (folder / "mirror.request").exists()
+        assert (folder/"walk.result").read_text()=="Done"
+        assert not (folder/"mirror.request").exists()
 
 
 @scenario(*X4S)
@@ -286,7 +291,12 @@ def full_refresh_device_heap_budget(ctx: Context, tmp: Path) -> None:
              **({"ORBIFY_SIM_C3_PARKED":"1"} if ctx.profile=="x3" else {"ORBIFY_SIM_CONNECTED_LOAD":"1"})},
         screenshots={5000:"waiting",45000:"still-waiting",70000:"running"})
     after(run.output,"Full refresh state: Waiting for memory")
-    after(run.output,"Refresh status: Waiting to save your library")
+    if ctx.profile=="x3":
+        # The approved C3 busy frame remains unchanged while its framebuffer
+        # is borrowed; worker progress still advances and checkpoints to SD.
+        assert (card.root/"shots/waiting.bmp").read_bytes()==(card.root/"shots/still-waiting.bmp").read_bytes(), "parked C3 screen repainted"
+    else:
+        after(run.output,"Refresh status: Waiting to save your library")
     after(run.output,"Full refresh: Done")
     percentages=[int(n) for n in re.findall(r"Full refresh progress: (\d+)%",run.output)]
     assert percentages==sorted(percentages) and any(0<n<100 for n in percentages),percentages
@@ -295,7 +305,7 @@ def full_refresh_device_heap_budget(ctx: Context, tmp: Path) -> None:
         detail=re.search(r"\[HTTP\] wolfSSL GET: .*?/books/\d+",run.output)
         discovery=run.output[:detail.start()] if detail else run.output
         assert any(int(n)>0 for n in re.findall(r"Full refresh progress: (\d+)%",discovery))
-        after(run.output,"SIMRESOURCE C3 TLS arena retained=32768")
+        after(run.output,"Refresh reserve ready before networking: TLS=32768")
     held=run.output[:run.output.index("Full refresh: Done")]
     assert "retry in" not in held and "Paused:" not in held, "memory became a network failure"
     assert held.count("Wi-Fi hold + refresh")==1, "memory wait restarted the radio"

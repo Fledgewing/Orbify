@@ -12,6 +12,7 @@
 #include <Arduino.h>
 #include <esp_heap_caps.h>
 #include "../../orbify/RefreshRunner.h"
+#include "../../orbify/RefreshAdmission.h"
 
 #include "Tailnet.h"
 #include "TailnetNetPhase.h"
@@ -32,7 +33,10 @@ void admissionTick() {
   if (!startAt) {
     // Drive user intent from a reached precondition, not host HTTP speed.
     const char* mode=std::getenv("ORBIFY_SIM_TAILSCALE");
-    if (!std::strcmp(mode,"handoff")) {
+    if (OrbifyRefreshAdmission::ready()) {
+      // Prepaid refresh waits for this initial start without draining its TLS
+      // reserve or restarting the tunnel.
+    } else if (!std::strcmp(mode,"handoff")) {
       if(!catalogTransportHeld.load()) return;
     } else {
       const auto state=OrbifyMirror::snapshot();
@@ -154,3 +158,7 @@ void tailnet_catalog_connect(bool) {}
 int tailnet_catalog_result(void) { return TAILNET_CATALOG_REFUSED; }
 
 }  // extern "C"
+
+extern "C" bool tailnet_refresh_display_park(){return true;}
+
+extern "C" void tailnet_display_unpark(){}

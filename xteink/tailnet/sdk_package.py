@@ -9,6 +9,7 @@ def patch(root):
     patch_transient_text(root)
     patch_refresh_transport(root)
     patch_private_logs(root)
+    patch_refresh_fragment(root)
     p=Path(root)/"freeink-sdk/libs/network/SecureNet/include/SecureHttpClient.h"
     s=p.read_text()
     if "BookSync bulk body buffer" in s:
@@ -184,6 +185,20 @@ def patch_private_logs(root):
     s=s.replace('Serial.printf("[SecureClient] TCP connect failed (%s): %s:%u\\n", label, host, port);','Serial.printf("[SecureClient] TCP connect failed (%s)\\n", label);')
     s=s.replace('Serial.printf("[SecureNet] DNS lookup failed: %s\\n", host);','Serial.printf("[SecureNet] DNS lookup failed\\n");')
     if s!=p.read_text():p.write_text(s)
+
+
+
+
+
+def patch_refresh_fragment(root):
+    p=Path(root)/"freeink-sdk/libs/network/SecureNet/src/SecureClient.cpp"
+    s=p.read_text()
+    if "BookSync refresh MFL" in s:return
+    anchor="  _ssl = ssl;"
+    if s.count(anchor)!=1:raise RuntimeError("SDK fragment anchor changed")
+    s='extern "C" bool booksync_refresh_reserved() __attribute__((weak));\n'+s
+    s=s.replace(anchor,anchor+'\n// BookSync refresh MFL: request 2 KiB records; all record storage is prepaid.\n#ifdef HAVE_MAX_FRAGMENT\n  if(booksync_refresh_reserved && booksync_refresh_reserved())wolfSSL_UseMaxFragment(ssl,WOLFSSL_MFL_2_11);\n#endif')
+    p.write_text(s)
 
 
 if __name__ == "__main__":

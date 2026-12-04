@@ -531,6 +531,10 @@ import sys
 sys.path.insert(0, os.path.join(env.subst("$PROJECT_DIR"),"tailnet"))
 import sdk_package
 sdk_package.patch(env.subst("$PROJECT_DIR"))
+if not has_psram:
+    env.Append(CPPDEFINES=[("ARDUINOJSON_POOL_CAPACITY",32)])
+if not SIMULATOR:
+    env.Append(CPPDEFINES=[("HAVE_MAX_FRAGMENT",1)])
 
 if SIMULATOR:
     import sys

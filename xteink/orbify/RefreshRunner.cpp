@@ -1,6 +1,7 @@
 #include <CrossInkTailnetCuts.h>
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "RefreshRunner.h"
+#include "RefreshAdmission.h"
 #include "HomeRefresh.h"
 #include "RefreshNetwork.h"
 #include "RefreshTime.h"
@@ -45,6 +46,8 @@ using namespace orbify::mirror;
 constexpr const char* CHECKPOINT = "/.crosspoint/orbify/walk.state";
 constexpr const char* RESULT = "/.crosspoint/orbify/walk.result";
 constexpr const char* REQUEST = "/.crosspoint/orbify/mirror.request";
+constexpr const char* FRESH = "/.crosspoint/orbify/refresh.fresh";
+std::atomic<bool> staticWorker{false};
 std::atomic<bool> connectionAborted{false};
 std::atomic<bool> running{false}, stopping{false}, fresh{false}, sleeping{false}, terminalThisBoot{false};
 std::atomic<bool> authRejected{false}, userAuthorized{false}, resumeIntent{false};
@@ -125,7 +128,7 @@ void quarantine() {
 TaskHandle_t taskHandle = nullptr;  // owned/reaped only by the main task
 void reap() {
   if (taskHandle && eTaskGetState(taskHandle) == eSuspended) {
-    vTaskDeleteWithCaps(taskHandle);
+    if(staticWorker.load()){vTaskDelete(taskHandle);OrbifyRefreshAdmission::reaped();}else vTaskDeleteWithCaps(taskHandle);
     taskHandle = nullptr;
     stackReleased.store(true);
   }
@@ -174,6 +177,9 @@ void retryLater(const char* reason) {
 bool routeReady() {
 #ifdef SIMULATOR
   if (const char* mode = std::getenv("ORBIFY_SIM_TAILSCALE")) {
+    if (tailnet_status() != TAILNET_CONNECTED && OrbifyRefreshAdmission::ready()) {
+      return false;
+    }
     if (std::string(mode) == "required" && tailnet_status() != TAILNET_CONNECTED) {
       tailnetWait.store(true);
       return false;
@@ -192,7 +198,7 @@ bool routeReady() {
   const uint32_t ip = (uint32_t(address[0])<<24) | (uint32_t(address[1])<<16) |
                       (uint32_t(address[2])<<8) | address[3];
   if ((ip & 0xffc00000u) != 0x64400000u) return true;
-  if (tailnet_status() != TAILNET_CONNECTED) { tailnetWait.store(true); return false; }
+  if (tailnet_status() != TAILNET_CONNECTED && !OrbifyRefreshAdmission::ready()) { tailnetWait.store(true); return false; }
   // ensure_peer repairs a missing priority peer; peer_ready also proves tunnel readiness.
   const bool ready=tailnet_ensure_peer(ip, BOOKSYNC_TAILNET_SESSION_MS);
   if(!ready)OrbifyRefreshNetwork::fail(OrbifyRefreshNetwork::Failure::Tunnel);
@@ -253,6 +259,7 @@ void runTask() {
   if (std::getenv("ORBIFY_SIM_CRASH_REFRESH")) { std::fflush(nullptr); std::_Exit(86); }
 #endif
   workerTask.store(xTaskGetCurrentTaskHandle());
+  if(staticWorker.load())OrbifyRefreshAdmission::bindTask();
   fullNetwork.cancel.store(false);fullNetwork.failure.store(OrbifyRefreshNetwork::Failure::None);fullNetwork.requestAt.store(0);
   OrbifyRefreshNetwork::Scope networkScope(fullNetwork);
   authRejected.store(false);
@@ -262,7 +269,7 @@ void runTask() {
     state.active = requested(); state.finished = false;
     state.percent = std::max(state.percent, static_cast<unsigned>(strtoul(read(CHECKPOINT).c_str(),nullptr,10)));
   }
-  const bool reset = fresh.exchange(false);
+  const bool reset = fresh.exchange(false) || Storage.exists(FRESH);
   quiet.store(!requested());
   incrementalRequested.store(false);
   if (reset) {
@@ -287,27 +294,8 @@ void runTask() {
   }
   {
     OrbifyWifi::Hold radio(OrbifyWifi::Owner::Refresh);
-#if CROSSINK_TAILNET_TLS_ARENA
-    // The bounded C3 worker, not the boot/UI task, owns the application TLS arena.
-    tlsArenaArmForBoot(36);
-    struct ReleaseArena { ~ReleaseArena(){tlsArenaRelease();} } releaseArena;
-#endif
-    publish("Waiting for network", true);
-    if (!OrbifyWifi::connect("refresh", &interrupted)) {
-      if (!interrupted()) retryLater("Wi-Fi unavailable");
-      return;
-    }
-#if CROSSINK_TAILNET_TLS_ARENA
-    // An already joined radio does not run SavedWifiConnect::joined again.
-    tlsArenaReserve();
-#endif
-#if defined(SIMULATOR) && !CROSSINK_TAILNET_TLS_PSRAM
-    // Model the C3 arena as a retained reservation, not a fresh free TLS buffer.
-    std::unique_ptr<uint8_t,void(*)(void*)> arena(static_cast<uint8_t*>(heap_caps_malloc(32768,MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT)),heap_caps_free);
-    OrbifyHeap::setBulkArenaReserved(bool(arena));
-    LOG_INF("ORB","SIMRESOURCE C3 TLS arena retained=%u",arena?32768u:0u);
-    struct ClearArena {~ClearArena(){OrbifyHeap::setBulkArenaReserved(false);}} clearArena;
-#endif
+    publish("Waiting for network",true);
+    if(!OrbifyWifi::connect("refresh",&interrupted)){if(!interrupted())retryLater("Wi-Fi unavailable");return;}
     if (!readyForRequest()) return;
     OrbifyCache::ScopedMode full(orbify::cache::Mode::Full);
     BookOrbitCatalogClient::Session session;
@@ -315,7 +303,7 @@ void runTask() {
     bool ok=false;
     do {
     OrbifyHeap::resetBulkMemory();
-    ok = OrbifyBulk::refresh(restart,&stop,[](unsigned p) {
+    ok = OrbifyBulk::refresh(restart,&stop,[reset](unsigned p) {
       if (interrupted()) return;
       unsigned percent;
       {
@@ -328,7 +316,13 @@ void runTask() {
       static unsigned saved = 101;
       if (saved != percent) {
         saved = percent;
-        write(CHECKPOINT, std::to_string(percent));
+        const bool checkpointSaved=write(CHECKPOINT, std::to_string(percent));
+        if(reset && percent && checkpointSaved){
+          // Generation initialization has completed. Serialize against a new
+          // Start over so an older worker cannot consume its durable intent.
+          std::lock_guard<std::mutex> lock(stateMutex);
+          if(!fresh.load())Storage.remove(FRESH);
+        }
         LOG_INF("ORB", "Full refresh progress: %u%%", percent);
       }
     }, !quiet.load());
@@ -389,6 +383,8 @@ void task(void*) {
       orbify::heap::bulkStackBytes(CROSSINK_TAILNET_TLS_PSRAM));
 #endif
   runTask();
+  BookOrbitCatalogClient::closeBootSession("refresh finished");
+  if(staticWorker.load())OrbifyRefreshAdmission::finish();
   if(connectionAborted.exchange(false)){
     publish(tr(STR_ORBIFY_CONNECTION_PAUSED),true);
     std::lock_guard<std::mutex> lock(stateMutex);state.finished=true;state.retryable=true;
@@ -421,10 +417,12 @@ void task(void*) {
 #ifdef SIMULATOR
     orbify_sim_heap::catalogStackCredit.store(0);
 #endif
+#ifdef SIMULATOR
+    if(staticWorker.load())OrbifyRefreshAdmission::reaped();stackReleased.store(true);
+#endif
     running.store(false);  // All RAII work from runTask has unwound.
   }
 #ifdef SIMULATOR
-  stackReleased.store(true);
   vTaskDelete(nullptr);
 #else
   // The main task deletes this suspended task with the matching caps API. It
@@ -476,6 +474,7 @@ Snapshot snapshot() {
 bool busy() { return running.load(); }
 bool prepareTailnetStart() {
   std::lock_guard<std::mutex> lock(stateMutex);
+  if(OrbifyRefreshAdmission::ready()){tailnetPriority.store(false);return true;}
   tailnetPriority.store(true);
   return !running.load() && stackReleased.load();
 }
@@ -532,6 +531,7 @@ bool requestIncremental() {
 }
 std::string statusLine() {
   const auto s = snapshot();
+  if(OrbifyRefreshAdmission::preparing())return tr(STR_ORBIFY_REFRESH_PREPARING);
   if(!s.finished && fullNetwork.tunnelWaiting.load())return tr(STR_ORBIFY_CONNECTING_TAILSCALE);
   if(s.finished && s.complete)return OrbifyRefreshTime::done(s.completedAt);
   if(s.result=="Running"||(s.result.empty()&&s.active)){
@@ -548,6 +548,12 @@ std::string statusLine() {
   return s.result;
 }
 void abortConnecting(){
+  if(OrbifyRefreshAdmission::preparing()){
+    userAuthorized.store(false);terminalThisBoot.store(true);fullNetwork.cancel.store(true);
+    OrbifyRefreshAdmission::cancel();publish(tr(STR_ORBIFY_CONNECTION_PAUSED),true);
+    {std::lock_guard<std::mutex> lock(stateMutex);state.finished=true;state.retryable=true;}
+    LOG_INF("ORB","Refresh preparation aborted by Back; checkpoint retained");return;
+  }
   if(!fullNetwork.tunnelWaiting.load())return;
   connectionAborted.store(true);userAuthorized.store(false);terminalThisBoot.store(true);
   fullNetwork.cancel.store(true);tailnetWait.store(true);
@@ -559,15 +565,21 @@ void cancel() {
   cancelling.store(true);
   fresh.store(false);
   stopping.store(true);
+  OrbifyRefreshAdmission::cancel();
   incrementalRequested.store(false); terminalThisBoot.store(true);
   std::lock_guard<std::mutex> lock(stateMutex);
   Storage.remove("/.crosspoint/orbify/mirror.start");
   Storage.remove(REQUEST);
+  Storage.remove(FRESH);
   state.active = true; state.finished = true; state.paused = false;
   state.failures = 0; state.complete=false;state.completedAt=0;state.result = "Cancelled";
   if (!running.load()) { cancelling.store(false); write(RESULT, "Cancelled"); }
 }
 void freshRequest() {
+  bool saved;
+  {std::lock_guard<std::mutex> lock(stateMutex);fresh.store(true);saved=write(FRESH,"1\n");}
+  if(!saved){stopping.store(true);retryLater("cannot save refresh marker");return;}
+  OrbifyRefreshAdmission::newRequest();
   Storage.remove("/.crosspoint/orbify/mirror.start");
   userAuthorized.store(true);
   admissionWaitAt.store(0);
@@ -633,6 +645,7 @@ bool keepsParkedNetwork() {
   return state.active && !state.finished && !state.failures;
 }
 void service() {
+  OrbifyRefreshAdmission::poll();
   OrbifyHomeRefresh::service();
   checkStorageDeadline();
 #if !CROSSINK_TAILNET_TLS_PSRAM
@@ -652,7 +665,7 @@ void service() {
       if (now > 1700000000 && at > now && at-now <= 60) retryAt.store(millis()+(at-now)*1000);
       std::lock_guard<std::mutex> lock(stateMutex);
       state.active = true; state.result = read("/.crosspoint/orbify/refresh.status");
-      state.percent = strtoul(read(CHECKPOINT).c_str(),nullptr,10);
+      state.percent = Storage.exists(FRESH)?0:strtoul(read(CHECKPOINT).c_str(),nullptr,10);
       if(!userAuthorized.load() && state.result!=AUTH_PAUSE){
         state.result="Paused: refresh interrupted. Press Retry to continue";state.paused=true;state.retryable=true;state.finished=true;
         LOG_INF("ORB","Retained refresh checkpoint: idle until explicit user Retry");
@@ -709,6 +722,9 @@ void service() {
     return;
   }
   if(!userAuthorized.load())return;
+  if(requested())OrbifyRefreshAdmission::begin();
+  if(requested()&&OrbifyRefreshAdmission::failed()){terminalThisBoot.store(true);publish(MEMORY_PAUSE,true,true);std::lock_guard<std::mutex> lock(stateMutex);state.finished=true;return;}
+  if(requested()&&(!OrbifyRefreshAdmission::ready()||!OrbifyRefreshAdmission::presented()))return;
   // A foreground Home request can still be draining after Back. Never share
   // the catalog temp file or retained transport with a replacement worker.
   if(OrbifyHomeRefresh::busy()){OrbifyHomeRefresh::cancel();return;}
@@ -717,7 +733,7 @@ void service() {
 #endif
   if (fresh.load() && !requested()) write(REQUEST, "1\n");
   if (incrementalRequested.load() && !requested() && WiFi.status()!=WL_CONNECTED) return;
-  if (ESP.getFreeHeap() < OrbifyHeap::KEPT_CONNECTION_MIN_FREE) {
+  if (!OrbifyRefreshAdmission::ready() && ESP.getFreeHeap() < OrbifyHeap::KEPT_CONNECTION_MIN_FREE) {
     const auto since = admissionWaitAt.load();
     if (!since) {
       admissionWaitAt.store(millis());
@@ -745,16 +761,33 @@ void service() {
   // This task can reach flash writes (Wi-Fi PHY / Tailscale peer NVS).
   // Its stack must remain accessible with the flash/PSRAM cache disabled.
   // Library-sized JSON and indexes still use the separate PSRAM arena.
-  const auto created = xTaskCreateWithCaps(task, "orb_catalog", orbify::heap::bulkStackBytes(CROSSINK_TAILNET_TLS_PSRAM), nullptr, 1,
-#ifdef SIMULATOR
-                                           nullptr,
-#else
-                                           &taskHandle,
+  BaseType_t created;
+  staticWorker.store(OrbifyRefreshAdmission::ready());
+  if(staticWorker.load()){
+    OrbifyRefreshAdmission::workerStarting();static StaticTask_t taskStorage;
+    const auto handle=xTaskCreateStatic(task,"orb_catalog",OrbifyRefreshAdmission::stackBytes(),nullptr,1,static_cast<StackType_t*>(OrbifyRefreshAdmission::stack()),&taskStorage);
+#ifndef SIMULATOR
+    taskHandle=handle;
 #endif
-                                           MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    created=handle?pdPASS:0;
+  }else{
+    created=xTaskCreateWithCaps(task,"orb_catalog",orbify::heap::bulkStackBytes(CROSSINK_TAILNET_TLS_PSRAM),nullptr,1,
+#ifdef SIMULATOR
+      nullptr,
+#else
+      &taskHandle,
+#endif
+      MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);
+  }
   if (created != pdPASS) {
+    OrbifyRefreshAdmission::finish();OrbifyRefreshAdmission::reaped();
     stackReleased.store(true);
     running.store(false);
+    if(staticWorker.load()){
+      terminalThisBoot.store(true);publish(MEMORY_PAUSE,true,true);
+      std::lock_guard<std::mutex> lock(stateMutex);state.finished=true;
+      LOG_ERR("ORB","Reserved refresh task could not start; memory pause");return;
+    }
     publish("Waiting for memory", true);
     retryAt.store(millis()+1000);
     LOG_ERR("ORB", "Full refresh: couldn't allocate worker; waiting for memory, request retained");
