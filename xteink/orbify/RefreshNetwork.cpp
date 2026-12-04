@@ -28,6 +28,7 @@ Scope::Scope(Context& value):context(&value) {
 }
 Scope::~Scope(){std::lock_guard<std::mutex> lock(mutex);for(auto& slot:slots)if(slot.context==context)slot={};}
 bool active(){return current()!=nullptr;}
+void bufferWait(bool waiting,uint32_t elapsed){if(auto* ctx=current()){ctx->bufferWaiting.store(waiting);if(elapsed&&ctx->requestAt.load())ctx->requestAt.fetch_add(elapsed);}}
 void beginRequest(){if(auto* ctx=current())ctx->requestAt.store(millis()|1u);}
 void endRequest(){if(auto* ctx=current())ctx->requestAt.store(0);}
 void fail(Failure value){if(auto* ctx=current()){auto none=Failure::None;ctx->failure.compare_exchange_strong(none,value);}}
@@ -35,7 +36,7 @@ Failure failure(){if(auto* ctx=current())return ctx->failure.load();return Failu
 bool stopped(){
   auto* ctx=current();if(!ctx)return false;
   const auto at=ctx->requestAt.load();
-  if(at && !ctx->tunnelWaiting.load() && int32_t(millis()-at)>=10000){auto none=Failure::None;ctx->failure.compare_exchange_strong(none,Failure::Timeout);}
+  if(at && !ctx->tunnelWaiting.load() && !ctx->bufferWaiting.load() && int32_t(millis()-at)>=10000){auto none=Failure::None;ctx->failure.compare_exchange_strong(none,Failure::Timeout);}
   return ctx->cancel.load()||ctx->failure.load()!=Failure::None;
 }
 const char* message(Failure value){
@@ -72,7 +73,7 @@ bool simulateFailure(){
   const unsigned duration=wait?std::strtoul(wait,nullptr,10):1000;
   const bool session=!std::strcmp(mode,"late_session");
   if(session)tunnelWait(true);
-  const auto began=millis();while(millis()-began<duration&&!stopped())delay(10);
+  const auto now=millis();const auto began=session?tunnelStart(now,now):now;while(millis()-began<duration&&!stopped())delay(10);
   if(session){tunnelWait(false);return stopped();}
   if(!std::strcmp(mode,"no_session"))fail(Failure::Tunnel);
   else if(!std::strcmp(mode,"dns"))fail(Failure::Dns);

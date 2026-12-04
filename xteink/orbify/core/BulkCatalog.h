@@ -7,6 +7,7 @@
 #include <functional>
 #include <string>
 #include <vector>
+#include <map>
 
 namespace orbify::bulk {
 // New readers accept the old layout; older firmware must ignore packed catalogs.
@@ -28,6 +29,12 @@ struct Files {
   virtual bool exists(const std::string& path) = 0;
   virtual bool room(size_t) { return true; }
   virtual uint32_t now() const { return 0; }
+  virtual uintptr_t thread() const {return 0;}
+  virtual bool parentExists(const std::string&) {return true;}
+  virtual bool beginBatch(){return true;}
+  virtual bool endBatch(){return true;}
+  virtual void abortBatch(){}
+  virtual bool readRange(const std::string& p,void* out,size_t offset,size_t n){std::string body;if(!read(p,body)||offset>body.size()||n>body.size()-offset)return false;if(n)memcpy(out,body.data()+offset,n);return true;}
   virtual bool readJson(const std::string& path, JsonDocument& out) {
     std::string body; return read(path,body) && !deserializeJson(out,body);
   }
@@ -53,6 +60,7 @@ struct Files {
     return write(path,std::string(static_cast<const char*>(data),length));
   }
 };
+__attribute__((noinline)) bool readJsonRange(Files&,const std::string&,uint32_t,uint32_t,JsonDocument&);
 // Numeric catalog indexes may outgrow internal SRAM; the firmware adapter supplies
 // a PSRAM allocator. Rich JSON is always one page or one requested window.
 template<class T> struct IndexAllocator {
@@ -70,6 +78,8 @@ using Ids = std::vector<int64_t, IndexAllocator<int64_t>>;
 struct ManifestEntry { int64_t id;uint64_t page;uint32_t offset,length; };
 using ManifestIndex=std::vector<ManifestEntry,IndexAllocator<ManifestEntry>>;
 struct Stats {
+  enum Phase {Manifest,ManifestIndex,Lists,Index,Publish};
+  Phase phase=Manifest;uint64_t stepDone=0,stepTotal=0;
   uint64_t requests = 0, bytes = 0, seriesRequests = 0, rows = 0;
   size_t peakPageBytes = 0, peakJsonBytes = 0;
   size_t listsDone = 0, listsTotal = 29, booksSaved = 0;
@@ -101,7 +111,12 @@ class Catalog {
   std::function<void(unsigned)> progress;
   unsigned shown = 0;
   bool manualRun = true;
-  Ids ids;
+  Ids ids,hydratedIds;
+  std::vector<uint8_t,IndexAllocator<uint8_t>> hydrated;
+  using MemberKey=std::basic_string<char,std::char_traits<char>,IndexAllocator<char>>;
+  using Memberships=std::map<MemberKey,Ids,std::less<MemberKey>,IndexAllocator<std::pair<const MemberKey,Ids>>>;
+  Memberships collected;bool collecting=false;
+  bool flushMembers();
   ManifestIndex manifestIndex,previousIndex;
   std::string indexedGeneration,previousIndexedGeneration;
   bool manifestBook(int64_t id,JsonDocument& out,const std::string& gen="");
@@ -120,6 +135,7 @@ class Catalog {
   bool sources();
   bool derive();
   bool secondary();
+  bool copyContexts(const std::string& key,const Ids& values);
   bool seriesNames();
   bool indexes();
   bool members(const std::string& key, int64_t id);

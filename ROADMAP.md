@@ -1,5 +1,7 @@
 # Roadmap
 
+- Make the 0.11 10k-book firmware Full refresh show step progress, batch catalog writes and recover idle connections/transient memory pressure (X4 Pro/X4; shared transport on X3; Android unchanged; building, device-test repair requested 2026-12-04).
+
 - Reserve Full refresh memory before networking on X4 Pro, X4 Classic and X3, with a single persisted clean-heap restart and an explicit memory failure (building; user-approved design 2026-12-03; Android companion unchanged).
 
 - Tailscale startup reclaims catalog RAM, disconnected tailnet refreshes resume their saved journal, and connected transfers fit the build-967 reserve (X4 Pro, X4; shared X3 admission; Android companion unchanged; building, maintainer-requested repair).

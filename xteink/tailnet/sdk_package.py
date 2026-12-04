@@ -13,7 +13,7 @@ def patch(root):
     p=Path(root)/"freeink-sdk/libs/network/SecureNet/include/SecureHttpClient.h"
     s=p.read_text()
     if "BookSync bulk body buffer" in s:
-        patch_bulk_headers(p);return
+        patch_bulk_headers(p);patch_reuse_and_pressure(root);return
     anchor="  void setTimeout(uint32_t ms) { _timeoutMs = ms; }"
     if anchor not in s or s.count("    uint8_t buf[READ_CHUNK];")!=2:
         raise RuntimeError("SDK body-buffer anchors changed")
@@ -33,6 +33,7 @@ def patch(root):
     s=s.replace("  static constexpr size_t READ_CHUNK = 2048;","  uint8_t* _bodyData=nullptr;\n  size_t _bodySize=0;\n  static constexpr size_t READ_CHUNK = 2048;")
     p.write_text(s)
     patch_bulk_headers(p)
+    patch_reuse_and_pressure(root)
 
 def patch_bulk_headers(p):
     s=p.read_text()
@@ -198,6 +199,32 @@ def patch_refresh_fragment(root):
     if s.count(anchor)!=1:raise RuntimeError("SDK fragment anchor changed")
     s='extern "C" bool booksync_refresh_reserved() __attribute__((weak));\n'+s
     s=s.replace(anchor,anchor+'\n// BookSync refresh MFL: request 2 KiB records; all record storage is prepaid.\n#ifdef HAVE_MAX_FRAGMENT\n  if(booksync_refresh_reserved && booksync_refresh_reserved())wolfSSL_UseMaxFragment(ssl,WOLFSSL_MFL_2_11);\n#endif')
+    p.write_text(s)
+
+
+def patch_reuse_and_pressure(root):
+    p=Path(root)/"freeink-sdk/libs/network/SecureNet/include/SecureHttpClient.h"
+    s=p.read_text()
+    if 'BookSync request header text' not in s:
+        field='std::vector<std::string,BookSyncPacketAllocator<std::string>> _headers;'
+        line='    std::string line;\n    line.reserve(name.size() + value.size() + 4);'
+        if s.count(field)!=1 or s.count(line)!=1 or s.count('for (const std::string& h : _headers)')!=2:
+            raise RuntimeError("SDK request header text anchors changed")
+        s=s.replace(field,'// BookSync request header text: retained request values are CPU-owned too.\n  std::vector<BookSyncPacketString,BookSyncPacketAllocator<BookSyncPacketString>> _headers;')
+        s=s.replace(line,line.replace('std::string','BookSyncPacketString'))
+        s=s.replace('line.append(name).append(": ").append(value).append("\\r\\n");','line.append(name.data(),name.size()).append(": ").append(value.data(),value.size()).append("\\r\\n");')
+        s=s.replace('for (const std::string& h : _headers)','for (const auto& h : _headers)')
+    s=s.replace('for (int attempt = 0; attempt < (booksync_http_budget_ms && booksync_http_budget_ms()?1:2); ++attempt) {','for (int attempt = 0; attempt < 2; ++attempt) {')
+    anchor='      if (!readHeaderLine(*_conn, line, headerDeadline, headerBytes, skipped, false, shouldAbort)) {\n        closeConnection();\n        if (reusing && attempt == 0 && !_aborted) continue;'
+    replacement=anchor.replace('if (reusing && attempt == 0 && !_aborted)', 'if (reusing && attempt == 0 && headerBytes == 0 && !_aborted)')
+    if anchor in s:s=s.replace(anchor,replacement)
+    elif replacement not in s:raise RuntimeError("SDK stale-socket header anchor changed")
+    if 'BookSync read back-pressure' not in s:
+        s='#include <cstdint>\n#include <cstddef>\nextern "C" uint32_t booksync_http_read_wait(size_t) __attribute__((weak));\n'+s
+        for anchor in ('      const size_t want = remaining < capacity ? remaining : capacity;', '      const int n = c.read(buf, capacity);'):
+            if s.count(anchor)!=1:raise RuntimeError("SDK body pressure anchor changed")
+            s=s.replace(anchor,'      // BookSync read back-pressure: keep the live connection and stop draining TCP.\n      if (_bodyData && booksync_http_read_wait) {\n        const uint32_t waited=booksync_http_read_wait(_downloaded);\n        if (waited==UINT32_MAX) return false;\n        deadline+=waited;\n      }\n'+anchor)
+    if not s.startswith("#include <cstdint>"):s="#include <cstdint>\n#include <cstddef>\n"+s
     p.write_text(s)
 
 

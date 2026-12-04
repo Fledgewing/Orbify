@@ -25,6 +25,7 @@
 #include "RefreshRunner.h"
 #include "HeapFloor.h"
 #include "core/BulkCatalog.h"
+#include "core/PageJournal.h"
 #include "core/BufferedSink.h"
 #include "network/BookOrbitCatalogClient.h"
 namespace OrbifyBulk {
@@ -75,7 +76,17 @@ class StorageStep {
   ~StorageStep() { if(owned)OrbifyMirror::endCatalogStorage(); }
 };
 class SdFiles final:public orbify::bulk::Files {
+  uint64_t freeSnapshot=0,diskSnapshot=0,cacheSnapshot=0,fixedBytes=0;uint32_t budgetAt=0;bool haveBudget=false;
+  HalFile readFile;std::string readPath;std::mutex readMutex;
  public:
+  bool parentExists(const std::string& p)override{return Storage.exists(path(p).c_str());}
+  uintptr_t thread()const override{return reinterpret_cast<uintptr_t>(xTaskGetCurrentTaskHandle());}
+  void closeRead(){std::lock_guard<std::mutex> lock(readMutex);readFile.close();std::string{}.swap(readPath);}
+  void resetBudget(){haveBudget=false;closeRead();}
+  bool readRange(const std::string& p,void* out,size_t offset,size_t n)override{
+    StorageStep step("catalog page read");std::lock_guard<std::mutex> lock(readMutex);const auto file=path(p);if(readPath!=file||!readFile){readFile.close();if(!Storage.openFileForRead("ORBB",file,readFile))return false;readPath=file;}
+    return offset<=readFile.fileSize()&&n<=readFile.fileSize()-offset&&readFile.seekSet(offset)&&(!n||readFile.read(out,n)==int(n));
+  }
   uint32_t now() const override {const auto t=std::time(nullptr);return t>1700000000?static_cast<uint32_t>(t):0;}
   bool room(size_t n) override {
     return heap_caps_get_free_size(MALLOC_CAP_SPIRAM)>n+1024*1024 &&
@@ -111,17 +122,10 @@ class SdFiles final:public orbify::bulk::Files {
     if(size(p)>16*1024)return false;
     return Storage.readFileToString("ORBB",path(p),16*1024,out);
   }
-  bool readJson(const std::string& p,JsonDocument& out) override {
-    StorageStep step("catalog JSON read");
-    if(!exists(p))return false;HalFile file;if(!Storage.openFileForRead("ORBB",path(p),file))return false;
-    return !deserializeJson(out,file)&&!out.overflowed();
-  }
-  bool readIds(const std::string& p,void* out,size_t length) override {
-    StorageStep step("catalog index read");
-    if(!exists(p))return false;HalFile file;if(!Storage.openFileForRead("ORBB",path(p),file)||file.fileSize()!=length)return false;
-    return !length||file.read(out,length)==static_cast<int>(length);
-  }
-  bool put(const std::string& p,size_t length,const std::function<bool(HalFile&)>& body) {
+  // Journal reads use readRange/readRow; only small physical markers use read().
+  bool readJson(const std::string&,JsonDocument&) override {return false;}
+  bool readIds(const std::string&,void*,size_t) override {return false;}
+  bool put(const std::string& p,const void* data,size_t length) {
     StorageStep step("catalog write budget");
     step.stage("catalog write budget");
     if(OrbifyMirror::cancelCatalogRequest())return false;
@@ -132,11 +136,18 @@ class SdFiles final:public orbify::bulk::Files {
       OrbifyCache::setStorageStop(orbify::mirror::Stop::SdFull);return false;
     }
 #endif
-    if(!OrbifyCache::roomForReply()||OrbifyMirror::cancelCatalogRequest())return false;
+    if(!haveBudget||millis()-budgetAt>=30000){
+      const auto total=Storage.totalBytes(),taken=Storage.usedBytes();freeSnapshot=total>taken?total-taken:0;
+      diskSnapshot=diskBytes.load();cacheSnapshot=OrbifyCache::bytesOnSd();
+      if(!haveBudget)fixedBytes=treeBytes("/.crosspoint/bookorbit_home")+treeBytes("/.crosspoint/orbify_sleep");
+      budgetAt=millis();haveBudget=true;
+    }
     const uint64_t limit=OrbifySettings::storageBytes();
-    const auto used=OrbifyCache::bytesOnSd();const auto total=Storage.totalBytes(),taken=Storage.usedBytes();
+    const auto used=OrbifyCache::bytesOnSd()+diskBytes.load()+fixedBytes;
+    const auto delta=(diskBytes.load()>diskSnapshot?diskBytes.load()-diskSnapshot:0)+(OrbifyCache::bytesOnSd()>cacheSnapshot?OrbifyCache::bytesOnSd()-cacheSnapshot:0);
+    const auto available=freeSnapshot>delta?freeSnapshot-delta:0;
     if(OrbifyMirror::cancelCatalogRequest())return false;
-    const auto budget=orbify::mirror::budget(used,0,length+4096,limit,total>taken?total-taken:0);
+    const auto budget=orbify::mirror::budget(used,0,length+4096,limit,available);
     if(budget!=orbify::mirror::Stop::None){OrbifyCache::setStorageStop(budget);return false;}
     step.stage("catalog file open");
     const auto file=path(p),tmp=file+".tmp",bak=file+".bak";const auto parent=file.substr(0,file.find_last_of('/'));
@@ -153,7 +164,10 @@ class SdFiles final:public orbify::bulk::Files {
       return false;
     }
 #endif
-    const bool written=body(f);
+#ifdef SIMULATOR
+    if(const char* ms=std::getenv("ORBIFY_SIM_SD_SYNC_MS"))delay(strtoul(ms,nullptr,10));
+#endif
+    const bool written=!length||f.write(data,length)==length;
     if(OrbifyMirror::cancelCatalogRequest()){f.close();Storage.remove(tmp.c_str());return false;}
     step.stage("catalog file sync");
     const bool ok=written&&f.sync();f.close();if(!ok){Storage.remove(tmp.c_str());return false;}
@@ -169,40 +183,28 @@ class SdFiles final:public orbify::bulk::Files {
   }
   bool write(const std::string& p,const std::string& s) override {return writeBytes(p,s.data(),s.size());}
   bool writeBytes(const std::string& p,const void* data,size_t length) override {
-    return put(p,length,[&](HalFile& f){return !length||f.write(data,length)==length;});
-  }
-  bool writeJson(const std::string& p,JsonVariantConst value) override {
-    StorageStep step("catalog JSON sizing");
-    const size_t length=measureJson(value);return put(p,length,[&](HalFile& f){return serializeJson(value,f)==length;});
-  }
-  bool writeRows(const std::string& p,JsonArrayConst rows) override {
-    struct Scratch {uint8_t* data=static_cast<uint8_t*>(heap_caps_malloc(4096,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT));~Scratch(){heap_caps_free(data);}} scratch;
-    if(!scratch.data){OrbifyHeap::noteBulkMemoryFailure();return false;}
-    size_t length=0;for(JsonVariantConst row:rows)length+=measureJson(row)+1;
-    const auto began=millis();
-    const bool ok=put(p,length,[&](HalFile& file){
-      orbify::bulk::BufferedSink<HalFile> output(file,scratch.data,4096);
-      for(JsonVariantConst row:rows){
-        if(OrbifyMirror::cancelCatalogRequest())return false;
-        if(serializeJson(row,output)!=measureJson(row)||output.write(uint8_t('\n'))!=1)return false;
+#ifdef SIMULATOR
+      const char marker[]="/manifest/pages/";const auto* bytes=static_cast<const char*>(data);
+      if(p.find("page-journal/")==0&&length&&std::search(bytes,bytes+length,marker,marker+sizeof(marker)-1)!=bytes+length){
+        StorageStep step("catalog serialization");
+        if(const char* ms=std::getenv("ORBIFY_SIM_MANIFEST_WRITE_MS"))delay(strtoul(ms,nullptr,10));
+        if(std::getenv("ORBIFY_SIM_BLOCK_MANIFEST_WRITE")){LOG_INF("ORB","SIMRESOURCE manifest write blocked after first HTTP page");while(!OrbifyMirror::cancelCatalogRequest())delay(10);return false;}
       }
-      return output.flush();
-    });
-    LOG_INF("ORB","Manifest page save: rows=%u bytes=%u elapsedMs=%lu durableFiles=1",unsigned(rows.size()),unsigned(length),millis()-began);
-    return ok;
+#endif
+    return put(p,data,length);
   }
+
+  // Logical JSON/row writes are serialized by PageJournal into one segment.
+  // This physical backend accepts only the resulting byte stream.
+  bool writeJson(const std::string&,JsonVariantConst) override {return false;}
+  bool writeRows(const std::string&,JsonArrayConst) override {return false;}
   bool readRow(const std::string& p,uint32_t offset,uint32_t length,JsonDocument& out) override {
-    StorageStep step("catalog packed row read");
-    HalFile file;if(!Storage.openFileForRead("ORBB",path(p),file)||offset>file.fileSize()||length>file.fileSize()-offset||!file.seekSet(offset))return false;
-    struct Reader {
-      HalFile& file;size_t left;
-      int read(){if(!left)return -1;--left;return file.read();}
-      size_t readBytes(char* buffer,size_t n){n=std::min(n,left);const int got=file.read(buffer,n);if(got>0)left-=got;return got>0?got:0;}
-    } reader{file,length};
-    return !deserializeJson(out,reader)&&!out.overflowed();
+    return orbify::bulk::readJsonRange(*this,p,offset,length,out);
   }
+
   bool erase(const std::string& p) override {
     StorageStep step("catalog cleanup");
+    {std::lock_guard<std::mutex> lock(readMutex);readFile.close();readPath.clear();}
     const auto file=path(p);if(!Storage.exists(file.c_str()))return true;
     HalFile f=Storage.open(file.c_str());const bool directory=f.isDirectory();f.close();
     const auto old=treeBytes(file);if(OrbifyMirror::cancelCatalogRequest())return false;
@@ -210,7 +212,8 @@ class SdFiles final:public orbify::bulk::Files {
     if(ok)diskBytes.fetch_sub(std::min<uint64_t>(diskBytes.load(),old));return ok;
   }
 };
-SdFiles files;
+SdFiles rawFiles;
+orbify::bulk::PageJournal files(rawFiles,OrbifyHeap::jsonAllocator());
 }
 uint64_t bytes(){
   if(!diskKnown.exchange(true)) {
@@ -234,18 +237,23 @@ bool refresh(bool fresh,bool (*cancelled)(),const std::function<void(unsigned)>&
   { StorageStep step("catalog storage inventory"); inventory=treeBytes(DIR); }
   if(cancelled())return false;
   diskBytes.store(inventory);diskKnown.store(true);
+  rawFiles.resetBudget();
   Arena arena;orbify::bulk::Catalog catalog(files,&arena);
   unsigned long rowLogAt=millis();
-  uint64_t loggedRows=0;
+  uint64_t loggedRows=0;unsigned loggedPhase=~0u;
   catalog.observe=[&](const orbify::bulk::Stats& s){
     OrbifyMirror::catalogProgress(s.listsDone,s.listsTotal,s.booksSaved);
-    if(s.rows!=loggedRows && millis()-rowLogAt>=5000) {
+    OrbifyMirror::catalogStep(s.phase,s.stepDone,s.stepTotal);
+    if(loggedPhase!=unsigned(s.phase)){LOG_INF("ORB","Catalog phase=%u done=%llu total=%llu",unsigned(s.phase),static_cast<unsigned long long>(s.stepDone),static_cast<unsigned long long>(s.stepTotal));loggedPhase=s.phase;}
+    if(s.rows!=loggedRows && (millis()-rowLogAt>=5000 || s.phase==orbify::bulk::Stats::ManifestIndex)) {
       LOG_INF("ORB","Bulk manifest saved: rows=%llu",static_cast<unsigned long long>(s.rows));
       rowLogAt=millis();loggedRows=s.rows;
     }
   };
   const auto start=millis();
-  const bool ok=catalog.refresh(owner(),[&](const std::string& path,JsonDocument& out){
+  bool ok=catalog.refresh(owner(),[&](const std::string& path,JsonDocument& out){
+    // The cached SD handle is useful within a page, not while TLS is reading.
+    rawFiles.closeRead();
     if(!OrbifyHeap::roomForBulk())return false;
 #ifdef SIMULATOR
     // The simulator omits Tailscale. Inject its synchronous resolver-side
@@ -256,11 +264,19 @@ bool refresh(bool fresh,bool (*cancelled)(),const std::function<void(unsigned)>&
     fetching.store(xTaskGetCurrentTaskHandle());
     const bool result=BookOrbitCatalogClient::fetchBulk(path+(path.find("/manifest?")!=std::string::npos?"&deviceId="+orbify::bulk::encode(BookOrbitSyncClient::deviceId()):""),out);
     fetching.store(nullptr);OrbifyHeap::logHeap("after bulk HTTP and JSON");return result;
-  },[&]{if(heap_caps_get_free_size(MALLOC_CAP_SPIRAM)<1024*1024)OrbifyHeap::noteBulkMemoryFailure();return cancelled()||OrbifyHeap::bulkMemoryBlocked();},progress,fresh,manual);
+  },[&]{if(heap_caps_get_free_size(MALLOC_CAP_SPIRAM)<1024*1024)OrbifyHeap::noteBulkMemoryFailure();return cancelled()||OrbifyHeap::bulkMemoryBlocked();},[&](unsigned p){progress(std::min(99u,p));},fresh,manual);
+  if(ok){
+    StorageStep step("catalog page consolidation");
+    LOG_INF("ORB","Catalog consolidation started");const auto began=millis();
+    ok=files.consolidate(cancelled,[](size_t done,size_t total){OrbifyMirror::catalogStep(4,done,total);});
+    LOG_INF("ORB","Catalog consolidation finished: ok=%d elapsedMs=%lu",ok,millis()-began);
+  }
   LOG_INF("ORB","Bulk catalog: ok=%d requests=%llu secondaryRequests=%llu bytes=%llu elapsedMs=%lu rows=%llu psramPeakBytes=%u bytesOnSD=%llu result=%s",ok,
     static_cast<unsigned long long>(catalog.stats.requests),static_cast<unsigned long long>(catalog.stats.seriesRequests),
     static_cast<unsigned long long>(catalog.stats.bytes),millis()-start,static_cast<unsigned long long>(catalog.stats.rows),
     static_cast<unsigned>(arena.peak),static_cast<unsigned long long>(bytes()),catalog.error.c_str());
+  if(!ok&&!cancelled()&&!OrbifyHeap::bulkMemoryBlocked()&&catalog.error!="network")OrbifyCache::setStorageStop(orbify::mirror::Stop::Io);
+  if(ok)progress(100);
   HalFile usage;if(Storage.openFileForWrite("ORBB",std::string(DIR)+"/usage",usage)) {
     const auto count=std::to_string(bytes());usage.write(count.data(),count.size());usage.sync();
   }
@@ -301,7 +317,7 @@ bool detailCurrent(const std::string& url,const std::string& path) {
 void patch(int64_t id,JsonObjectConst fields) {
   Arena arena;orbify::bulk::Catalog catalog(files,&arena);catalog.patch(id,fields);
 }
-void dropAll(){files.erase("bulk/");diskBytes.store(treeBytes(DIR));}
+void dropAll(){rawFiles.resetBudget();files.reset();rawFiles.erase("");diskBytes.store(0);}
 }  // namespace OrbifyBulk
 #endif
 #endif

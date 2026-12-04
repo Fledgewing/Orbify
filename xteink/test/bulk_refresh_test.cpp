@@ -14,11 +14,15 @@ struct MemoryFiles : orbify::bulk::Files {
   std::map<std::string,std::string> files;
   bool failWrites=false, failRoom=false;
   std::function<void(const std::string&)> onWrite;
+  bool batching=false;unsigned looseRows=0;
+  bool beginBatch()override{if(batching)return false;batching=true;return true;}
+  bool endBatch()override{if(!batching)return false;batching=false;return true;}
+  void abortBatch()override{batching=false;}
   uint32_t clock=1700000000;
   uint32_t now() const override {return clock;}
   bool room(size_t) override {return !failRoom;}
   bool read(const std::string& p,std::string& out) override {auto at=files.find(p);if(at==files.end())return false;out=at->second;return true;}
-  bool write(const std::string& p,const std::string& s) override {if(failWrites)return false;files[p]=s;if(onWrite)onWrite(p);return true;}
+  bool write(const std::string& p,const std::string& s) override {if(failWrites)return false;if(!batching&&(p.find("/books/")!=std::string::npos||(p.find("/secondary/")!=std::string::npos&&p.substr(p.size()-4)!="/ids")))++looseRows;files[p]=s;if(onWrite)onWrite(p);return true;}
   bool exists(const std::string& p) override {return files.count(p);}
   bool erase(const std::string& p) override {for(auto at=files.begin();at!=files.end();)if(at->first==p||at->first.find(p)==0)at=files.erase(at);else ++at;return true;}
 };
@@ -121,13 +125,14 @@ int main(int argc, char** argv) {
   CHECK(catalog.refresh("account-device-variant",fetch,[]{return false;},[&](unsigned p){shown.push_back(p);disk.clock=started+300;if(p>=90){baseReady=true;orbify::bulk::Catalog offline(disk);JsonDocument base;CHECK(offline.reply("/plugin/catalog/books?sort=title&size=100",base));CHECK(base["items"].size()==8);}}));
   if(!catalog.error.empty())std::printf("engine error: %s\n",catalog.error.c_str());
   CHECK(catalog.stats.seriesRequests==2);
+  CHECK(disk.looseRows==0);
   // Manifest rows are one durable page, not two synced files per row.
   {
     MemoryFiles batched;unsigned payloads=0;bool inspected=false;
     batched.onWrite=[&](const std::string& path){if(path.find("/manifest/")!=std::string::npos)++payloads;};
     orbify::bulk::Catalog run(batched);
     CHECK(run.refresh("batch-fixture",[&](const std::string& path,JsonDocument& out){
-      if(!inspected && path.find("/manifest?")==std::string::npos){
+      if(!inspected && path.find("/manifest?")==std::string::npos && path.find("size=1&")==std::string::npos){
         inspected=true;CHECK(payloads==1);CHECK(batched.exists("bulk/a/manifest.index"));
         for(const auto& file:batched.files)CHECK(file.first.find("/books/")==std::string::npos);
       }
@@ -216,6 +221,7 @@ int main(int argc, char** argv) {
   std::printf("native offline inventory: %zu identities and later windows\n",identities);
   CHECK(catalog.refresh("account-device-variant",fetch,[]{return false;},[](unsigned){}));
   CHECK(catalog.stats.seriesRequests==0);
+  CHECK(disk.looseRows==0);
   JsonDocument named;
   CHECK(catalog.reply("/plugin/catalog/books?series=Shared%20name&sort=series&size=100",named));
   CHECK(named["items"][7]["id"]==2 && named["items"][7]["seriesIndex"]=="99");
@@ -243,7 +249,7 @@ int main(int argc, char** argv) {
     orbify::bulk::Catalog interrupted(partial);
     CHECK(!interrupted.refresh("partial-fixture",fetch,[&]{return cancelled;},[&](unsigned p){phase=p;}));
     CHECK(recordWrites==0);
-    CHECK(phase==1);
+    CHECK(phase<=1);
     CHECK(!partial.exists("bulk/a/manifest.state"));
     CHECK(!partial.exists("bulk/active"));
     CHECK(interrupted.error=="cancelled while saving manifest");

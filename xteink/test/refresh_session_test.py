@@ -13,7 +13,7 @@ def run(bulk,script,action=None):
   d=Path(directory);card=SdCard(d,'http://'+socket.gethostbyname('localhost')+':'+str(server.server_address[1]),{'username':secrets.token_hex(16),'password':secrets.token_hex(16)})
   folder=card.crosspoint/'orbify';folder.mkdir()
   if bulk:(folder/'mirror.request').write_text('1\n')
-  env=dict(os.environ,SDL_VIDEODRIVER='dummy',SDL_RENDER_DRIVER='software',CROSSPOINT_SIM_SILENT_REBOOT_MAGIC=str(SILENT_REBOOT_MAGIC),CROSSPOINT_SIM_SILENT_REBOOT_TARGET='36',CROSSPOINT_SIM_SILENT_REBOOT_PAYLOAD='0',ORBIFY_SIM_PROFILE_BUDGET='x4-pro',CROSSINK_SIMULATOR_DEFAULT_PSRAM_THRESHOLD='4096',CROSSINK_SIMULATOR_PSRAM_TOTAL='8388608',CROSSINK_SIMULATOR_PSRAM_FREE='7554224',CROSSINK_SIMULATOR_PSRAM_LARGEST='7380444',ORBIFY_SIM_REFRESH_FAILURE='late_session',ORBIFY_SIM_REFRESH_CONNECT_MS='12000',CROSSPOINT_SIM_INPUT_SCRIPT=script)
+  env=dict(os.environ,SDL_VIDEODRIVER='dummy',SDL_RENDER_DRIVER='software',CROSSPOINT_SIM_SILENT_REBOOT_MAGIC=str(SILENT_REBOOT_MAGIC),CROSSPOINT_SIM_SILENT_REBOOT_TARGET='36',CROSSPOINT_SIM_SILENT_REBOOT_PAYLOAD='0',ORBIFY_SIM_PROFILE_BUDGET='x4-pro',CROSSINK_SIMULATOR_DEFAULT_PSRAM_THRESHOLD='4096',CROSSINK_SIMULATOR_PSRAM_TOTAL='8388608',CROSSINK_SIMULATOR_PSRAM_FREE='7554224',CROSSINK_SIMULATOR_PSRAM_LARGEST='7380444',ORBIFY_SIM_REFRESH_FAILURE='late_session',ORBIFY_SIM_REFRESH_CONNECT_MS='12000',CROSSPOINT_SIM_INPUT_SCRIPT=script,ORBIFY_SIM_REBOOT_SCRIPTS="2000:QUIT")
   began=time.monotonic();proc=subprocess.run([str(program)],cwd=d,env=env,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=24)
   text=proc.stdout.decode(errors='replace');server.shutdown()
   assert proc.returncode==0 and not server.failed,'simulator failed; raw output suppressed'

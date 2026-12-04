@@ -50,9 +50,11 @@ def run(program,script,waiting=True,completed=None,offset=48,known=False,start_o
         output=raw.decode(errors='replace');assert proc.returncode==0 and not server.failed,'simulator failed (raw output suppressed)'
         if check_unknown:
             assert 'Refresh counts:' not in output,'unknown total rendered placeholder counts'
-            # Below the waiting status/explanation: the old empty bar and 0%
-            # occupied this band. Keep the real rendered frame blank here.
-            assert dark_pixels((Path(directory)/'waiting.bmp').read_bytes(),20,265,430,60)==0,'unknown total rendered an empty progress bar'
+            # A wrapped phase title can move the explanation into this band.
+            # Detect the bar's long horizontal rule, rather than forbidding text.
+            image=(Path(directory)/'waiting.bmp').read_bytes()
+            assert all(dark_pixels(image,42,y,396,1)<380 for y in range(240,330)),'unknown total rendered an empty progress bar'
+
         result=(folder/'walk.result').read_text() if(folder/'walk.result').exists() else ''
         retained=(folder/'mirror.request').exists();attempts=server.attempts;server.shutdown()
         if start_over:assert not (folder/'walk.state').exists() or (folder/'walk.state').read_text()!='37','Start over retained the old checkpoint'

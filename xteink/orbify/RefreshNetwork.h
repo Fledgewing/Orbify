@@ -5,7 +5,7 @@
 namespace OrbifyRefreshNetwork {
 enum class Failure : unsigned { None, Dns, Tls, Connect, Tunnel, Timeout, Auth, Response, Busy, Memory };
 struct Context {
-  std::atomic<bool> cancel{false},tunnelWaiting{false},tunnelStarted{false};
+  std::atomic<bool> cancel{false},bufferWaiting{false},tunnelWaiting{false},tunnelStarted{false};
   std::atomic<Failure> failure{Failure::None};
   std::atomic<uint32_t> requestAt{0},tunnelAt{0};
 };
@@ -20,6 +20,7 @@ class Scope {
 bool active();
 bool stopped();
 void beginRequest();
+void bufferWait(bool waiting,uint32_t elapsed=0);
 void endRequest();
 void fail(Failure value);
 Failure failure();

@@ -18,8 +18,8 @@ for floor in (7924,5552,3500):
    user=secrets.token_hex(16);password=secrets.token_hex(16)
    url='https://'+socket.gethostbyname('localhost')+':'+str(server.server_address[1])
    card=SdCard(d,url,{'username':user,'password':password});folder=card.crosspoint/'orbify';folder.mkdir();(folder/'mirror.request').write_text('1\n')
-   env=dict(os.environ,SDL_VIDEODRIVER='dummy',SDL_RENDER_DRIVER='software',CROSSPOINT_SIM_SILENT_REBOOT_MAGIC=str(SILENT_REBOOT_MAGIC),CROSSPOINT_SIM_SILENT_REBOOT_TARGET='36',CROSSPOINT_SIM_SILENT_REBOOT_PAYLOAD='0',ORBIFY_SIM_PROFILE_BUDGET='x4-pro',CROSSINK_SIMULATOR_DEFAULT_PSRAM_THRESHOLD='4096',CROSSINK_SIMULATOR_PSRAM_TOTAL='8388608',CROSSINK_SIMULATOR_PSRAM_FREE='7554224',CROSSINK_SIMULATOR_PSRAM_LARGEST='7380444',ORBIFY_SIM_HEAP='w0:16936/7156',ORBIFY_SIM_CONNECTED_LOAD='measured',ORBIFY_SIM_POST_TLS_HEAP=str(floor)+'/2292',CROSSPOINT_SIM_INPUT_SCRIPT='14000:QUIT')
-   proc=subprocess.run([str(program)],cwd=d,env=env,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=22)
+   env=dict(os.environ,SDL_VIDEODRIVER='dummy',SDL_RENDER_DRIVER='software',CROSSPOINT_SIM_SILENT_REBOOT_MAGIC=str(SILENT_REBOOT_MAGIC),CROSSPOINT_SIM_SILENT_REBOOT_TARGET='36',CROSSPOINT_SIM_SILENT_REBOOT_PAYLOAD='0',ORBIFY_SIM_PROFILE_BUDGET='x4-pro',CROSSINK_SIMULATOR_DEFAULT_PSRAM_THRESHOLD='4096',CROSSINK_SIMULATOR_PSRAM_TOTAL='8388608',CROSSINK_SIMULATOR_PSRAM_FREE='7554224',CROSSINK_SIMULATOR_PSRAM_LARGEST='7380444',ORBIFY_SIM_HEAP='w0:16936/7156',ORBIFY_SIM_CONNECTED_LOAD='measured',ORBIFY_SIM_POST_TLS_HEAP=str(floor)+'/2292',CROSSPOINT_SIM_INPUT_SCRIPT='14000:QUIT' if floor>=4096 else '36000:QUIT')
+   proc=subprocess.run([str(program)],cwd=d,env=env,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=22 if floor>=4096 else 44)
    text=proc.stdout.decode(errors='replace');server.shutdown()
    assert proc.returncode==0 and (floor==3500 or not server.failed),'simulator failed; code='+str(proc.returncode)+'; memory pause='+str('Paused: not enough working memory' in text)+'; raw output suppressed'
    assert 'SIMNETWORK post TLS free='+str(floor)+' largest=2292' in text,'post-TLS fragmentation was not exercised'

@@ -6,6 +6,7 @@
 #include "RefreshNetwork.h"
 #include "RefreshTime.h"
 #include "core/RefreshStatus.h"
+#include "core/StepRate.h"
 #include "core/HeapBudget.h"
 #include "core/TunnelWindow.h"
 #if CROSSINK_TAILNET_ORBIFY_MIRROR
@@ -48,6 +49,7 @@ constexpr const char* RESULT = "/.crosspoint/orbify/walk.result";
 constexpr const char* REQUEST = "/.crosspoint/orbify/mirror.request";
 constexpr const char* FRESH = "/.crosspoint/orbify/refresh.fresh";
 std::atomic<bool> staticWorker{false};
+orbify::refresh::StepRate stepRate;
 std::atomic<bool> connectionAborted{false};
 std::atomic<bool> running{false}, stopping{false}, fresh{false}, sleeping{false}, terminalThisBoot{false};
 std::atomic<bool> authRejected{false}, userAuthorized{false}, resumeIntent{false};
@@ -266,6 +268,7 @@ void runTask() {
   storageTimedOut.store(false);
   requestCount.store(0);
   { std::lock_guard<std::mutex> lock(stateMutex);
+    stepRate={};state.etaMinutes=0;
     state.active = requested(); state.finished = false;
     state.percent = std::max(state.percent, static_cast<unsigned>(strtoul(read(CHECKPOINT).c_str(),nullptr,10)));
   }
@@ -503,6 +506,10 @@ void catalogAuthFailed() { authRejected.store(true); }
 void countCatalogRequest() {
   if (xTaskGetCurrentTaskHandle() == workerTask.load()) ++requestCount;
 }
+void catalogStep(unsigned phase,uint64_t done,uint64_t total){
+ std::lock_guard<std::mutex> lock(stateMutex);
+ stepRate.sample(phase,done,total,millis());state.phase=phase;state.stepDone=done;state.stepTotal=total;state.etaMinutes=stepRate.estimate;
+}
 void catalogProgress(size_t done, size_t total, size_t books) {
   std::lock_guard<std::mutex> lock(stateMutex);
   state.done=done;state.total=total;state.books=books;
@@ -535,12 +542,11 @@ std::string statusLine() {
   if(!s.finished && fullNetwork.tunnelWaiting.load())return tr(STR_ORBIFY_CONNECTING_TAILSCALE);
   if(s.finished && s.complete)return OrbifyRefreshTime::done(s.completedAt);
   if(s.result=="Running"||(s.result.empty()&&s.active)){
-    char text[160];snprintf(text,sizeof(text),tr(STR_ORBIFY_RUNNING_FORMAT),s.percent);
-    std::string result=text;
-    if(const auto minutes=orbify::refresh::remainingMinutes(s.percent,s.progressBegan?millis()-s.progressBegan:0,s.percent>s.progressStart?s.percent-s.progressStart:0)){
-      snprintf(text,sizeof(text),tr(STR_ORBIFY_ETA_FORMAT),minutes);result+=text;
-    }
-    return result;
+    char text[192],running[64];snprintf(running,sizeof(running),tr(STR_ORBIFY_RUNNING_FORMAT),s.percent);
+    const auto phase=s.phase==0?tr(STR_ORBIFY_PHASE_MANIFEST):s.phase==1?tr(STR_ORBIFY_PHASE_INDEX):s.phase==2?tr(STR_ORBIFY_PHASE_LISTS):s.phase==3?tr(STR_ORBIFY_PHASE_INDEX):tr(STR_ORBIFY_PHASE_PUBLISH);
+    const auto at=std::min<size_t>(sizeof(text)-1,snprintf(text,sizeof(text),"%s · %s",phase,running));
+    if(s.etaMinutes)snprintf(text+at,sizeof(text)-at,tr(STR_ORBIFY_ETA_FORMAT),s.etaMinutes);
+    return text;
   }
   if (s.result == "Waiting for memory") return "Waiting to save your library";
   if (s.result.find("Waiting") == 0) return "Waiting for your server";

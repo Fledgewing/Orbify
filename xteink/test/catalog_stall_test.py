@@ -120,7 +120,7 @@ def run(program, blocked, memory_wait=False, slow=False):
             assert len(server.pages) >= 2 and server.pages[1][1], "first manifest page did not advance"
             assert "Full refresh progress: 15%" in output, "manifest phase did not finish"
             if slow:
-                assert "Manifest page save: rows=200" in output, "manifest page was not batched"
+                assert "Bulk manifest saved: rows=200" in output, "manifest page was not batched"
             print("catalog stall: 200-row/108-KiB page advances at recorded connected heap")
         assert proc.returncode == 0, "simulator failed (diagnostics suppressed)"
         server.shutdown()

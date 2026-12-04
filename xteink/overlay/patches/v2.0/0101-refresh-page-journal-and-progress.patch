@@ -1,0 +1,170 @@
+--- a/src/network/BookOrbitCatalogClient.cpp
++++ b/src/network/BookOrbitCatalogClient.cpp
+@@ -43,7 +43,7 @@
+ #include <freertos/FreeRTOS.h>
+ #include <freertos/task.h>
+ #endif
+-#if CROSSINK_TAILNET_CATALOG_KEEPALIVE && defined(FREEINK_NET_WOLFSSL)
++#if CROSSINK_TAILNET_CATALOG_KEEPALIVE && (defined(FREEINK_NET_WOLFSSL) || defined(FREEINK_NET_EXTERNAL_TLS))
+ #include <Memory.h>
+ #include <SecureHttpClient.h>
+ #endif
+@@ -94,13 +94,14 @@
+ 
+ std::vector<HttpDownloader::Header> authHeaders() {
+   std::vector<HttpDownloader::Header> headers;
+-  headers.reserve(6);
++  const bool cfAccess=BOOKORBIT_STORE.sendsCfAccessToken();
++  headers.reserve(cfAccess?6:4);
+   headers.emplace_back("Accept", "application/json");
+   // We cannot decompress responses; keep proxies from picking gzip for us.
+   headers.emplace_back("Accept-Encoding", "identity");
+   headers.emplace_back("x-auth-user", BOOKORBIT_STORE.getUsername());
+   headers.emplace_back("x-auth-key", BOOKORBIT_STORE.getMd5Password());
+-  if (BOOKORBIT_STORE.sendsCfAccessToken()) {
++  if (cfAccess) {
+     headers.emplace_back("CF-Access-Client-Id", BOOKORBIT_STORE.getCfClientId());
+     headers.emplace_back("CF-Access-Client-Secret", BOOKORBIT_STORE.getCfClientSecret());
+   }
+@@ -117,7 +118,7 @@
+   }
+ };
+ 
+-#if CROSSINK_TAILNET_CATALOG_KEEPALIVE && defined(FREEINK_NET_WOLFSSL)
++#if CROSSINK_TAILNET_CATALOG_KEEPALIVE && (defined(FREEINK_NET_WOLFSSL) || defined(FREEINK_NET_EXTERNAL_TLS))
+ // Non-null while a BookOrbitCatalogClient::Session is alive: catalog requests then share its
+ // keep-alive connection. A server that closed it costs a new handshake on the next request
+ // (SecureHttpClient retries a dead kept socket once, on a fresh connection).
+@@ -144,11 +145,11 @@
+ 
+ std::atomic<unsigned> s_catalogUsers{0};
+ #endif
+-#if defined(FREEINK_NET_WOLFSSL) || defined(SIMULATOR)
++#if (defined(FREEINK_NET_WOLFSSL) || defined(FREEINK_NET_EXTERNAL_TLS)) || defined(SIMULATOR)
+ // Patch 0037: a connection lent by BookOrbitCatalogClient::LentConnection (the sleep sync's).
+ freeink::SecureHttpClient* s_lentConnection = nullptr;
+ #endif
+-#if CROSSINK_TAILNET_CATALOG_BOOT_SESSION && CROSSINK_TAILNET_CATALOG_KEEPALIVE && defined(FREEINK_NET_WOLFSSL)
++#if CROSSINK_TAILNET_CATALOG_BOOT_SESSION && CROSSINK_TAILNET_CATALOG_KEEPALIVE && (defined(FREEINK_NET_WOLFSSL) || defined(FREEINK_NET_EXTERNAL_TLS))
+ #define CATALOG_BOOT_SESSION 1
+ // The connection is the boot's (openBootSession()), and the requests it has served.
+ std::atomic<bool> s_bootSession{false};
+@@ -159,16 +160,13 @@
+ 
+ // The connection a catalog request runs on: the Session's, or nullptr for a fresh one.
+ freeink::SecureHttpClient* catalogConnection() {
+-#if CROSSINK_TAILNET_ORBIFY_MIRROR && defined(SIMULATOR)
+-  if(OrbifyMirror::catalogTask())return nullptr; // never borrow another task's sync client
+-#endif
+-#if CROSSINK_TAILNET_ORBIFY_MIRROR && CROSSINK_TAILNET_CATALOG_KEEPALIVE && defined(FREEINK_NET_WOLFSSL)
++#if CROSSINK_TAILNET_ORBIFY_MIRROR && CROSSINK_TAILNET_CATALOG_KEEPALIVE && (defined(FREEINK_NET_WOLFSSL) || defined(FREEINK_NET_EXTERNAL_TLS))
+   // The global refresh task never borrows a sync activity's directly-used socket.
+   if (OrbifyMirror::catalogTask()) return s_catalogConnection.get();
+ #endif
+-#if CROSSINK_TAILNET_CATALOG_KEEPALIVE && defined(FREEINK_NET_WOLFSSL)
++#if CROSSINK_TAILNET_CATALOG_KEEPALIVE && (defined(FREEINK_NET_WOLFSSL) || defined(FREEINK_NET_EXTERNAL_TLS))
+   return s_catalogConnection ? s_catalogConnection.get() : s_lentConnection;
+-#elif defined(FREEINK_NET_WOLFSSL) || defined(SIMULATOR)
++#elif (defined(FREEINK_NET_WOLFSSL) || defined(FREEINK_NET_EXTERNAL_TLS)) || defined(SIMULATOR)
+   return s_lentConnection;
+ #else
+   return nullptr;
+@@ -271,7 +269,7 @@
+   HttpDownloader::DownloadOptions options;
+   options.bodyBuffer=OrbifyRefreshAdmission::ready()?OrbifyRefreshAdmission::body():bulkBody.get();options.bodyBufferSize=options.bodyBuffer?2048:0;
+ #if CROSSINK_TAILNET_ORBIFY_MIRROR
+-  options.shouldCancel = [] { return OrbifyRefreshNetwork::stopped() || !catalogHeapReady(true) || OrbifyMirror::cancelCatalogRequest(); };
++  options.shouldCancel = [] { return OrbifyRefreshNetwork::stopped() || OrbifyMirror::cancelCatalogRequest(); };
+   // A missing tailnet must release this request before any retry allocates again.
+   if (OrbifyMirror::catalogTask() && tailnet_enabled() && tailnet_status() != TAILNET_CONNECTED)
+     options.maxAttempts = 1;
+@@ -282,7 +280,7 @@
+   options.transport = HttpDownloader::Transport::WOLFSSL;
+   if(OrbifyRefreshNetwork::active())options.maxAttempts=1;
+   // Credentials: sent only to the request's own origin, never across a redirect.
+-  const auto headers = authHeaders();
++  auto headers = authHeaders();
+   options.headers = &headers;
+ #if !CROSSINK_TAILNET_ORBIFY_CACHE
+   options.wolfSslClient = catalogConnection();
+@@ -418,6 +416,10 @@
+ #ifdef SIMULATOR
+   tlsWorking.reset();
+ #endif
++  // The synchronous downloader and SDK own their header copies now. Release
++  // the caller's temporary auth table before opening/parsing the SD reply.
++  options.headers=nullptr;
++  std::vector<HttpDownloader::Header>().swap(headers);
+   FsFile file;
+   if (!Storage.openFileForRead("BookOrbit", parsePath, file)) {
+     LOG_ERR("BookOrbit", "Failed to reopen catalog response");
+@@ -495,7 +497,7 @@
+ }
+ }  // namespace
+ 
+-#if CROSSINK_TAILNET_CATALOG_KEEPALIVE && defined(FREEINK_NET_WOLFSSL)
++#if CROSSINK_TAILNET_CATALOG_KEEPALIVE && (defined(FREEINK_NET_WOLFSSL) || defined(FREEINK_NET_EXTERNAL_TLS))
+ BookOrbitCatalogClient::Session::Session() {
+   if (s_catalogUsers.fetch_add(1) != 0) return;
+   CatalogGuard lock(catalogNetworkMutex);
+@@ -530,7 +532,7 @@
+ BookOrbitCatalogClient::Session::~Session() {}
+ #endif
+ 
+-#if defined(FREEINK_NET_WOLFSSL)
++#if (defined(FREEINK_NET_WOLFSSL) || defined(FREEINK_NET_EXTERNAL_TLS))
+ BookOrbitCatalogClient::LentConnection::LentConnection(freeink::SecureHttpClient* connection) {
+   CatalogGuard lock(catalogNetworkMutex);
+   s_lentConnection = connection;
+--- a/src/activities/network/BookOrbitHomeRefreshActivity.cpp
++++ b/src/activities/network/BookOrbitHomeRefreshActivity.cpp
+@@ -245,7 +245,7 @@
+     if(statusOnly)activityManager.popActivity();else activityManager.goHome();return;
+   }
+   const auto status=OrbifyMirror::statusLine();
+-  const auto key=status+"|"+std::to_string(snapshot.percent)+"|"+orbify::refresh::counts(snapshot.done,snapshot.total,snapshot.books)+"|"+std::to_string(snapshot.finished);
++  const auto key=status+"|"+std::to_string(snapshot.percent)+"|"+orbify::refresh::counts(snapshot.done,snapshot.total,snapshot.books)+"|"+std::to_string(snapshot.finished)+"|"+std::to_string(snapshot.phase)+"|"+std::to_string(snapshot.phase>=4&&snapshot.stepTotal?snapshot.stepDone*100/snapshot.stepTotal:snapshot.stepDone);
+   {RenderLock lock(*this);
+     if(mirrorPaint.due(key,millis())){
+       mirrorPercent=snapshot.percent;mirrorFinished=snapshot.finished;mirrorFailures=snapshot.failures;mirrorPaused=snapshot.paused;
+@@ -442,10 +442,14 @@
+     const Rect progressText{text.x+gap,frameY,text.width-2*gap,text.height};
+     y=frameY+gap;
+     y+=UITheme::drawCenteredWrappedText(renderer,progressText,UI_12_FONT_ID,y,status,4,true,EpdFontFamily::BOLD)+gap;
+-    if(!staticBusy && !mirrorControls.terminal && snap.total>0){
+-      char countText[160];snprintf(countText,sizeof(countText),tr(STR_ORBIFY_COUNTS_FORMAT),unsigned(snap.done),unsigned(snap.total),unsigned(snap.books));
++    if(!staticBusy && !mirrorControls.terminal && (snap.phase<2?snap.stepTotal>0:snap.total>0)){
++      char countText[160];if(snap.phase<2)snprintf(countText,sizeof(countText),tr(STR_ORBIFY_MANIFEST_COUNTS),unsigned(snap.stepDone),unsigned(snap.stepTotal));else snprintf(countText,sizeof(countText),tr(STR_ORBIFY_COUNTS_FORMAT),unsigned(snap.done),unsigned(snap.total),unsigned(snap.books));
+       y+=UITheme::drawCenteredWrappedText(renderer,progressText,UI_10_FONT_ID,y,countText,2)+gap;
+       LOG_INF("ORB","Refresh counts: %s",countText);
++      if(snap.phase==4 && snap.stepTotal){
++        snprintf(countText,sizeof(countText),tr(STR_ORBIFY_FINISH_PERCENT),unsigned(snap.stepDone*100/snap.stepTotal));
++        y+=UITheme::drawCenteredWrappedText(renderer,progressText,UI_10_FONT_ID,y,countText,2)+gap;
++      }
+       GUI.drawProgressBar(renderer,Rect{progressText.x,y,progressText.width,PROGRESS_BAR_HEIGHT},snap.percent,100);
+       y+=PROGRESS_BAR_HEIGHT+15+lineHeight+gap; // Theme includes a percentage caption below the bar.
+     }
+@@ -468,7 +472,7 @@
+     }
+     const auto labels=mappedInput.mapLabels(tr(STR_BACK),tr(STR_SELECT),tr(STR_ORBIFY_PREVIOUS),tr(STR_ORBIFY_NEXT));
+     GUI.drawButtonHints(renderer,labels.btn1,labels.btn2,labels.btn3,labels.btn4);
+-    const auto key=refreshResult+"|"+std::to_string(snap.percent)+"|"+orbify::refresh::counts(snap.done,snap.total,snap.books)+"|"+std::to_string(snap.finished);
++    const auto key=refreshResult+"|"+std::to_string(snap.percent)+"|"+orbify::refresh::counts(snap.done,snap.total,snap.books)+"|"+std::to_string(snap.finished)+"|"+std::to_string(snap.phase)+"|"+std::to_string(snap.phase>=4&&snap.stepTotal?snap.stepDone*100/snap.stepTotal:snap.stepDone);
+     mirrorPaint.painted(key,millis());
+     LOG_INF("ORB","Full refresh paint: partial percent=%u focus=%u terminal=%d",snap.percent,mirrorControls.focus,mirrorControls.terminal);
+     LOG_INF("ORB","Refresh controls: %s",mirrorControls.terminal?"Back | Start over":"Back | Start over | Cancel");
+--- a/lib/I18n/translations/english.yaml
++++ b/lib/I18n/translations/english.yaml
+@@ -330,6 +330,12 @@
+ STR_ORBIFY_FULL_REFRESH: "Full refresh"
+ STR_ORBIFY_CONNECTION_PAUSED: "Paused: connection stopped. Start over to retry"
+ STR_ORBIFY_CONNECTING_TAILSCALE: "Connecting through Tailscale…"
++STR_ORBIFY_PHASE_MANIFEST: "Saving book information"
++STR_ORBIFY_PHASE_LISTS: "Saving lists"
++STR_ORBIFY_PHASE_INDEX: "Preparing offline browsing"
++STR_ORBIFY_PHASE_PUBLISH: "Finishing Full refresh"
++STR_ORBIFY_MANIFEST_COUNTS: "%u of %u books saved"
++STR_ORBIFY_FINISH_PERCENT: "Finishing: %u%%"
+ STR_ORBIFY_REFRESH_MEMORY: "Not enough working memory to refresh. Start over to retry"
+ STR_ORBIFY_REFRESH_CONTINUES: "Full refresh keeps going if you go back."
+ STR_ORBIFY_START_OVER: "Start over"

@@ -1,6 +1,8 @@
 #include <CrossInkTailnetCuts.h>
 #include "HeapFloor.h"
 #include "RefreshAdmission.h"
+#include "RefreshNetwork.h"
+#include "RefreshRunner.h"
 #include "core/HeapBudget.h"
 
 #include <Arduino.h>
@@ -161,3 +163,28 @@ void logHeap(const char* where) {
 }
 
 }  // namespace OrbifyHeap
+
+extern "C" uint32_t booksync_http_read_wait(size_t downloaded){
+ if(!OrbifyMirror::catalogTask())return 0;
+#ifdef SIMULATOR
+ static bool injected=false;static uint32_t restoreAt=0;static size_t previousFree=0,previousBlock=0;
+ if(const char* value=std::getenv("ORBIFY_SIM_READ_DIP_BYTES")){
+  if(!injected&&downloaded>=strtoul(value,nullptr,10)){injected=true;previousBlock=orbify_sim_heap::networkBlock.exchange(2292);previousFree=orbify_sim_heap::phaseFree.load();orbify_sim_heap::phaseUsed.store(simulator_heap::internal.total-simulator_heap::internal.free);orbify_sim_heap::phaseFree.store(4044);restoreAt=millis()+1500;}
+ }
+#endif
+ const auto began=millis();bool waiting=false;
+ for(;;){
+#ifdef SIMULATOR
+  if(restoreAt&&int32_t(millis()-restoreAt)>=0){orbify_sim_heap::phaseFree.store(previousFree);orbify_sim_heap::networkBlock.store(previousBlock);restoreAt=0;}
+#endif
+  const auto free=heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT),block=heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);
+  if(orbify::heap::transferFits(free,block,true))break;
+  if(!waiting){waiting=true;OrbifyRefreshNetwork::bufferWait(true);LOG_INF("ORB","Catalog reads paused for memory: free=%u largest=%u timeoutMs=30000",unsigned(free),unsigned(block));}
+  if(OrbifyRefreshNetwork::stopped()||OrbifyMirror::cancelCatalogRequest()){OrbifyRefreshNetwork::bufferWait(false,millis()-began);return UINT32_MAX;}
+  if(millis()-began>=30000){OrbifyHeap::noteBulkMemoryFailure();OrbifyRefreshNetwork::fail(OrbifyRefreshNetwork::Failure::Memory);OrbifyRefreshNetwork::bufferWait(false,millis()-began);return UINT32_MAX;}
+  delay(25);
+ }
+ const auto elapsed=waiting?millis()-began:0;
+ if(waiting){OrbifyRefreshNetwork::bufferWait(false,elapsed);LOG_INF("ORB","Catalog reads resumed: elapsedMs=%lu",static_cast<unsigned long>(elapsed));}
+ return elapsed;
+}

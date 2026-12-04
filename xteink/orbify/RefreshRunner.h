@@ -13,6 +13,7 @@ struct Snapshot {
   unsigned progressStart = 0;
   size_t done = 0, total = 0, failures = 0;
   size_t books = 0;
+  unsigned phase=0,etaMinutes=0;uint64_t stepDone=0,stepTotal=0;
   std::string result;
   bool terminalControls() const { return finished && (retryable || result == "Cancelled" || complete); }
   bool stopped() const { return finished && failures != 0; }
@@ -53,6 +54,7 @@ void credentialsChanging();
 bool busy();
 void countCatalogRequest();
 void catalogProgress(size_t done, size_t total, size_t books);
+void catalogStep(unsigned phase,uint64_t done,uint64_t total);
 bool cancelCatalogRequest();
 bool catalogTask();
 #else

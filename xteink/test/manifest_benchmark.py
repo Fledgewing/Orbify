@@ -39,7 +39,7 @@ def measure(program,latency,paint_window=True):
         assert len(server.pages)>=2,'manifest page did not checkpoint and advance'
         elapsed=server.pages[1][0]-server.pages[0][0]
         # Snapshot after the second request: each file is synthetic book/index data.
-        packed=list((card.crosspoint/'orbify-catalog/bulk/a/manifest/pages').glob('*'))
+        packed=list((card.crosspoint/'orbify-catalog/page-journal/a').glob('*'))
         times=[int(x) for x in re.findall(r'\[(\d+)\][^\n]*Full refresh paint:',output)]
         server.shutdown()
         return elapsed,200/elapsed,len(packed),times,output
