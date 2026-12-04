@@ -5,7 +5,7 @@
 #include <cstdint>
 
 namespace orbify::wifi {
-enum class Owner : uint8_t { Catalog, Refresh, SleepSync, OfflineMiss, BackgroundSync, Count };
+enum class Owner : uint8_t { Catalog, Refresh, SleepSync, OfflineMiss, BackgroundSync, Tailnet, Count };
 // Main-loop policy: off requests wait for every nested hold, including holds by the same owner.
 class Holds {
  public:

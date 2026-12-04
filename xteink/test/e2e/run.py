@@ -1863,7 +1863,7 @@ def sleep_pick_offline(ctx: Context, tmp: Path) -> None:
     assert re.search(r"Sleep: BookOrbit Pick -> cover \d+", second.output), "no ready cover drawn offline"
     for book in re.findall(r"Sleep: BookOrbit Pick -> cover (\d+)", second.output):
         assert (card.crosspoint / "orbify_sleep" / f"{book}.bmp").exists(), f"cover {book} left the card"
-    left = len(list((card.crosspoint / "orbify_sleep").glob("*.bmp")))
+    left = sum(p.stem.isdigit() for p in (card.crosspoint / "orbify_sleep").glob("*.bmp"))
     assert left == count, f"the batch had {count} covers, the card keeps {left}"
 
 
@@ -1885,7 +1885,7 @@ def sleep_pick_library(ctx: Context, tmp: Path) -> None:
     after(second.output, "Sleep: BookOrbit Pick -> placeholder")
     count2, fetched2 = sleep_batch(second.output)
     assert count2 == 0 and fetched2 == 0, f"Library left out, yet batch {count2} ({fetched2} fetched)"
-    assert not list((card.crosspoint / "orbify_sleep").glob("*.bmp")), "left-out covers stayed on the card"
+    assert not any(p.stem.isdigit() for p in (card.crosspoint / "orbify_sleep").glob("*.bmp")), "left-out batch covers stayed on the card"
 
 
 @scenario("x4-pro")

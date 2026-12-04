@@ -36,7 +36,7 @@
 #include "../../orbify/RefreshNetwork.h"
 
 namespace {
-constexpr uint32_t WAIT_MS = 20000;
+constexpr uint32_t WAIT_MS = TAILNET_START_WAIT_MS;
 
 // Names worth waiting for: single-label names ("bookorbit") and MagicDNS names
 // ("bookorbit.tail1234.ts.net"). Public names (api.github.com, and MicroLink's

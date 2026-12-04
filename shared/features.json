@@ -1542,7 +1542,7 @@
       "platforms": {
         "android": {
           "status": "supported",
-          "note": "Companion pool and sleep screen",
+          "note": "Companion-owned cover pool and Android sleep screen",
           "reason": null,
           "evidence": [
             {
@@ -1558,7 +1558,7 @@
         },
         "x4_pro": {
           "status": "supported",
-          "note": "SD cover pool; native current-cover mode",
+          "note": "SD cover pool; empty picks reuse the last displayed cover or show the empty-cover sleep screen; native current-cover mode",
           "reason": null,
           "evidence": [
             {
@@ -1574,7 +1574,7 @@
         },
         "x4": {
           "status": "supported",
-          "note": "SD cover pool; native current-cover mode",
+          "note": "SD cover pool; empty picks reuse the last displayed cover or show the empty-cover sleep screen; native current-cover mode",
           "reason": null,
           "evidence": [
             {
@@ -1590,8 +1590,8 @@
         },
         "x3": {
           "status": "missing",
-          "note": "No BookSync pool; native current-cover screen remains; flash/PSRAM cut",
-          "reason": "hardware: No BookSync pool; native current-cover screen remains; flash/PSRAM cut",
+          "note": "No BookSync cover pool; native current-cover sleep screen",
+          "reason": "hardware: BookSync sleep-cover code is compiled out on ESP32-C3 (no PSRAM, flash budget); native sleep rendering is unaffected",
           "evidence": [
             {
               "path": "xteink/tailnet/tailnet_build.py",

@@ -159,6 +159,54 @@ extern "C" void orbify_sim_capture_loading() {
     return changed
 
 
+def patch_sleep_capture(src_dir):
+    """Snapshot submitted panel pixels, not unflushed drawing memory, at power boundaries."""
+    changed = []
+    hook = r'''
+// BookSync sleep panel capture: never submits an unflushed framebuffer.
+extern "C" void orbify_sim_capture_panel(const char* key) {
+  if (const char* path = std::getenv(key)) {
+    if (FILE* file = std::fopen(path, "wb")) {
+      std::fwrite(pixelBuf, 1, sizeof(pixelBuf), file);
+      std::fclose(file);
+    }
+  }
+}
+'''
+    _edit(Path(src_dir) / "HalDisplay.cpp", "orbify_sim_capture_panel",
+          lambda t: t + hook if "void HalDisplay::presentIfNeeded()" in t else t,
+          changed, "sleep panel capture")
+    _edit(Path(src_dir) / "HalGPIO.cpp", "ORBIFY_SIM_SLEEP_PANEL",
+          lambda t: t.replace('void HalGPIO::startDeepSleep() {',
+              'extern "C" void orbify_sim_capture_panel(const char*);\n'
+              'void HalGPIO::startDeepSleep() {\n'
+              '  orbify_sim_capture_panel("ORBIFY_SIM_SLEEP_PANEL");\n'
+              '  if (std::getenv("ORBIFY_SIM_EXIT_ON_SLEEP")) { std::fflush(nullptr); std::_Exit(0); }'),
+          changed, "final panel before deep sleep")
+    _edit(Path(src_dir) / "SimulatorLifecycle.cpp", "ORBIFY_SIM_RESTART_PANEL",
+          lambda t: ('extern "C" void orbify_sim_capture_panel(const char*);\n' + t).replace(
+              '[[noreturn]] void reboot() {',
+              '[[noreturn]] void reboot() {\n'
+              '  orbify_sim_capture_panel("ORBIFY_SIM_RESTART_PANEL");'),
+          changed, "panel before sleep-sync restart")
+    # Capture before the scripted Power press, after the Home paint settles.
+    _edit(Path(src_dir) / "HalGPIO.cpp", "ORBIFY_SIM_BEFORE_SLEEP_PANEL",
+          lambda t: t.replace('  const unsigned long now = orbify_sim_input::now(millis());',
+              '  const unsigned long now = orbify_sim_input::now(millis());\n'
+              '  static bool captured = false;\n'
+              '  if (!captured && now >= 2000) {\n'
+              '    captured = true;\n'
+              '    orbify_sim_capture_panel("ORBIFY_SIM_BEFORE_SLEEP_PANEL");\n'
+              '    unsetenv("ORBIFY_SIM_BEFORE_SLEEP_PANEL");\n'
+              '  }'), changed, "pre-sleep panel")
+    # The capture declaration must precede synthetic event processing too.
+    p = Path(src_dir) / "HalGPIO.cpp"
+    t = p.read_text()
+    declaration = 'extern "C" void orbify_sim_capture_panel(const char*);\n'
+    if not t.startswith(declaration): p.write_text(declaration + t)
+    return changed
+
+
 def patch_lifecycle(src_dir):
     """Drive consecutive real firmware restarts without replaying an old script."""
     changed=[]
@@ -425,7 +473,7 @@ def refresh_scripted_heap(heap):
 def patch(src_dir):
     """Patch the package sources in src_dir (.pio/libdeps/<env>/simulator/src). Returns what changed."""
     heap = Path(src_dir) / "esp_heap_caps.h"
-    changed = patch_input(src_dir) + patch_flash(src_dir) + patch_storage(src_dir) + patch_loading_capture(src_dir) + patch_lifecycle(src_dir)
+    changed = patch_input(src_dir) + patch_flash(src_dir) + patch_storage(src_dir) + patch_loading_capture(src_dir) + patch_lifecycle(src_dir) + patch_sleep_capture(src_dir)
     clock = Path(src_dir) / WIFI_CLOCK_HEADER
     if not clock.exists() or clock.read_text() != WIFI_CLOCK:
         clock.write_text(WIFI_CLOCK)
