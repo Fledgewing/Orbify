@@ -8,7 +8,7 @@ The owner requires on-device Tailscale; unknown kernel compatibility remains a b
 
 [r1 bundles and validation](https://github.com/Fledgewing/booksync-firmware/blob/7cfce11b988b5b446c4ebb6b7875913cc082641a/docs/kindle/validation.md)
 now exist; **no device acceptance yet**. The C++ daemon answers BASIC operations using
-0.12 Library services. The [shipping-plugin contract](https://github.com/Fledgewing/Orbify/blob/daac6e0c8aea2b73b4e2fe1ae053165d7e50e4ad/docs/kindle/library-ops.md)
+0.12 Library services. The [shipping-plugin contract](https://github.com/Fledgewing/BookSync/blob/daac6e0c8aea2b73b4e2fe1ae053165d7e50e4ad/docs/kindle/library-ops.md)
 counts 65 BASIC / 90 LATER / 23 N/A inventory rows. The shipping 0.12.1 plugin is unchanged
 above LibraryAdapter, with Kindle transport/native services below it. Userspace Tailscale
 uses SOCKS5 and Settings → Private connection provides QR pairing.
@@ -21,8 +21,8 @@ The K2 measurements below remain historical subset evidence, not current bundle 
 
 ## Inputs and isolation
 
-- Orbify docs branch `docs/kindle-013-decisions`, created from `origin/main` at `e38c10cc`.
-  Main did not contain the study: DESIGN.md is imported from the supplied Orbify checkout's
+- BookSync docs branch `docs/kindle-013-decisions`, created from `origin/main` at `e38c10cc`.
+  Main did not contain the study: DESIGN.md is imported from the supplied BookSync checkout's
   study commit `552d04b5`, then revised with the owner's decisions. Historical 0.12 source
   references remain historical evidence, not a claim that those features ship in Kindle.
 - Firmware read-only export: `origin/dev/0.12-device` at

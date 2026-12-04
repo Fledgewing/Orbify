@@ -30,7 +30,7 @@ sidecars and reading position. Do not replace the reader engine or Amazon firmwa
 
 The Kindle runs the shipping **0.12.1 KOReader plugin unchanged above the LibraryAdapter
 boundary**, with a Kindle transport and native device services underneath. The
-[operation contract on `kindle/0.13-plugin-v2`](https://github.com/Fledgewing/Orbify/blob/daac6e0c8aea2b73b4e2fe1ae053165d7e50e4ad/docs/kindle/library-ops.md)
+[operation contract on `kindle/0.13-plugin-v2`](https://github.com/Fledgewing/BookSync/blob/daac6e0c8aea2b73b4e2fe1ae053165d7e50e4ad/docs/kindle/library-ops.md)
 classifies **65 BASIC / 90 LATER / 23 N/A** inventory rows; LATER returns unsupported
 with capabilities disabled. These are inventory rows, not 65 daemon endpoints.
 
@@ -52,9 +52,9 @@ No child/friend reader data or existing reader feature may be sacrificed to make
 ## 2. Evidence and confidence
 
 Read BookSync `origin/feature/0.12` at `e80a7425` (study baseline), including
-[FEATURES](../../FEATURES.md), [Home](https://github.com/Fledgewing/Orbify/blob/e80a7425/docs/design/booksync-home/DESIGN.md),
+[FEATURES](../../FEATURES.md), [Home](https://github.com/Fledgewing/BookSync/blob/e80a7425/docs/design/booksync-home/DESIGN.md),
 [backend independence](../backend-independence.md), [security](../security.md),
-[INTERFACE](../../../android/docs/INTERFACE.md), [firmware plan](https://github.com/Fledgewing/Orbify/blob/e80a7425/docs/design/booksync-firmware/PLAN.md)
+[INTERFACE](../../../android/docs/INTERFACE.md), [firmware plan](https://github.com/Fledgewing/BookSync/blob/e80a7425/docs/design/booksync-firmware/PLAN.md)
 and [release signing](../release-signing.md). Source references below use that baseline;
 implementation must re-audit the final 0.12 state. Some opening paragraphs of INTERFACE
 and server-contract describe historical ownership; the current code and later cutover
