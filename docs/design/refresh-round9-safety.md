@@ -10,7 +10,7 @@ leaves the journal's logical pointers readable.
 
 Nullable JSON allocators no longer back STL vectors or strings. `IndexVector`
 and `IndexKey` admit/check raw storage before construction or mutation. Failed
-growth preserves the previous allocation and records failure. Map insertion
+growth preserves the previous allocation and records failure. Short journal keys stay inline to avoid thousands of tiny allocations. Map insertion
 preallocates a key and a bounded node permit before calling STL; no nullable
 result enters its allocator. Node transfer at head publication needs no allocation.
 The node bound covers the pinned libstdc++/libc++ implementations and is checked
@@ -57,7 +57,7 @@ Normal refresh can repair a crash warning through the same storage owner.
 ## Validation
 
 The distinct-author fixture now completes within the reviewer's 7 MiB envelope
-(host peak approximately 6.37 MiB). A tighter 5 MiB cap forces a clean memory
+(host peak approximately 6.34 MiB). A tighter 5 MiB cap forces a clean memory
 pause; restoring the allocator then resumes without additional manifest requests
 and verifies author membership. Host pointer sizes differ from ESP32, so these
 caps are injected test envelopes, not device thresholds. Separate denial tests

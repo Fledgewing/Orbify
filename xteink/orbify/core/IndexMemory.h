@@ -76,7 +76,7 @@ template<class T>class IndexVector {
  bool operator!=(const IndexVector& other)const{return !(*this==other);}
 };
 class IndexKey {
- static constexpr size_t SMALL=24;
+ static constexpr size_t SMALL=32;
  union KeyStorage {char local[SMALL];char* heap;KeyStorage():local{}{};} storage;
  size_t length=0;ArduinoJson::Allocator* arena=nullptr;
  bool local()const{return length<SMALL;}
