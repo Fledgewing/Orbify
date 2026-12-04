@@ -184,3 +184,8 @@ def patch_private_logs(root):
     s=s.replace('Serial.printf("[SecureClient] TCP connect failed (%s): %s:%u\\n", label, host, port);','Serial.printf("[SecureClient] TCP connect failed (%s)\\n", label);')
     s=s.replace('Serial.printf("[SecureNet] DNS lookup failed: %s\\n", host);','Serial.printf("[SecureNet] DNS lookup failed\\n");')
     if s!=p.read_text():p.write_text(s)
+
+
+if __name__ == "__main__":
+    import sys
+    patch(sys.argv[1])

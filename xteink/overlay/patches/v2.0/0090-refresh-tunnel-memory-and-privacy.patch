@@ -1,9 +1,6 @@
 --- a/lib/BookOrbitSync/BookOrbitCredentialStore.cpp
 +++ b/lib/BookOrbitSync/BookOrbitCredentialStore.cpp
-@@ -141,7 +141,7 @@
-   ensureLoaded();
-   username = user;
-   password = pass;
+@@ -144,4 +144,4 @@
 -  LOG_DBG("BOS", "Set credentials for user: %s", user.c_str());
 +  LOG_DBG("BOS", "Credentials updated");
  }

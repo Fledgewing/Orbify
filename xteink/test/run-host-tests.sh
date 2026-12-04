@@ -18,6 +18,7 @@ fi
 python3 "$repo/tools/test/test-product-names.py"
 python3 "$here/tailnet_unreachable_test.py"
 python3 "$here/transfer_reserve_test.py"
+python3 "$repo/xteink/tailnet/sdk_package.py" "$up"
 python3 "$here/test-private-logs.py" "$up"
 
 # Exercise the generated simulator clock and its guarded/idempotent package edit.
