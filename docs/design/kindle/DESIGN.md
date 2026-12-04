@@ -1,14 +1,12 @@
 # BookSync on jailbroken Kindle: 0.13 study
 
-**Status: designing; owner scope decisions recorded 2026-12-04.** Original research: 2026-11-27.
-Toolchain experiments are authorized; the secrets design was owner-approved 2026-12-04.
-Affected UI mockups still need approval.
-Documentation only: no implementation, mockup approval, device operation, release,
-Amazon firmware change or support promise. Merging this study does not move it to building.
+**Status: building; r1 test bundles exist, no device acceptance yet (2026-12-04).**
+Original study: 2026-11-27. Owner ruling 2026-12-03: device-first; iterate on the
+priority devices without a separate UI mockup approval gate. This docs PR releases nothing.
 
 ## 1. Recommendation and scope
 
-Owner decision (2026-12-04): prioritize **Paperwhite 11th generation (PW5 in KOReader),
+Priority devices (2026-12-04): **Paperwhite 11th generation (PW5 in KOReader),
 Oasis 1 and Oasis 2**; include some older Paperwhites after identifying their exact models
 and validating them. **No button-only Kindles.** Oasis page buttons supplement touch;
 they do not add Keyboard/K4 navigation scope. The historical matrix in §3 is research,
@@ -28,15 +26,26 @@ waive Go's kernel floor. [K2 evidence](toolchain.md) separates compilation from 
 Keep current KOReader, its local books, dictionaries, annotations, statistics, settings,
 sidecars and reading position. Do not replace the reader engine or Amazon firmware.
 
-Recommend a **KOReader-scoped Linux ARM companion daemon**, reusing the server-neutral
-C++ services from booksync-firmware behind a POSIX platform layer. The Lua UI continues
-to call only Library. All BookOrbit requests, routes, auth and wire normalization live
-in the daemon's server adapter; Grimmory remains a future adapter, never a UI fork.
-The daemon is required, with an exact product-version handshake; no heavy Lua fallback.
+### Architecture as built (2026-12-04)
+
+The Kindle runs the shipping **0.12.1 KOReader plugin unchanged above the LibraryAdapter
+boundary**, with a Kindle transport and native device services underneath. The
+[operation contract on `kindle/0.13-plugin-v2`](https://github.com/Fledgewing/Orbify/blob/daac6e0c8aea2b73b4e2fe1ae053165d7e50e4ad/docs/kindle/library-ops.md)
+classifies **65 BASIC / 90 LATER / 23 N/A** inventory rows; LATER returns unsupported
+with capabilities disabled. These are inventory rows, not 65 daemon endpoints.
+
+The [C++ daemon on `kindle/0.13-foundation`](https://github.com/Fledgewing/booksync-firmware/blob/7cfce11b988b5b446c4ebb6b7875913cc082641a/docs/kindle/daemon.md)
+answers BASIC operations from the 0.12 Library services behind POSIX storage and IPC.
+Server protocol remains inside its adapter; the plugin has no heavy fallback.
+Tailscale runs in userspace with SOCKS5; QR pairing is in **Settings → Private connection**.
+The exact product-version handshake and single durable sync owner remain required.
+
+[r1 test bundles and host validation](https://github.com/Fledgewing/booksync-firmware/blob/7cfce11b988b5b446c4ebb6b7875913cc082641a/docs/kindle/validation.md)
+exist for both ABIs. They are test artifacts, not device acceptance or a release.
 
 The Android/X4 Pro/X4/X3 plans continue unchanged. Kindle is a third platform family,
-not another Xteink board. This proposal ships nothing, so it does not add a shipped cell
-to `shared/features.json` or regenerate FEATURES. Implementation must add a truthful
+not another Xteink board. The r1 bundles are test artifacts, so this documentation update
+adds no shipped cell to `shared/features.json` and does not regenerate FEATURES. Implementation must add a truthful
 Kindle capability column while retaining all four existing cells and their reasons.
 No child/friend reader data or existing reader feature may be sacrificed to make a port fit.
 
@@ -65,7 +74,7 @@ not authorization to integrate unmerged branches or a claim that 0.12 is complet
 
 | Evidence | Consequence |
 |---|---|
-| [F17 `services/SyncOwner.h:19`](https://github.com/Fledgewing/booksync-firmware/blob/272c6ff3f24d0824d892805f33bdb9f836e684be/src/booksync/services/SyncOwner.h#L19), [host CMake:1](https://github.com/Fledgewing/booksync-firmware/blob/272c6ff3f24d0824d892805f33bdb9f836e684be/test/host/sync_owner/CMakeLists.txt#L1) | Worker-only single owner, caller-supplied scratch, step per phase; the actual services compile natively in host tests. This is not a ready Linux daemon. |
+| [F17 `services/SyncOwner.h:19`](https://github.com/Fledgewing/booksync-firmware/blob/272c6ff3f24d0824d892805f33bdb9f836e684be/src/booksync/services/SyncOwner.h#L19), [host CMake:1](https://github.com/Fledgewing/booksync-firmware/blob/272c6ff3f24d0824d892805f33bdb9f836e684be/test/host/sync_owner/CMakeLists.txt#L1) | Worker-only single owner, caller-supplied scratch, step per phase; the actual services compile natively in host tests. Historical evidence predating the r1 daemon above. |
 | [F17 `storage/FilePublish.h:4`](https://github.com/Fledgewing/booksync-firmware/blob/272c6ff3f24d0824d892805f33bdb9f836e684be/src/booksync/storage/FilePublish.h#L4), [`.cpp:17`](https://github.com/Fledgewing/booksync-firmware/blob/272c6ff3f24d0824d892805f33bdb9f836e684be/src/booksync/storage/FilePublish.cpp#L17) | HAL/FsFile dependency remains; simulator directory fsync is useful evidence, not a production POSIX abstraction. |
 | [F15 `services/ReadModel.h:7`](https://github.com/Fledgewing/booksync-firmware/blob/5c5f30ff491b593c984307a87182a7e133ae5ea5/src/booksync/services/ReadModel.h#L7) | Bounded windows and publication epochs are reusable; Linux IPC serialization and Android projection parity still need work. |
 | [F15 `server/bookorbit/Auth.h:14`](https://github.com/Fledgewing/booksync-firmware/blob/5c5f30ff491b593c984307a87182a7e133ae5ea5/src/booksync/server/bookorbit/Auth.h#L14) | AuthTransport is an injectable private seam; it does not implement a Kindle HTTP transport/vault. |
@@ -151,6 +160,9 @@ bundle a blocker. A changed firmware requires renewed compatibility acceptance.
 
 ## 4. What the companion owns, and the Kindle mapping
 
+The table is the historical parity mapping; the BASIC implementation and deferred
+capabilities are defined by the LibraryAdapter contract linked in §1.
+
 Paths in this table are under `android/companion/app/src/main/java/net/fledgewing/orbitcompanion/`.
 They are source evidence, not Kotlin code to run on Kindle. INTERFACE's Android
 ContentProvider, JNI, UID/certificate checks, activities, wake locks and click channel
@@ -183,14 +195,16 @@ OS CSPRNG, atomic save and secret redaction. Do not derive a key from a serial o
 an adjacent file as secure encryption. Same-device root compromise can recover the key;
 state this limitation plainly.
 
-Owner-approved (2026-12-04): persist only a per-Kindle scoped, revocable
-server key, never the password, and use no passphrase by default. Server provisioning and
-revocation support still need verification. If no private key location can be validated,
-stop persistent-secret implementation for an owner decision; do not silently save plaintext
-on USB storage or substitute a passphrase policy. Export excludes secrets;
-sign-out retires credentials, never deletes pending reading events. Account switch
-isolates old queues and preserves them for explicit recovery. This threat-model choice
-is approved (§10); private storage and device binding still require implementation validation.
+**Approved fallback in use (2026-12-04):** BookOrbit exposes no per-device scoped-key
+creation. The adapter derives KOReader's sync credential from a transient password;
+the vault stores only that derived credential, never the password. Storage uses
+device-bound authenticated encryption with AAD in a private non-USB-visible directory
+(0700; files 0600), with the documented root limitation and no passphrase by default.
+The desired independently revocable per-Kindle key is not available on this server.
+**Revoking one Kindle therefore means changing that account's sync password**, affecting
+other clients using the same sync credential. Sign-out preserves pending reading events;
+account changes isolate queues for explicit recovery. Private mount and device-binding
+behavior still need device acceptance.
 
 ## 5. Architecture and lifecycle
 
@@ -305,7 +319,7 @@ or 3.0.x (**actual per-model kernels unverified**). An ARM download or static li
 does not prove current tailscaled works. A TUN device/module also cannot repair a syscall
 ABI mismatch. Never ship an abandoned Go/Tailscale merely because it starts.
 
-After approval, first test supported userspace tailscaled on the actual accepted kernel.
+During device acceptance, test supported userspace tailscaled on the actual accepted kernel.
 Adapter HTTP uses an explicit local SOCKS5/HTTP CONNECT proxy, remote DNS resolution,
 TLS origin verification and no direct fallback when Tailnet is required. Do not set a
 process-wide proxy for Amazon/KOReader traffic. Bind locally, protect control socket and
@@ -356,51 +370,18 @@ queues intact, disable only the denied capability and never retry via another cr
 kind or unofficial mobile identity. Re-run `tools/attest-check` against the release pin;
 new server versions can revoke this feasibility result.
 
-## 7. Plugin reuse and approval inventory
+## 7. Shared plugin and device iteration
 
-The broad inventory below is future parity research. The basic first-release approval
-set is setup/scoped-key entry, bounded browse, download/progress/cancel/error and native
-read/open, plus position consent only if progress sync is included. Full Home/editor,
-widgets, account parity and button-only mockups are outside the 2026-12-04 scope.
+The shipping 0.12.1 screens, widgets and reading flows run above LibraryAdapter; Kindle
+supplies transport and native device services rather than separate screens. BASIC
+capabilities are backed by the C++ Library services; LATER/N/A entries stay explicitly
+unsupported or use the appropriate native device service. Preserve native books,
+sidecars, reading history and stock KOReader/Amazon escape routes.
 
-The shipping plugin cannot simply be copied: `ko/base.lua:16` explicitly disables it on
-non-Android devices; `main.lua:35` loads JNI/companion modules and `ko/library.lua` uses
-ContentResolver directly. Split platform composition before lifting that guard.
-
-| Area | Reuse judgment |
-|---|---|
-| `logic/layout.lua`, widget registry/budgets, editor plans, neutral list/filter/series/presentation helpers | Strong source reuse, subject to module dependency audit and button fixtures. No backend calls added. |
-| `ko/home_host.lua`, `home_widgets.lua`, `home_editor.lua`, book lists, series, detail/actions, menus, reader panels, end sheet | Retain UI/data contract and native KOReader widgets; mostly shared presentation is plausible. **Unverified unchanged-module percentage**: no Kindle render or load test has run. |
-| Library services, runtime/start/lifecycle, account command/result dispatch, Store/DB, cover references | Retain public semantics; replace JNI paths, Android directories, status/activity/relaunch transport and private file assumptions underneath. |
-| Android Home key, launcher, helpers, package/signature checks, click accessibility, screensaver sinks and updates | Platform replacement or inapplicable capability. Kindle uses native key maps, sleep and launcher behavior; do not remove stock reader functions. |
-
-No fixed Android pixel grid. Use KOReader DPI/geometry/font metrics and grayscale refresh;
-600×800 at 167 ppi must remain legible alongside 212/300 ppi, landscape and 7 in profiles.
-Voyage sensors/Oasis page buttons are not a 5-way controller. Preserve page turns in a book;
-UI focus traversal/Select/Back must be explicit on Keyboard/K4, with visible focus and
-hardware text input. No drag/long-press-only essential action. Touch editor may share
-geometry, while button move/resize/page naming needs approved alternatives. No-light and
-no-warmth widgets must accurately report capability without breaking saved layouts.
-
-**Kindle mockups needed before building affected UI** (inventory only, none approved here):
-
-1. Default Home and Stats pages, every retained widget (including empty/offline/unsupported),
-   compact 600×800 and PW/Voyage 300 ppi; long titles, large fonts, grayscale covers, portrait/landscape.
-2. Home editor: add/remove/move/resize, pages/name/reorder/reset/Done/Cancel; touch and
-   5-way/keyboard focus sequence, including a non-drag move mode if button support is chosen.
-3. Library/search, source/filter/facet pickers, grouped lists, detail/actions, series,
-   download-next/progress/cancel, copy/finish/Undo and end-of-book sheet.
-4. Three independent login slots, unavailable account features, private-vault unlock,
-   sign-out/origin/queued-data recovery and pairing/gateway status if exposed.
-5. Settings/reading presets/Custom/Undo, battery estimates/unknown state, no-light/light/warmth,
-   sync/power controls, diagnostics and stock KOReader/Amazon escape.
-6. Reader panels, position consent, hardware-key paths, cached sleep screen and wake/error states.
-7. Initial setup, missing/wrong companion, signed update deferred/install/recovery/withdrawal,
-   storage-full and persistent crash summary, without unsolicited reading interruptions.
-
-Existing Android approval does not approve Kindle-specific flows. Retain widget/data
-capability coverage; missing backend features need explicit labels and maintainer-approved
-deferral, not disappearance of reading history. Mockups are a later design deliverable.
+Owner ruling **2026-12-03: device-first, iterate on the device**. There is no prerequisite
+UI mockup approval. Use the r1 bundles to validate the existing basic flows, Private
+connection QR pairing, grayscale layout, page buttons and reading gate on priority devices,
+then fix observed issues. No device acceptance is claimed by host tests or this docs PR.
 
 ## 8. Updates, trust and recovery
 
@@ -439,9 +420,9 @@ publishes nothing and never calls sideload tools.
 
 Estimates are **worker-days**, not elapsed time or approved work. Re-estimated 2026-12-04
 for browse/download/read on PW11 and Oasis, with mandatory on-device Tailscale. These are
-planning ranges, conditional on supported kernels, reusable merged services and approval
-of the basic UI. The secrets design is approved; its implementation still needs validation.
-They exclude approval/device waiting and full Android parity.
+historical planning ranges, not a remaining-work estimate after r1. BASIC services and
+test bundles now exist; kernel, vault and UI behavior still need device acceptance.
+The device-first ruling replaces a separate mockup approval stage.
 
 | Slice | Basic-release outcome / dependency | Days |
 |---|---|---:|
@@ -449,10 +430,10 @@ They exclude approval/device waiting and full Android parity.
 | K1 | POSIX storage + IPC foundation, supervisor and recovery; existing worker owns implementation | 4–6 |
 | K2 | Both pinned toolchains, neutral-service link/size/ABI proof; then complete transport/RSS/loader proof | 2–3 |
 | K3 | Mandatory current on-device Tailscale kernel/RSS/reconnect/suspend feasibility; stop per unsupported device | 2–4 |
-| K4 | Approve basic browse/download/status/login mockups; scoped-key vault policy approved 2026-12-04 | 1–2 |
+| K4 | Iterate basic flows on priority devices; approved credential fallback in use | 1–2 |
 | K5 | Bounded neutral catalog windows, cached browse and Library transport | 3–5 |
 | K6 | Streaming authenticated download, digest/space/cancel/recovery and native read/open path | 3–5 |
-| K7 | Scoped-key provisioning/revocation, private authenticated vault and TLS/proxy trust | 2–4 |
+| K7 | Derived sync-credential vault, account-wide revocation and TLS/proxy trust | 2–4 |
 | K8 | Reading gate, session lifetime, Wi-Fi/suspend and Tailnet hardening | 3–5 |
 | K9 | Signed paired bootstrap/recovery packaging and basic-release fault gates | 3–5 |
 | K10 | Maintainer-run PW11/Oasis acceptance, preservation evidence and capability/docs update | 3–5 |
@@ -462,10 +443,10 @@ They exclude approval/device waiting and full Android parity.
 
 K2 downloads and host cross-compilation are explicitly authorized by the owner. K1 is already
 being built by a separate worker on `kindle/0.13-foundation`; this docs work does not modify
-that branch. The vault design is approved; Kindle UI mockup approval remains a gate for affected
-UI implementation. No devices are authorized here. Full Home/widgets/account parity
+that branch. The credential fallback is implemented; proceed with device-first iteration.
+This docs task does not operate devices. Full Home/widgets/account parity
 and button-only navigation are excluded, rather than hidden inside the smaller estimate.
-If current Tailscale cannot run on an owned kernel, re-estimate or narrow the supported
+If current Tailscale cannot run on a priority device kernel, re-estimate or narrow the supported
 matrix with the owner; no gateway or obsolete runtime substitution is approved.
 
 Acceptance evidence for the implemented basic surfaces must include (five-phase sync
@@ -496,31 +477,28 @@ schema versions. Core reading and durable intent take priority over catalog fres
 
 Owner decisions recorded **2026-12-04**, superseding the study's assumptions:
 
-1. **Devices decided:** Paperwhite 11th generation, Oasis 1 and Oasis 2, plus some older
+1. **Priority devices:** Paperwhite 11th generation, Oasis 1 and Oasis 2, plus some older
    Paperwhites. Priority PW11 + Oasis. No button-only Kindles; exact older PW models unknown.
 2. **Network decided:** Tailscale on-device is required. A LAN Tailnet gateway is not an
    accepted substitute. Current-runtime kernel compatibility is a per-device release gate.
-3. **Secrets APPROVED by the owner, 2026-12-04:** per-Kindle scoped, revocable server key;
-   never store the password; private non-USB-visible directory 0700/files 0600;
-   device-bound authenticated encryption with AAD; documented same-device root limitation;
-   no passphrase by default. This approval settles the secrets design, while server
-   provisioning/revocation, device binding and the private mount/location still require
-   implementation validation. No password/passphrase fallback is authorized.
+3. **Secrets approved fallback in use, 2026-12-04:** BookOrbit has no per-device scoped-key
+   creation. Store KOReader's derived sync credential, never the password, in the private
+   device-bound authenticated vault with AAD (directory 0700/files 0600, not USB-visible).
+   Document root access limits; no passphrase by default. Revoking a Kindle requires
+   changing that account's sync password; independent per-Kindle revocation is unavailable.
 4. **First-release scope decided:** browse books, download, read; reading progress sync only
    if cheap. No fancy UI/provider/account parity requirement for the first release. Preserve
    native books, sidecars, settings and history, including unsupported records and queues.
 5. **Toolchain download approved:** KOReader koxtoolchain for kindlehf and kindlepw2; Linux
    builds in existing local Docker images under Colima. No device access, new container
    images or unrelated downloads. [Toolchain findings and limits](toolchain.md).
+6. **UI iteration decided, 2026-12-03:** device-first; iterate on priority devices without
+   a prerequisite UI mockup approval. Shared shipping plugin UI is retained above
+   LibraryAdapter; BASIC daemon services and r1 test bundles exist.
 
-Next evidence: complete private inventory of exact model/year, full firmware, loader/ABI,
-kernel, jailbreak/hotfix/launcher and KOReader versions, free space and battery condition;
-resolve on-device Tailscale on those kernels; approve basic-flow mockups; validate the
-approved secrets design in implementation; integrate K1 only after review; measure the
-complete daemon with TLS,
-IPC and Tailnet memory before maintainer device acceptance. No personal identifiers,
-serials, secrets, hostnames, account names or network addresses belong in evidence.
-
-Paired-update recovery, backend independence and lossless data retention remain architecture
-requirements. This scope decision does not ship a feature, approve a UI mockup, authorize a
-release or waive device acceptance.
+Next evidence: device acceptance of r1 on priority devices, including actual kernel/ABI,
+private mount and vault behavior, QR pairing, browse/download/read/progress, suspend and
+recovery. Measure daemon plus Tailnet memory and preserve all reading data. Record only
+sanitized results; no serials, secrets, hostnames, account names or network addresses.
+Paired-update recovery and backend independence remain requirements. No release or device
+acceptance is implied by these implementation notes.

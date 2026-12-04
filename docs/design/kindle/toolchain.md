@@ -4,6 +4,21 @@ Evidence date: 2026-12-04. Host-only experiments, no device tests. This is a
 **partial neutral-service link/size proof**, not a completed daemon or release acceptance.
 The owner requires on-device Tailscale; unknown kernel compatibility remains a blocker.
 
+## Implementation update (2026-12-04)
+
+[r1 bundles and validation](https://github.com/Fledgewing/booksync-firmware/blob/7cfce11b988b5b446c4ebb6b7875913cc082641a/docs/kindle/validation.md)
+now exist; **no device acceptance yet**. The C++ daemon answers BASIC operations using
+0.12 Library services. The [shipping-plugin contract](https://github.com/Fledgewing/Orbify/blob/daac6e0c8aea2b73b4e2fe1ae053165d7e50e4ad/docs/kindle/library-ops.md)
+counts 65 BASIC / 90 LATER / 23 N/A inventory rows. The shipping 0.12.1 plugin is unchanged
+above LibraryAdapter, with Kindle transport/native services below it. Userspace Tailscale
+uses SOCKS5 and Settings → Private connection provides QR pairing.
+
+BookOrbit has no per-device scoped-key creation. The approved fallback stores KOReader's
+derived sync credential in a private device-bound authenticated vault with AAD, never the
+password. Revocation requires changing that account's sync password. Root limitations and
+0700/0600 permissions still apply. Owner ruling 2026-12-03 is device-first iteration.
+The K2 measurements below remain historical subset evidence, not current bundle totals.
+
 ## Inputs and isolation
 
 - Orbify docs branch `docs/kindle-013-decisions`, created from `origin/main` at `e38c10cc`.
@@ -87,8 +102,8 @@ Budget: §5 proposes stripped daemon plus private shared libraries ≤12 MiB (12
 bytes). The selected core is below it on both ABIs, leaving substantial byte headroom.
 This does **not** establish the complete daemon budget: TLS/HTTP, IPC/supervisor, vault,
 JSON/projections beyond these units, download hashing, packaging, and any other retained
-services are absent. Tailnet is additional to the daemon budget and has not been built or
-measured. No binary was run on a Kindle or under an old-kernel emulator; no RSS/latency
+services are absent. Tailnet is additional to the daemon budget; it was not built or measured in this K2
+experiment. The r1 implementation update above links later bundle evidence. No binary was run on a Kindle or under an old-kernel emulator; no RSS/latency
 acceptance is claimed.
 
 Local reproducibility artifacts are in `~/booksync-review/kindle-k2-proof/`: `build.sh`,
@@ -172,12 +187,12 @@ detects hard-float by `/lib/ld-linux-armhf.so.3`;
 chooses `kindlehf`, `kindlepw2`, `kindle` or `kindle-legacy` at runtime.
 It does not publish per-model Amazon firmware ranges or kernel release numbers.
 
-| Owned-model scope | KOReader model / documented family | Kernel version documented in inspected K sources | Meets current Go ≥3.2 floor? |
+| Priority-device scope | KOReader model / documented family | Kernel version documented in inspected K sources | Meets current Go ≥3.2 floor? |
 |---|---|---|---|
 | PW11 (2021) | PaperWhite5 / MTK; hard-float when armhf loader present, otherwise runtime-selected soft family | **Unknown** | **Unknown** |
 | Oasis 2 | Oasis2 / Zelda, i.MX family; runtime-selected ABI | **Unknown** | **Unknown** |
 | Oasis 1 | Oasis / i.MX family; runtime-selected ABI | **Unknown** | **Unknown** |
-| Older PW2/PW3/PW4, exact ownership unknown | PaperWhite2/3/4; runtime-selected ABI | **Unknown** | **Unknown** |
+| Older PW2/PW3/PW4, exact target set unconfirmed | PaperWhite2/3/4; runtime-selected ABI | **Unknown** | **Unknown** |
 | PW1, only if among “older Paperwhites” | PaperWhite / pre-Wario `kindle` family on soft firmware; would need kindle5 toolchain | **Unknown** | **Unknown** |
 
 Model evidence: [PW1/PW2 K:982–1000](https://github.com/koreader/koreader/blob/9192014d8bd82a91dc1012473be0f238dedfdb54/frontend/device/kindle/device.lua#L982),
@@ -229,13 +244,7 @@ libraries were downloaded for this documentation update.
 
 ## Next gates
 
-1. Inventory exact models, numeric firmware and already-known kernel/loader facts privately;
-   do not collect identifiers or connect a device in this task.
-2. Review K1 foundation separately; validate the owner-approved (2026-12-04) secrets design
-   in implementation and obtain basic UI mockup approval.
-3. Build the actual daemon including portable wolfSSL, hashing and proxy-aware HTTP, then
-   repeat binary/private-library totals and ABI-floor checks. Verify the real server can
-   provision/revoke per-device keys without storing passwords.
-4. Establish supported current on-device Tailscale on the accepted kernels, then measure
-   complete-pair storage and daemon + Tailnet memory/suspend behavior. Maintainer-run device
-   acceptance precedes any release. Progress sync stays optional until its cost is known.
+Validate r1 on priority devices: kernel/runtime support, private storage and device-bound
+vault, QR pairing, bounded BASIC flows, suspend/recovery and total memory including
+Tailnet. Iterate the shipping UI on the device under the 2026-12-03 ruling; no separate
+mockup approval gate applies. Test results and bundles do not constitute device acceptance.
