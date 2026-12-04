@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include <I18n.h>
 #include <CrossInkTailnetCuts.h>
 #include "HomeRefresh.h"
 #include "RefreshNetwork.h"
@@ -109,7 +110,8 @@ Snapshot snapshot(uint32_t id){
   if(id!=state.id)return {};
   auto out=state;
   const auto at=context.requestAt.load();
-  if(out.busy&&at&&int32_t(millis()-at)>=10000){auto none=OrbifyRefreshNetwork::Failure::None;context.failure.compare_exchange_strong(none,OrbifyRefreshNetwork::Failure::Timeout);}
+  if(out.busy&&at&&!context.tunnelWaiting.load()&&int32_t(millis()-at)>=10000){auto none=OrbifyRefreshNetwork::Failure::None;context.failure.compare_exchange_strong(none,OrbifyRefreshNetwork::Failure::Timeout);}
+  if(out.busy&&context.tunnelWaiting.load())out.result=tr(STR_ORBIFY_CONNECTING_TAILSCALE);
   const auto reason=context.failure.load();
   if(!out.cancelled && reason!=OrbifyRefreshNetwork::Failure::None){out.ok=false;out.result=OrbifyRefreshNetwork::message(reason);}
   if(context.cancel.load()){out.cancelled=true;out.result="Cancelled";}

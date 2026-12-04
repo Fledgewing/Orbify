@@ -17,6 +17,8 @@ fi
 
 python3 "$repo/tools/test/test-product-names.py"
 python3 "$here/tailnet_unreachable_test.py"
+python3 "$here/transfer_reserve_test.py"
+python3 "$here/test-private-logs.py" "$up"
 
 # Exercise the generated simulator clock and its guarded/idempotent package edit.
 python3 - "$repo/xteink/tailnet/sim/sim_package.py" "$out" <<'PY'
@@ -175,6 +177,7 @@ signing="$repo/shared/fixtures/release-signing"
 # shared/fixtures/REGISTRY.json: these tests read every rule table that names "cpp" (registry_test.cpp).
 orbify_test registry
 orbify_test buffered_sink
+orbify_test tunnel_window
 orbify_test refresh_presentation
 orbify_test status_format
 orbify_test finish "$core/FinishQueue.cpp"

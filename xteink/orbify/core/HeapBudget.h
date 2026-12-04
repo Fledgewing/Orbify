@@ -20,6 +20,9 @@ inline bool bulkFits(uint32_t free,uint32_t largest,uint32_t external,uint32_t e
   return free >= (psram?BULK_FREE:36*1024) && largest >= (psram?BULK_BLOCK:24*1024) &&
          (!psram || (external>=BULK_PSRAM_FREE && externalBlock>=BULK_PSRAM_BLOCK));
 }
+// S3 TLS, packet, HTTP body and JSON storage are external. Retain 4 KiB
+// for small transport/control and DMA work after the handshake, not startup.
+inline bool transferFits(uint32_t free,uint32_t largest,bool psram){return free>=(psram?4u:8u)*1024 && largest>=2048;}
 inline bool wifiFits(uint32_t free, uint32_t largest) {
   return free >= WIFI_FREE && largest >= WIFI_BLOCK;
 }

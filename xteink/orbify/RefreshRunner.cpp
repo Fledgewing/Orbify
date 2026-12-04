@@ -6,6 +6,7 @@
 #include "RefreshTime.h"
 #include "core/RefreshStatus.h"
 #include "core/HeapBudget.h"
+#include "core/TunnelWindow.h"
 #if CROSSINK_TAILNET_ORBIFY_MIRROR
 #include <Arduino.h>
 #include <I18n.h>
@@ -44,6 +45,7 @@ using namespace orbify::mirror;
 constexpr const char* CHECKPOINT = "/.crosspoint/orbify/walk.state";
 constexpr const char* RESULT = "/.crosspoint/orbify/walk.result";
 constexpr const char* REQUEST = "/.crosspoint/orbify/mirror.request";
+std::atomic<bool> connectionAborted{false};
 std::atomic<bool> running{false}, stopping{false}, fresh{false}, sleeping{false}, terminalThisBoot{false};
 std::atomic<bool> authRejected{false}, userAuthorized{false}, resumeIntent{false};
 OrbifyRefreshNetwork::Context fullNetwork;
@@ -192,7 +194,7 @@ bool routeReady() {
   if ((ip & 0xffc00000u) != 0x64400000u) return true;
   if (tailnet_status() != TAILNET_CONNECTED) { tailnetWait.store(true); return false; }
   // ensure_peer repairs a missing priority peer; peer_ready also proves tunnel readiness.
-  const bool ready=tailnet_ensure_peer(ip, 5000) && tailnet_peer_ready(ip, 0);
+  const bool ready=tailnet_ensure_peer(ip, BOOKSYNC_TAILNET_SESSION_MS);
   if(!ready)OrbifyRefreshNetwork::fail(OrbifyRefreshNetwork::Failure::Tunnel);
   return ready;
 #endif
@@ -332,10 +334,10 @@ void runTask() {
     }, !quiet.load());
     restart=false;
     if(!ok && !interrupted() && OrbifyHeap::bulkMemoryBlocked()) {
-      BookOrbitCatalogClient::closeBootSession("bulk memory wait");
-      publish("Waiting for memory",true);
-      delay(1000);
-      if(!readyForRequest()) return;
+      BookOrbitCatalogClient::closeBootSession("bulk memory stopped");
+      terminalThisBoot.store(true);publish(MEMORY_PAUSE,true,true);
+      {std::lock_guard<std::mutex> lock(stateMutex);state.finished=true;}
+      return;
     } else break;
     } while(!interrupted());
     if (interrupted()) return;
@@ -387,6 +389,10 @@ void task(void*) {
       orbify::heap::bulkStackBytes(CROSSINK_TAILNET_TLS_PSRAM));
 #endif
   runTask();
+  if(connectionAborted.exchange(false)){
+    publish(tr(STR_ORBIFY_CONNECTION_PAUSED),true);
+    std::lock_guard<std::mutex> lock(stateMutex);state.finished=true;state.retryable=true;
+  }
   if (storageTimedOut.load()) {
     // Persist the pause only after the blocking call and all its locks unwind.
     write("/.crosspoint/orbify/refresh.status", STORAGE_PAUSE);
@@ -526,6 +532,7 @@ bool requestIncremental() {
 }
 std::string statusLine() {
   const auto s = snapshot();
+  if(!s.finished && fullNetwork.tunnelWaiting.load())return tr(STR_ORBIFY_CONNECTING_TAILSCALE);
   if(s.finished && s.complete)return OrbifyRefreshTime::done(s.completedAt);
   if(s.result=="Running"||(s.result.empty()&&s.active)){
     char text[160];snprintf(text,sizeof(text),tr(STR_ORBIFY_RUNNING_FORMAT),s.percent);
@@ -539,6 +546,12 @@ std::string statusLine() {
   if (s.result.find("Waiting") == 0) return "Waiting for your server";
   if (s.result.find("Stopped at ") == 0) return "Paused: not enough space. Start over when space is available";
   return s.result;
+}
+void abortConnecting(){
+  if(!fullNetwork.tunnelWaiting.load())return;
+  connectionAborted.store(true);userAuthorized.store(false);terminalThisBoot.store(true);
+  fullNetwork.cancel.store(true);tailnetWait.store(true);
+  LOG_INF("ORB","Tailscale connection wait aborted by Back; checkpoint retained");
 }
 void cancel() {
   resumeIntent.store(false);userAuthorized.store(false);fullNetwork.cancel.store(true);

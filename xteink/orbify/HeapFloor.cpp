@@ -90,7 +90,7 @@ bool roomForBulk() {
 }
 bool bulkTransferReady() {
   const auto free=heap_caps_get_free_size(INTERNAL_CAPS),block=heap_caps_get_largest_free_block(INTERNAL_CAPS);
-  const bool ok=free>=8*1024 && block>=2048;
+  const bool ok=orbify::heap::transferFits(free,block,CROSSINK_TAILNET_TLS_PSRAM);
   if(!ok){LOG_INF("ORB","Bulk transfer reserve: free=%u largest=%u",unsigned(free),unsigned(block));noteBulkMemoryFailure();}return ok;
 }
 bool roomForRequest(const char* what) {

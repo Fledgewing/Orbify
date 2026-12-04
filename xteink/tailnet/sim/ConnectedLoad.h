@@ -51,6 +51,7 @@ class OrbifySimConnectedLoad {
         heap_caps_get_free_size(MALLOC_CAP_INTERNAL),heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
   }
   ~OrbifySimConnectedLoad() {
+    if(orbify_sim_heap::phaseFree.exchange(0))orbify_sim_heap::networkBlock.store(0);
     if (!active) return;
     std::fprintf(stderr,"SIMNETWORK observed minimum free=%zu\n",orbify_sim_heap::networkMinimum.load());
     for(auto* p:packet)heap_caps_free(p);

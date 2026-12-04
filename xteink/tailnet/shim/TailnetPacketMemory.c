@@ -7,6 +7,15 @@
 #ifndef SIMULATOR
 #include "Tailnet.h"
 #endif
+#ifdef SIMULATOR
+#ifdef __cplusplus
+extern "C" {
+#endif
+__attribute__((weak)) void orbify_sim_post_tls_heap(void) {}
+#ifdef __cplusplus
+}
+#endif
+#endif
 static size_t requestedBytes;
 static void* record(void* p,size_t size) {
   if(p)__atomic_fetch_add(&requestedBytes,size,__ATOMIC_RELAXED);
@@ -14,6 +23,9 @@ static void* record(void* p,size_t size) {
 }
 size_t tailnet_packet_bytes(void) { return __atomic_load_n(&requestedBytes,__ATOMIC_RELAXED); }
 void tailnet_packet_probe(const char* phase) {
+#ifdef SIMULATOR
+  if(!strcmp(phase,"after TLS") && orbify_sim_post_tls_heap)orbify_sim_post_tls_heap();
+#endif
 #if defined(BOARD_HAS_PSRAM) && !defined(SIMULATOR)
   tailnet_log_emit("I tailnet memory: %s internal=%u largest=%u software PSRAM requested=%u\n",
       phase,(unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT),

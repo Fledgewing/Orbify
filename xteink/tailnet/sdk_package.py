@@ -8,6 +8,7 @@ def patch(root):
     patch_packet_vectors(root)
     patch_transient_text(root)
     patch_refresh_transport(root)
+    patch_private_logs(root)
     p=Path(root)/"freeink-sdk/libs/network/SecureNet/include/SecureHttpClient.h"
     s=p.read_text()
     if "BookSync bulk body buffer" in s:
@@ -175,3 +176,11 @@ def patch_refresh_transport(root):
     if s.count(anchor)!=1:raise RuntimeError("SDK DNS failure anchor changed")
     s=s.replace(anchor,"  if(booksync_http_failure)booksync_http_failure(1);\n"+anchor)
     p.write_text(s)
+
+
+def patch_private_logs(root):
+    p=Path(root)/"freeink-sdk/libs/network/SecureNet/src/SecureClient.cpp"
+    s=p.read_text()
+    s=s.replace('Serial.printf("[SecureClient] TCP connect failed (%s): %s:%u\\n", label, host, port);','Serial.printf("[SecureClient] TCP connect failed (%s)\\n", label);')
+    s=s.replace('Serial.printf("[SecureNet] DNS lookup failed: %s\\n", host);','Serial.printf("[SecureNet] DNS lookup failed\\n");')
+    if s!=p.read_text():p.write_text(s)

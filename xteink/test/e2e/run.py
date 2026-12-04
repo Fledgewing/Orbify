@@ -99,6 +99,14 @@ def sleep_sync(ctx: Context, card: SdCard, name: str, **kw):
 
 
 @scenario("x4-pro")
+def refresh_device_1008(ctx: Context, tmp: Path) -> None:
+    """Bounded session startup and post-TLS memory regression from device 1008."""
+    import subprocess
+    for name in ("refresh_session_test.py","catalog_post_tls_test.py"):
+        subprocess.run([sys.executable,str(HERE.parent/name),str(ctx.sim.program)],check=True)
+
+
+@scenario("x4-pro")
 def refresh_controls(ctx: Context, tmp: Path) -> None:
     """Focused controls, paint bounds, 503 wording and local-time status."""
     import subprocess

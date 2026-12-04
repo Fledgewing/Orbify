@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "RefreshNetwork.h"
+#include "core/TunnelWindow.h"
 #include <Arduino.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
@@ -20,6 +21,7 @@ Context* current() {
 }
 }
 Scope::Scope(Context& value):context(&value) {
+  context->tunnelWaiting.store(false);context->tunnelStarted.store(false);context->tunnelAt.store(0);
   std::lock_guard<std::mutex> lock(mutex);
   for(auto& slot:slots)if(!slot.context){slot={xTaskGetCurrentTaskHandle(),context};return;}
   context->cancel.store(true);context=nullptr;
@@ -33,7 +35,7 @@ Failure failure(){if(auto* ctx=current())return ctx->failure.load();return Failu
 bool stopped(){
   auto* ctx=current();if(!ctx)return false;
   const auto at=ctx->requestAt.load();
-  if(at && int32_t(millis()-at)>=10000){auto none=Failure::None;ctx->failure.compare_exchange_strong(none,Failure::Timeout);}
+  if(at && !ctx->tunnelWaiting.load() && int32_t(millis()-at)>=10000){auto none=Failure::None;ctx->failure.compare_exchange_strong(none,Failure::Timeout);}
   return ctx->cancel.load()||ctx->failure.load()!=Failure::None;
 }
 const char* message(Failure value){
@@ -43,11 +45,24 @@ const char* message(Failure value){
     case Failure::Tunnel:return "Can't reach your server: your server isn't answering on Tailscale";
     case Failure::Timeout:return "Can't reach your server: the connection timed out";
     case Failure::Auth:return "Sign in to BookOrbit to refresh";
+    case Failure::Memory:return tr(STR_ORBIFY_REFRESH_MEMORY);
     case Failure::Busy:return tr(STR_ORBIFY_SERVER_BUSY);
     case Failure::Response:return "Your server couldn't complete the refresh";
     default:return "Can't reach your server: the connection failed";
   }
 }
+uint32_t tunnelStart(uint32_t startup,uint32_t now){
+  const auto began=orbify::tunnel::startupAnchor(startup,now);
+  if(auto* ctx=current()){
+    if(!ctx->tunnelStarted.load()){ctx->tunnelAt.store(began);ctx->tunnelStarted.store(true);}
+    return ctx->tunnelAt.load();
+  }
+  return began;
+}
+void tunnelWait(bool waiting){if(auto* ctx=current()){
+  ctx->tunnelWaiting.store(waiting);
+  if(!waiting && ctx->requestAt.load())ctx->requestAt.store(millis()|1u);
+}}
 bool simulateFailure(){
 #ifdef SIMULATOR
   if(!active())return false;
@@ -55,7 +70,10 @@ bool simulateFailure(){
   // Fake transport completes one bounded connect attempt, without contacting a peer.
   const char* wait=std::getenv("ORBIFY_SIM_REFRESH_CONNECT_MS");
   const unsigned duration=wait?std::strtoul(wait,nullptr,10):1000;
+  const bool session=!std::strcmp(mode,"late_session");
+  if(session)tunnelWait(true);
   const auto began=millis();while(millis()-began<duration&&!stopped())delay(10);
+  if(session){tunnelWait(false);return stopped();}
   if(!std::strcmp(mode,"no_session"))fail(Failure::Tunnel);
   else if(!std::strcmp(mode,"dns"))fail(Failure::Dns);
   else if(!std::strcmp(mode,"tls"))fail(Failure::Tls);

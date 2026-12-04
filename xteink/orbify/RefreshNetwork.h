@@ -3,11 +3,11 @@
 #include <atomic>
 #include <cstdint>
 namespace OrbifyRefreshNetwork {
-enum class Failure : unsigned { None, Dns, Tls, Connect, Tunnel, Timeout, Auth, Response, Busy };
+enum class Failure : unsigned { None, Dns, Tls, Connect, Tunnel, Timeout, Auth, Response, Busy, Memory };
 struct Context {
-  std::atomic<bool> cancel{false};
+  std::atomic<bool> cancel{false},tunnelWaiting{false},tunnelStarted{false};
   std::atomic<Failure> failure{Failure::None};
-  std::atomic<uint32_t> requestAt{0};
+  std::atomic<uint32_t> requestAt{0},tunnelAt{0};
 };
 class Scope {
   Context* context;
@@ -25,6 +25,8 @@ void fail(Failure value);
 Failure failure();
 const char* message(Failure value);
 bool simulateFailure();
+void tunnelWait(bool waiting);
+uint32_t tunnelStart(uint32_t startup,uint32_t now);
 }
 extern "C" bool booksync_http_cancelled();
 extern "C" unsigned booksync_http_budget_ms();

@@ -45,6 +45,7 @@ void catalogStorageStep(const char* step);
 void endCatalogStorage();
 void statusViewOpened();
 void statusViewClosed();
+void abortConnecting();
 bool keepsParkedNetwork();
 void beforeRestart();
 void stopForSleep();

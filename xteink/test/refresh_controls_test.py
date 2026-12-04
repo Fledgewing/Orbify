@@ -83,7 +83,7 @@ def main():
     out,retained,result,_=run(args.program,'2000:RIGHT:100;2500:CONFIRM:100;6000:QUIT',start_over=True)
     assert retained and result!='Cancelled','Start over must create a new requested run'
     print('PASS focused Start over resets the checkpoint')
-    out,retained,result,_=run(args.program,'2500:TAP:400,720,100;5500:QUIT')
+    out,retained,result,_=run(args.program,'2500:TAP:400,760,100;5500:QUIT')
     assert not retained and result=='Cancelled','touch must directly activate Cancel without moving focus first'
     print('PASS direct touch activation')
     out,retained,result,_=run(args.program,'2000:LEFT:100;2500:UP:100;3000:BACK:100;5000:QUIT')

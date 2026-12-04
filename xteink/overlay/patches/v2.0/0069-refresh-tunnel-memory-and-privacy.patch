@@ -1,0 +1,587 @@
+--- a/lib/BookOrbitSync/BookOrbitCredentialStore.cpp
++++ b/lib/BookOrbitSync/BookOrbitCredentialStore.cpp
+@@ -141,7 +141,7 @@
+   ensureLoaded();
+   username = user;
+   password = pass;
+-  LOG_DBG("BOS", "Set credentials for user: %s", user.c_str());
++  LOG_DBG("BOS", "Credentials updated");
+ }
+ 
+ void BookOrbitCredentialStore::setCfClientId(const std::string& clientId) {
+@@ -201,7 +201,7 @@
+ void BookOrbitCredentialStore::setServerUrl(const std::string& url) {
+   ensureLoaded();
+   serverUrl = url;
+-  LOG_DBG("BOS", "Set server URL: %s", url.empty() ? "(none)" : url.c_str());
++  LOG_DBG("BOS", "Server configuration updated");
+ }
+ 
+ std::string BookOrbitCredentialStore::getBaseUrl() const {
+--- a/lib/BookOrbitSync/BookOrbitSyncClient.cpp
++++ b/lib/BookOrbitSync/BookOrbitSyncClient.cpp
+@@ -1,3 +1,4 @@
++#include "../../src/orbify/core/PrivateLog.h"
+ #include "BookOrbitSyncClient.h"
+ 
+ #include <AppVersion.h>
+@@ -388,7 +389,7 @@
+ constexpr int HTTP_BUF_SIZE = 2048;
+ 
+ void logHeapStats(const char* phase, const char* url = nullptr) {
+-  LOG_DBG("BookOrbit", "%s%s%s heap: free=%u min=%u max_alloc=%u", phase, url ? " " : "", url ? url : "",
++  LOG_DBG("BookOrbit", "%s heap: free=%u min=%u max_alloc=%u", phase,
+           (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMinFreeHeap(), (unsigned)ESP.getMaxAllocHeap());
+ }
+ 
+@@ -471,7 +472,7 @@
+   bool probeFirstBytes = true;
+ #endif
+   if (!http.begin(url)) {
+-    LOG_ERR("BookOrbit", "Failed to open connection: %s", url.c_str());
++    LOG_ERR("BookOrbit", "Failed to open connection: %s", orbify::logging::endpoint(url));
+     return -1;
+   }
+   // BookOrbit's kosync-compatible auth headers. Accept is plain application/json to mirror
+@@ -619,7 +620,7 @@
+ 
+   std::string url = BOOKORBIT_STORE.getBaseUrl() + "/users/auth";
+   const uint32_t freeHeap = ESP.getFreeHeap();
+-  LOG_DBG("BookOrbit", "Authenticating: %s (heap: %u)", url.c_str(), (unsigned)freeHeap);
++  LOG_DBG("BookOrbit", "Authenticating: %s (heap: %u)", orbify::logging::endpoint(url), (unsigned)freeHeap);
+   const uint32_t heapFloor = requiredHeapFloor();
+   if (freeHeap < heapFloor) {
+     LOG_ERR("BookOrbit", "Insufficient heap for sync request: %u bytes free (need %u)", freeHeap, heapFloor);
+@@ -683,7 +684,7 @@
+ 
+   std::string url = BOOKORBIT_STORE.getBaseUrl() + "/syncs/progress/" + documentHash;
+   const uint32_t freeHeap = ESP.getFreeHeap();
+-  LOG_DBG("BookOrbit", "Getting progress: %s (heap: %u)", url.c_str(), (unsigned)freeHeap);
++  LOG_DBG("BookOrbit", "Getting progress: %s (heap: %u)", orbify::logging::endpoint(url), (unsigned)freeHeap);
+   const uint32_t heapFloor = requiredHeapFloor();
+   if (freeHeap < heapFloor) {
+     LOG_ERR("BookOrbit", "Insufficient heap for sync request: %u bytes free (need %u)", freeHeap, heapFloor);
+@@ -784,7 +785,7 @@
+ 
+   std::string url = BOOKORBIT_STORE.getBaseUrl() + "/syncs/progress";
+   const uint32_t freeHeap = ESP.getFreeHeap();
+-  LOG_DBG("BookOrbit", "Updating progress: %s (heap: %u)", url.c_str(), (unsigned)freeHeap);
++  LOG_DBG("BookOrbit", "Updating progress: %s (heap: %u)", orbify::logging::endpoint(url), (unsigned)freeHeap);
+   const uint32_t heapFloor = requiredHeapFloor();
+   if (freeHeap < heapFloor) {
+     LOG_ERR("BookOrbit", "Insufficient heap for sync request: %u bytes free (need %u)", freeHeap, heapFloor);
+@@ -866,7 +867,7 @@
+ 
+   std::string url = BOOKORBIT_STORE.getBaseUrl() + "/plugin/page-stats";
+   const uint32_t freeHeap = ESP.getFreeHeap();
+-  LOG_DBG("BookOrbit", "Uploading %u stat events: %s (heap: %u)", (unsigned)count, url.c_str(), (unsigned)freeHeap);
++  LOG_DBG("BookOrbit", "Uploading %u stat events: %s (heap: %u)", (unsigned)count, orbify::logging::endpoint(url), (unsigned)freeHeap);
+   const uint32_t heapFloor = requiredHeapFloor();
+   if (freeHeap < heapFloor) {
+     LOG_ERR("BookOrbit", "Insufficient heap for sync request: %u bytes free (need %u)", freeHeap, heapFloor);
+@@ -1060,7 +1061,7 @@
+ 
+   std::string url = BOOKORBIT_STORE.getBaseUrl() + "/plugin/sweeps";
+   const uint32_t freeHeap = ESP.getFreeHeap();
+-  LOG_DBG("BookOrbit", "Recording sweep: %s (heap: %u)", url.c_str(), (unsigned)freeHeap);
++  LOG_DBG("BookOrbit", "Recording sweep: %s (heap: %u)", orbify::logging::endpoint(url), (unsigned)freeHeap);
+   const uint32_t heapFloor = requiredHeapFloor();
+   if (freeHeap < heapFloor) {
+     LOG_ERR("BookOrbit", "Insufficient heap for sync request: %u bytes free (need %u)", freeHeap, heapFloor);
+--- a/lib/I18n/translations/english.yaml
++++ b/lib/I18n/translations/english.yaml
+@@ -326,6 +326,9 @@
+ STR_ORBIFY_REFRESH: "Refresh"
+ STR_ORBIFY_REFRESHING: "Refreshing…"
+ STR_ORBIFY_FULL_REFRESH: "Full refresh"
++STR_ORBIFY_CONNECTION_PAUSED: "Paused: connection stopped. Start over to retry"
++STR_ORBIFY_CONNECTING_TAILSCALE: "Connecting through Tailscale…"
++STR_ORBIFY_REFRESH_MEMORY: "Not enough working memory to refresh. Start over to retry"
+ STR_ORBIFY_REFRESH_CONTINUES: "Full refresh keeps going if you go back."
+ STR_ORBIFY_START_OVER: "Start over"
+ STR_ORBIFY_PREVIOUS: "Previous"
+--- a/lib/KOReaderSync/KOReaderCredentialStore.cpp
++++ b/lib/KOReaderSync/KOReaderCredentialStore.cpp
+@@ -70,7 +70,7 @@
+   const uint8_t cfgVersion = doc["cfgVersion"] | (uint8_t)1;
+   if (cfgVersion < 2) {
+     if (getServerUrl().empty() && hasCredentials()) {
+-      LOG_DBG("KRS", "Pre-v2 config used the old default server; pinning %s", LEGACY_DEFAULT_SERVER_URL);
++      LOG_DBG("KRS", "Pre-v2 config used the old default server; pinning %s", "request");
+       setServerUrl(LEGACY_DEFAULT_SERVER_URL);
+     }
+     needsResave = true;  // stamp cfgVersion so this migration runs once
+--- a/lib/KOReaderSync/KOReaderSyncClient.cpp
++++ b/lib/KOReaderSync/KOReaderSyncClient.cpp
+@@ -1,3 +1,4 @@
++#include "../../src/orbify/core/PrivateLog.h"
+ #include "KOReaderSyncClient.h"
+ 
+ #include <ArduinoJson.h>
+@@ -315,7 +316,7 @@
+   }
+ 
+   const std::string url = KOREADER_STORE.getBaseUrl() + "/users/auth";
+-  LOG_DBG("KOSync", "Authenticating: %s (heap: %u)", url.c_str(), (unsigned)ESP.getFreeHeap());
++  LOG_DBG("KOSync", "Authenticating: %s (heap: %u)", orbify::logging::endpoint(url), (unsigned)ESP.getFreeHeap());
+   if (insufficientHeap()) return request.finish(LOW_MEMORY);
+ 
+ #ifdef SIMULATOR
+@@ -361,7 +362,7 @@
+   freeink::SecureHttpClient http;
+   http.setInsecure();
+   if (!http.begin(url)) {
+-    LOG_ERR("KOSync", "Bad URL: %s", url.c_str());
++    LOG_ERR("KOSync", "Bad URL: %s", orbify::logging::endpoint(url));
+     return request.finish(NETWORK_ERROR);
+   }
+   applyAuthHeaders(http);
+@@ -437,7 +438,7 @@
+   }
+ 
+   const std::string url = KOREADER_STORE.getBaseUrl() + "/users/create";
+-  LOG_DBG("KOSync", "Creating account: %s (heap: %u)", url.c_str(), (unsigned)ESP.getFreeHeap());
++  LOG_DBG("KOSync", "Creating account: %s (heap: %u)", orbify::logging::endpoint(url), (unsigned)ESP.getFreeHeap());
+   if (insufficientHeap()) return request.finish(LOW_MEMORY);
+ 
+   JsonDocument doc;
+@@ -449,7 +450,7 @@
+   freeink::SecureHttpClient http;
+   http.setInsecure();
+   if (!http.begin(url)) {
+-    LOG_ERR("KOSync", "Bad URL: %s", url.c_str());
++    LOG_ERR("KOSync", "Bad URL: %s", orbify::logging::endpoint(url));
+     return request.finish(NETWORK_ERROR);
+   }
+   applyCustomHttpHeaders(http, KOREADER_STORE.getCustomHeaders());
+@@ -480,7 +481,7 @@
+ 
+   const std::string url =
+       KOREADER_STORE.getBaseUrl() + "/syncs/progress/" + documentHash + "?position_kinds=locator,percentage";
+-  LOG_DBG("KOSync", "Getting progress: %s (heap: %u)", url.c_str(), (unsigned)ESP.getFreeHeap());
++  LOG_DBG("KOSync", "Getting progress: %s (heap: %u)", orbify::logging::endpoint(url), (unsigned)ESP.getFreeHeap());
+   if (insufficientHeap()) return request.finish(LOW_MEMORY);
+ 
+   JsonDocument filter;
+@@ -593,7 +594,7 @@
+   freeink::SecureHttpClient http;
+   http.setInsecure();
+   if (!http.begin(url)) {
+-    LOG_ERR("KOSync", "Bad URL: %s", url.c_str());
++    LOG_ERR("KOSync", "Bad URL: %s", orbify::logging::endpoint(url));
+     KOReaderSyncClient::lastHttpCode = -1;
+     KOReaderSyncClient::lastTransportError = -1;
+     return -1;
+@@ -646,7 +647,7 @@
+   }
+ 
+   const std::string url = KOREADER_STORE.getBaseUrl() + "/syncs/progress";
+-  LOG_DBG("KOSync", "Updating progress: %s (heap: %u)", url.c_str(), (unsigned)ESP.getFreeHeap());
++  LOG_DBG("KOSync", "Updating progress: %s (heap: %u)", orbify::logging::endpoint(url), (unsigned)ESP.getFreeHeap());
+   if (insufficientHeap()) return request.finish(LOW_MEMORY);
+ 
+   std::string body;
+--- a/lib/Logging/Logging.cpp
++++ b/lib/Logging/Logging.cpp
+@@ -1,3 +1,4 @@
++#include "../../src/orbify/core/PrivateLog.h"
+ #include "Logging.h"
+ 
+ #include <BoardConfig.h>
+@@ -80,6 +81,7 @@
+     }
+   }
+   va_end(args);
++  orbify::logging::redact(buf,sizeof(buf));
+ #if defined(SIMULATOR)
+   std::fputs(buf, stderr);
+ #elif FREEINK_LOG_TRANSPORT == FREEINK_LOG_TRANSPORT_ROM_PRINTF
+@@ -104,7 +106,7 @@
+     size_t idx = (logHead + i) % MAX_LOG_LINES;
+     if (logMessages[idx][0] != '\0') {
+       const size_t len = strnlen(logMessages[idx], MAX_ENTRY_LEN);
+-      output.append(logMessages[idx], len);
++      char safe[MAX_ENTRY_LEN];memcpy(safe,logMessages[idx],len+1);orbify::logging::redact(safe,sizeof(safe));output.append(safe);
+     }
+   }
+   return output;
+--- a/src/activities/browser/OpdsBookBrowserActivity.cpp
++++ b/src/activities/browser/OpdsBookBrowserActivity.cpp
+@@ -1,3 +1,4 @@
++#include "orbify/core/PrivateLog.h"
+ #include "OpdsBookBrowserActivity.h"
+ 
+ #include <Arduino.h>
+@@ -667,7 +668,7 @@
+   // Keep the normalized server URL alive for the synchronous fetch so
+   // HttpDownloader can scope Basic auth even for legacy scheme-less entries.
+   const std::string authorizationOrigin = UrlUtils::ensureProtocol(server.url);
+-  LOG_DBG("OPDS", "Fetching: %s", UrlUtils::forLog(url).c_str());
++  LOG_DBG("OPDS", "Fetching: %s", orbify::logging::endpoint(url));
+   OpdsFeedParser parser(entries.get(), MAX_OPDS_FEED_ENTRIES);
+   parser.setPreferredLanguage(I18n::getInstance().getCode());
+   HttpRequestDiagnostics diagnostics;
+@@ -1041,7 +1042,7 @@
+     return;
+   }
+ 
+-  LOG_DBG("OPDS", "Downloading: %s -> %s", UrlUtils::forLog(request.url).c_str(), request.filename.c_str());
++  LOG_DBG("OPDS", "Downloading: %s -> %s", orbify::logging::endpoint(request.url), request.filename.c_str());
+ 
+   bool cancelRequested = false;
+   auto pollCancel = [this, &cancelRequested] {
+--- a/src/activities/network/BookOrbitHomeRefreshActivity.cpp
++++ b/src/activities/network/BookOrbitHomeRefreshActivity.cpp
+@@ -44,13 +44,6 @@
+ constexpr int PROGRESS_BAR_HEIGHT = 16;
+ Rect refreshControlsArea(const GfxRenderer& renderer){
+   auto safe=UITheme::getInstance().getScreenSafeArea(renderer,true,false);
+-  const int extra=std::max(0,40-UITheme::getInstance().getMetrics().buttonHintsHeight);
+-  switch(renderer.getOrientation()){
+-    case GfxRenderer::Orientation::Portrait:safe.height-=extra;break;
+-    case GfxRenderer::Orientation::PortraitInverted:safe.y+=extra;safe.height-=extra;break;
+-    case GfxRenderer::Orientation::LandscapeClockwise:safe.x+=extra;safe.width-=extra;break;
+-    case GfxRenderer::Orientation::LandscapeCounterClockwise:safe.width-=extra;break;
+-  }
+   return safe;
+ }
+ }  // namespace
+@@ -246,7 +239,7 @@
+   }
+   if(back){
+     LOG_INF("ORB","Full refresh Back selected; progress retained");
+-    OrbifyMirror::statusViewClosed();mirrorWalk.end();mirrorSession.reset();
++    OrbifyMirror::abortConnecting();OrbifyMirror::statusViewClosed();mirrorWalk.end();mirrorSession.reset();
+     if(statusOnly)activityManager.popActivity();else activityManager.goHome();return;
+   }
+   const auto status=OrbifyMirror::statusLine();
+@@ -295,6 +288,7 @@
+     }
+     const auto job=OrbifyHomeRefresh::snapshot(homeJob);
+     if(retryPending && !job.busy){retryPending=false;if(preparing){ownerWaitAt=0;connect();}else runRefresh();return;}
++    if(job.busy && job.result!=networkStatus){RenderLock lock(*this);networkStatus=job.result;requestUpdate();}
+     if(job.cancelled){RenderLock lock(*this);networkFailed=true;networkStatus="Cancelled";}
+     const bool failed=!job.ok && (job.done || job.result.find("Can't reach") == 0 || job.result.find("Sign in") == 0);
+     if(failed && !job.cancelled){RenderLock lock(*this);networkFailed=true;if(networkStatus!=job.result){networkStatus=job.result;LOG_INF("ORB","Refresh status: %s",networkStatus.c_str());requestUpdate();}}
+@@ -462,7 +456,7 @@
+       UITheme::drawCenteredText(renderer,button,UI_10_FONT_ID,actionY+18,action==orbify::refresh::Action::Back?tr(STR_BACK):action==orbify::refresh::Action::StartOver?tr(STR_ORBIFY_START_OVER):tr(STR_CANCEL));
+     }
+     const auto labels=mappedInput.mapLabels(tr(STR_BACK),tr(STR_SELECT),tr(STR_ORBIFY_PREVIOUS),tr(STR_ORBIFY_NEXT));
+-    GUI.drawPhysicalButtonHints(renderer,labels.btn1,labels.btn2,labels.btn3,labels.btn4);
++    GUI.drawButtonHints(renderer,labels.btn1,labels.btn2,labels.btn3,labels.btn4);
+     const auto key=refreshResult+"|"+std::to_string(snap.percent)+"|"+orbify::refresh::counts(snap.done,snap.total,snap.books)+"|"+std::to_string(snap.finished);
+     mirrorPaint.painted(key,millis());
+     LOG_INF("ORB","Full refresh paint: partial percent=%u focus=%u terminal=%d",snap.percent,mirrorControls.focus,mirrorControls.terminal);
+--- a/src/activities/network/CalibreConnectActivity.cpp
++++ b/src/activities/network/CalibreConnectActivity.cpp
+@@ -98,7 +98,7 @@
+   MDNS.end();
+   if (MDNS.begin(HOSTNAME)) {
+     // mDNS is optional for the Calibre plugin but still helpful for users.
+-    LOG_DBG("CAL", "mDNS started: http://%s.local/", HOSTNAME);
++    LOG_DBG("CAL", "mDNS started");
+   }
+ 
+   webServer.reset(new CrossPointWebServer());
+--- a/src/activities/network/CrossPointWebServerActivity.cpp
++++ b/src/activities/network/CrossPointWebServerActivity.cpp
+@@ -68,7 +68,7 @@
+ #else
+   MDNS.end();
+   if (MDNS.begin(hostname)) {
+-    LOG_DBG(tag, "mDNS started: http://%s.local/", hostname);
++    LOG_DBG(tag, "mDNS started");
+   } else {
+     LOG_DBG(tag, "WARNING: mDNS failed to start");
+   }
+--- a/src/activities/network/WifiSelectionActivity.cpp
++++ b/src/activities/network/WifiSelectionActivity.cpp
+@@ -554,8 +554,7 @@
+     // Use saved password - connect directly
+     enteredPassword = savedCred->password;
+     usedSavedPassword = true;
+-    LOG_INF("WIFI", "Selected network: ssid=%s encrypted=%d saved=1 rssi=%d", selectedSSID.c_str(),
+-            selectedRequiresPassword, network.rssi);
++    LOG_INF("WIFI", "Network selection/connection requested; private fields omitted");
+     attemptConnection();
+     return;
+   }
+@@ -702,9 +701,7 @@
+ #endif
+   requestUpdate();
+ 
+-  LOG_INF("WIFI", "Connecting to ssid=%s auto=%d saved=%d encrypted=%d passProvided=%d heap=%u maxAlloc=%u",
+-          selectedSSID.c_str(), autoConnecting, usedSavedPassword, selectedRequiresPassword, !enteredPassword.empty(),
+-          ESP.getFreeHeap(), ESP.getMaxAllocHeap());
++  LOG_INF("WIFI", "Network selection/connection requested; private fields omitted");
+ 
+   WiFi.persistent(false);  // Credentials are managed by WifiCredentialStore; suppress SDK NVS auto-connect
+   if (!WiFi.mode(WIFI_STA)) {
+--- a/src/activities/plugins/PluginCatalogActivity.cpp
++++ b/src/activities/plugins/PluginCatalogActivity.cpp
+@@ -1,3 +1,4 @@
++#include "orbify/core/PrivateLog.h"
+ #include "PluginCatalogActivity.h"
+ 
+ #include <AppVersion.h>
+@@ -338,18 +339,18 @@
+   const std::string url = substituted(manifest.browseListsUrl, nullptr);
+   const int status = pluginhttp::request(session.get(), url, "GET", "", {}, response, MAX_BROWSE_LIST_INDEX_RESPONSE);
+   if (status < 200 || status >= 300) {
+-    LOG_ERR("PCAT", "browse list index fetch failed: status=%d %s", status, url.c_str());
++    LOG_ERR("PCAT", "browse list index fetch failed: status=%d %s", status, orbify::logging::endpoint(url));
+     return false;
+   }
+ 
+   JsonDocument doc;
+   if (deserializeJson(doc, response) != DeserializationError::Ok) {
+-    LOG_ERR("PCAT", "browse list index parse failed: %s", url.c_str());
++    LOG_ERR("PCAT", "browse list index parse failed: %s", orbify::logging::endpoint(url));
+     return false;
+   }
+   JsonArrayConst lists = doc["lists"].as<JsonArrayConst>();
+   if (lists.isNull() || lists.size() == 0) {
+-    LOG_ERR("PCAT", "browse list index has no lists: %s", url.c_str());
++    LOG_ERR("PCAT", "browse list index has no lists: %s", orbify::logging::endpoint(url));
+     return false;
+   }
+ 
+@@ -372,7 +373,7 @@
+     if (!entry.title.empty() && !entry.url.empty()) manifest.browseLists.push_back(std::move(entry));
+   }
+   if (manifest.browseLists.empty()) {
+-    LOG_ERR("PCAT", "browse list index has no valid lists: %s", url.c_str());
++    LOG_ERR("PCAT", "browse list index has no valid lists: %s", orbify::logging::endpoint(url));
+     return false;
+   }
+   return true;
+--- a/src/activities/settings/AssetDownloadActivity.cpp
++++ b/src/activities/settings/AssetDownloadActivity.cpp
+@@ -284,7 +284,7 @@
+   bool hashed = mbedtls_sha256_starts(&hash, 0) == 0;
+   uint8_t digest[32] = {};
+   if (valid) {
+-    LOG_DBG("ASSET", "Fetching catalog: %s", url_);
++    LOG_DBG("ASSET", "Fetching catalog: %s", "request");
+     HttpDownloader::DownloadOptions options;
+     options.httpReceiveBufferSize = 1024;
+     options.maxBytes = AssetCatalog::MAX_CATALOG_BYTES;
+--- a/src/activities/settings/FontDownloadActivity.cpp
++++ b/src/activities/settings/FontDownloadActivity.cpp
+@@ -338,7 +338,7 @@
+       LOG_INF("FONT", "Font list loading cancelled");
+       return false;
+     }
+-    LOG_ERR("FONT", "Failed to fetch manifest from %s", FONT_MANIFEST_URL);
++    LOG_ERR("FONT", "Failed to fetch manifest from %s", "request");
+     errorMessage_ = "Failed to fetch font list";
+     return false;
+   }
+--- a/src/network/BookOrbitCatalogClient.cpp
++++ b/src/network/BookOrbitCatalogClient.cpp
+@@ -1,3 +1,4 @@
++#include "orbify/core/PrivateLog.h"
+ #include <esp_heap_caps.h>
+ #include "TailnetPacketMemory.h"
+ #include "BookOrbitCatalogClient.h"
+@@ -179,18 +180,14 @@
+ // cannot accidentally use the sync's smaller floor.
+ std::atomic<TaskHandle_t> s_lendingTask{nullptr};
+ bool catalogHeapReady(bool transfer = false) {
+-  // The worker checked the full startup reserve before building auth headers.
+-  // Here those allocations already exist; S3 TLS/body/JSON are external, so
+-  // retain only the DMA/transfer reserve rather than charging startup twice.
+-  if (OrbifyMirror::catalogTask())
+-    return CROSSINK_TAILNET_TLS_PSRAM ? OrbifyHeap::bulkTransferReady() :
+-        (transfer ? OrbifyHeap::bulkTransferReady() : OrbifyHeap::roomForBulk());
+-  if (s_lendingTask.load() == xTaskGetCurrentTaskHandle())
+-    // Auth headers already exist here and the connection is already paid.
+-    // PSRAM TLS/JSON need only the established DMA/transfer reserve now.
+-    return CROSSINK_TAILNET_TLS_PSRAM ? OrbifyHeap::bulkTransferReady() :
+-        (transfer ? !OrbifyHeap::starved() : OrbifyHeap::roomForRequest("Lent catalog"));
+-  return OrbifyHeap::roomForCatalog();
++  bool fits;
++  if(OrbifyMirror::catalogTask())fits=CROSSINK_TAILNET_TLS_PSRAM?OrbifyHeap::bulkTransferReady():
++      (transfer?OrbifyHeap::bulkTransferReady():OrbifyHeap::roomForBulk());
++  else if(s_lendingTask.load()==xTaskGetCurrentTaskHandle())fits=CROSSINK_TAILNET_TLS_PSRAM?OrbifyHeap::bulkTransferReady():
++      (transfer?!OrbifyHeap::starved():OrbifyHeap::roomForRequest("Lent catalog"));
++  else fits=OrbifyHeap::roomForCatalog();
++  if(!fits)OrbifyRefreshNetwork::fail(OrbifyRefreshNetwork::Failure::Memory);
++  return fits;
+ }
+ using CatalogMutex = std::recursive_mutex;
+ #else
+@@ -246,7 +243,7 @@
+   // a list's next page). The caller connects (connectForMiss) or shows its error.
+   const orbify::cache::ReadStep step = orbify::cache::readStep({cached.serve, cached.fetch});
+   if (step == orbify::cache::ReadStep::Miss) {
+-    LOG_INF("BookOrbit", "Catalog: not saved, and the network is off: %s", url.c_str());
++    LOG_INF("BookOrbit", "Catalog: not saved, and the network is off: %s", orbify::logging::endpoint(url));
+     return false;
+   }
+   OrbifyWifi::Hold requestRadio(OrbifyWifi::Owner::Catalog, step == orbify::cache::ReadStep::Request);
+@@ -353,6 +350,7 @@
+     err = OrbifyRefreshNetwork::simulateFailure()?HttpDownloader::HTTP_ERROR:
+         HttpDownloader::downloadToFile(url, TMP_PATH, nullptr, nullptr, "", "", options);
+     OrbifyRefreshNetwork::endRequest();
++    if(err!=HttpDownloader::OK && OrbifyMirror::catalogTask() && OrbifyHeap::bulkMemoryBlocked())OrbifyRefreshNetwork::fail(OrbifyRefreshNetwork::Failure::Memory);
+     if(err!=HttpDownloader::OK && HttpDownloader::lastHttpStatus==0 && !OrbifyRefreshNetwork::stopped())
+       OrbifyRefreshNetwork::fail(OrbifyRefreshNetwork::Failure::Connect);
+     if(err!=HttpDownloader::OK && HttpDownloader::lastHttpStatus && HttpDownloader::lastHttpStatus!=401)
+@@ -399,7 +397,7 @@
+     if (status == 404 || status == 405 || (status >= 300 && status < 400)) {
+       BookOrbitCatalogClient::lastFetchBadResponse = true;
+     }
+-    LOG_ERR("BookOrbit", "Catalog request failed (err=%d, http=%d): %s", static_cast<int>(err), status, url.c_str());
++    LOG_ERR("BookOrbit", "Catalog request failed (err=%d, http=%d): %s", static_cast<int>(err), status, orbify::logging::endpoint(url));
+ #if CROSSINK_TAILNET_ORBIFY_CACHE
+     if (cached.hasEntry && !OrbifyMirror::catalogTask()) {
+       LOG_INF("BookOrbit", "Showing the saved reply");
+--- a/src/network/CrossPointPluginServer.cpp
++++ b/src/network/CrossPointPluginServer.cpp
+@@ -1,3 +1,4 @@
++#include "orbify/core/PrivateLog.h"
+ #include <ArduinoJson.h>
+ #include <BookKey.h>
+ #include <DeviceSecret.h>
+@@ -228,7 +229,7 @@
+   suspendTransferServices();
+   ScopedCleanup resumeServices{[this] { resumeTransferServices(); }};
+   LOG_DBG("WEB", "Relay TLS start: heap %u, max block %u: %s", (unsigned)ESP.getFreeHeap(),
+-          (unsigned)ESP.getMaxAllocHeap(), url.c_str());
++          (unsigned)ESP.getMaxAllocHeap(), orbify::logging::endpoint(url));
+ 
+   // One bounded body buffer; larger payloads use /api/fetch. This task is
+   // subscribed to the task WDT for the whole web-server session, so feed it
+@@ -640,7 +641,7 @@
+     // (it then detects zero progress and throws instead of returning success).
+     snprintf(msg, sizeof(msg), "{\"error\":\"%s\",\"bytes\":%u,\"complete\":false}", error, (unsigned)written);
+     LOG_ERR("WEB", "Fetch failed after %u bytes in %lu ms: %s", (unsigned)written, millis() - fetchStartedAt,
+-            url.c_str());
++            orbify::logging::endpoint(url));
+     sendFetchResult(502, msg);
+     return;
+   }
+@@ -675,7 +676,7 @@
+           midSegment ? "segment done"
+           : complete ? "complete"
+                      : "failed",
+-          (unsigned)written, millis() - fetchStartedAt, browserConnected ? "connected" : "disconnected", url.c_str());
++          (unsigned)written, millis() - fetchStartedAt, browserConnected ? "connected" : "disconnected", orbify::logging::endpoint(url));
+   sendFetchResult(200, out);
+ }
+ 
+--- a/src/network/HttpDownloader.cpp
++++ b/src/network/HttpDownloader.cpp
+@@ -1,3 +1,4 @@
++#include "orbify/core/PrivateLog.h"
+ #include "HttpDownloader.h"
+ #include "orbify/RefreshNetwork.h"
+ 
+@@ -477,7 +478,7 @@
+     http.setInsecure();
+ #endif
+     if (!http.begin(currentUrl)) {
+-      LOG_ERR("HTTP", "wolfSSL rejected URL: %s", UrlUtils::forLog(currentUrl).c_str());
++      LOG_ERR("HTTP", "wolfSSL rejected URL: %s", orbify::logging::endpoint(currentUrl));
+       return HttpDownloader::HTTP_ERROR;
+     }
+     // Replace SecureHttpClient's built-in User-Agent so strict servers receive
+@@ -500,7 +501,7 @@
+       http.addHeader("Authorization", std::string("Basic ") + encoded.c_str());
+     }
+ 
+-    LOG_DBG("HTTP", "wolfSSL GET: %s", UrlUtils::forLog(currentUrl).c_str());
++    LOG_DBG("HTTP", "wolfSSL GET: %s", orbify::logging::endpoint(currentUrl));
+     bool prepared = false;
+     size_t challengeBytes = 0;
+     bool challengeRejected = false;
+@@ -589,7 +590,7 @@
+     if (sink.invalidResponse) return HttpDownloader::HTTP_ERROR;
+     if (status < 0) {
+       sink.retryable = !http.callbackAborted();
+-      LOG_ERR("HTTP", "wolfSSL request failed: %s", UrlUtils::forLog(currentUrl).c_str());
++      LOG_ERR("HTTP", "wolfSSL request failed: %s", orbify::logging::endpoint(currentUrl));
+       logNetworkState("wolfSSL request failure");
+       return HttpDownloader::HTTP_ERROR;
+     }
+@@ -608,12 +609,12 @@
+         return HttpDownloader::HTTP_ERROR;
+       }
+       if (currentParsed && !HttpRedirectPolicy::isAllowedRedirect(currentOrigin, redirect)) {
+-        LOG_ERR("HTTP", "Rejected HTTPS downgrade redirect to %s", redirect.host.c_str());
++        LOG_ERR("HTTP", "Rejected HTTPS downgrade redirect to %s", "request");
+         return HttpDownloader::HTTP_ERROR;
+       }
+       if (sink.options->session) sink.options->session->reset();
+       currentUrl = redirectUrl;
+-      LOG_DBG("HTTP", "Redirecting to: %s", redirect.host.c_str());
++      LOG_DBG("HTTP", "Redirecting to: %s", "request");
+       continue;
+     }
+ 
+@@ -768,12 +769,12 @@
+         return HttpDownloader::HTTP_ERROR;
+       }
+       if (currentParsed && !HttpRedirectPolicy::isAllowedRedirect(currentOrigin, redirect)) {
+-        LOG_ERR("HTTP", "Rejected HTTPS downgrade redirect to %s", redirect.host.c_str());
++        LOG_ERR("HTTP", "Rejected HTTPS downgrade redirect to %s", "request");
+         esp_http_client_cleanup(client);
+         return HttpDownloader::HTTP_ERROR;
+       }
+       currentUrl = redirectUrl;
+-      LOG_DBG("HTTP", "Redirecting to: %s", redirect.host.c_str());
++      LOG_DBG("HTTP", "Redirecting to: %s", "request");
+       esp_http_client_cleanup(client);
+       continue;
+     }
+--- a/src/network/OtaUpdater.cpp
++++ b/src/network/OtaUpdater.cpp
+@@ -1,3 +1,4 @@
++#include "orbify/core/PrivateLog.h"
+ #ifdef SIMULATOR
+ #include "OtaUpdater.h"
+ 
+@@ -468,7 +469,7 @@
+ 
+   LOG_DBG("OTA", "Found update: tag=%s size=%zu sha256=%s", latestVersion.c_str(), otaSize,
+           otaSha256.empty() ? "missing" : "present");
+-  LOG_DBG("OTA", "Firmware URL: %s", otaUrl.c_str());
++  LOG_DBG("OTA", "Firmware URL: %s", orbify::logging::endpoint(otaUrl));
+   return OK;
+ }
+ 
+@@ -552,7 +553,7 @@
+   // manifest supplied a digest that pins the firmware bytes. Older HTTPS
+   // releases without a digest retain the verified esp_http_client path.
+   if (hasManifestSha256) downloadOptions.transport = HttpDownloader::Transport::WOLFSSL;
+-  LOG_INF("OTA", "Staging firmware download: url=%s heap=%u maxAlloc=%u", otaUrl.c_str(), ESP.getFreeHeap(),
++  LOG_INF("OTA", "Staging firmware download: url=%s heap=%u maxAlloc=%u", orbify::logging::endpoint(otaUrl), ESP.getFreeHeap(),
+           ESP.getMaxAllocHeap());
+   const auto transferResult = HttpDownloader::downloadToFile(
+       otaUrl, OTA_STAGE_PATH,
+--- a/src/util/PluginHttp.cpp
++++ b/src/util/PluginHttp.cpp
+@@ -1,3 +1,4 @@
++#include "orbify/core/PrivateLog.h"
+ #include "PluginHttp.h"
+ 
+ #include <FilePublication.h>
+@@ -275,7 +276,7 @@
+   // its state ("authorization_pending") in 4xx response bodies.
+   if (overflow || status < 0 || !http.responseComplete()) {
+     LOG_ERR("PHTP", "API request failed: status=%d overflow=%d complete=%d %s", status, overflow,
+-            http.responseComplete(), url.c_str());
++            http.responseComplete(), orbify::logging::endpoint(url));
+     return -1;
+   }
+   return status;
+@@ -331,7 +332,7 @@
+   }
+   if (!writeOk || status < 0 || !http.responseComplete()) {
+     LOG_ERR("PHTP", "API request (to file) failed: status=%d writeOk=%d complete=%d %s", status, writeOk,
+-            http.responseComplete(), url.c_str());
++            http.responseComplete(), orbify::logging::endpoint(url));
+     Storage.remove(destPath);
+     return -1;
+   }

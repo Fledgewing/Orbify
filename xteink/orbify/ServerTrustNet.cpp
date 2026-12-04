@@ -183,7 +183,7 @@ bool offer(Offer& out) {
   if (!HttpRedirectPolicy::parseUrl(server, url)) return false;
   std::string der;
   if (!presentedCertificate(url.host, url.port, der)) {
-    LOG_ERR("TLS", "No certificate read from %s", url.host.c_str());
+    LOG_ERR("TLS", "No certificate read from %s", "server");
     return false;
   }
   uint8_t fingerprint[32];
@@ -201,8 +201,7 @@ bool offer(Offer& out) {
   out.title = out.firstUse ? tr(STR_ORBIFY_TLS_UNKNOWN) : tr(STR_ORBIFY_TLS_CHANGED);
   out.hint = tr(STR_ORBIFY_TLS_COMPARE);
   out.trustLabel = tr(STR_ORBIFY_TLS_TRUST);
-  LOG_INF("TLS", "%s presents %s certificate %s", host.c_str(), out.firstUse ? "an unknown" : "a changed",
-          out.fingerprint.c_str());
+  LOG_INF("TLS", "Server presents %s certificate",out.firstUse?"an unknown":"a changed");
   return true;
 }
 
@@ -218,7 +217,7 @@ bool acceptOffer() {
   loaded = true;
   havePending = false;
   trustPem.clear();
-  LOG_INF("TLS", "Trusted %s for %s", formatFingerprint(anchor.fingerprint).c_str(), anchor.host.c_str());
+  LOG_INF("TLS", "Server certificate trust saved");
   return true;
 }
 

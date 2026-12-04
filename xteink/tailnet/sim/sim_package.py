@@ -226,7 +226,7 @@ SCRIPTED_HEAP = """\
 // BookSync: the scripted heap (xteink/tailnet/sim/sim_package.py).
 namespace orbify_sim_heap {
 // HTTP fixture phase: same fragmentation cap applies before/after the repair.
-inline std::atomic<size_t> networkBlock{0}, networkMinimum{SIZE_MAX}, catalogStackCredit{0};
+inline std::atomic<size_t> networkBlock{0}, networkMinimum{SIZE_MAX}, catalogStackCredit{0}, phaseFree{0}, phaseUsed{0};
 struct Step {
   unsigned long atMs;
   size_t free;
@@ -295,7 +295,8 @@ inline size_t cap(const simulator_heap::Pool &pool, const bool largest, const si
   // Separate the measured input from savings in the real firmware stack size.
   // Explicit fault schedules already specify the exact available heap.
   const size_t capacity=current->free+(std::getenv("ORBIFY_SIM_HEAP")?0:catalogStackCredit.load());
-  const size_t available=capacity>extra?capacity-extra:0;
+  const size_t phase=phaseFree.load(),phaseExtra=used>phaseUsed.load()?used-phaseUsed.load():0;
+  const size_t available=phase?(phase>phaseExtra?phase-phaseExtra:0):(capacity>extra?capacity-extra:0);
   const size_t fragmented = networkBlock.load();
   if(fragmented && !largest) {
     size_t lowest=networkMinimum.load();
@@ -455,5 +456,14 @@ def patch(src_dir):
         if refresh_scripted_heap(heap):changed.append("scripted heap model update")
     else:
         _edit(heap, "orbify_sim_heap", scripted, changed, "scripted heap (ORBIFY_SIM_HEAP)")
+    secure=Path(src_dir)/"SecureClient.cpp"
+    if secure.exists():
+        text=secure.read_text()
+        if "BookSync post-TLS heap fixture" not in text:
+            anchor="      _connected = true;"
+            if text.count(anchor)!=1:raise RuntimeError("simulator TLS completion anchor changed")
+            text='// BookSync post-TLS heap fixture: host TLS does not allocate device buffers.\nextern "C" void orbify_sim_post_tls_heap();\n'+text
+            text=text.replace(anchor,anchor+'\n      orbify_sim_post_tls_heap();')
+            secure.write_text(text);changed.append("post-TLS heap fixture")
     changed += patch_budget(src_dir)
     return changed

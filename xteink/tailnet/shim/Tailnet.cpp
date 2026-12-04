@@ -1,3 +1,6 @@
+#include <algorithm>
+#include "../../orbify/core/TunnelWindow.h"
+#include "../../orbify/RefreshNetwork.h"
 // See Tailnet.h. One worker task owns the MicroLink handle; WiFi event
 // callbacks only post requests to it, because microlink_stop() can block for
 // up to CONFIG_ML_STOP_TIMEOUT_MS and must not run on Arduino's event task.
@@ -63,6 +66,7 @@ enum Request : uint8_t { REQ_WIFI_UP, REQ_WIFI_DOWN, REQ_RECHECK, REQ_LOGOUT, RE
 QueueHandle_t s_queue = nullptr;
 microlink_t* s_ml = nullptr;  // owned by the worker task
 bool s_waiting_catalog = false;  // worker only; poll only while draining catalog
+static std::atomic<uint32_t> s_ml_started_ms{0};
 bool s_running = false;       // worker task only
 // MicroLink's tasks are alive: set once microlink_start() succeeds, cleared once
 // microlink_stop() has returned. Read by tailnet_stop_before_wifi_off() on other tasks.
@@ -210,7 +214,7 @@ void refreshFromHandle() {
       memcpy(s_url, url, sizeof(s_url));
       portEXIT_CRITICAL(&s_url_lock);
       if (changed) {
-        TLOGW("Tailscale login needed: %s", url);
+        TLOGW("Tailscale login needed; open Settings to sign in");
         s_generation.fetch_add(1);
 #if CONFIG_ML_LITE
         saveLoginUrl(url);
@@ -266,7 +270,7 @@ void stopMl() {
     if (microlink_stop(s_ml) == ESP_OK) break;
     TLOGW("microlink_stop timed out; retrying");
   }
-  s_running = false;
+  s_running = false;s_ml_started_ms.store(0);
   s_ml_live = false;
   s_ip.store(0);
   portENTER_CRITICAL(&s_url_lock);
@@ -472,6 +476,7 @@ void startMl() {
   prepareMl(true);
 #endif
   setStatus(TAILNET_STARTING);
+  s_ml_started_ms.store(esp_log_timestamp());
   const esp_err_t err = microlink_start(s_ml);
   if (err != ESP_OK) {
     TLOGE("microlink_start: %s", esp_err_to_name(err));
@@ -747,9 +752,11 @@ bool aboutToStart() {
 extern "C" bool tailnet_wait_connected_for(const char* what, uint32_t timeout_ms) {
   const TickType_t start = xTaskGetTickCount();
   if (tailnet_status() == TAILNET_CONNECTED) return true;
+  if(booksync_http_budget_ms() && s_ml_started_ms.load()){const auto left=orbify::tunnel::Window{OrbifyRefreshNetwork::tunnelStart(s_ml_started_ms.load(),esp_log_timestamp()),BOOKSYNC_TAILNET_SESSION_MS}.left(esp_log_timestamp());timeout_ms=std::min(timeout_ms,left);}
   if (!mayWaitForTailscale()) return false;
   bool logged = false;
   for (;;) {
+    if(booksync_http_cancelled())return false;
     const tailnet_status_t st = tailnet_status();
     const uint32_t waited = elapsedMs(start);
     if (st == TAILNET_CONNECTED) {
@@ -822,21 +829,13 @@ static void rememberServer(uint32_t ip) {
 // before the relay connection is up is dropped. A peer that never answers is
 // left to the caller's own timeout.
 static bool bringUpTunnel(uint32_t ip, uint32_t timeout_ms) {
-  if (tailnet_ml_tunnel_up(s_ml, ip)) return true;
-  const uint32_t limit = timeout_ms < 15000 ? timeout_ms : 15000;
-  uint32_t waited = 0;
-  tailnet_ml_request_handshake(s_ml, ip);
-  while (!tailnet_ml_tunnel_up(s_ml, ip) && waited < limit && s_ml && !booksync_http_cancelled()) {
-    vTaskDelay(pdMS_TO_TICKS(250));
-    waited += 250;
-    if (waited % 2500 == 0) tailnet_ml_request_handshake(s_ml, ip);
-  }
-  if (tailnet_ml_tunnel_up(s_ml, ip)) {
-    TLOGW("tunnel to %u.%u.%u.%u up after %lu ms", IP_ARGS(ip), (unsigned long)waited);
-    return true;
-  }
-  TLOGW("tunnel to %u.%u.%u.%u: no WireGuard session after %lu ms", IP_ARGS(ip), (unsigned long)waited);
-  return false;
+  const auto began=esp_log_timestamp();
+  const bool ready=orbify::tunnel::session({began,timeout_ms},
+      []{return esp_log_timestamp();},[&]{return s_ml && tailnet_ml_tunnel_up(s_ml,ip);},
+      [&]{if(s_ml)tailnet_ml_request_handshake(s_ml,ip);},
+      [](uint32_t ms){vTaskDelay(pdMS_TO_TICKS(ms));},[]{return booksync_http_cancelled();});
+  if(timeout_ms && !booksync_http_cancelled())TLOGW("WireGuard session %s after %lu ms",ready?"ready":"not ready",(unsigned long)(esp_log_timestamp()-began));
+  return ready;
 }
 
 // One-shot control: ask the worker for a fresh map (a new control session)
@@ -856,7 +855,7 @@ static bool refreshControl(uint32_t timeout_ms, const char* why) {
   const uint32_t before = microlink_control_sessions();
   post(REQ_REFRESH);
   uint32_t waited = 0;
-  while (waited < timeout_ms) {
+  while (waited < timeout_ms && !booksync_http_cancelled()) {
     vTaskDelay(pdMS_TO_TICKS(100));
     waited += 100;
     if (microlink_control_sessions() != before) return true;
@@ -870,38 +869,44 @@ static bool refreshControl(uint32_t timeout_ms, const char* why) {
 // Bring up the tunnel; with one-shot control, a peer that does not answer
 // may have moved (new key, relay or endpoints) since the map was fetched:
 // fetch a fresh one once per WiFi session and try again.
-static void bringUpTunnelOrRefresh(uint32_t ip, uint32_t timeout_ms) {
-  if (bringUpTunnel(ip, timeout_ms)) return;
-  if (booksync_http_budget_ms() || !microlink_control_oneshot() || s_tunnel_refreshed.exchange(ip) == ip) return;
+static bool bringUpTunnelOrRefresh(uint32_t ip, uint32_t timeout_ms) {
+  const orbify::tunnel::Window window{esp_log_timestamp(),timeout_ms};
+  auto left=[&]{return window.left(esp_log_timestamp());};
+  if (bringUpTunnel(ip,left())) return true;
+  if (!left() || booksync_http_budget_ms() || !microlink_control_oneshot() || s_tunnel_refreshed.exchange(ip) == ip) return false;
   TLOGW("tunnel to %u.%u.%u.%u: refreshing the map and retrying", IP_ARGS(ip));
-  if (refreshControl(timeout_ms, "no WireGuard handshake")) bringUpTunnel(ip, timeout_ms);
+  return refreshControl(left(), "no WireGuard handshake") && left() && bringUpTunnel(ip,left());
 }
 
 extern "C" bool tailnet_ensure_peer(uint32_t ip, uint32_t timeout_ms) {
+  struct Waiting {Waiting(){OrbifyRefreshNetwork::tunnelWait(true);}~Waiting(){OrbifyRefreshNetwork::tunnelWait(false);}} waiting;
+  if(tailnet_status()==TAILNET_CONNECTED && s_ml && peerKnown(ip) && tailnet_ml_tunnel_up(s_ml,ip))return true;
+  const auto now=esp_log_timestamp(),started=s_ml_started_ms.load();
+  const orbify::tunnel::Window window{OrbifyRefreshNetwork::tunnelStart(started,now),timeout_ms};
+  auto left=[&]{return window.left(esp_log_timestamp());};
   s_last_target.store(ip);
   char what[24];
   snprintf(what, sizeof(what), "%u.%u.%u.%u", IP_ARGS(ip));
-  tailnet_start_on_demand(what);
+  tailnet_start_on_demand("server connection");
   char label[40];
   snprintf(label, sizeof(label), "connect %s", what);
-  if (!tailnet_wait_connected_for(label, timeout_ms)) {
+  if (!(left() && tailnet_wait_connected_for(label, left()))) {
     TLOGW("connect %u.%u.%u.%u: tailnet not connected", IP_ARGS(ip));
     return false;
   }
 #if CONFIG_ML_LITE
   // Let a running control session finish first: its memory comes back when
   // it closes, and the caller's TLS handshake is next.
-  for (uint32_t waited = 0; s_ml && microlink_control_busy(s_ml) && waited < timeout_ms && !booksync_http_cancelled(); waited += 50) {
+  for (uint32_t waited = 0; s_ml && microlink_control_busy(s_ml) && left() && !booksync_http_cancelled(); waited += 50) {
     vTaskDelay(pdMS_TO_TICKS(50));
   }
 #endif
   // A fresh map may still be filling the table just after CONNECTED.
-  for (int i = 0; i < 30 && !peerKnown(ip) && !booksync_http_cancelled(); i++) vTaskDelay(pdMS_TO_TICKS(100));
+  for (int i = 0; i < 30 && left() && !peerKnown(ip) && !booksync_http_cancelled(); i++) vTaskDelay(pdMS_TO_TICKS(100));
   if(booksync_http_cancelled())return false;
   if (peerKnown(ip)) {
     rememberServer(ip);
-    bringUpTunnelOrRefresh(ip, timeout_ms);
-    return true;
+    return bringUpTunnelOrRefresh(ip,left());
   }
   if (booksync_http_budget_ms() || ip == s_pin.load() || !markTried(ip)) {
     TLOGW("connect %u.%u.%u.%u: not a peer of this reader (check ACLs)", IP_ARGS(ip));
@@ -912,23 +917,23 @@ extern "C" bool tailnet_ensure_peer(uint32_t ip, uint32_t timeout_ms) {
   storePin(ip);  // remembered across reboots: pinned from the next start on
   if (microlink_control_oneshot()) {
     // One-shot control: a fresh map with the pin, no restart.
-    if (!refreshControl(timeout_ms, "peer not in the table")) return false;
+    if (!refreshControl(left(), "peer not in the table")) return false;
   } else {
     post(REQ_REPIN);
     // Wait for the restart to begin, then for it to finish.
-    for (int i = 0; i < 50 && tailnet_status() == TAILNET_CONNECTED; i++) vTaskDelay(pdMS_TO_TICKS(100));
-    if (!tailnet_wait_connected(timeout_ms)) return false;
+    for (int i = 0; i < 50 && left() && !booksync_http_cancelled() && tailnet_status() == TAILNET_CONNECTED; i++) vTaskDelay(pdMS_TO_TICKS(100));
+    if (!tailnet_wait_connected(left())) return false;
   }
-  for (int i = 0; i < 50 && !peerKnown(ip); i++) vTaskDelay(pdMS_TO_TICKS(100));
+  for (int i = 0; i < 50 && left() && !peerKnown(ip) && !booksync_http_cancelled(); i++) vTaskDelay(pdMS_TO_TICKS(100));
   const bool known = peerKnown(ip);
   if (known) {
     TLOGW("connect %u.%u.%u.%u: peer added after pinning", IP_ARGS(ip));
     rememberServer(ip);
-    bringUpTunnelOrRefresh(ip, timeout_ms);
+    return bringUpTunnelOrRefresh(ip,left());
   } else {
     TLOGW("connect %u.%u.%u.%u: still not a peer after pinning (check ACLs)", IP_ARGS(ip));
   }
-  return known;
+  return false;
 }
 
 extern "C" bool tailnet_peer_ready(uint32_t ip, uint32_t timeout_ms) {
