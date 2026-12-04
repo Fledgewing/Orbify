@@ -123,7 +123,7 @@
    }
    const auto status=OrbifyMirror::statusLine();
 -  const auto key=status+"|"+std::to_string(snapshot.percent)+"|"+orbify::refresh::counts(snapshot.done,snapshot.total,snapshot.books)+"|"+std::to_string(snapshot.finished);
-+  const auto key=status+"|"+std::to_string(snapshot.percent)+"|"+orbify::refresh::counts(snapshot.done,snapshot.total,snapshot.books)+"|"+std::to_string(snapshot.finished)+"|"+std::to_string(snapshot.phase)+"|"+std::to_string(snapshot.phase>=4&&snapshot.stepTotal?snapshot.stepDone*100/snapshot.stepTotal:snapshot.stepDone);
++  const auto key=orbify::refresh::visibleKey(status,snapshot);
    {RenderLock lock(*this);
      if(mirrorPaint.due(key,millis())){
        mirrorPercent=snapshot.percent;mirrorFinished=snapshot.finished;mirrorFailures=snapshot.failures;mirrorPaused=snapshot.paused;
@@ -149,7 +149,7 @@
      const auto labels=mappedInput.mapLabels(tr(STR_BACK),tr(STR_SELECT),tr(STR_ORBIFY_PREVIOUS),tr(STR_ORBIFY_NEXT));
      GUI.drawButtonHints(renderer,labels.btn1,labels.btn2,labels.btn3,labels.btn4);
 -    const auto key=refreshResult+"|"+std::to_string(snap.percent)+"|"+orbify::refresh::counts(snap.done,snap.total,snap.books)+"|"+std::to_string(snap.finished);
-+    const auto key=refreshResult+"|"+std::to_string(snap.percent)+"|"+orbify::refresh::counts(snap.done,snap.total,snap.books)+"|"+std::to_string(snap.finished)+"|"+std::to_string(snap.phase)+"|"+std::to_string(snap.phase>=4&&snap.stepTotal?snap.stepDone*100/snap.stepTotal:snap.stepDone);
++    const auto key=orbify::refresh::visibleKey(refreshResult,snap);
      mirrorPaint.painted(key,millis());
      LOG_INF("ORB","Full refresh paint: partial percent=%u focus=%u terminal=%d",snap.percent,mirrorControls.focus,mirrorControls.terminal);
      LOG_INF("ORB","Refresh controls: %s",mirrorControls.terminal?"Back | Start over":"Back | Start over | Cancel");
