@@ -50,7 +50,7 @@ public:
                 IndexAllocator<std::pair<const Key, Entry>>(a)) {}
   static constexpr const char* BYPASS="page-journal/quarantine";
   bool quarantine(bool active,bool* changed=nullptr);
-  bool quarantined()override{return quarantineLevel()!=0;}
+  bool quarantined()override{std::lock_guard<std::recursive_mutex> guard(mutex);return quarantineLevel()!=0;}
   bool repairQuarantine()override;
   bool deferStageRetirement()const override{return true;}
   bool finishStage();
