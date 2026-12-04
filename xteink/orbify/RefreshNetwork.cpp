@@ -27,6 +27,7 @@ Scope::Scope(Context& value):context(&value) {
   context->cancel.store(true);context=nullptr;
 }
 Scope::~Scope(){std::lock_guard<std::mutex> lock(mutex);for(auto& slot:slots)if(slot.context==context)slot={};}
+orbify::bulk::IndexContext* indexes(){static orbify::bulk::IndexContext foreground;if(auto* ctx=current())return &ctx->indexes;return &foreground;}
 bool active(){return current()!=nullptr;}
 void bufferWait(bool waiting,uint32_t elapsed){if(auto* ctx=current()){ctx->bufferWaiting.store(waiting);if(elapsed&&ctx->requestAt.load())ctx->requestAt.fetch_add(elapsed);}}
 void beginRequest(){if(auto* ctx=current())ctx->requestAt.store(millis()|1u);}
@@ -91,3 +92,5 @@ extern "C" unsigned booksync_http_budget_ms(){return OrbifyRefreshNetwork::activ
 extern "C" void booksync_http_failure(unsigned value){OrbifyRefreshNetwork::fail(static_cast<OrbifyRefreshNetwork::Failure>(value));}
 
 extern "C" void booksync_http_connected(){OrbifyRefreshNetwork::endRequest();}
+
+extern "C" orbify::bulk::IndexContext* booksync_index_context(){return OrbifyRefreshNetwork::indexes();}

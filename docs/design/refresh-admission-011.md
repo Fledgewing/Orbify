@@ -37,9 +37,9 @@ cancel the pending restart before it executes.
 If the early reserve fails, it syncs a spent latch, explicit start marker and finally
 `refresh.pending`, paints Preparing, then warm-restarts after a bounded 750 ms
 presentation window. The replacement boot consumes the pending flag before
-reserving or running. Start over also persists its fresh-generation intent until
-the first initialized-generation progress checkpoint, so the warm restart cannot
-turn it into a resume of the old generation. Only a new explicit request clears the spent latch;
+reserving or running. Start over persists the explicit request through the warm
+restart and resumes a valid same-owner stage. A quarantined stage is retired by
+the storage owner before repair starts a new generation. Only a new explicit request clears the spent latch;
 Retry, power loss and another boot cannot permit a restart loop. A second
 shortage, or marker-write failure, pauses with the existing memory wording.
 Neither this recovery nor low memory tears down/restarts a live Tailscale

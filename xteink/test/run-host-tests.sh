@@ -180,11 +180,15 @@ signing="$repo/shared/fixtures/release-signing"
 # shared/fixtures/REGISTRY.json: these tests read every rule table that names "cpp" (registry_test.cpp).
 orbify_test registry
 orbify_test page_journal "$core/PageJournal.cpp"
+orbify_test journal_quarantine "$core/PageJournal.cpp"
+orbify_test index_memory "$core/PageJournal.cpp"
 # 10,020 books; strict SD latency and external arena envelope.
 "${CXX:-c++}" -std=c++17 -O2 -DBOOKSYNC_PAGE_JOURNAL -I"$ajson" -I"$core" "$here/catalog_10k_benchmark.cpp" "$core/BulkCatalog.cpp" "$core/PageJournal.cpp" "$core/CatalogCache.cpp" -o "$out/catalog_10k_benchmark"
-"$out/catalog_10k_benchmark" 10020 resume
 "$out/catalog_10k_benchmark"
 "$out/catalog_10k_benchmark" 10020 resume
+"$out/catalog_10k_benchmark" 10020 quarantine
+"$out/catalog_10k_benchmark" 10020 memory 5
+"$out/catalog_10k_benchmark" 10020 distinct
 orbify_test buffered_sink
 orbify_test tunnel_window
 orbify_test refresh_presentation

@@ -16,8 +16,9 @@ struct Heap : ArduinoJson::Allocator {
   struct alignas(std::max_align_t) Header {
     size_t bytes;
   };
-  size_t live = 0, peak = 0;
+  size_t live = 0, peak = 0, limit=SIZE_MAX;
   void *allocate(size_t n) override {
+    if(n>limit-live)return nullptr;
     auto *p = static_cast<Header *>(malloc(sizeof(Header) + n));
     assert(p);
     p->bytes = n;
@@ -36,6 +37,7 @@ struct Heap : ArduinoJson::Allocator {
     if (!p)
       return allocate(n);
     auto *h = static_cast<Header *>(p) - 1;
+    if(n>limit-live+h->bytes)return nullptr;
     live -= h->bytes;
     h = static_cast<Header *>(realloc(h, sizeof(Header) + n));
     assert(h);
@@ -128,8 +130,10 @@ int main(int argc, char **argv) {
 #endif
   const bool enforce = argc > 2 && std::string(argv[2]) == "budget";
   const size_t total = argc > 1 ? strtoul(argv[1], nullptr, 10) : 10020;
+  const bool distinct=argc>2&&(std::string(argv[2])=="memory"||std::string(argv[2])=="distinct");
+  const bool capped=argc>2&&std::string(argv[2])=="memory";
   SD disk;
-  Heap heap;
+  Heap heap;if(distinct)heap.limit=7*1024*1024;if(capped)heap.limit=(argc>3?strtoul(argv[3],nullptr,10):7)*1024*1024;
 #ifdef BOOKSYNC_PAGE_JOURNAL
   disk.modern = true;
   PageJournal journal(disk, &heap);
@@ -161,7 +165,8 @@ int main(int argc, char **argv) {
           path.find("order=desc") != std::string::npos ? total - i : i + 1;
       row["id"] = id;
       row["title"] = "Synthetic book " + std::to_string(id);
-      row["authors"][0] = "Synthetic author";
+      row["authors"][0] = distinct?"Synthetic author A "+std::to_string(id):"Synthetic author";
+      if(distinct)row["authors"][1]="Synthetic author B "+std::to_string(id);
       row["formats"][0] = "epub";
       row["readStatus"] = "unread";
       row["updatedAt"] = 1;
@@ -178,7 +183,8 @@ int main(int argc, char **argv) {
     return true;
   };
 #ifdef BOOKSYNC_PAGE_JOURNAL
-  if (argc > 2 && std::string(argv[2]) == "resume") {
+  if (argc > 2 && (std::string(argv[2]) == "resume"||std::string(argv[2])=="quarantine")) {
+    const bool quarantine=std::string(argv[2])=="quarantine";
     bool cancelled = false;
     Catalog partial(files, &heap);
     partial.observe = [&](const Stats &s) {
@@ -189,22 +195,46 @@ int main(int argc, char **argv) {
         "synthetic", fetch, [&] { return cancelled; }, [](unsigned) {}));
     const auto prior = manifestRequests;
     bool first = true;
+    if(quarantine){
+#ifdef BOOKSYNC_JOURNAL_RECOVERY
+      assert(journal.quarantine(false));
+#else
+      assert(disk.write("page-journal/quarantine","1"));
+#endif
+      Catalog blocked(files,&heap);assert(!blocked.refresh("synthetic",fetch,[]{return false;},[](unsigned){},false));
+    }
     Catalog resumed(files, &heap);
     assert(resumed.refresh(
         "synthetic",
         [&](const std::string &p, JsonDocument &d) {
           if (first && p.find("/manifest?") != std::string::npos) {
-            assert(parameter(p, "cursor", 0) == 7600);
+            assert(parameter(p, "cursor", 0) == (quarantine?0:7600));
             first = false;
           }
           return fetch(p, d);
         },
         [] { return false; }, [](unsigned) {}, true));
-    assert(!first && manifestRequests - prior == 13);
-    std::puts("PASS Start over resumes at durable row 7600");
+    assert(!first && manifestRequests - prior == (quarantine?51:13));
+    std::puts(quarantine?"PASS fresh repair retires quarantined stage and starts at row zero":"PASS Start over resumes at durable row 7600");
     return 0;
   }
 #endif
+  if(capped){
+    const auto cap=heap.limit;bool paused=false;
+    {Catalog attempt(files,&heap);paused=!attempt.refresh("synthetic",fetch,[]{return false;},[](unsigned){});
+     if(!paused){std::fprintf(stderr,"cap did not pause: peak=%zu limit=%zu\n",heap.peak,cap);return 2;}
+     assert(attempt.error=="memory");}
+    const auto requestsBefore=manifestRequests;heap.limit=32*1024*1024;
+    {Catalog resumed(files,&heap);assert(resumed.refresh("synthetic",fetch,[]{return false;},[](unsigned){}));
+     JsonDocument result(&heap);assert(resumed.reply("/plugin/catalog/books?author=Synthetic%20author%20A%2010020&size=20",result));assert(result["items"].size()==1&&result["items"][0]["id"]==10020);
+     assert(resumed.reply("/plugin/catalog/books?author=Synthetic%20author%20B%201&size=20",result));assert(result["items"].size()==1&&result["items"][0]["id"]==1);
+     assert(resumed.reply("/plugin/catalog/books?format=epub&size=20",result));assert(result["total"]==total);}
+    assert(manifestRequests==requestsBefore);
+#ifdef BOOKSYNC_PAGE_JOURNAL
+    assert(journal.consolidate([]{return false;},[](size_t,size_t){}));
+#endif
+    std::printf("PASS capped distinct-author memory pause and resume: books=%zu cap=%zu peak=%zu\n",total,cap,heap.peak);return 0;
+  }
   auto began = std::chrono::steady_clock::now();
   {
     Catalog catalog(files, &heap);
@@ -235,6 +265,8 @@ int main(int argc, char **argv) {
 #ifdef BOOKSYNC_PAGE_JOURNAL
   assert(journal.consolidate([] { return false; }, [](size_t, size_t) {}));
   {
+    // Reopen after releasing the prior index, as a real boot would.
+    journal.reset();
     PageJournal restored(disk, &heap);
     Catalog reader(restored, &heap);
     JsonDocument doc(&heap);
@@ -258,7 +290,7 @@ int main(int argc, char **argv) {
               heap.peak, cpu, disk.ms / 1000, cpu + disk.ms / 1000);
   if(enforce && cpu + disk.ms / 1000 >= 600) { std::fprintf(stderr,"FAIL refresh exceeds 600-second SD budget\n"); return 1; }
 #ifdef BOOKSYNC_PAGE_JOURNAL
-  assert(heap.peak < 6 * 1024 * 1024);
+  assert(distinct||heap.peak < 6 * 1024 * 1024);
   assert(cpu + disk.ms / 1000 < 600);
   assert(manifestProgress > 40);
 #endif

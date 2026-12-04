@@ -571,7 +571,9 @@ def full_refresh_crash_breaker(ctx: Context, tmp: Path) -> None:
         after(run.output, "Entering activity: Home")
         assert not (folder / "mirror.request").exists()
         assert (folder / "mirror.request.crashed").exists()
-        assert not (published.parents[2] / "stage").exists()
+        bypass=card.crosspoint/"orbify-catalog/page-journal/quarantine"
+        assert bypass.read_text()=="1"
+        assert (published.parents[2]/"stage").read_text()=="b"
     assert "\n".join(recovery_logs).count("crash breaker stopped automatic resume") == 1
     assert not (folder / "refresh.inflight").exists()
     assert not (folder / "refresh-boot.inflight").exists()
@@ -869,6 +871,12 @@ def full_refresh_early_boot_breaker(ctx: Context, tmp: Path) -> None:
     saved = bulk / "a" / "books" / "1.json"
     saved.parent.mkdir(parents=True)
     saved.write_text("interrupted cache bytes")
+    import struct
+    journal=bulk.parent/"page-journal";segment=journal/"a";segment.mkdir(parents=True)
+    records=[(b"bulk/active",b"a"),(b"bulk/stage",b"b"),(b"bulk/stage-owner",b"synthetic")]
+    payload=struct.pack("<II",0x42535031,len(records))
+    for key,value in records:payload+=struct.pack("<II",len(key),len(value))+key+value
+    (segment/"0").write_bytes(payload);(journal/"head").write_text("1 0")
     credentials = (card.crosspoint / "bookorbit.json").read_bytes()
     before = len(ctx.requests())
     for attempt in (1, 2):
@@ -882,9 +890,10 @@ def full_refresh_early_boot_breaker(ctx: Context, tmp: Path) -> None:
     assert run.returncode == 0
     after(run.output, "early-boot breaker disabled saved catalog pointer")
     after(run.output, "Entering activity: Home")
-    assert not (bulk / "active").exists() and not (bulk / "active.bak").exists()
-    pointer = bulk / "active.crashed"
-    assert pointer.read_text() == "a"
+    # The bypass is physical and durable; startup need not decode a journal.
+    pointer=bulk.parent/"page-journal"/"quarantine"
+    assert pointer.read_text()=="2"
+    assert (bulk/"active").read_text()=="a"
     pointer_stat = pointer.stat()
     logs = [run.output]
     # Upgrade from the old firmware's settled warning plus exhausted markers.

@@ -65,8 +65,9 @@ Cancel, and terminal actions Back, Start over. Back is always the initial focus.
 Confirm activates only the focused action, the Back key leaves, and touch
 activates the selected button directly. The body is the single translated line
 “Full refresh keeps going if you go back.” Standard Back / Select / Previous /
-Next hints are rendered on both touch and button layouts. Start over explicitly
-resets the checkpoint; it is not a silent retry. C3 retains its existing
+Next hints remain on button devices; touch devices omit them. Start over resumes
+a valid same-owner saved page. A quarantined stage is bypassed and retired before
+an explicit repair starts a new generation. C3 retains its existing
 framebuffer/network parking policy; simulator captures establish layout, not
 physical C3 background-render acceptance.
 

@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
+#include "core/IndexContext.h"
 #include <atomic>
 #include <cstdint>
 namespace OrbifyRefreshNetwork {
 enum class Failure : unsigned { None, Dns, Tls, Connect, Tunnel, Timeout, Auth, Response, Busy, Memory };
 struct Context {
+  orbify::bulk::IndexContext indexes;
   std::atomic<bool> cancel{false},bufferWaiting{false},tunnelWaiting{false},tunnelStarted{false};
   std::atomic<Failure> failure{Failure::None};
   std::atomic<uint32_t> requestAt{0},tunnelAt{0};

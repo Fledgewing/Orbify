@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 #include <map>
+#include "IndexMemory.h"
 
 namespace orbify::bulk {
 // New readers accept the old layout; older firmware must ignore packed catalogs.
@@ -25,8 +26,12 @@ struct Files {
   virtual ~Files() = default;
   virtual bool read(const std::string& path, std::string& out) = 0;
   virtual bool write(const std::string& path, const std::string& body) = 0;
+  virtual bool writeRecovery(const std::string& p,const std::string& s){return write(p,s);}
   virtual bool erase(const std::string& path) = 0;
   virtual bool exists(const std::string& path) = 0;
+  virtual bool quarantined(){return false;}
+  virtual bool repairQuarantine(){return true;}
+  virtual bool deferStageRetirement()const{return false;}
   virtual bool room(size_t) { return true; }
   virtual uint32_t now() const { return 0; }
   virtual uintptr_t thread() const {return 0;}
@@ -63,20 +68,9 @@ struct Files {
 __attribute__((noinline)) bool readJsonRange(Files&,const std::string&,uint32_t,uint32_t,JsonDocument&);
 // Numeric catalog indexes may outgrow internal SRAM; the firmware adapter supplies
 // a PSRAM allocator. Rich JSON is always one page or one requested window.
-template<class T> struct IndexAllocator {
-  using value_type = T;
-  ArduinoJson::Allocator* arena = nullptr;
-  IndexAllocator() = default;
-  explicit IndexAllocator(ArduinoJson::Allocator* a) : arena(a) {}
-  template<class U> IndexAllocator(const IndexAllocator<U>& a) : arena(a.arena) {}
-  T* allocate(size_t n) { return static_cast<T*>(arena ? arena->allocate(n*sizeof(T)) : ::operator new(n*sizeof(T))); }
-  void deallocate(T* p, size_t) { if(arena) arena->deallocate(p); else ::operator delete(p); }
-  template<class U> bool operator==(const IndexAllocator<U>& a) const { return arena == a.arena; }
-  template<class U> bool operator!=(const IndexAllocator<U>& a) const { return !(*this == a); }
-};
-using Ids = std::vector<int64_t, IndexAllocator<int64_t>>;
+using Ids = IndexVector<int64_t>;
 struct ManifestEntry { int64_t id;uint64_t page;uint32_t offset,length; };
-using ManifestIndex=std::vector<ManifestEntry,IndexAllocator<ManifestEntry>>;
+using ManifestIndex=IndexVector<ManifestEntry>;
 struct Stats {
   enum Phase {Manifest,ManifestIndex,Lists,Index,Publish};
   Phase phase=Manifest;uint64_t stepDone=0,stepTotal=0;
@@ -112,11 +106,12 @@ class Catalog {
   unsigned shown = 0;
   bool manualRun = true;
   Ids ids,hydratedIds;
-  std::vector<uint8_t,IndexAllocator<uint8_t>> hydrated;
-  using MemberKey=std::basic_string<char,std::char_traits<char>,IndexAllocator<char>>;
-  using Memberships=std::map<MemberKey,Ids,std::less<MemberKey>,IndexAllocator<std::pair<const MemberKey,Ids>>>;
+  IndexVector<uint8_t> hydrated;
+  using MemberKey=IndexKey;
+  using Memberships=std::map<MemberKey,Ids,IndexLess,IndexAllocator<std::pair<const MemberKey,Ids>>>;
   Memberships collected;bool collecting=false;
   bool flushMembers();
+  int64_t memberPass=0;
   ManifestIndex manifestIndex,previousIndex;
   std::string indexedGeneration,previousIndexedGeneration;
   bool manifestBook(int64_t id,JsonDocument& out,const std::string& gen="");

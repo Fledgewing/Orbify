@@ -7,9 +7,10 @@ bool readJsonRange(Files& files,const std::string& path,uint32_t offset,uint32_t
  // Read just the indexed logical value, never the enclosing manifest segment.
  // A const input makes ArduinoJson copy strings before this PSRAM scratch dies.
  auto* allocator=out.allocator();auto* bytes=static_cast<char*>(allocator->allocate(length?length:1));
- if(!bytes)return false;
- const bool ok=files.readRange(path,bytes,offset,length)&&!deserializeJson(out,static_cast<const char*>(bytes),length)&&!out.overflowed();
- allocator->deallocate(bytes);return ok;
+ if(!bytes)return memoryFailure();
+ if(!files.readRange(path,bytes,offset,length)){allocator->deallocate(bytes);return false;}
+ const auto error=deserializeJson(out,static_cast<const char*>(bytes),length);allocator->deallocate(bytes);
+ if(error==DeserializationError::NoMemory||out.overflowed())return memoryFailure();return !error;
 }
 namespace {
 struct Header {
@@ -22,7 +23,7 @@ constexpr uint32_t MAGIC = 0x42535031;
 } // namespace
 std::string PageJournal::segment(uint32_t n,uint32_t epoch){char path[48];std::snprintf(path,sizeof(path),"page-journal/%c/%u",epoch?'b':'a',unsigned(n));return path;}
 bool PageJournal::publishHead(uint32_t n,uint32_t epoch){char value[32];std::snprintf(value,sizeof(value),"%u %u",unsigned(n),unsigned(epoch));return disk.write("page-journal/head",value);}
-void PageJournal::prune(const Key &prefix) {
+void PageJournal::prune(std::string_view prefix) {
   for (auto it = table.lower_bound(prefix);
        it != table.end() && it->first.compare(0, prefix.size(), prefix) == 0;)
     it = table.erase(it);
@@ -32,10 +33,45 @@ void PageJournal::reset() {
   abortBatch();
   table.clear();
   head = epoch = 0;
-  loaded = false;
+  loaded = false;bypass=-1;disabled.store(false);
   ++revision;
 }
+int PageJournal::quarantineLevel(){
+ if(bypass<0){std::string value;const bool interrupted=disk.exists(std::string(BYPASS)+".bak")||disk.exists(std::string(BYPASS)+".tmp");bypass=interrupted?2:(disk.exists(BYPASS)?(disk.read(BYPASS,value)&&value=="1"?1:2):0);disabled.store(bypass==2);}return bypass;
+}
+bool PageJournal::hidden(const std::string& p){const auto level=quarantineLevel();return level==2||(level==1&&(p=="bulk/stage"||p=="bulk/stage-owner"||p=="bulk/stage-previous"));}
+bool PageJournal::quarantine(bool active,bool* changed){
+ std::lock_guard<std::recursive_mutex> guard(mutex);const auto before=quarantineLevel();const auto wanted=std::max(before,active?2:1);
+ if(changed)*changed=false;std::string durable;if(before==wanted&&disk.read(BYPASS,durable)&&durable==(wanted==2?"2":"1"))return true;
+ bypass=wanted;if(wanted==2)disabled.store(true);const bool ok=disk.writeRecovery(BYPASS,bypass==2?"2":"1");if(changed)*changed=ok;return ok;
+}
+bool PageJournal::finishStage(){
+ if(!beginBatch())return false;
+ if(!erase("bulk/stage")||!erase("bulk/stage-owner")||!erase("bulk/stage-previous")){abortBatch();return false;}return endBatch();
+}
+bool PageJournal::repairQuarantine(){
+ std::lock_guard<std::recursive_mutex> guard(mutex);const auto level=quarantineLevel();if(!level)return true;
+ if(level==2){
+  // Remove the suspect head before epochs, keeping the bypass durable until
+  // a new logical tombstone also hides any legacy physical catalog.
+  for(const char* p:{"page-journal/head","page-journal/head.bak","page-journal/head.tmp","page-journal/a/","page-journal/b/"})if(!disk.erase(p))return false;
+  abortBatch();table.clear();head=epoch=0;loaded=true;
+  // Private repair can initialize a clean journal; public reads stay bypassed.
+  bypass=1;if(!beginBatch()||!erase("bulk/")||!endBatch()){bypass=2;return false;}bypass=2;
+ }else{
+  if(!initialize())return false;
+  std::string stage,active;Entry e{};
+  if(locate("bulk/stage",e)&&e.length!=DELETED&&e.length<=8){stage.resize(e.length);if(!range(e,stage.data(),0,e.length))return false;}
+  else disk.read("bulk/stage",stage);
+  read("bulk/active",active);
+  if(!beginBatch())return false;
+  if((stage=="a"||stage=="b")&&stage!=active&&!erase("bulk/"+stage+"/")){abortBatch();return false;}
+  if(!erase("bulk/stage")||!erase("bulk/stage-owner")||!erase("bulk/stage-previous")||!endBatch()){abortBatch();return false;}
+ }
+ if(!disk.erase(std::string(BYPASS)+".bak")||!disk.erase(std::string(BYPASS)+".tmp")||!disk.erase(BYPASS))return false;bypass=0;disabled.store(false);return true;
+}
 bool PageJournal::initialize() {
+  if(quarantineLevel()==2)return false;
   if (loaded)
     return true;
   std::string saved;
@@ -65,7 +101,7 @@ bool PageJournal::initialize() {
       if (offset > bytes || row.key > bytes - offset)
         return false;
       Key name{IndexAllocator<char>(allocator)};
-      name.resize(row.key);
+      if(!name.resize(row.key))return false;
       if (!disk.readRange(p, name.data(), offset, row.key))
         return false;
       offset += row.key;
@@ -74,8 +110,8 @@ bool PageJournal::initialize() {
         return false;
       if (row.value == DELETED && name.back() == '/')
         prune(name);
-      table.insert_or_assign(std::move(name),
-                             Entry{n, uint32_t(offset), row.value});
+      auto inserted=indexEntry(table,std::string_view(name),Entry{n,uint32_t(offset),row.value});
+      if(inserted==table.end())return false;inserted->second={n,uint32_t(offset),row.value};
       if (row.value != DELETED)
         offset += row.value;
     }
@@ -89,21 +125,17 @@ bool PageJournal::legacyExists(const std::string &p) {
   for (auto slash = p.find('/'); slash != std::string::npos;
        slash = p.find('/', slash + 1)) {
     const auto parent = p.substr(0, slash + 1);
-    auto name = key(parent);
+    std::string_view name(parent);
     auto it = table.find(name);
-    if (it == table.end())
-      it = table
-               .emplace(std::move(name),
-                        Entry{UINT32_MAX, 0,
-                              disk.parentExists(parent) ? 0u : DELETED})
-               .first;
+    if(it==table.end()){it=indexEntry(table,name,Entry{UINT32_MAX,0,disk.parentExists(parent)?0u:DELETED});if(it!=table.end())++revision;}
+    if(it==table.end())return false;
     if (it->second.length == DELETED)
       return false;
   }
   return disk.exists(p);
 }
 bool PageJournal::locate(const std::string &p, Entry &out) {
-  auto name = key(p);
+  std::string_view name(p);
   if (batching && writer == thread()) {
     auto at = changes.find(name);
     if (at != changes.end()) {
@@ -114,7 +146,7 @@ bool PageJournal::locate(const std::string &p, Entry &out) {
   if (batching && writer == thread())
     for (auto slash = p.find('/'); slash != std::string::npos;
          slash = p.find('/', slash + 1)) {
-      auto t = changes.find(key(p.substr(0, slash + 1)));
+      auto t = changes.find(std::string_view(p.data(),slash+1));
       if (t != changes.end() && t->second.length == DELETED) {
         out = t->second;
         return true;
@@ -128,7 +160,7 @@ bool PageJournal::locate(const std::string &p, Entry &out) {
   // Prefix tombstones shadow files from the legacy layout after a reset.
   for (auto slash = p.find('/'); slash != std::string::npos;
        slash = p.find('/', slash + 1)) {
-    auto prefix = key(p.substr(0, slash + 1));
+    std::string_view prefix(p.data(),slash+1);
     if (batching && writer == thread()) {
       auto t = changes.find(prefix);
       if (t != changes.end() && t->second.length == DELETED) {
@@ -160,7 +192,9 @@ bool PageJournal::range(const Entry &e, void *out, size_t offset, size_t n) {
 }
 bool PageJournal::readRange(const std::string &p, void *out, size_t offset,
                             size_t n) {
+  if(disabled.load())return false;
   std::lock_guard<std::recursive_mutex> guard(mutex);
+  if(hidden(p))return false;
   if (!initialize())
     return false;
   Entry e{};
@@ -168,20 +202,25 @@ bool PageJournal::readRange(const std::string &p, void *out, size_t offset,
                       : disk.readRange(p, out, offset, n);
 }
 bool PageJournal::exists(const std::string &p) {
+  if(disabled.load())return false;
   std::lock_guard<std::recursive_mutex> guard(mutex);
+  if(hidden(p))return false;
   if (!initialize())
     return false;
   Entry e{};
   return locate(p, e) ? e.length != DELETED : legacyExists(p);
 }
 size_t PageJournal::size(const std::string &p) {
+  if(disabled.load())return false;
   std::lock_guard<std::recursive_mutex> guard(mutex);
+  if(hidden(p))return false;
   if (!initialize())
     return 0;
   Entry e{};
   return locate(p, e) ? (e.length == DELETED ? 0 : e.length) : disk.size(p);
 }
 bool PageJournal::read(const std::string &p, std::string &out) {
+  if(disabled.load())return false;
   std::lock_guard<std::recursive_mutex> guard(mutex);
   if (!exists(p))
     return false;
@@ -192,9 +231,10 @@ bool PageJournal::beginBatch() {
   std::lock_guard<std::recursive_mutex> guard(mutex);
   if (!initialize() || batching || !disk.beginBatch())
     return false;
+  if(!disk.room(512*1024)){disk.abortBatch();return memoryFailure();}
   batching = true;
   writer = thread();
-  pending.resize(sizeof(Segment));
+  if(!pending.reserve(512*1024)||!pending.resize(sizeof(Segment))){abortBatch();return false;}
   records = 0;
   return true;
 }
@@ -210,40 +250,37 @@ bool PageJournal::append(const std::string &p, const void *data, size_t n) {
       pending.size() + p.size() + (n == DELETED ? 0 : n) + sizeof(Header) >
           UINT32_MAX)
     return false;
-  if (pending.size() > 512 * 1024)
-    compact();
+  const auto needed=sizeof(Header)+p.size()+(n==DELETED?0:n);
+  if(pending.size()+needed>512*1024&&(!compact()||pending.size()+needed>512*1024))return memoryFailure();
   Header h{uint32_t(p.size()), uint32_t(n)};
   auto offset = pending.size();
-  pending.resize(offset + sizeof(h) + p.size() + (n == DELETED ? 0 : n));
+  if(!pending.resize(offset+needed))return false;
   memcpy(pending.data() + offset, &h, sizeof(h));
   memcpy(pending.data() + offset + sizeof(h), p.data(), p.size());
   offset += sizeof(h) + p.size();
   if (n != DELETED && n)
     memcpy(pending.data() + offset, data, n);
-  changes.insert_or_assign(key(p), Entry{head, uint32_t(offset), uint32_t(n)});
+  auto entry=indexEntry(changes,p,Entry{head,uint32_t(offset),uint32_t(n)});if(entry==changes.end())return false;entry->second={head,uint32_t(offset),uint32_t(n)};
   ++records;
   return true;
 }
-void PageJournal::compact() {
-  Buffer next{IndexAllocator<uint8_t>(allocator)};
-  next.resize(sizeof(Segment));
-  for (auto &item : changes) {
-    auto &e = item.second;
-    const auto old = e.offset;
-    Header h{uint32_t(item.first.size()), e.length};
-    auto at = next.size();
-    next.resize(at + sizeof(h) + h.key + (h.value == DELETED ? 0 : h.value));
-    memcpy(next.data() + at, &h, sizeof(h));
-    memcpy(next.data() + at + sizeof(h), item.first.data(), h.key);
-    e.offset = at + sizeof(h) + h.key;
-    if (h.value != DELETED && h.value)
-      memcpy(next.data() + e.offset, pending.data() + old, h.value);
+bool PageJournal::compact() {
+  // Pack retained records in their original order, using memmove in the
+  // existing bounded buffer. No second buffer or key allocation is needed.
+  size_t read=sizeof(Segment),write=read;uint32_t count=0;
+  while(read<pending.size()){
+    Header h;std::memcpy(&h,pending.data()+read,sizeof(h));
+    const auto n=sizeof(h)+h.key+(h.value==DELETED?0:h.value);
+    auto found=changes.find(std::string_view(reinterpret_cast<char*>(pending.data()+read+sizeof(h)),h.key));
+    if(found!=changes.end()&&found->second.offset==read+sizeof(h)+h.key){
+      std::memmove(pending.data()+write,pending.data()+read,n);found->second.offset=write+sizeof(h)+h.key;write+=n;++count;
+    }
+    read+=n;
   }
-  pending.swap(next);
-  records = changes.size();
+  pending.resize(write);records=count;return true;
 }
 bool PageJournal::commit() {
-  compact();
+  if(indexMemoryFailed||!compact())return false;
   Segment h{MAGIC, records};
   memcpy(pending.data(), &h, sizeof(h));
   if (!disk.writeBytes(segment(head,epoch), pending.data(), pending.size()) ||
@@ -252,8 +289,9 @@ bool PageJournal::commit() {
   for (auto &item : changes)
     if (item.second.length == DELETED && item.first.back() == '/')
       prune(item.first);
-  for (auto &item : changes)
-    table.insert_or_assign(item.first, item.second);
+  // Reuse the admitted nodes: no allocation can fail after the durable head.
+  table.merge(changes);
+  for(auto& item:changes)table.find(std::string_view(item.first))->second=item.second;
   ++head;
   ++revision;
   pending.clear();
@@ -288,7 +326,7 @@ bool PageJournal::erase(const std::string &p) {
   if (one && !beginBatch())
     return false;
   if (!p.empty() && p.back() == '/') {
-    auto prefix = key(p);
+    std::string_view prefix(p);
     for (auto it = changes.lower_bound(prefix);
          it != changes.end() &&
          it->first.compare(0, prefix.size(), prefix) == 0;)
@@ -303,18 +341,20 @@ bool PageJournal::erase(const std::string &p) {
 }
 bool PageJournal::writeJson(const std::string &p, JsonVariantConst value) {
   const auto length=measureJson(value);Buffer data{IndexAllocator<uint8_t>(allocator)};
-  data.resize(length+1);
+  if(!disk.room(length+1))return memoryFailure();if(!data.resize(length+1))return false;
   return serializeJson(value,reinterpret_cast<char*>(data.data()),data.size())==length&&writeBytes(p,data.data(),length);
 }
 bool PageJournal::writeRows(const std::string &p, JsonArrayConst rows) {
   size_t length=0;for(auto row:rows)length+=measureJson(row)+1;
-  Buffer data{IndexAllocator<uint8_t>(allocator)};data.resize(length+1);size_t at=0;
+  Buffer data{IndexAllocator<uint8_t>(allocator)};if(!disk.room(length+1))return memoryFailure();if(!data.resize(length+1))return false;size_t at=0;
   for(auto row:rows){at+=serializeJson(row,reinterpret_cast<char*>(data.data()+at),data.size()-at);data[at++]='\n';}
   return at==length&&writeBytes(p,data.data(),length);
 }
 bool PageJournal::readRow(const std::string &p, uint32_t offset,
                           uint32_t length, JsonDocument &out) {
+  if(disabled.load())return false;
   std::lock_guard<std::recursive_mutex> guard(mutex);
+  if(hidden(p))return false;
   if (!initialize())
     return false;
   Entry e{};
@@ -325,77 +365,39 @@ bool PageJournal::readRow(const std::string &p, uint32_t offset,
   return readJsonRange(*this,p,offset,length,out);
 }
 
-bool PageJournal::consolidate(
-    const std::function<bool()> &cancel,
-    const std::function<void(size_t, size_t)> &progress) {
-  Table next{std::less<Key>(),
-             IndexAllocator<std::pair<const Key, Entry>>(allocator)};
-  uint64_t version;
-  uint32_t oldEpoch, newEpoch;
-  {
-    std::lock_guard<std::recursive_mutex> guard(mutex);
-    if (!initialize() || batching)
-      return false;
-    next = table;
-    version = revision;
-    oldEpoch = epoch;
-    newEpoch = epoch ^ 1;
-  }
-  const std::string prefix=newEpoch?"page-journal/b/":"page-journal/a/";
-  if (!disk.erase(prefix))
-    return false;
+bool PageJournal::consolidate(const std::function<bool()>& cancel,const std::function<void(size_t,size_t)>& progress){
+  std::unique_lock<std::recursive_mutex> guard(mutex);
+  if(!initialize()||batching)return false;
+  IndexVector<Entry> positions{IndexAllocator<Entry>(allocator)};
+  if(!disk.room(table.size()*sizeof(Entry)+512*1024))return memoryFailure();
+  if(!positions.reserve(table.size()))return false;
   Buffer bytes{IndexAllocator<uint8_t>(allocator)};
-  bytes.resize(sizeof(Segment));
-  uint32_t count = 0, number = 0;
-  size_t done = 0;
-  auto flush = [&] {
-    std::lock_guard<std::recursive_mutex> guard(mutex);
-    Segment h{MAGIC, count};
-    memcpy(bytes.data(), &h, sizeof(h));
-    if (!disk.writeBytes(segment(number++,newEpoch), bytes.data(),
-                         bytes.size()))
-      return false;
-    bytes.resize(sizeof(h));
-    count = 0;
-    return true;
-  };
-  for (auto it = next.begin(); it != next.end();) {
-    if (cancel())
-      return false;
-    auto &e = it->second;
-    if (bytes.size() > 512 * 1024 && !flush())
-      return false;
-    const auto at = bytes.size();
-    Header h{uint32_t(it->first.size()), e.length};
-    bytes.resize(at + sizeof(h) + h.key + (h.value == DELETED ? 0 : h.value));
-    memcpy(bytes.data() + at, &h, sizeof(h));
-    memcpy(bytes.data() + at + sizeof(h), it->first.data(), h.key);
-    {
-      std::lock_guard<std::recursive_mutex> guard(mutex);
-      if (revision != version)
-        return true;
-      if (h.value != DELETED &&
-          !range(e, bytes.data() + at + sizeof(h) + h.key, 0, h.value))
-        return false;
-    }
-    e = {number, uint32_t(at + sizeof(h) + h.key), h.value};
-    ++count;
-    ++it;
-    progress(++done, next.size());
+  if(!bytes.reserve(512*1024)||!bytes.resize(sizeof(Segment)))return false;
+  const auto version=revision;const auto total=table.size();const auto newEpoch=epoch^1;
+  const char* prefix=newEpoch?"page-journal/b/":"page-journal/a/";
+  if(!disk.erase(prefix))return false;
+  uint32_t count=0,number=0;
+  auto flush=[&]{Segment h{MAGIC,count};std::memcpy(bytes.data(),&h,sizeof(h));if(!disk.writeBytes(segment(number++,newEpoch),bytes.data(),bytes.size()))return false;bytes.resize(sizeof(h));count=0;return true;};
+  auto it=table.begin();guard.unlock();
+  for(;;){
+    if(cancel())return false;guard.lock();
+    // Check before touching the saved iterator: a concurrent writer may have
+    // retired its node. Defer optional collection without losing that write.
+    if(revision!=version||batching)return true;
+    if(it==table.end())break;
+    const auto& item=*it;const auto& e=item.second;
+    const size_t n=sizeof(Header)+item.first.size()+(e.length==DELETED?0:e.length);
+    if(n>512*1024-sizeof(Segment))return memoryFailure();
+    if(bytes.size()+n>512*1024&&!flush())return false;
+    const auto at=bytes.size();Header h{uint32_t(item.first.size()),e.length};
+    if(!bytes.resize(at+n))return false;
+    std::memcpy(bytes.data()+at,&h,sizeof(h));std::memcpy(bytes.data()+at+sizeof(h),item.first.data(),h.key);
+    if(h.value!=DELETED&&!range(e,bytes.data()+at+sizeof(h)+h.key,0,h.value))return false;
+    if(!positions.push_back({number,uint32_t(at+sizeof(h)+h.key),h.value}))return false;
+    ++count;++it;guard.unlock();progress(positions.size(),total);
   }
-  if (!flush())
-    return false;
-  {
-    std::lock_guard<std::recursive_mutex> guard(mutex);
-    if (revision != version || batching)
-      return true;
-    if (!publishHead(number,newEpoch))
-      return false;
-    table.swap(next);
-    head = number;
-    epoch = newEpoch;
-    ++revision;
-  }
+  if(!flush()||!publishHead(number,newEpoch))return false;
+  size_t i=0;for(auto& item:table)item.second=positions[i++];head=number;const auto oldEpoch=epoch;epoch=newEpoch;++revision;
   return disk.erase(oldEpoch?"page-journal/b/":"page-journal/a/");
 }
 bool PageJournal::readJson(const std::string &p, JsonDocument &out) {

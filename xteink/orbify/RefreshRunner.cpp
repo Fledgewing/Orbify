@@ -117,9 +117,7 @@ void quarantine() {
   attempt.complete();
   Storage.remove(REQUEST);
   Storage.remove(CHECKPOINT);
-  Storage.remove("/.crosspoint/orbify-catalog/bulk/stage");
-  Storage.remove("/.crosspoint/orbify-catalog/bulk/stage.tmp");
-  Storage.remove("/.crosspoint/orbify-catalog/bulk/stage.bak");
+  if(!OrbifyBulk::quarantine(false))LOG_ERR("ORB","Full refresh: could not persist catalog quarantine");
   terminalThisBoot.store(true);
   incrementalRequested.store(false);
   showCrash();
@@ -302,7 +300,7 @@ void runTask() {
     if (!readyForRequest()) return;
     OrbifyCache::ScopedMode full(orbify::cache::Mode::Full);
     BookOrbitCatalogClient::Session session;
-    bool restart=reset;
+    bool restart=reset||Storage.exists(CRASHED);
     bool ok=false;
     do {
     OrbifyHeap::resetBulkMemory();
@@ -449,8 +447,11 @@ void bootBegin() {
     // An old warning is already quarantined; do not repeat that transition.
     // Still protect setup if the retained catalog itself later fails to load.
     if (!Storage.exists(CRASHED) || requested()) quarantine();
-    // Disable the suspect cache by moving only its pointer, never the books or
-    // the catalog generation itself. Do not decode any of it during recovery.
+    // Bypass the suspect catalog without decoding it. Recovery metadata is
+    // physical; logical journal pointers are retired by the storage owner.
+#if CROSSINK_TAILNET_TLS_PSRAM
+    if(!OrbifyBulk::quarantine(true))LOG_ERR("ORB","Full refresh: could not persist early-boot catalog bypass");
+#else
     constexpr const char* active = "/.crosspoint/orbify-catalog/bulk/active";
     const bool hadPointer = Storage.exists(active) || Storage.exists("/.crosspoint/orbify-catalog/bulk/active.bak");
     if (Storage.exists(active)) {
@@ -459,6 +460,7 @@ void bootBegin() {
     }
     Storage.remove("/.crosspoint/orbify-catalog/bulk/active.bak");
     if (hadPointer) LOG_ERR("ORB", "Full refresh: early-boot breaker disabled saved catalog pointer");
+#endif
     return;
   }
 #ifdef SIMULATOR

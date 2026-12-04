@@ -1,19 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
+#define BOOKSYNC_JOURNAL_RECOVERY 1
 #include "BulkCatalog.h"
 #include <map>
 #include <mutex>
+#include <atomic>
 namespace orbify::bulk {
 // Immutable, page-sized segments. The head advances only after a complete
 // segment is durable; an interrupted page is never visible after reopening.
 class PageJournal final : public Files {
-  using Key =
-      std::basic_string<char, std::char_traits<char>, IndexAllocator<char>>;
-  using Buffer = std::vector<uint8_t, IndexAllocator<uint8_t>>;
+  using Key = IndexKey;
+  using Buffer = IndexVector<uint8_t>;
   struct Entry {
     uint32_t segment, offset, length;
   };
-  using Table = std::map<Key, Entry, std::less<Key>,
+  using Table = std::map<Key, Entry, IndexLess,
                          IndexAllocator<std::pair<const Key, Entry>>>;
   Files &disk;
   ArduinoJson::Allocator *allocator;
@@ -23,17 +24,17 @@ class PageJournal final : public Files {
   uint32_t head = 0, records = 0, epoch = 0;
   uint64_t revision = 0;
   bool loaded = false, batching = false;
+  int bypass=-1;std::atomic<bool> disabled{false};
+  int quarantineLevel();
+  bool hidden(const std::string&);
   uintptr_t writer = 0;
   std::recursive_mutex mutex;
   static constexpr uint32_t DELETED = UINT32_MAX;
-  Key key(const std::string &p) {
-    return Key(p.c_str(), IndexAllocator<char>(allocator));
-  }
   static std::string segment(uint32_t n,uint32_t epoch);
   bool publishHead(uint32_t n,uint32_t epoch);
-  void prune(const Key &);
+  void prune(std::string_view);
   bool initialize();
-  void compact();
+  bool compact();
   bool commit();
   bool append(const std::string &, const void *, size_t);
   bool legacyExists(const std::string &);
@@ -43,10 +44,16 @@ class PageJournal final : public Files {
 public:
   PageJournal(Files &source, ArduinoJson::Allocator *a)
       : disk(source), allocator(a),
-        table(std::less<Key>(), IndexAllocator<std::pair<const Key, Entry>>(a)),
+        table(IndexLess(), IndexAllocator<std::pair<const Key, Entry>>(a)),
         pending(IndexAllocator<uint8_t>(a)),
-        changes(std::less<Key>(),
+        changes(IndexLess(),
                 IndexAllocator<std::pair<const Key, Entry>>(a)) {}
+  static constexpr const char* BYPASS="page-journal/quarantine";
+  bool quarantine(bool active,bool* changed=nullptr);
+  bool quarantined()override{return quarantineLevel()!=0;}
+  bool repairQuarantine()override;
+  bool deferStageRetirement()const override{return true;}
+  bool finishStage();
   void reset();
   uintptr_t thread() const override { return disk.thread(); }
   uint32_t now() const override { return disk.now(); }

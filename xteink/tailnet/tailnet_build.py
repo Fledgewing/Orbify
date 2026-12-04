@@ -96,6 +96,11 @@ if pioenv in SMALL_READER_ENVS:
         build_env.Append(CCFLAGS=["-Oz", "-flto"])
         return build_env.Object(node)
     env.AddBuildMiddleware(small_reader, "*src/activities/reader/*")  # noqa: F821
+    # Checked storage grows without exceptions; keep the owned storage/runner
+    # units in the same fixed-slot size policy as reader activities.
+    for source in ("BulkCatalog.cpp", "core/BulkCatalog.cpp", "core/PageJournal.cpp", "RefreshRunner.cpp"):
+        env.AddBuildMiddleware(small_reader, "*src/orbify/" + source)
+
 sim_dir = os.path.join(here, "sim")
 
 if not SIMULATOR and not os.path.isfile(os.path.join(ml_dir, "include", "microlink.h")):
