@@ -33,6 +33,7 @@ function AccountPlan.signout(a)
     return t .. " Your downloaded books and your place in them stay on this reader. Stats from your other devices stop."
 end
 AccountPlan.errors={
+    unsupported={"Not available on this reader","This command is not supported by this reader's service.","cancel"},
     unauthorized={"That user name and password didn't work","Check both and try again. Passwords are case-sensitive.","password"},
     unavailable={"Can't reach your server","Check the address, Wi-Fi and your VPN if your server needs it.","server"},
     ["too-old"]={"Your server is too old for this","Update your server and try again. Until then, stats come from this reader only.","cancel"},

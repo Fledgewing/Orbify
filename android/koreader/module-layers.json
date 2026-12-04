@@ -532,5 +532,32 @@
   "kindle/transport.lua": {
     "layer": "internal",
     "purpose": "Nonblocking local daemon transport and cancellation."
+  },
+  "kindle/operations.lua": {
+    "layer": "internal",
+    "purpose": "Kindle Library transport and native device composition; no UI or server protocol."
+  },
+  "kindle/process.lua": {
+    "layer": "internal",
+    "purpose": "Kindle Library transport and native device composition; no UI or server protocol."
+  },
+  "kindle/native.lua": {
+    "layer": "internal",
+    "purpose": "Kindle Library transport and native device composition; no UI or server protocol."
+  },
+  "kindle/companion.lua": {
+    "layer": "internal",
+    "purpose": "Kindle Library transport and native device composition; no UI or server protocol."
+  },
+  "kindle/wifi_backend.lua": {
+    "layer": "internal",
+    "purpose": "Kindle Library transport and native device composition; no UI or server protocol."
+  },
+  "ko/platform.lua": {
+    "layer": "interface",
+    "public": [
+      "Library"
+    ],
+    "purpose": "Device composition and lifecycle services behind the neutral Library interface."
   }
 }

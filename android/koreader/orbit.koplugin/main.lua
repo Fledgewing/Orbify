@@ -1,8 +1,8 @@
 -- SPDX-License-Identifier: AGPL-3.0-or-later
 -- Copyright (c) 2026 Fledgewing. Part of BookSync (see android/koreader/LICENSE).
 --[[--
-Orbit: a KOReader plugin for Android e-readers (generic Android; vendor quirks live in VENDORS,
-ko/jni.lua). It was the user patch 2-orbit-android.lua up to BookSync 0.7.x and behaves the same.
+Orbit: the shared BookSync KOReader plugin for Android and Kindle. Android vendor quirks live in VENDORS,
+ko/jni.lua. It was the user patch 2-orbit-android.lua up to BookSync 0.7.x and behaves the same.
 
 BookSync's companion owns sync transport, durable lifecycle replay and position decisions.
 The reader captures small native locators/geometry and displays explicit consent. The
@@ -38,7 +38,7 @@ local KO = {
     "ko/wifi_backend.lua", "ko/endsheet.lua", "ko/finish.lua",
     "ko/db.lua", "ko/store.lua", "ko/badge.lua", "ko/sleep_backend.lua", "ko/sleepscreen.lua",
     "ko/sqlite_stress.lua", "ko/library.lua", "ko/position_prompt.lua", "ko/position_sync.lua", "ko/covers.lua", "ko/account.lua", "ko/reader_companion_service.lua", "ko/reader_companion.lua", "ko/reading_style.lua", "ko/custom_reading.lua", "ko/reader_panel.lua", "ko/filter_sheet.lua", "ko/reading_stats.lua", "ko/home_widgets.lua", "ko/storage.lua", "ko/clock.lua", "ko/library_local_widgets.lua", "ko/local_widgets.lua", "ko/battery.lua", "ko/home_host.lua", "ko/series.lua", "ko/home_editor.lua", "ko/booklist_config.lua", "ko/settings_view.lua", "ko/local_reading_settings.lua",
-    "ko/library_reminders.lua", "ko/reminders.lua", "ko/status_layout.lua", "ko/notices.lua", "ko/main_loop.lua",
+    "ko/library_reminders.lua", "ko/reminders.lua", "ko/status_layout.lua", "ko/notices.lua", "ko/platform.lua", "ko/main_loop.lua",
 }
 
 -- This plugin's folder: PluginLoader dofile()s <folder>/main.lua (frontend/pluginloader.lua:244).
@@ -52,13 +52,24 @@ local env = setmetatable({
     SOURCE_DIR = DIR,
 }, { __index = _G })
 
+local loaded={}
 local function load(files)
     for _i, name in ipairs(files) do
-        local chunk, err = loadfile(DIR .. "/" .. name)
-        if not chunk then error("orbit.koplugin: " .. tostring(err), 0) end
-        setfenv(chunk, env)
-        chunk()
-        if env.INACTIVE then return false end
+        if env.Device and env.Device.isKindle and env.Device:isKindle() then
+            -- The one bounded class-load descriptor uses generic Store, before
+            -- retirement binds any classes. Android keeps its original order.
+            if name=="ko/jni.lua" then load({"ko/db.lua","ko/store.lua"}) end
+            name=({["ko/jni.lua"]="kindle/native.lua",["ko/companion.lua"]="kindle/companion.lua",
+                ["ko/wifi_backend.lua"]="kindle/wifi_backend.lua"})[name] or name
+        end
+        if not loaded[name] then
+            local chunk, err = loadfile(DIR .. "/" .. name)
+            if not chunk then error("orbit.koplugin: " .. tostring(err), 0) end
+            setfenv(chunk, env)
+            chunk()
+            loaded[name]=true
+            if env.INACTIVE then return false end
+        end
     end
     return true
 end

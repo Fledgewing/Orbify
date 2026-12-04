@@ -4782,35 +4782,163 @@ The existing daemon at foundation `f735ad460` supplies binary SignIn/SignInStatu
 
 No device acceptance is implied by host tests. PW11 and Oasis (`kindlehf`) are first; `kindlepw2` follows. On-device userspace Tailscale is required; no external SOCKS proxy fallback. Login URL is a secret IPC display value only and must never enter logs.
 
-## Transport groundwork after the audit
+## Kindle runtime binding (Step 2)
 
-The audit was committed first as `7a31a543`. The following additions are **not yet
-loaded by main.lua, enabled on Kindle, or offered as a usable bundle**:
+BASIC operation request/response fields above are unchanged. The shipping loader
+now enables Kindle and selects the portable device/companion services and
+`LibraryAdapter` implementation. It loads the same Home, Library, account,
+reader-panel, settings and reading-sync modules as Android; there are no separate
+Kindle screens. Android retains its existing JNI transport and load order.
 
-- `kindle/codec.lua`, `transport.lua`, `socket.lua`: reuse the earlier private
-  nonblocking IPC implementation, without its separate UI. Existing commands keep
-  their 4 KiB ceiling. Reserved Library command 32 permits a 128 KiB bounded batch
-  reply; a future Hello capability bit must distinguish this contract from the
-  current daemon's seven reader commands.
-- `kindle/library_adapter.lua`: injectable adapter factory. Paint reads only
-  retained literal snapshots; flush enqueues one read batch. An 8 KiB JSON request
-  is `{"kind":"read","requests":[...]}`, `{"kind":"state"}`, or
-  `{"kind":"command","op":"...","args":{...}}`. A read response is little-endian u16 count,
-  followed by u32 byte length plus literal bytes for each request in order.
-  State/command responses are one bounded Lua literal. Each snapshot length is
-  checked against its caller's remaining bytes before decoding; the whole batch
-  validates before publication. IDs/epochs remain opaque eight-byte strings.
-- `kindle/device.lua`: injectable KOReader native Wi-Fi/power/frontlight port;
-  native calls are verified against the pinned KOReader source. Suspend invokes
-  KOReader's scheduled power handler, not only a notification event.
+### IPC agreement for the daemon worker
 
-Cancellation discards an unsent command and its typed arguments. After dispatch,
-cancellation retires presentation only; an uncertain reply never acknowledges
-reader intent. Account reload still reconciles identity after its form retires.
-Caches are bounded to 64 retained windows; process/owner changes invalidate them.
+- Header/protocol version remains BSIP v1. **Hello must advertise capability bit
+  `8`** for this Library envelope, with exactly the packaged plugin product
+  identity. A daemon with only the old reader-command bit `4` is unavailable to
+  this plugin. Capability/version mismatch never starts a replacement writer.
+- Command **32** accepts UTF-8 JSON, at most **8192 bytes**:
+  `{"kind":"read","owner":"<opaque owner>","requests":[...]}`,
+  `{"kind":"state"}`, or
+  `{"kind":"command","owner":"<opaque owner>","op":"...","args":{...}}`. `requests` contains the
+  existing bounded Library requests, including `op`, `limit` and `bytes`.
+  **The read/command envelope now carries the captured neutral Library `owner`.**
+  This is an envelope addition, not a change to BASIC operation arguments/results.
+  The daemon must compare it before doing any work; mismatch returns BSIP
+  `StaleAccount` (result 5), without executing under a replacement account.
+  `device-local` is the reserved unsigned/local owner, not authority for a signed-in
+  account. The state envelope intentionally reads the current identity and has no
+  captured owner. Never replace a stale request's owner with the current one.
+  Empty argument/query maps are JSON objects, not arrays. Secrets appear only in
+  the transient command request, never in results, argv, fixtures or logs.
+- A read response body is little-endian **u16 count**, then for each request in
+  order **u32 literal-byte length + Lua literal bytes**. Maximum total frame body
+  is **131072 bytes**, including these prefixes. Each record must also fit its
+  request's remaining `bytes` (maximum 16384) and display-row `limit` (maximum 24).
+  Truncate no record; report a bounded budget/unavailable result instead.
+- State/command responses are one data-only Lua literal of at most **16384
+  bytes**, using the Account/result shapes audited above. Command 32 waits
+  asynchronously for a final result; Android provider `{pending=true}` tickets
+  are not final replies and are never treated as acknowledgements. Embedded UTF-8 remains
+  bytes. `Cache.decode` validates literal grammar before sandboxed evaluation.
+  Malformed, mismatched and oversized data never publishes a partial batch.
+- The transport retains u64 request/epoch/view identities as opaque eight-byte
+  strings. A changed daemon epoch invalidates cached account authority, views
+  and sync activation. Owner-bound commands carry the expected epoch; a new
+  daemon cannot execute a command captured under an old handshake.
+- Reads paint from retained small snapshots; one asynchronous batch follows
+  each paint. LATER commands settle as `{error="unsupported"}` and LATER reads
+  expose a final unavailable record. Unsupported work is never sent to the
+  daemon. The capability projection sets existing flags false and adds optional
+  neutral `widgets`/`unsupportedSources` maps for the shared Home resolver.
+  The daemon need not implement those extra maps.
+- Native Wi-Fi, frontlight, battery scalars and sleep actions belong to KOReader's
+  device/network/power layers. Battery predictions remain unavailable. Sleep
+  delay edits use an active KOReader AutoSuspend instance; unavailable native
+  support and Never return unsupported. No Android activity is emulated.
+- The prerender-only synchronous preview returns unavailable immediately on
+  Kindle. Normal open/wake/manual comparisons use the unchanged asynchronous
+  `sync.capture` / `sync.decide` / `sync.answer` path. Lua never evaluates position
+  policy or performs a blocking IPC wait to draw a book.
 
-Still required: actual loader/Library wiring and Kindle activation; daemon
-capability negotiation, exact BASIC publications and a shared C++ lifecycle owner;
-daemon-generated cross-language fixtures; packaging, private-state supervision,
-Tailscale login-QR integration, uninstall and installation instructions. There is
-no `kindle-r1` bundle from this groundwork, and no device acceptance claim.
+### Startup metadata and supervisor lifetime
+
+The installer/runtime must provide **`/var/local/booksync/bootstrap.literal`**
+**before KOReader loads plugins**. It is a bounded data-only literal, generated
+by the daemon's server-adapter encoder and stamped with the exact product:
+
+```lua
+{version="<packaged product>",plan={plugins={...},modules={...},row_count=1}}
+```
+
+`plan` is the existing neutral retirement descriptor from LIBRARY_BOOTSTRAP,
+including any adapter-supplied native settings/actions/home identifiers. Do not
+put adapter names/identifiers in production Lua code to substitute for this file.
+The plugin reads it once through generic Store, before any plugin instances
+start. A missing, malformed, mismatched or late descriptor leaves sync activation
+blocked; Home and saved native reading still work, and status asks for setup and
+a KOReader restart. A matching descriptor alone grants no writer authority: the
+live daemon handshake must also match, and `sync.activate` must acknowledge the
+single-owner handoff. Existing source queues stay available to the daemon.
+
+The plugin starts **one** `kindle/supervisor.sh` child for the KOReader process.
+Its stdin is a lifetime pipe, **not** daemon configuration. Linux parent-death
+SIGTERM also covers killed readers whose background children inherited a pipe.
+Closing a book or switching to FileManager does not stop the service. Exit and
+plugin stop give queued local commands up to two seconds to settle before
+closing the pipe/signalling its owned supervisor; an unconfirmed delivery is never reported as acknowledged.
+The implicit KOReader quit gate remains alive during that local drain. Native
+KOReader reading files/sidecars are preserved even when no service is running.
+
+The launcher uses the private **`/var/local/booksync`** tree (0700, outside USB
+storage; provisioned by the installer). `BOOKSYNC_PRIVATE_DIR` is an optional
+host-test/runtime override and must identify an equally private non-USB tree.
+It execs **`runtime/booksync-supervisor`** when the complete packaged daemon/
+Tailscale supervisor exists. That supervisor must consume the same lifetime pipe,
+handle EOF and SIGTERM, terminate/reap only its owned children, keep durable
+outboxes, and never log the Tailnet login URL or other private data.
+
+Without that complete runtime supervisor, the plugin launcher can supervise
+**`runtime/booksyncd`** directly, supplying **`daemon.conf`** on the daemon's stdin.
+The six configuration lines remain the daemon's existing private contract. This
+fallback owns only process lifetime; it does not implement a network or Library
+fallback in Lua. On-device Tailscale configuration/binaries remain runtime/
+packaging work. An absent runtime/configuration produces an honest disconnected
+status. It never blocks native cached reading, navigates, or raises a popup in a
+foreground book. This is plugin integration, not device acceptance.
+
+### Daemon-generated cross-language fixtures
+
+Generate the encoder export in the firmware worktree at:
+
+```text
+~/booksync-review/wt/kindle-013/reports/kindle/library-ops.json
+```
+
+This is an output path, not an instruction to edit firmware from the plugin task.
+Run the plugin-side consumer with:
+
+```sh
+luajit android/koreader/test/test_kindle_fixtures.lua
+# An explicit path is required to exist and never silently falls back:
+BOOKSYNC_KINDLE_FIXTURES=<encoder-export.json> luajit android/koreader/test/test_kindle_fixtures.lua
+# Or select the firmware root for the default reports/kindle/library-ops.json:
+BOOKSYNC_FIRMWARE_ROOT=<firmware-checkout> luajit android/koreader/test/test_kindle_fixtures.lua
+```
+
+Until that export exists, the default uses
+`shared/fixtures/kindle/library-ops-hand.json`, explicitly marked **hand**. These
+examples come from the audited shapes and are not claimed as daemon evidence.
+An existing malformed export fails; it is not replaced by hand fixtures. Publish
+exports atomically so parallel consumers cannot observe a torn file.
+
+The export format is UTF-8 JSON:
+
+```json
+{
+  "schema": 1,
+  "origin": "daemon",
+  "product": "<packaged product>",
+  "cases": [
+    {
+      "name": "state",
+      "request": {"kind": "state"},
+      "response_hex": "<hex of the actual daemon encoder BODY bytes>",
+      "expect": {"signedIn": true, "owner": "fixture-owner"}
+    }
+  ]
+}
+```
+
+Each case must provide its complete logical request and actual encoder body
+bytes. `expect` is a semantic subset of the decoded result; for read batches it
+is an array of expected view objects in request order. Hex includes the u16/u32
+read-batch prefixes, but not the 72-byte BSIP header. State/command hex contains
+only the literal. Use synthetic values, never captured account/server data.
+The consumer submits through the same adapter factory, checks actual JSON
+request encoding, literal decoding, exact frame boundaries and per-view row/byte
+limits. Socket/header fragmentation/version/cancellation tests run separately.
+
+The hand file covers state, capabilities, browse/detail/Home projections,
+download prepare/start/completion, activation/capture/decision/answer/drain,
+verification and unsupported results. Export equivalent cases from the daemon
+encoder; do not turn hand bytes into a claimed encoder export by relabeling them.

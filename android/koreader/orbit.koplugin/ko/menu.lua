@@ -68,7 +68,9 @@ end
 function OrbitAndroid:statusText()
     local parts = {}
     local cstate = Library.companion.status()
-    if cstate == "ok" then
+    local serviceLabel=Library.companion.statusLabel()
+    if serviceLabel then table.insert(parts,serviceLabel)
+    elseif cstate == "ok" then
         table.insert(parts, _("companion installed"))
     elseif cstate == "frozen" then
         table.insert(parts, Library.companion.disabledText())
@@ -329,9 +331,9 @@ function OrbitAndroid:menuItems()
         end),
         group("reading", "Reading", function()
             local out = CustomReading.settingsRows(self.ui)
-            out[#out+1]=action("Reading statistics",LocalReadingSettings.open)
+            if Library.supports("reading.local.read") then out[#out+1]=action("Reading statistics",LocalReadingSettings.open) end
             local reminders=action("Reminders",RemindersUI.open);reminders.read_only=true -- local route stays available without PIN
-            out[#out+1]=reminders
+            if Library.supports("reminders.list") then out[#out+1]=reminders end
             out[#out+1]={text="BookSync reading menus",checked_func=Library.readerMenusEnabled,callback=function()
                 Library.setReaderMenus(self.ui,not Library.readerMenusEnabled())
             end}

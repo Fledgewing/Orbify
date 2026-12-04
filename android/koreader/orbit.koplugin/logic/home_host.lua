@@ -91,7 +91,7 @@ function HomeHostPlan.resolve(document,registry,caps)
         for _,p in ipairs(page.placements) do
             local valid,need=pcall(HomeHostPlan.need,p)
             need=valid and need or {}
-            local supported=true
+            local supported=not (caps and caps.widgets and caps.widgets[p.widget]==false)
             if type(need.source)=="table" and need.source.kind=="finished-year" and caps and caps.retainedFinishedYears==false then supported=false end
             if need.source=="series-next" and caps and caps.retainedSeriesNext==false then supported=false end
             if type(need.source)=="table" and need.source.kind=="list"
@@ -101,6 +101,7 @@ function HomeHostPlan.resolve(document,registry,caps)
             if p.widget == "library" and caps and caps.catalog == false then supported=false end
             if WidgetRegistry[p.widget] and (WidgetRegistry[p.widget].dataNeeds[1].source == "reading.stats" or WidgetRegistry[p.widget].dataNeeds[1].source == "reading.metrics") and caps and caps.readingStats == false then supported=false end
             if type(need.source)=="table" and need.source.kind=="collection" and caps and caps.collections==false then supported=false end
+            if type(need.source)=="string" and caps and caps.unsupportedSources and caps.unsupportedSources[need.source] then supported=false end
             if need.source == "on-device" and caps and caps.onDevice == false then supported=false end
             if supported then placements[#placements+1]=p end
         end

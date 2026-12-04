@@ -98,7 +98,7 @@ design and mockup approval still apply.
 
 | Outcome | Platforms | Status | Design |
 |---|---|---|---|
-| Run the shipping 0.12 KOReader plugin on jailbroken Kindle with a POSIX companion transport; first release covers sign-in, Home basics, browse/search, detail, download/open and reading progress. | Kindle PW11/Oasis first (`kindlehf`), older Paperwhites second (`kindlepw2`); Android/X4 Pro/X4/X3 retain their existing implementations | building (owner course correction approved 2026-12-04; no new screens/mockups); [operation contract](docs/kindle/library-ops.md). Daemon contract, lifecycle integration and packaging remain pending. |
+| Run the shipping 0.12 KOReader plugin on jailbroken Kindle with a POSIX companion transport; first release covers sign-in, Home basics, browse/search, detail, download/open and reading progress. | Kindle PW11/Oasis first (`kindlehf`), older Paperwhites second (`kindlepw2`); Android/X4 Pro/X4/X3 retain their existing implementations | building (owner course correction approved 2026-12-04; no new screens/mockups); [operation contract](docs/kindle/library-ops.md). Plugin loader/native services, owned supervisor lifetime and fixture consumer implemented; daemon integration, packaging and device acceptance remain pending. |
 | **Remember each list's view**: the Library and every book list reopen the way you left them (grouped by author or series, sort, order and filters), per list. | Android, X4 Pro, X4, X3 | requested (maintainer 2026-11-28) | — |
 
 ## Planned: backend independence

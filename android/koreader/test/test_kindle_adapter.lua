@@ -29,7 +29,7 @@ test('one post-paint batch; local read never sends IPC',function()
     local w,a=world();local k=Cache.encode{op='window',limit=1,bytes=1000}
     assert(a.read(k,'window',1000)==nil and #w.sent==0)
     assert(a.request{k});w:run();assert(#w.sent==1 and w.sent[1].cmd==32)
-    assert(w.encoded.kind=='read' and #w.encoded.requests==1 and w.encoded.requests[1].bytes==1000)
+    assert(w.encoded.owner=='device-local' and w.encoded.kind=='read' and #w.encoded.requests==1 and w.encoded.requests[1].bytes==1000)
     local literal=Cache.encode{items={{key='opaque',title='Book'}},row_count=1}
     w:reply(w:batch{literal});local n=w.decode
     local v,size=a.read(k,'window',1000);assert(v.items[1].title=='Book' and size==#literal)
@@ -94,6 +94,36 @@ test('close retires an in-flight reply and all pending state',function()
     local w,a=world();local called=false
     a.command('sync.drain',{},function() called=true end);w:run();a.close();w:run()
     assert(not called and #a.queue==0 and not a.running)
+end)
+test('an old queued device command never borrows a new account',function()
+    local w,a=world();local result
+    a.managed_owner='old-owner'
+    a.command('sync.capture',{},function(r) result=r end,{kind='device'})
+    a.managed_owner='new-owner';a.owner_epoch=a.owner_epoch+1
+    w:run();assert(#w.sent==0 and result.error=='canceled')
+end)
+test('provider pending is unconfirmed, never an acknowledgement',function()
+    local w,a=world();local result
+    a.command('sync.capture',{},function(r) result=r end);w:run()
+    w:reply('{pending=true}')
+    assert(result.error=='unavailable' and result.uncertain and not result.queued)
+end)
+test('shutdown keeps commands, retires refreshes and suppresses presentation',function()
+    local w,a=world();local calls=0
+    a.request{Cache.encode{op='window',limit=1,bytes=100}}
+    a.command('sync.capture',{},function() calls=calls+1 end)
+    a.beginShutdown();w:run()
+    assert(#w.sent==1 and w.encoded.kind=='command' and a.pending())
+    w:reply('{queued=true}');assert(not a.pending() and calls==0)
+    assert(not a.request{Cache.encode{op='book',limit=1,bytes=100}})
+end)
+test('warming and malformed state cannot replace cached account authority',function()
+    local w,a=world();local returned
+    a.managed_owner='retained-owner';a.account_snapshot={signedIn=true,owner='retained-owner'}
+    a.accountReturned(nil,nil,function(value) returned=value end);w:run();w:reply('{pending=true}')
+    assert(a.owner()=='retained-owner' and returned.owner=='retained-owner')
+    a.accountReturned(nil,nil,function(value) returned=value end);w:run();w:reply('{signedIn="yes",owner="other"}')
+    assert(a.owner()=='retained-owner' and returned==nil)
 end)
 test('native device layer delegates Wi-Fi, light, battery and suspend',function()
     local calls={};local p={getCapacity=function() return 73 end,isCharging=function() return true end,

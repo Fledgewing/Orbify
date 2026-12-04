@@ -617,6 +617,14 @@ test("harness: UI budgets reject walks, repeated/bulk reads and intents, but all
     ok(success, err)
 end)
 
+-- Reusable native-world setup for a separate Kindle loader suite. The Android
+-- suite still executes every existing test when run normally.
+if rawget(_G,"BOOKSYNC_TEST_WORLD") then
+    return {W=W,UIManager=UIManager,NetworkMgr=NetworkMgr,PluginLoader=PluginLoader,
+        ReaderUI=ReaderUI,FileManager=FileManager,preload=preload,store=store,Widget=Widget,
+        run=run,schedule=schedule,uiWorkBudget=uiWorkBudget}
+end
+
 -- The guards themselves: a hang fails its test fast, by name, with a traceback.
 test("harness: a test that never returns fails after its time limit", function()
     local done, err = withLimit("spin", function() local n = 0 while true do n = n + 1 end end, 0.3)

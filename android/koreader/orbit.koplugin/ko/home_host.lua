@@ -232,7 +232,7 @@ function HomeHost.create()
             local accountStatus,kind=AccountPlan.sync(account,true)
             self.account_status=accountStatus
             local last=Library.settings.read("last_sleep_sync") or {}
-            local freshness=HomeHostPlan.syncFreshness(last,os.time(),accountStatus)
+            local freshness=Library.companion.connectionLabel() or HomeHostPlan.syncFreshness(last,os.time(),accountStatus)
             local sync=K.canvas(w-px(412),px(30))
             K.label(sync,freshness,0,0,w-px(412),"caption",{muted=true})
             K.put(canvas,K.hit(sync,{w=w-px(412),h=px(30),text=freshness,
@@ -555,7 +555,7 @@ function HomeHost.create()
     return Host:new{}
 end
 function HomeHost.show()
-    local problem=Library.companion.workerProblem(_("for BookSync Home"))
+    local problem=Library.companion.homeProblem()
     if problem then
         UIManager:show(InfoMessage:new{text=problem}) -- gate: user action (Home)
         return false

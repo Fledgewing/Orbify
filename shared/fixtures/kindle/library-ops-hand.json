@@ -1,0 +1,543 @@
+{
+  "schema": 1,
+  "origin": "hand",
+  "product": "0.0.0-dev",
+  "contract": "docs/kindle/library-ops.md",
+  "cases": [
+    {
+      "name": "state",
+      "request": {
+        "kind": "state"
+      },
+      "response_hex": "7b5b22636174616c6f67225d3d7b5b2263616368656444657461696c225d3d747275652c5b2263616e52656672657368225d3d747275652c5b2263616e5772697465537461747573225d3d66616c73657d2c5b226f706473225d3d7b5b22617661696c61626c65225d3d747275652c5b22736574225d3d747275657d2c5b226f776e6572225d3d22666978747572652d6f776e6572222c5b227369676e6564496e225d3d747275652c5b2273796e63225d3d7b5b22617661696c61626c65225d3d747275652c5b22736574225d3d747275657d7d",
+      "expect": {
+        "signedIn": true,
+        "owner": "fixture-owner",
+        "catalog": {
+          "canRefresh": true,
+          "cachedDetail": true,
+          "canWriteStatus": false
+        },
+        "sync": {
+          "set": true,
+          "available": true
+        },
+        "opds": {
+          "set": true,
+          "available": true
+        }
+      }
+    },
+    {
+      "name": "account.state",
+      "request": {
+        "kind": "read",
+        "requests": [
+          {
+            "op": "account.state",
+            "limit": 1,
+            "bytes": 16384
+          }
+        ],
+        "owner": "fixture-owner"
+      },
+      "response_hex": "0100d40000007b5b22636174616c6f67225d3d7b5b2263616368656444657461696c225d3d747275652c5b2263616e52656672657368225d3d747275652c5b2263616e5772697465537461747573225d3d66616c73657d2c5b226f706473225d3d7b5b22617661696c61626c65225d3d747275652c5b22736574225d3d747275657d2c5b226f776e6572225d3d22666978747572652d6f776e6572222c5b227369676e6564496e225d3d747275652c5b2273796e63225d3d7b5b22617661696c61626c65225d3d747275652c5b22736574225d3d747275657d7d",
+      "expect": [
+        {
+          "signedIn": true,
+          "owner": "fixture-owner",
+          "catalog": {
+            "canRefresh": true,
+            "cachedDetail": true,
+            "canWriteStatus": false
+          },
+          "sync": {
+            "set": true,
+            "available": true
+          },
+          "opds": {
+            "set": true,
+            "available": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "capabilities",
+      "request": {
+        "kind": "read",
+        "requests": [
+          {
+            "op": "capabilities",
+            "limit": 1,
+            "bytes": 16384
+          }
+        ],
+        "owner": "fixture-owner"
+      },
+      "response_hex": "0100ab0000007b5b22636174616c6f67225d3d747275652c5b2264657461696c225d3d747275652c5b22646f776e6c6f6164225d3d747275652c5b226c696d697473225d3d7b5b226261746368225d3d31362c5b226279746573225d3d31363338342c5b22726f7773225d3d32347d2c5b2270726f6772657373225d3d7b5b2272656164225d3d747275652c5b2273796e6343757272656e74225d3d747275652c5b227772697465225d3d747275657d7d",
+      "expect": [
+        {
+          "catalog": true,
+          "detail": true,
+          "download": true,
+          "progress": {
+            "read": true,
+            "write": true,
+            "syncCurrent": true
+          },
+          "limits": {
+            "rows": 24,
+            "bytes": 16384,
+            "batch": 16
+          }
+        }
+      ]
+    },
+    {
+      "name": "window",
+      "request": {
+        "kind": "read",
+        "requests": [
+          {
+            "op": "window",
+            "limit": 1,
+            "bytes": 16384,
+            "source": "library/all",
+            "offset": 0,
+            "query": {}
+          }
+        ],
+        "owner": "fixture-owner"
+      },
+      "response_hex": "0100160100007b5b2266726573686e657373225d3d7b5b227361766564225d3d747275657d2c5b226974656d73225d3d7b7b5b22617574686f7273225d3d7b224669787475726520617574686f72227d2c5b22617661696c61626c65225d3d7b5b22636f766572225d3d66616c73652c5b2264657461696c225d3d747275657d2c5b226b6579225d3d22666978747572652d6b6579222c5b226c6f63616c5f70617468225d3d22666978747572652e65707562222c5b2270726f6772657373225d3d34322c5b22736572696573225d3d7b7d2c5b22737461747573225d3d2272656164696e67222c5b227469746c65225d3d224669787475726520626f6f6b227d7d2c5b226f6666736574225d3d302c5b22746f74616c225d3d317d",
+      "expect": [
+        {
+          "items": [
+            {
+              "key": "fixture-key",
+              "title": "Fixture book",
+              "authors": [
+                "Fixture author"
+              ],
+              "series": [],
+              "status": "reading",
+              "progress": 42,
+              "local_path": "fixture.epub",
+              "available": {
+                "detail": true,
+                "cover": false
+              }
+            }
+          ],
+          "total": 1,
+          "offset": 0,
+          "freshness": {
+            "saved": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "book",
+      "request": {
+        "kind": "read",
+        "requests": [
+          {
+            "op": "book",
+            "limit": 1,
+            "bytes": 16384,
+            "key": "fixture-key"
+          }
+        ],
+        "owner": "fixture-owner"
+      },
+      "response_hex": "0100620100007b5b2266726573686e657373225d3d7b5b227361766564225d3d747275657d2c5b226974656d73225d3d7b7b5b22617574686f7273225d3d7b224669787475726520617574686f72227d2c5b22617661696c61626c65225d3d7b5b22636f766572225d3d66616c73652c5b2264657461696c225d3d747275657d2c5b226465736372697074696f6e225d3d2253617665642064657461696c222c5b2266696c6573225d3d7b7b5b226279746573225d3d313233342c5b22666f726d6174225d3d2265707562222c5b226b6579225d3d22666978747572652d66696c65227d7d2c5b226b6579225d3d22666978747572652d6b6579222c5b226c6f63616c5f70617468225d3d22666978747572652e65707562222c5b2270726f6772657373225d3d34322c5b22736572696573225d3d7b7d2c5b22737461747573225d3d2272656164696e67222c5b227469746c65225d3d224669787475726520626f6f6b227d7d7d",
+      "expect": [
+        {
+          "items": [
+            {
+              "key": "fixture-key",
+              "title": "Fixture book",
+              "authors": [
+                "Fixture author"
+              ],
+              "series": [],
+              "status": "reading",
+              "progress": 42,
+              "local_path": "fixture.epub",
+              "available": {
+                "detail": true,
+                "cover": false
+              },
+              "description": "Saved detail",
+              "files": [
+                {
+                  "key": "fixture-file",
+                  "format": "epub",
+                  "bytes": 1234
+                }
+              ]
+            }
+          ],
+          "freshness": {
+            "saved": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "library.summary",
+      "request": {
+        "kind": "read",
+        "requests": [
+          {
+            "op": "library.summary",
+            "limit": 1,
+            "bytes": 16384
+          }
+        ],
+        "owner": "fixture-owner"
+      },
+      "response_hex": "0100b60000007b5b2262726f777365225d3d7b5b22617574686f7273225d3d312c5b22636f6c6c656374696f6e73225d3d302c5b22636f6d706c657465225d3d747275652c5b226c6962726172696573225d3d302c5b226c69737473225d3d302c5b22736572696573225d3d307d2c5b2266726573686e657373225d3d7b5b227361766564225d3d747275657d2c5b22696e5f70726f6772657373225d3d312c5b226f6e5f646576696365225d3d312c5b22746f74616c225d3d317d",
+      "expect": [
+        {
+          "total": 1,
+          "in_progress": 1,
+          "on_device": 1,
+          "browse": {
+            "complete": true,
+            "libraries": 0,
+            "authors": 1,
+            "series": 0,
+            "collections": 0,
+            "lists": 0
+          },
+          "freshness": {
+            "saved": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "sources",
+      "request": {
+        "kind": "read",
+        "requests": [
+          {
+            "op": "sources",
+            "limit": 1,
+            "bytes": 16384,
+            "category": "builtin",
+            "offset": 0
+          }
+        ],
+        "owner": "fixture-owner"
+      },
+      "response_hex": "0100720000007b5b2266726573686e657373225d3d7b5b227361766564225d3d747275657d2c5b226974656d73225d3d7b7b5b22636f756e74225d3d312c5b22737263225d3d22726563656e74222c5b227469746c65225d3d22526563656e746c79206164646564227d7d2c5b22746f74616c225d3d317d",
+      "expect": [
+        {
+          "items": [
+            {
+              "src": "recent",
+              "title": "Recently added",
+              "count": 1
+            }
+          ],
+          "total": 1,
+          "freshness": {
+            "saved": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "reader",
+      "request": {
+        "kind": "read",
+        "requests": [
+          {
+            "op": "reader",
+            "limit": 1,
+            "bytes": 16384,
+            "path": "fixture.epub",
+            "native_progress": 0.42
+          }
+        ],
+        "owner": "fixture-owner"
+      },
+      "response_hex": "0100fd0000007b5b2266726573686e657373225d3d7b5b227361766564225d3d747275657d2c5b226974656d73225d3d7b7b5b22617574686f7273225d3d7b224669787475726520617574686f72227d2c5b22617661696c61626c65225d3d7b5b22636f766572225d3d66616c73652c5b2264657461696c225d3d747275657d2c5b226b6579225d3d22666978747572652d6b6579222c5b226c6f63616c5f70617468225d3d22666978747572652e65707562222c5b2270726f6772657373225d3d34322c5b22736572696573225d3d7b7d2c5b22737461747573225d3d2272656164696e67222c5b227469746c65225d3d224669787475726520626f6f6b227d7d7d",
+      "expect": [
+        {
+          "items": [
+            {
+              "key": "fixture-key",
+              "title": "Fixture book",
+              "authors": [
+                "Fixture author"
+              ],
+              "series": [],
+              "status": "reading",
+              "progress": 42,
+              "local_path": "fixture.epub",
+              "available": {
+                "detail": true,
+                "cover": false
+              }
+            }
+          ],
+          "freshness": {
+            "saved": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "catalog.state",
+      "request": {
+        "kind": "read",
+        "requests": [
+          {
+            "op": "catalog.state",
+            "limit": 1,
+            "bytes": 16384
+          }
+        ],
+        "owner": "fixture-owner"
+      },
+      "response_hex": "0100230000007b5b22726f775f636f756e74225d3d312c5b2272756e6e696e67225d3d66616c73657d",
+      "expect": [
+        {
+          "running": false,
+          "row_count": 1
+        }
+      ]
+    },
+    {
+      "name": "sync.activate",
+      "request": {
+        "kind": "command",
+        "op": "sync.activate",
+        "args": {
+          "quiesced": true,
+          "epoch": "fixture-reader"
+        },
+        "owner": "fixture-owner"
+      },
+      "response_hex": "7b5b22696d706f72746564225d3d302c5b226f6b225d3d747275657d",
+      "expect": {
+        "ok": true,
+        "imported": 0
+      }
+    },
+    {
+      "name": "sync.capture",
+      "request": {
+        "kind": "command",
+        "op": "sync.capture",
+        "args": {
+          "document": "fixture-document",
+          "path": "fixture.epub",
+          "percentage": 0.42,
+          "position": "fixture-position",
+          "online": false,
+          "moment": "close"
+        },
+        "owner": "fixture-owner"
+      },
+      "response_hex": "7b5b22646f63756d656e74225d3d22666978747572652d646f63756d656e74222c5b22717565756564225d3d747275657d",
+      "expect": {
+        "queued": true,
+        "document": "fixture-document"
+      }
+    },
+    {
+      "name": "sync.decide",
+      "request": {
+        "kind": "command",
+        "op": "sync.decide",
+        "args": {
+          "document": "fixture-document",
+          "token": "fixture-token",
+          "remote_page": 50,
+          "marker_page": 42,
+          "tolerance": 1,
+          "same_chapter": false,
+          "moment": "open"
+        },
+        "owner": "fixture-owner"
+      },
+      "response_hex": "7b5b226170706c696564225d3d2261736b222c5b226465636973696f6e225d3d2274616b65222c5b22646f63756d656e74225d3d22666978747572652d646f63756d656e74222c5b2272656d61696e696e67225d3d302c5b2272656d6f7465225d3d7b5b226c6162656c225d3d224f7468657220726561646572222c5b2270657263656e74616765225d3d302e352c5b22706f736974696f6e225d3d22666978747572652d6e6578742d706f736974696f6e227d2c5b22746f6b656e225d3d22666978747572652d746f6b656e227d",
+      "expect": {
+        "document": "fixture-document",
+        "token": "fixture-token",
+        "decision": "take",
+        "applied": "ask",
+        "remote": {
+          "percentage": 0.5,
+          "position": "fixture-next-position",
+          "label": "Other reader"
+        },
+        "remaining": 0
+      }
+    },
+    {
+      "name": "sync.answer",
+      "request": {
+        "kind": "command",
+        "op": "sync.answer",
+        "args": {
+          "document": "fixture-document",
+          "token": "fixture-token",
+          "yes": true
+        },
+        "owner": "fixture-owner"
+      },
+      "response_hex": "7b5b226d6f7665225d3d747275652c5b2272656d6f7465225d3d7b5b2270657263656e74616765225d3d302e352c5b22706f736974696f6e225d3d22666978747572652d6e6578742d706f736974696f6e227d2c5b22746f6b656e225d3d22666978747572652d746f6b656e227d",
+      "expect": {
+        "move": true,
+        "remote": {
+          "percentage": 0.5,
+          "position": "fixture-next-position"
+        },
+        "token": "fixture-token"
+      }
+    },
+    {
+      "name": "sync.drain",
+      "request": {
+        "kind": "command",
+        "op": "sync.drain",
+        "args": {},
+        "owner": "fixture-owner"
+      },
+      "response_hex": "7b5b2272656d61696e696e67225d3d307d",
+      "expect": {
+        "remaining": 0
+      }
+    },
+    {
+      "name": "sync.verify.next",
+      "request": {
+        "kind": "command",
+        "op": "sync.verify.next",
+        "args": {
+          "document": "fixture-document",
+          "path": "fixture.epub"
+        },
+        "owner": "fixture-owner"
+      },
+      "response_hex": "7b7d",
+      "expect": {}
+    },
+    {
+      "name": "sync.verify.result",
+      "request": {
+        "kind": "command",
+        "op": "sync.verify.result",
+        "args": {
+          "document": "fixture-document",
+          "path": "fixture.epub",
+          "key": "fixture-marker",
+          "valid": true,
+          "page": 2
+        },
+        "owner": "fixture-owner"
+      },
+      "response_hex": "7b5b226f6b225d3d747275657d",
+      "expect": {
+        "ok": true
+      }
+    },
+    {
+      "name": "catalog.action.download.prepare",
+      "request": {
+        "kind": "command",
+        "op": "catalog.action",
+        "args": {
+          "owner": "fixture-owner",
+          "action": "download.prepare",
+          "key": "fixture-key",
+          "root": "fixture-books"
+        },
+        "owner": "fixture-owner"
+      },
+      "response_hex": "7b5b226974656d73225d3d7b7b5b226279746573225d3d313233342c5b2264657374696e6174696f6e225d3d22666978747572652e65707562222c5b2266696c655f7265666572656e6365225d3d22666978747572652d66696c65222c5b226c6162656c225d3d2245505542222c5b2276617269616e74225d3d226f726967696e616c227d7d2c5b22726f775f636f756e74225d3d317d",
+      "expect": {
+        "items": [
+          {
+            "file_reference": "fixture-file",
+            "variant": "original",
+            "destination": "fixture.epub",
+            "label": "EPUB",
+            "bytes": 1234
+          }
+        ],
+        "row_count": 1
+      }
+    },
+    {
+      "name": "catalog.action.download.start",
+      "request": {
+        "kind": "command",
+        "op": "catalog.action",
+        "args": {
+          "owner": "fixture-owner",
+          "action": "download.start",
+          "key": "fixture-key",
+          "file_reference": "fixture-file",
+          "variant": "original",
+          "destination": "fixture.epub"
+        },
+        "owner": "fixture-owner"
+      },
+      "response_hex": "7b5b226964225d3d22666978747572652d6a6f62222c5b226b6579225d3d22666978747572652d6b6579222c5b2270726f67726573735f74657874225d3d22446f776e6c6f6164696e67222c5b227265636569766564225d3d302c5b22726f775f636f756e74225d3d312c5b2273657175656e6365225d3d312c5b227374617465225d3d2272756e6e696e67227d",
+      "expect": {
+        "id": "fixture-job",
+        "key": "fixture-key",
+        "state": "running",
+        "received": 0,
+        "sequence": 1,
+        "progress_text": "Downloading",
+        "row_count": 1
+      }
+    },
+    {
+      "name": "catalog.action.download.status",
+      "request": {
+        "kind": "command",
+        "op": "catalog.action",
+        "args": {
+          "owner": "fixture-owner",
+          "action": "download.status",
+          "id": "fixture-job"
+        },
+        "owner": "fixture-owner"
+      },
+      "response_hex": "7b5b226964225d3d22666978747572652d6a6f62222c5b226b6579225d3d22666978747572652d6b6579222c5b226c6f63616c5f70617468225d3d22666978747572652e65707562222c5b2270726f67726573735f74657874225d3d225361766564206f6e207468697320726561646572222c5b227265636569766564225d3d313233342c5b22726f775f636f756e74225d3d312c5b2273657175656e6365225d3d322c5b227374617465225d3d22636f6d706c657465227d",
+      "expect": {
+        "id": "fixture-job",
+        "key": "fixture-key",
+        "state": "complete",
+        "received": 1234,
+        "sequence": 2,
+        "progress_text": "Saved on this reader",
+        "local_path": "fixture.epub",
+        "row_count": 1
+      }
+    },
+    {
+      "name": "reminders.list",
+      "request": {
+        "kind": "command",
+        "op": "reminders.list",
+        "args": {},
+        "owner": "fixture-owner"
+      },
+      "response_hex": "7b5b226572726f72225d3d22756e737570706f72746564227d",
+      "expect": {
+        "error": "unsupported"
+      }
+    }
+  ]
+}

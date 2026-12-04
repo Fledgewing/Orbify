@@ -547,6 +547,14 @@
       "readers": [
         "kt"
       ]
+    },
+    {
+      "file": "kindle/library-ops-hand.json",
+      "rule": "Hand-authored neutral Library IPC examples while the daemon encoder export is unavailable; not device or daemon acceptance evidence",
+      "owner": "plugin",
+      "readers": [
+        "lua"
+      ]
     }
   ]
 }

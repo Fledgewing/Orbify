@@ -13,8 +13,8 @@ function log(...)
     logger.info("OrbitAndroid:", ...)
 end
 
-if not Device:isAndroid() then
-    log("not Android; patch inactive")
+if not Device:isAndroid() and not (Device.isKindle and Device:isKindle()) then
+    log("unsupported device; plugin inactive")
     INACTIVE = true -- main.lua stops loading here
     return
 end
@@ -32,7 +32,8 @@ time = require("ui/time")
 Event = require("ui/event")
 _ = require("gettext")
 
-has_android, android = pcall(require, "android")
+has_android, android = false, nil
+if Device:isAndroid() then has_android, android = pcall(require, "android") end
 
 function now_s()
     return time.to_s(time.now())

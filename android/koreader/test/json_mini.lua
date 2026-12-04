@@ -90,4 +90,33 @@ function M.fixture(here, rel)
     return M.decode(text)
 end
 
+-- A data-only writer for transport harnesses; empty objects retain dkjson tags.
+function M.encode(value)
+    local function encode(v,depth)
+        assert(depth<40,"JSON nesting")
+        local kind=type(v)
+        if kind=="string" then
+            return '"'..v:gsub('[%c"\\]',function(c)
+                local escapes={['"']='\\"',['\\']='\\\\',['\n']='\\n',['\r']='\\r',['\t']='\\t'}
+                return escapes[c] or string.format('\\u%04x',c:byte())
+            end)..'"'
+        end
+        if kind=="nil" then return "null" end
+        if kind=="boolean" then return tostring(v) end
+        if kind=="number" then assert(v==v and math.abs(v)~=math.huge);return string.format("%.17g",v) end
+        assert(kind=="table","JSON data only")
+        local meta=getmetatable(v)
+        if meta and meta.__jsontype=="null" then return "null" end
+        local parts={}
+        if v[1]~=nil or meta and meta.__jsontype=="array" then
+            for _,item in ipairs(v) do parts[#parts+1]=encode(item,depth+1) end
+            return "["..table.concat(parts,",").."]"
+        end
+        for key,item in pairs(v) do assert(type(key)=="string");parts[#parts+1]=encode(key,depth+1)..":"..encode(item,depth+1) end
+        table.sort(parts)
+        return "{"..table.concat(parts,",").."}"
+    end
+    return encode(value,0)
+end
+
 return M

@@ -16,6 +16,15 @@ runs:
         # stdin closed: nothing in the tests may wait on a terminal.
         luajit android/koreader/test/test_logic.lua </dev/null
         luajit android/koreader/test/test_flows.lua </dev/null
+        luajit android/koreader/test/test_kindle_transport.lua </dev/null
+        luajit android/koreader/test/test_kindle_adapter.lua </dev/null
+        luajit android/koreader/test/test_kindle_loader.lua </dev/null
+        for mode in --missing --version --no-bootstrap --bad-bootstrap --late-writer --shutdown-timeout; do
+          luajit android/koreader/test/test_kindle_loader.lua "$mode" </dev/null
+        done
+        luajit android/koreader/test/test_kindle_fixtures.lua </dev/null
+        luajit android/koreader/test/test_kindle_process.lua </dev/null
+        python3 android/koreader/test/test_kindle_supervisor.py
         python3 shared/about/test_credits.py
         python3 tools/test/test-product-names.py
         # The release zip builds, stamped, with everything under orbit.koplugin/.

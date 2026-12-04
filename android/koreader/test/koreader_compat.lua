@@ -43,7 +43,9 @@ end
 -- Symbols: name (a function), or { name, kind }.
 local F, T = "field", "text"
 local NEEDS = {
-    { "frontend/device/kindle/device.lua", { "isKindle" } },
+    { "frontend/device/kindle/device.lua", { "isKindle", {"UIManager.event_handlers.Suspend", T} } },
+    { "frontend/pluginloader.lua", { "getPluginInstance", "createPluginInstance" } },
+    { "plugins/autosuspend.koplugin/main.lua", { "_unschedule", "_start", "_unschedule_kindle", "_start_kindle", {"auto_suspend_timeout_seconds", F} } },
     { "frontend/ui/network/manager.lua", { "isWifiOn", "turnOnWifi", "turnOffWifi" } },
     { "frontend/device/generic/powerd.lua", { "getCapacity", "isCharging" } },
     { "frontend/ui/uimanager.lua", { "suspend" } },

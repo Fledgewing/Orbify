@@ -451,7 +451,12 @@ function Library.retry() LibraryAdapter.reset() end
 
 -- Explicit account commands; transport and connector compatibility stay behind the adapter.
 function Library.openAccount() return LibraryAdapter.openAccount() end
-function Library.accountReturned() return LibraryAdapter.accountReturned() end
+function Library.accountReturned(...) return LibraryAdapter.accountReturned(...) end
+function Library.supports(op,args) return not LibraryAdapter.supports or LibraryAdapter.supports(op,args) end
+function Library.transportEpoch() return LibraryAdapter.daemon_epoch end
+function Library.transportPending() return LibraryAdapter.pending and LibraryAdapter.pending() or false end
+function Library.quiesceTransport() if LibraryAdapter.beginShutdown then LibraryAdapter.beginShutdown() end end
+function Library.stopTransport() if LibraryAdapter.close then return LibraryAdapter.close() end end
 
 function Library.syncPosition(document, update, callback)
     local args={document=document}

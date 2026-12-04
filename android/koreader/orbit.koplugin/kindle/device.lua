@@ -10,7 +10,9 @@ return function(device, network, ui)
     function D.disconnect(done) return network:turnOffWifi(done) end
     function D.battery()
         local power=device:getPowerDevice()
-        return {level=power:getCapacity(),charging=power:isCharging()}
+        local level=power and power.getCapacity and power:getCapacity()
+        if type(level)~='number' or level~=level or level<0 or level>100 then level=nil end
+        return {level=level,charging=power and power.isCharging and power:isCharging()}
     end
     function D.light()
         if not device:hasFrontlight() then return {supported=false} end
@@ -22,6 +24,7 @@ return function(device, network, ui)
         return true
     end
     function D.sleep()
+        if not D.awake then return false end
         if not (ui.event_handlers and ui.event_handlers.Suspend) then return false end
         ui:suspend() -- schedules KOReader's native power handler, including its lifecycle events
         return true
