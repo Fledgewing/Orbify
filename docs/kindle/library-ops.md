@@ -4781,3 +4781,36 @@ Use the real plugin loader and all existing screens. Kindle transport is injecte
 The existing daemon at foundation `f735ad460` supplies binary SignIn/SignInStatus/Query/Detail/Download/DownloadStatus/CancelDownload plus local receipts. Those do not yet satisfy this contract: there is no capability/read-model publication, account-shaped state, transfer-shaped options, or complete reading-sync owner. Do not label a local journal receipt as remote lifecycle success.
 
 No device acceptance is implied by host tests. PW11 and Oasis (`kindlehf`) are first; `kindlepw2` follows. On-device userspace Tailscale is required; no external SOCKS proxy fallback. Login URL is a secret IPC display value only and must never enter logs.
+
+## Transport groundwork after the audit
+
+The audit was committed first as `7a31a543`. The following additions are **not yet
+loaded by main.lua, enabled on Kindle, or offered as a usable bundle**:
+
+- `kindle/codec.lua`, `transport.lua`, `socket.lua`: reuse the earlier private
+  nonblocking IPC implementation, without its separate UI. Existing commands keep
+  their 4 KiB ceiling. Reserved Library command 32 permits a 128 KiB bounded batch
+  reply; a future Hello capability bit must distinguish this contract from the
+  current daemon's seven reader commands.
+- `kindle/library_adapter.lua`: injectable adapter factory. Paint reads only
+  retained literal snapshots; flush enqueues one read batch. An 8 KiB JSON request
+  is `{"kind":"read","requests":[...]}`, `{"kind":"state"}`, or
+  `{"kind":"command","op":"...","args":{...}}`. A read response is little-endian u16 count,
+  followed by u32 byte length plus literal bytes for each request in order.
+  State/command responses are one bounded Lua literal. Each snapshot length is
+  checked against its caller's remaining bytes before decoding; the whole batch
+  validates before publication. IDs/epochs remain opaque eight-byte strings.
+- `kindle/device.lua`: injectable KOReader native Wi-Fi/power/frontlight port;
+  native calls are verified against the pinned KOReader source. Suspend invokes
+  KOReader's scheduled power handler, not only a notification event.
+
+Cancellation discards an unsent command and its typed arguments. After dispatch,
+cancellation retires presentation only; an uncertain reply never acknowledges
+reader intent. Account reload still reconciles identity after its form retires.
+Caches are bounded to 64 retained windows; process/owner changes invalidate them.
+
+Still required: actual loader/Library wiring and Kindle activation; daemon
+capability negotiation, exact BASIC publications and a shared C++ lifecycle owner;
+daemon-generated cross-language fixtures; packaging, private-state supervision,
+Tailscale login-QR integration, uninstall and installation instructions. There is
+no `kindle-r1` bundle from this groundwork, and no device acceptance claim.

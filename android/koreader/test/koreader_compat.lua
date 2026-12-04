@@ -43,6 +43,10 @@ end
 -- Symbols: name (a function), or { name, kind }.
 local F, T = "field", "text"
 local NEEDS = {
+    { "frontend/device/kindle/device.lua", { "isKindle" } },
+    { "frontend/ui/network/manager.lua", { "isWifiOn", "turnOnWifi", "turnOffWifi" } },
+    { "frontend/device/generic/powerd.lua", { "getCapacity", "isCharging" } },
+    { "frontend/ui/uimanager.lua", { "suspend" } },
     { "frontend/ui/widget/textviewer.lua", { {"text_format", F} } },
     { "frontend/ui/widget/container/inputcontainer.lua", { {"stop_events_propagation", T} } },
     { "frontend/docsettings.lua", { {"function DocSettings:flush(data, no_custom_metadata)", T} } },

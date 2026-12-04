@@ -105,7 +105,7 @@ def violations(name, source, layers=LAYERS):
 
 class UIBoundaryTests(unittest.TestCase):
     def test_inventory_is_complete_and_typed(self):
-        actual = {str(p.relative_to(PLUGIN)) for folder in ('ko', 'logic') for p in (PLUGIN / folder).rglob('*.lua')}
+        actual = {str(p.relative_to(PLUGIN)) for folder in ('ko', 'logic', 'kindle') for p in (PLUGIN / folder).rglob('*.lua')}
         self.assertEqual(actual, set(LAYERS), 'Every module needs an explicit role; stale entries fail too')
         for name, role in LAYERS.items():
             self.assertIn(role['layer'], ('ui', 'interface', 'internal'), name)

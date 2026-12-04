@@ -512,5 +512,25 @@
   "ko/ui/reader_surface.lua": {
     "layer": "ui",
     "purpose": "Reader panel and navigation composition over the shared UI kit; caller owns bounded values and gates."
+  },
+  "kindle/codec.lua": {
+    "layer": "internal",
+    "purpose": "Bounded private IPC frame codec; opaque 64-bit identities."
+  },
+  "kindle/device.lua": {
+    "layer": "internal",
+    "purpose": "Native KOReader device services for Kindle."
+  },
+  "kindle/library_adapter.lua": {
+    "layer": "internal",
+    "purpose": "Kindle transport implementation of the neutral LibraryAdapter port."
+  },
+  "kindle/socket.lua": {
+    "layer": "internal",
+    "purpose": "Private Unix-domain socket with peer identity checks."
+  },
+  "kindle/transport.lua": {
+    "layer": "internal",
+    "purpose": "Nonblocking local daemon transport and cancellation."
   }
 }
