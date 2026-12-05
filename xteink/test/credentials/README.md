@@ -68,7 +68,8 @@ There are two independently reproducible compatibility/data-retention defects:
 
 - The unchanged writer accepts password octets which the generic text reader
   rejects. Wi-Fi now has a bounded reader that preserves checksum-validated
-  octets, rejects NUL (the radio uses C strings), and keeps checksum validation.
+  octets, including embedded-NUL suffixes (the radio keeps using the same
+  C-string prefix), and keeps checksum validation.
   Unvalidated legacy imports retain the text check; BookOrbit retains its strict
   editor validation. No key change or re-encoding is needed for intact records.
 - An unreadable profile used to disappear from an ordinary JSON save. Keep its
@@ -79,7 +80,9 @@ There are two independently reproducible compatibility/data-retention defects:
 `wifi_1010_test.py <patched-checkout>` compiles the actual original upstream
 writer in a separate namespace and tests the current production decoder. It
 fails before 0091 on the octet case and passes after, including unchanged
-encoding and the account, NUL, length and checksum guards.
+encoding, existing C-string prefix semantics, and account, length and checksum
+validation. The embedded-NUL case also fails against the initial Wi-Fi-specific
+reader, which imposed a restriction absent from the writer and radio caller.
 `wifi_store_test.py <patched-checkout>` compiles the production JSON load/save
 methods without any filesystem/radio code. It fails before 0092 because an
 unreadable record is lost; after, three cycles preserve it and a usable profile.
