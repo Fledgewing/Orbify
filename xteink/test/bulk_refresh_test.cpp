@@ -129,7 +129,7 @@ int main(int argc, char** argv) {
   };
   const auto started=disk.clock;
   std::vector<unsigned> shown;
-  CHECK(catalog.refresh("account-device-variant",fetch,[]{return false;},[&](unsigned p){shown.push_back(p);disk.clock=started+300;if(p>=90){baseReady=true;orbify::bulk::Catalog offline(disk);JsonDocument base;CHECK(offline.reply("/plugin/catalog/books?sort=title&size=100",base));CHECK(base["items"].size()==8);}}));
+  CHECK(catalog.refresh("account-device-variant",fetch,[]{return false;},[&](unsigned p){shown.push_back(p);disk.clock=started+300;if(p>=85){baseReady=true;orbify::bulk::Catalog offline(disk);JsonDocument base;CHECK(offline.reply("/plugin/catalog/books?sort=title&size=100",base));CHECK(base["items"].size()==8);}}));
   if(!catalog.error.empty())std::printf("engine error: %s\n",catalog.error.c_str());
   CHECK(catalog.stats.seriesRequests==2);
   CHECK(disk.looseRows==0);
@@ -146,7 +146,7 @@ int main(int argc, char** argv) {
         for(const auto& file:batched.files)CHECK(file.first.find("/books/")==std::string::npos);
       }
       return fetch(path,out);
-    },[]{return false;},[&](unsigned value){metadataPercent=value;if(value>=90)baseReady=true;}));
+    },[]{return false;},[&](unsigned value){metadataPercent=value;if(value>=85)baseReady=true;}));
     CHECK(inspected);
     std::printf("manifest hydration: reads=%u books=%zu\n",manifestReads,books.size());
     CHECK(manifestReads<=2); // One bounded read-ahead, rather than per-book SD reads.
@@ -161,7 +161,7 @@ int main(int argc, char** argv) {
       CHECK(!crash.refresh("batch-crash",fetch,[&]{return stopped;},[](unsigned){}));
       CHECK(!interrupted.exists("bulk/active"));stopped=false;interrupted.onWrite={};
       orbify::bulk::Catalog resumed(interrupted);
-      const bool resumedOk=resumed.refresh("batch-crash",fetch,[]{return false;},[&](unsigned value){if(value>=90)baseReady=true;});
+      const bool resumedOk=resumed.refresh("batch-crash",fetch,[]{return false;},[&](unsigned value){if(value>=85)baseReady=true;});
       CHECK_NAMED((std::string(boundary)+": "+resumed.error).c_str(),resumedOk);
       JsonDocument detail;CHECK(resumed.reply("/plugin/catalog/books/1",detail));CHECK(detail["id"]==1);
     }
@@ -332,7 +332,8 @@ int main(int argc, char** argv) {
   // memberships for every standalone book. No extra metadata scan is needed.
   {
     MemoryFiles sparse;uint64_t elapsed=0,lastAdvance=0,maxGap=0;
-    unsigned percent=0;bool indexing=false;
+    unsigned percent=0,unchangedRankRewrites=0;bool indexing=false;
+    sparse.onWrite=[&](const std::string& path){if(percent>=94&&path.find("/series-ranks/")!=std::string::npos)++unchangedRankRewrites;};
     sparse.onRead=[&](const std::string& path){
       if(indexing&&path.find("/sections/series/")!=std::string::npos)elapsed+=80;
     };
@@ -361,7 +362,7 @@ int main(int argc, char** argv) {
       if(indexing&&value>percent){maxGap=std::max(maxGap,elapsed-lastAdvance);lastAdvance=elapsed;}
       if(value>=84)indexing=false;percent=value;
     }));
-    CHECK(percent==100);CHECK(maxGap<=60000);
+    CHECK(percent==100);CHECK(maxGap<=60000);CHECK(unchangedRankRewrites==0);
     std::printf("sparse series index latency replay: largest advance gap %llu ms\n",(unsigned long long)maxGap);
   }
   // 20-row windows with the default order omitted. Cross both source boundaries

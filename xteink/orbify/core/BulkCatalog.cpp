@@ -520,6 +520,7 @@ bool Catalog::flushMembers(){
  return true;
 }
 bool Catalog::derive() {
+ if(!fs.erase(root()+"named/")||!fs.erase(root()+"reindex/"))return false;
  seriesIndexWork=0;collecting=true;collected.clear();std::string savedPass;fs.read(root()+"derive.pass",savedPass);const auto pass=strtoull(savedPass.c_str(),nullptr,10);memberPass=pass>=uint64_t(INT64_MAX)?1:int64_t(pass+1);if(!fs.write(root()+"derive.pass",std::to_string(memberPass)))return false;stats.phase=Stats::Index;stats.stepDone=0;stats.stepTotal=ids.size();tick(70);
   // Rebuild only deterministic local memberships. Scoped server sets stay intact.
   for(int64_t id:ids) {
@@ -594,7 +595,8 @@ bool Catalog::secondary() {
     if(!writeIds(root()+"secondary/"+encode(key)+"/ids",saved))return false;
     std::sort(saved.begin(),saved.end());
     if(!writeIds(root()+"members/"+encode(key),saved))return false;
-    seriesIndexWork=seriesIndexWork-primary.size()+saved.size();
+    if(!fs.write(root()+"reindex/"+encode(key),"1"))return false;
+    seriesIndexWork+=saved.size();
   }
   return true;
 }
@@ -615,7 +617,7 @@ bool Catalog::seriesNames() {
       expected.insert(expected.end(),set.begin(),set.end());
     }
     std::sort(expected.begin(),expected.end());expected.erase(std::unique(expected.begin(),expected.end()),expected.end());
-    Ids selected=expected;
+    Ids selected=expected;bool contextual=series.size()!=1;
     if(series.size()!=1) {
       Ids oldSeries{IndexAllocator<int64_t>(arena)},oldNames{IndexAllocator<int64_t>(arena)};
       bool reuse=!previous.empty()&&fs.exists(root(previous)+"named/"+encode(name))&&
@@ -646,14 +648,18 @@ bool Catalog::seriesNames() {
       for(int64_t id:expected) {
         JsonDocument context(arena);
         if(!load(root()+"secondary/"+encode(idKey)+"/"+leaf(id),context))continue;
+        contextual=true;
         if(!save(root()+"secondary/"+encode(key)+"/"+leaf(id),context.as<JsonVariantConst>()))return false;
       }
     }
-    // Derived nonempty membership lists begin with the negative pass marker.
-    const auto oldBytes=fs.size(root()+"members/"+encode(key));
-    const uint64_t oldCount=oldBytes?oldBytes/sizeof(int64_t)-1:0;
-    if(!writeIds(root()+"members/"+encode(key),selected)||!fs.write(marker,"1"))return false;
-    seriesIndexWork=seriesIndexWork-oldCount*series.size()+selected.size()*series.size();
+    Ids primary{IndexAllocator<int64_t>(arena)};
+    const auto membership=root()+"members/"+encode(key);
+    if(fs.exists(membership)&&!readIds(membership,primary))return false;
+    if(contextual||primary!=selected) {
+      if(!fs.write(root()+"reindex/"+encode(key),"1"))return false;
+      seriesIndexWork+=selected.size()*series.size();
+    }
+    if(!writeIds(membership,selected)||!fs.write(marker,"1"))return false;
   }
   return true;
 }
@@ -682,6 +688,7 @@ bool Catalog::refresh(const std::string& owner,const Fetch& transport,const std:
     if(!derive()||!indexes(75,9,false))return false;tick(84);stats.phase=Stats::Lists;stats.stepDone=stats.stepTotal=0;tick(84);
     // Publish all base lists first. No completion stamp until later series succeeds.
     if(!fs.write("bulk/active",generation)||!fs.write("bulk/owner",owner))return false;tick(85);
+    seriesIndexWork=0;
     if(!secondary())return false;tick(89);if(!seriesNames())return false;tick(94);if(!indexes(94,4,true))return false;stats.phase=Stats::Publish;stats.stepDone=stats.stepTotal=0;tick(99);
     if(cancelled()||!fs.write(root()+"at",std::to_string(fs.now()))||!fs.write(root()+"complete","1"))return false;
     if(!previous.empty()&&previous!=generation&&!fs.erase(root(previous)))return false;
@@ -724,6 +731,7 @@ bool Catalog::indexes(unsigned base,unsigned span,bool seriesOnly) {
       advance();
       if(std::strcmp(section,"series")!=0)continue;
       for(const auto& key:{"seriesId:"+text(row["seriesId"].isNull()?row["id"]:row["seriesId"]),"series:"+text(row["title"])}) {
+        if(seriesOnly&&!fs.exists(root()+"reindex/"+encode(key)))continue;
         Ids set{IndexAllocator<int64_t>(arena)};readIds(root()+"members/"+encode(key),set);
         IndexVector<SeriesKey> keys{IndexAllocator<SeriesKey>(arena)};
         for(int64_t id:set) {
