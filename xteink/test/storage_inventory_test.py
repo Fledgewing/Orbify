@@ -15,10 +15,11 @@ stub=r'''
 #include <cstdlib>
 unsigned now=0,at=0,opens=0,freeBytes=23468;bool ioError=false;
 namespace OrbifyMirror {
+bool catalogTask(){return true;}
 bool cancelCatalogRequest(){return now-at>=30000;}
 void catalogStorageStep(const char*){at=now;}
 }
-namespace OrbifyHeap {bool roomForStorage(){return freeBytes>=12288;}}
+namespace OrbifyHeap {bool roomForStorage(bool = true){return freeBytes>=12288;}}
 void delay(unsigned n){now+=n;}
 struct HalFile {
  bool valid=false,dir=false;unsigned index=0;

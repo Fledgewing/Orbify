@@ -57,7 +57,10 @@ The fix:
 - Admission checks 12 KiB free internal RAM and a 2 KiB block before inventory
   and its work units. It fails with a memory reason instead of waiting for heap.
   Initial budget scans are prepaid before networking; streamed transfer retains
-  its separate existing residual guard.
+  its separate existing residual guard. Journal cleanup uses that prepaid guard
+  too: requiring the initial 12 KiB again at publication incorrectly paused a
+  successful transfer near completion. `storage_reserve_test.py` fails against
+  that initial guard and passes with cleanup at 5,552/2,292 free/largest bytes.
 - S3 static RX is capped at two (3,200 bytes below Arduino's active four-buffer
   caller), and dynamic RX/TX at 16/16. Static TX is capped at four defensively
   for callers selecting static mode; that is not credited as an active-path
@@ -99,6 +102,23 @@ Regression evidence:
   advances at post-TLS 7,924/2,292 and 5,552/2,292 free/largest and explicitly pauses
   at 3,500 bytes. These are scripted host capability budgets, not hardware peaks.
 
+The release simulator gates also exposed stale expectations after the page
+journal and explicit-resume changes. Catalog assertions now use a read-only
+helper compiled from the production PageJournal/Catalog implementation, including
+legacy fallback and quarantine, instead of assuming physical per-book JSON files.
+The helper has its own precedence/tombstone/quarantine smoke test and performs no
+writes. Network-count assertions include the size-one count probe but still
+require full pages; override checks read the synthetic server state rather than
+requiring private request bodies in logs. Input schedules follow actual restarts,
+and reading tests explicitly authorize work before opening a book.
+
+Two actual UI entry defects were also reproduced: a new Full refresh from the
+catalog never presented the admission barrier, and normal Refresh repairing a
+quarantined catalog opened networking before reserving. Both now enter the
+existing Full refresh screen and admission path before network work. The latter
+retains crash accounting on automatic resumes and only starts a new reservation
+on an explicit repair.
+
 ## Credential and boot status
 
 See `credentials/README.md` on #312 for the Wi-Fi-specific findings and failing/
@@ -109,11 +129,17 @@ Already damaged/deleted bytes cannot be reconstructed from this log; unreadable
 records are now retained across unrelated saves instead of silently discarded.
 
 The boot message `Paused: refresh interrupted. Press Retry to continue` is
-intended. A durable request/checkpoint survives reboot, but ordinary boot does
-not authorize restarting network work. Explicit Retry/Full refresh resumes it;
+intended as an idle state. A durable request/checkpoint survives reboot, but
+ordinary boot or a status-only reopen does not authorize network work. The
+current controls offer Start over, so the copy now names that action rather than
+an absent Retry button. The X3 CI scenario incorrectly expected a status-only
+reopen to restart work; it now proves that reopen stays idle and uses an actual
+Right/Confirm Start over action before requiring successful completion. The
+original failure was reproduced from the CI artifact and was not retried into green.
+Explicit Start over authorizes a new refresh;
 the bounded early-reservation restart is a separate durable intent. See
 `RefreshRunner.cpp` restoration and `refresh_admission_test.py`'s interrupted-boot
-case. No change to that behavior is needed.
+case. The idle behavior is unchanged; the copy and stale test expectation are corrected.
 
 ## Later 0.12 port
 

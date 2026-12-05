@@ -21,6 +21,7 @@ python3 "$here/refresh_admission_test.py" "$up"
 python3 "$here/transfer_reserve_test.py"
 python3 "$here/storage_inventory_test.py"
 python3 "$here/storage_preflight_test.py"
+python3 "$here/storage_reserve_test.py"
 python3 "$here/tls_memory_test.py"
 python3 "$here/wifi_driver_budget_test.py"
 python3 "$repo/xteink/tailnet/sdk_package.py" "$up"
@@ -162,6 +163,8 @@ fi
 "${CXX:-c++}" -std=c++20 -DARDUINO_ARCH_ESP32=1 -I"$up/test/memory_policy/stubs" -I"$up/lib/Memory" \
   "$here/image_memory_test.cpp" -o "$out/image_memory_test"
 "$out/image_memory_test"
+python3 "$here/e2e/test_catalog_state.py" "$up"
+
 core="$repo/xteink/orbify/core"
 orbify_test() { # name [sources...]: the test reads its tables from shared/fixtures/bookorbit
   local name="$1"
