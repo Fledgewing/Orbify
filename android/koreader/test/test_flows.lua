@@ -3872,6 +3872,18 @@ test("library ready model: real SQLite reads stay bounded and batch once", funct
     ok(success,err)
 end)
 
+test("refresh status belongs to header text and never shows a floating widget",function()
+    local b=RE.Badge
+    local old=RE.HomeHost.active
+    local updates=0;RE.HomeHost.active={invalidate=function() updates=updates+1 end}
+    local shown=#W.shown
+    b.start(true,{pct=15,notice_label="Full refresh · Saving lists · 15%"})
+    eq(#W.shown,shown);eq(b.widget,nil)
+    eq(b.headerText(),"Full refresh · Saving lists · 15%")
+    ok(updates>0)
+    b.close();RE.HomeHost.active=old;b.running=nil
+end)
+
 test("refresh badge redraws changed work at the same percent",function()
     local b=RE.Badge
     local saved={draw=b.draw,widget=b.widget,running=b.running,status=b.status,pct=b.pct,at=b.drawn_at}

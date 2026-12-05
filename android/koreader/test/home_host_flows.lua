@@ -90,6 +90,19 @@ return function(test,eq,ok,E,W,Widget)
         E.Device.screen.getHeight=saved.height;E.Device.screen.getWidth=saved.width
         ok(success,err)
     end
+    test("Home refresh uses its reserved subtitle and dirties it at unchanged data",function()
+        withHost(function()
+            local original=E.Badge.headerText
+            local text="Full refresh · Saving lists · 15%"
+            E.Badge.headerText=function() return text end
+            local host=E.HomeHost.create()
+            ok(find(host,'text',text));local first=host[1]
+            text="Full refresh · Saving lists · 16%";host:rebuild(true)
+            ok(host[1]~=first);ok(find(host,'text',text))
+            eq(host.changed_rects[1].y,0)
+            E.Badge.headerText=original
+        end)
+    end)
     test("owned card status: Undo and dismiss release one intent and stale replies never show",function() withHost(function()
         local status,leave=E.Library.cardStatus,E.Library.cardStatusLeave
         local pending,released,undo

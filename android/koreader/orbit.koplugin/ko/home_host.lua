@@ -232,7 +232,12 @@ function HomeHost.create()
             local accountStatus,kind=AccountPlan.sync(account,true)
             self.account_status=accountStatus
             local last=Library.settings.read("last_sleep_sync") or {}
-            local freshness=HomeHostPlan.syncFreshness(last,os.time(),accountStatus)
+            local refreshText=Badge.headerText()
+            if self.refresh_text~=refreshText then
+                self.changed_rects[#self.changed_rects+1]={x=0,y=0,w=w,h=top}
+                self.refresh_text=refreshText
+            end
+            local freshness=refreshText or HomeHostPlan.syncFreshness(last,os.time(),accountStatus)
             local sync=K.canvas(w-px(412),px(30))
             K.label(sync,freshness,0,0,w-px(412),"caption",{muted=true})
             K.put(canvas,K.hit(sync,{w=w-px(412),h=px(30),text=freshness,

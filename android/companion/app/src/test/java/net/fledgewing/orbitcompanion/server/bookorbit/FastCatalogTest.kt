@@ -113,8 +113,8 @@ class FastCatalogTest {
         } finally { root.deleteRecursively() }
     }
 
-    @Test fun noticeExposesCommittedWorkAndFinishingInsteadOfAnUnchangingPercent() {
-        assertTrue(CatalogPlan.display(mapOf("phase" to "Manifest", "phase_done" to 200L, "pct" to 0L)).contains("200 books saved"))
+    @Test fun refreshNoticeUsesPlainPhaseWordsWithoutInternalWorkCounts() {
+        assertEquals("Full refresh · Saving lists · 15%",CatalogPlan.display(mapOf("phase" to "Section metadata","phase_done" to 27L,"pct" to 15L)))
         assertTrue(CatalogPlan.display(mapOf("phase" to "Finishing", "pct" to 99L)).contains("Finishing"))
     }
 

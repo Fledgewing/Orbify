@@ -114,26 +114,15 @@ class CatalogPlan(private val plan: CacheWorker.Plan) {
             val at=(state["at"] as? Number)?.toLong()
             if(state["why"]=="finished" && at!=null) return "Full refresh done at ${timeLabel(at)}"
             val pct=(state["pct"] as? Number)?.toLong()?.coerceIn(0,100) ?: 0L
-            val eta=(state["eta_s"] as? Number)?.toLong() ?: 0L
             val phase = when(state["phase"]) {
                 "Manifest" -> "Listing books"
-                "Section metadata" -> "Saving library sections"
-                "Memberships" -> "Saving collections"
-                "Dynamic selections", "Ordering sequences", "Missing-row batches" -> "Saving book lists"
-                "Local indexing/publication" -> "Preparing offline library"
+                "Section metadata", "Memberships", "Dynamic selections", "Ordering sequences", "Missing-row batches" -> "Saving lists"
+                "Local indexing/publication" -> "Preparing library"
                 "Secondary series" -> "Saving series"
                 "Finishing" -> "Finishing"
                 else -> null
             }
-            val done = (state["phase_done"] as? Number)?.toLong() ?: 0L
-            val detail = when(state["phase"]) {
-                "Manifest" -> "Listing books · $done books saved"
-                "Section metadata", "Memberships", "Dynamic selections", "Ordering sequences", "Missing-row batches" -> "$phase · $done rows saved"
-                "Local indexing/publication" -> "$phase · $done updates saved"
-                "Secondary series" -> "$phase · $done groups checked"
-                else -> phase
-            }
-            return "Full refresh" + (detail?.let { " · $it" } ?: "") + " · $pct%" + if(eta>0) " · about ${maxOf(1L,(eta+30)/60)} min left" else ""
+            return "Full refresh" + (phase?.let { " · $it" } ?: "") + " · $pct%"
         }
 
         /** Native companion labels are Unicode; local Lua/model values carry UTF-8 bytes. */

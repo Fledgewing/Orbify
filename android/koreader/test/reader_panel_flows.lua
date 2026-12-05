@@ -79,7 +79,7 @@ return function(here, test, ok, eq, audit)
         E.SOURCE_DIR=here.."/../orbit.koplugin"
         E.Device=E.require("device")
         local function load(name) local fn=assert(loadfile(here.."/../orbit.koplugin/"..name)); setfenv(fn,E); fn() end
-        for _,name in ipairs({"logic/ui_util.lua","logic/cache.lua","logic/budgets.lua","logic/reading_style.lua","logic/settings_ui.lua","logic/sheet_layout.lua","logic/reader_panel.lua","ko/library.lua","ko/library_services.lua","ko/endsheet.lua","ko/reading_style.lua","ko/ui/kit.lua","ko/ui/settings_page.lua","ko/ui/reader_surface.lua","ko/custom_reading.lua","ko/reader_panel.lua"}) do load(name) end
+        for _,name in ipairs({"logic/ui_util.lua","logic/cache.lua","logic/budgets.lua","logic/reading_style.lua","logic/settings_ui.lua","logic/sheet_layout.lua","logic/reader_panel.lua","ko/library.lua","ko/library_services.lua","ko/endsheet.lua","ko/reading_style.lua","ko/ui/kit.lua","ko/ui/settings_page.lua","ko/ui/catalog.lua","ko/ui/reader_surface.lua","ko/custom_reading.lua","ko/reader_panel.lua"}) do load(name) end
         if audit then
             local paint=E.Library.paint
             E.Library.paint=function(screen)
@@ -197,6 +197,17 @@ return function(here, test, ok, eq, audit)
         E.ReaderPanel.details("opaque"); eq(W.reads[#W.reads-1],"book")
         eq(E.ReaderPanel.sheet.frame.height,E.ReaderPanel.sheet.screen_h,"Details owns an opaque full-screen background")
         row(E,"Back").action(); eq(E.ReaderPanel.sheet,nil)
+    end)
+    test("Details uses owned header, cover and hides unsaved reading stats",function()
+        local W,E=world()
+        W.book.items[1].stats={}
+        E.ReaderPanel.details("opaque")
+        local sheet=E.ReaderPanel.sheet
+        ok(sheet.detail_stats,"Details uses the kit composition")
+        eq(#sheet.detail_stats,0);eq(sheet.detail_empty,"No reading stats yet")
+        eq(sheet.detail_back.text,"‹ Back")
+        eq(sheet.detail_cover.file,nil,"placeholder does not decode an image on paint")
+        ok(sheet.detail_actions[1]);sheet.detail_back.callback();eq(E.ReaderPanel.sheet,nil)
     end)
     test("reader panel: battery link uses the companion label and opens Battery",function()
         local W,E=world()

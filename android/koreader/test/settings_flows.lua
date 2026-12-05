@@ -180,6 +180,20 @@ return function(test,eq,ok,E,W,Widget)
         end)
     end)
 
+    test("Settings Library subtitle uses the companion friendly folder label",function()
+        withUI(function()
+            local original=E.Library.paint
+            E.Library.paint=function() return {accountState=function() return {} end,
+                storage=function() return {folder_label="/storage/emulated/0",folder_display="Internal storage · Books folder"} end,
+                battery=function() return {} end,flush=function() return {} end} end
+            local owner=setmetatable({},{__index=E.OrbitAndroid})
+            local view=owner:showSettings()
+            local label
+            for _,row in ipairs(view.make()) do if row.text=="Library & downloads" then label=row.sub end end
+            eq(label,"Internal storage · Books folder")
+            view.onBack=nil;view:close();E.Library.paint=original
+        end)
+    end)
     test("Settings setup: pending setup is an owned row and delayed prompts stay quiet",function()
         withUI(function()
             local owner=setmetatable({},{__index=E.OrbitAndroid})

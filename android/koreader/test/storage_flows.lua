@@ -12,12 +12,28 @@ return function(test,eq,ok,E,W,withHost)
             actions={{id='finished',label='Remove finished books from device',detail='Frees 10 MB · 1 book',token='preview'}},
             folders={{id='Books',label='/Books'},{id='BookSync',label='/BookSync'}},folder='Books',freshness={saved=true}}
     end
+    test('Library browse uses Settings rows, Home header and numeric device counts',function()
+        withHost(function()
+            local read=E.LibraryAdapter.read
+            E.LibraryAdapter.read=function(raw)
+                if E.Cache.decode(raw).op=='library.summary' then return {total=7,browse={},freshness={saved=true}},180 end
+                return read(raw)
+            end
+            local selected
+            local page=E.StorageUI.show('browse',function(row) selected=row.root end)
+            ok(page.browse_rows,'owned list rows must replace centred links')
+            local row=page.browse_rows[4]
+            eq(row.text,'On this device');eq(row.detail,'0');ok(row.icon and row.callback)
+            eq(page.browse_subtitle,false,'do not show catalog-index jargon')
+            row.callback();eq(selected,'on-device');eq(E.StorageUI.active,nil)
+        end)
+    end)
     test('library roots: saved counts, capabilities and named source selection stay behind Library',function()
         withHost(function(_,reads)
             local read=E.LibraryAdapter.read
             E.LibraryAdapter.read=function(raw)
                 local a=E.Cache.decode(raw)
-                if a.op=='library.summary' then eq(a.projection,2);return {total=7,in_progress=2,browse={libraries=1,authors=3,series=2,collections=1,lists=1},coverage='Saved catalog indexes',freshness={saved=true}},300 end
+                if a.op=='library.summary' then eq(a.projection,3);return {total=7,in_progress=2,browse={libraries=1,authors=3,series=2,collections=1,lists=1},coverage='Saved catalog indexes',freshness={saved=true}},300 end
                 if a.op=='sources' then
                     reads[#reads+1]=a;eq(a.projection,6)
                     return {items={{src=a.category=='libraries' and 'library:opaque:7' or 'list:opaque:9',title='Named source',count=2}},total=1,freshness={saved=true}},180
@@ -27,12 +43,12 @@ return function(test,eq,ok,E,W,withHost)
             local h=E.HomeHost.create();E.HomeHost.active=h;W.shown={h}
             h:dispatch('browse');local page=E.StorageUI.active
             eq(page.metrics.rows,1);eq(page.metrics.roundTrips,1)
-            ok(click(page,'Libraries · 1 ›'));eq(E.StorageUI.active.mode,'libraries')
+            ok(click(page,'Libraries'));eq(E.StorageUI.active.mode,'libraries')
             page=E.StorageUI.active;eq(reads[#reads].category,'libraries');eq(reads[#reads].limit,6)
             ok(click(page,'Named source · 2 ›'))
             eq(h.filter.model.source.kind,'library');eq(h.filter.model.source.key,'opaque:7')
             h:onClose();h:dispatch('browse');page=E.StorageUI.active
-            ok(click(page,'Your lists · 1 ›'));page=E.StorageUI.active
+            ok(click(page,'Your lists'));page=E.StorageUI.active
             ok(click(page,'Named source · 2 ›'));eq(h.filter.model.source.kind,'list');eq(h.filter.model.source.key,'opaque:9')
         end)
     end)
@@ -45,8 +61,22 @@ return function(test,eq,ok,E,W,withHost)
             end
             local page=E.StorageUI.show('browse',function() end,nil,{libraries=false,collections=false,lists={read=false}})
             local labels={};for _,control in ipairs(page.controls) do labels[control.text]=true;ok(control.overlap_offset[2]+control.height<=page.dimen.h) end
-            ok(labels['Authors · — ›']);ok(labels['Series · — ›']);eq(labels['Collections · — ›'],nil);eq(labels['Libraries · — ›'],nil);eq(labels['Your lists · — ›'],nil)
+            ok(labels['Authors']);ok(labels['Series']);eq(labels['Collections'],nil);eq(labels['Libraries'],nil);eq(labels['Your lists'],nil)
+            for _,row in ipairs(page.browse_rows) do if row.id=='authors' then eq(row.detail,'Updating') end end
             page:onClose()
+        end)
+    end)
+    test('Home storage paints zero instead of a dash when local counts are unavailable',function()
+        withHost(function()
+            local card=E.HomeWidgets.libraryCard({w=2,h=1},{data={total=7,freshness={saved=true},storage={}}},function() end,{w=652,h=180})
+            local zero=false
+            local function visit(node)
+                if type(node)~='table' then return end
+                ok(node.text~='—','on-device count must not be a dash')
+                if node.text=='0' then zero=true end
+                for _,child in ipairs(node) do visit(child) end
+            end
+            visit(card);ok(zero)
         end)
     end)
     test('storage: one-row Library caption stays within a portrait tablet tile',function()
