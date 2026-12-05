@@ -24,7 +24,7 @@ constexpr uint32_t MAGIC = 0x42535031;
 std::string PageJournal::segment(uint32_t n,uint32_t whichEpoch) const {
   char path[64];
   if(whichEpoch==epoch&&n<flatSegments)std::snprintf(path,sizeof(path),"page-journal/%c/%u",whichEpoch?'b':'a',unsigned(n));
-  else std::snprintf(path,sizeof(path),"page-journal/%c/%u/%u/%u",whichEpoch?'b':'a',unsigned(n/4096),unsigned((n/64)%64),unsigned(n));
+  else std::snprintf(path,sizeof(path),"page-journal/%c/segments/%u/%u/%u",whichEpoch?'b':'a',unsigned(n/4096),unsigned((n/64)%64),unsigned(n));
   return path;
 }
 bool PageJournal::publishHead(uint32_t n,uint32_t whichEpoch){
