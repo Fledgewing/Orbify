@@ -171,3 +171,15 @@ The Wi-Fi decoder/store port is described in the credential report. No 0.12
 files were modified in this change. Android is unaffected by these native
 firmware storage/driver/credential paths; both S3 readers receive the fix, and
 X3 keeps its existing internal-memory and radio tiers.
+
+## Release-harness process-death assertion
+
+The final release gate captured an unrelated Android test race: ActivityManager
+killed the original companion, then KOReader's live IPC started a replacement
+before the next `pidof`. The old test reported “companion survived force-stop”
+for that new process. Stage 3 now records the original process set and requires
+all of it to disappear; a replacement is allowed. KOReader remains alive, and
+the original checkpoint/resume/no-new-manifest checks remain mandatory. The
+fake-shell regression rejects the unchanged original process, accepts absence
+and accepts a different replacement; the old inline assertion fails the latter.
+No ADB transport or device is used by these host regressions.
