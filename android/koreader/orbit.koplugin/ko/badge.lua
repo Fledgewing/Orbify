@@ -45,7 +45,7 @@ function Badge.headerText()
 end
 local function changedHeader()
     local host=HomeHost and HomeHost.active
-    if host and host.invalidate then host:invalidate() end
+    if host and host.refreshHeader then host:refreshHeader() end
 end
 function Badge.draw()
     if type(reading)=="function" and reading() then return end

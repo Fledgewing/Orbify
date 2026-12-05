@@ -3875,7 +3875,7 @@ end)
 test("refresh status belongs to header text and never shows a floating widget",function()
     local b=RE.Badge
     local old=RE.HomeHost.active
-    local updates=0;RE.HomeHost.active={invalidate=function() updates=updates+1 end}
+    local updates=0;RE.HomeHost.active={refreshHeader=function() updates=updates+1 end}
     local shown=#W.shown
     b.start(true,{pct=15,notice_label="Full refresh · Saving lists · 15%"})
     eq(#W.shown,shown);eq(b.widget,nil)

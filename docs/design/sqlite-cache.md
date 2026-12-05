@@ -321,7 +321,8 @@ requests in 4 min 12 s (59 items/s), 0 errors`.
   reads the existing memo and does not start another worker or perform a status round-trip.
 - **The companion** consumes the same published label. Measured ETA remains structured data.
 - **E-ink:** subtitle invalidation remains throttled to three seconds. An unchanged widget
-  snapshot cannot prevent a changed header from repainting.
+  snapshot cannot prevent a changed header from repainting. Home updates the existing
+  subtitle text and retains its painted cards, with no read-model batch for progress alone.
 
 ### Bulk refresh recovery and measured stage progress (0.12.1 correction)
 

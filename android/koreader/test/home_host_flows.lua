@@ -16,6 +16,7 @@ return function(test,eq,ok,E,W,Widget)
         Widget.free=function() end
         local U={Font={getFace=function() return {} end},BB={Color8=function(n) return n end,COLOR_BLACK=0,COLOR_WHITE=1,COLOR_DARK_GRAY=.3,COLOR_GRAY=.5,COLOR_LIGHT_GRAY=.8}}
         for _,k in ipairs({"Overlap","Frame","Text","Button","Progress"}) do U[k]=Widget:extend{} end
+        U.Text.setText=function(self,text) self.text=text end
         U.Text.getSize=function(self) return {w=self.max_width or 0,h=20} end
         Widget.paintTo=function(self,bb,x,y)
             for _,child in ipairs(self) do if child.paintTo then child:paintTo(bb,x,y) end end
@@ -100,6 +101,21 @@ return function(test,eq,ok,E,W,Widget)
             text="Full refresh · Saving lists · 16%";host:rebuild(true)
             ok(host[1]~=first);ok(find(host,'text',text))
             eq(host.changed_rects[1].y,0)
+            E.Badge.headerText=original
+        end)
+    end)
+    test("Home progress updates retain painted cards and make no library reads",function()
+        withHost(function(_,reads)
+            local original=E.Badge.headerText
+            local text="Full refresh · Saving lists · 15%"
+            E.Badge.headerText=function() return text end
+            local host=E.HomeHost.create();E.HomeHost.active=host;W.shown={host}
+            local first=host[1];local count=#reads
+            text="Full refresh · Saving lists · 16%";host:refreshHeader()
+            eq(host[1],first);eq(#reads,count);ok(find(host,"text",text))
+            host:rebuild(true);local retained=host[1]
+            text="Full refresh · Saving lists · 17%";host:refreshHeader()
+            eq(host[1],retained);ok(find(host,"text",text),"unchanged rebuild retains the live subtitle reference")
             E.Badge.headerText=original
         end)
     end)
