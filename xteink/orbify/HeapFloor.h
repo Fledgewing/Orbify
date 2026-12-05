@@ -38,7 +38,7 @@ bool starved();
 bool roomForCatalog();
 bool roomForBulk();
 // Storage is not a prepaid TLS transfer: preserve the SD/control reserve.
-bool roomForStorage();
+bool roomForStorage(bool initial = true);
 bool bulkArenaReserved();
 #ifdef SIMULATOR
 void setBulkArenaReserved(bool reserved);

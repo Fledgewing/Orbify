@@ -28,6 +28,7 @@ python3 "$here/refresh_admission_test.py" "$up"
 python3 "$here/transfer_reserve_test.py"
 python3 "$here/storage_inventory_test.py"
 python3 "$here/storage_preflight_test.py"
+python3 "$here/storage_reserve_test.py"
 python3 "$here/tls_memory_test.py"
 python3 "$here/wifi_driver_budget_test.py"
 python3 "$repo/xteink/tailnet/sdk_package.py" "$up"
@@ -177,6 +178,7 @@ fi
   "$here/credentials/CredentialStoreTest.cpp" "$up/lib/BookOrbitSync/BookOrbitCredentialStore.cpp" \
   "$up/lib/Serialization/ObfuscationUtils.cpp" -o "$out/credential_store_test"
 "$out/credential_store_test"
+python3 "$here/e2e/test_catalog_state.py" "$up"
 
 core="$repo/xteink/orbify/core"
 orbify_test() { # name [sources...]: the test reads its tables from shared/fixtures/bookorbit
