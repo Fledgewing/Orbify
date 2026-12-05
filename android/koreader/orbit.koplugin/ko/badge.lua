@@ -113,7 +113,7 @@ function Badge.finish(text, s)
     if text == nil then Badge.pct = 100 end
     Badge.text_now = text or (s and s.notice_label) or string.format(_("Full refresh done at %s"),os.date("%H:%M"))
     Badge.expanded = text and true or nil
-    Badge.draw()
     Badge.closing = function() Badge.closing = nil; Badge.close() end
+    Badge.draw()
     UIManager:scheduleIn(text and Badge.DONE_S * 2 or Badge.DONE_S, Badge.closing)
 end

@@ -3875,12 +3875,15 @@ end)
 test("refresh status belongs to header text and never shows a floating widget",function()
     local b=RE.Badge
     local old=RE.HomeHost.active
-    local updates=0;RE.HomeHost.active={refreshHeader=function() updates=updates+1 end}
+    local updates=0;local observed;RE.HomeHost.active={refreshHeader=function() updates=updates+1;observed=b.headerText() end}
     local shown=#W.shown
     b.start(true,{pct=15,notice_label="Full refresh · Saving lists · 15%"})
     eq(#W.shown,shown);eq(b.widget,nil)
     eq(b.headerText(),"Full refresh · Saving lists · 15%")
     ok(updates>0)
+    b.finish("Full refresh done at 16:50")
+    eq(observed,"Full refresh done at 16:50","completion is visible during synchronous header repaint")
+    RE.UIManager:unschedule(b.closing);b.closing=nil
     b.close();RE.HomeHost.active=old;b.running=nil
 end)
 
