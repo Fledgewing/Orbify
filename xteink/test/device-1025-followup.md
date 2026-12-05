@@ -211,3 +211,12 @@ Pro's job budget is now 100 minutes; Classic/X3 retain 60. Individual scenario
 and memory/IO deadlines are unchanged. Results are atomically checkpointed after
 every completed scenario, so later job cancellation preserves those verdicts.
 A scenario was never simply rerun in place of diagnosing its failure.
+
+The combined branch's #311 sleep fix keeps `last.bmp` as a separate last-good
+display snapshot. Its offline batch oracle incorrectly counted that file as a
+fifth batch cover. The shared oracle now excludes only that reserved snapshot,
+while keeping the exact batch count and drawn-cover existence checks. The
+original combined scenario fails (four ready covers versus five BMPs); the
+corrected scenario passes in 10.0 seconds. Sleep behavior is unchanged. Other
+previously unreached Pro Tailscale/menu/update, picker/library/source and
+position-sync scenarios were also exercised on the combined native build.
