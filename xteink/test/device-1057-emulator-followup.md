@@ -119,6 +119,16 @@ sizes; no extra full metadata read pass or library-sized allocation is added.
 A 10,020-book/1,480-empty-series regression at 80 ms per metadata read fails on
 the prior code at 118.400 s and passes at 13.200 s. The later series phases also
 receive range previously overallocated to the much faster membership derivation.
+A read-only aggregate probe of the failed disposable journal found 4,223 section
+rows, 8,141 ID memberships and 8,126 name memberships: 20,490 actual first-index
+units versus the old 24,263 estimate. No record content or identifiers are retained.
+None of its 1,480 series needs secondary ID hydration. The old final index pass
+nevertheless reread all 16,267 memberships and rewrote unchanged ranks. It now
+uses explicit affected-key markers and rebuilds only changed memberships or
+contexts. Derivation resets those markers and named reconciliation checkpoints
+on resume so current primary memberships are reconciled again. The sparse-series
+regression fails on the prior code's unchanged rewrites and passes with none;
+existing contextual-series and crash/resume checks retain their ordering checks.
 These timing models support the tests; only the complete CI emulator gate can
 qualify the final image.
 
@@ -184,7 +194,7 @@ including session fallback, without a cross-request global.
 | Sparse-series index timing | 118.400 s | 13.200 s |
 
 Host suites also cover the 10,020-book external arena cap and interruption,
-2355 journal assertions, and 103124 bulk assertions. Five current native Pro
+2355 journal assertions, and 103117 bulk assertions. Five current native Pro
 scenarios pass: connected refresh, Home percentages, cancel, failure/retry/cancel,
 and checkpoint IO versus crash accounting. These are supporting evidence.
 
@@ -263,3 +273,9 @@ The read-only 0.12 checkout equivalents are:
 No 0.12 source changes are made here. Final CI run/build, immutable image SHA-256,
 exact image that passes each required gate, and final heap/progress measurements
 belong in the artifact report after qualification.
+
+CI 1067 was stopped after its host suite exposed an assertion still using the
+former 90% base-publication point. The current base-publication point is 85%;
+the test still verifies that base lists are readable before contextual requests.
+The assertion is corrected and the source rerun locally before the next build.
+No 1067 image is qualified or handed back.
