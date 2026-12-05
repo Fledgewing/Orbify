@@ -107,9 +107,12 @@ the unchanged offline browser remains separately bounded.
 Physical journal segments formerly occupied one growing FAT directory. New
 segments use two bounded numeric directory levels. A third head field records
 the legacy flat prefix, preserving one-field and two-field heads, mixed append,
-restart and consolidation. The 1,500-segment fixture fails the new bound before
+restart and consolidation. New segments use a separate `segments/` namespace,
+so an installed numeric flat file cannot become a directory parent. A FAT
+file-versus-directory regression fails before (eight failures) and passes
+after. The 1,500-segment fixture fails the new bound before
 (max directory 1,500, modeled lookup work 1,125,749) and passes after (64 and
-68,056). Atomic head publication and interrupted-write tests remain in place.
+69,555). Atomic head publication and interrupted-write tests remain in place.
 
 Candidate 27, containing these fixes together, still failed signed-in Full
 refresh: internal minimum 48,856 B and largest block 31,732 B pass memory, but
@@ -255,7 +258,7 @@ heap walks, five recognized Auth exits, completion marker present; elapsed
 2,141.278 host / 727.474 guest seconds. Report:
 `emu/reports/20261205-034652-713000-x4pro-settings-stress`.
 
-Host tests pass, including 103,120 bulk assertions, 2,355 journal assertions and
+Host tests pass, including 103,121 bulk assertions, 2,355 journal assertions and
 the retained HTTP-client regression. Fixed literal scope tables and comparisons
 avoid temporary owned containers; physical-order consolidation uses the C sort
 entry point to avoid large template instantiations in the tight app slot.

@@ -23,6 +23,8 @@ struct Disk : orbify::bulk::Files {
     return true;
   }
   bool write(const std::string &p, const std::string &s) override {
+    for(auto slash=p.find('/');slash!=std::string::npos;slash=p.find('/',slash+1))
+      if(data.count(p.substr(0,slash)))return false; // FAT cannot open a child of a file.
     if (fail && p == "page-journal/head")
       return false;
     ++writes;
