@@ -309,6 +309,9 @@ jobs:
           set -o pipefail
           pio run -j1 -e "${{ matrix.environment }}" </dev/null 2>&1 | tee ../build.log
 
+      - name: Release firmware excludes the USB device test protocol
+        run: python3 orbify/xteink/test/check-device-test-image.py "upstream/.pio/build/${{ matrix.environment }}/firmware.bin"
+
       # The app slot is fixed (the partition table changes only over USB), and the X3 build was
       # at 98.5% before the BookSync features: a build above 99.5% fails here, and the features drop
       # in the order docs/design/end-of-book/DESIGN.md §5 gives (suggestions first, then the author row).

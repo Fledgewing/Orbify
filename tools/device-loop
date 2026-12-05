@@ -1,0 +1,229 @@
+#!/usr/bin/env python3
+"""Coordinator-only physical X4 Pro loop. Never run against a device from an agent.
+Defaults: internal minimum 32768 B, largest internal block 16384 B,
+progress deadline 60 seconds, scenario timeout 600 seconds. No ERR allowlist:
+no observed error is safe to ignore for this regression gate.
+Only standard library here; serial/esptool use the PlatformIO interpreter.
+"""
+import argparse
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import time
+
+PIO_PYTHON = Path.home() / '.platformio/penv/bin/python'
+SCENARIOS = ('full-refresh', 'boot', 'idle-wifi')
+
+
+def redact(line):
+    # Retain only audited telemetry. Dropping unknown payloads also covers bare
+    # usernames/SSIDs, multiline credentials, and future unlabelled private data.
+    stamp = re.search(r'^\[(\d+)\]', line)
+    prefix = f'[{stamp[1]}] ' if stamp else ''
+    if '[TEST]' in line:
+        tokens = re.findall(r'\b(scenario|status|reason|elapsedMs|internalMin|internalLargest|psramMin|phase|percent)=([\w.-]+)', line)
+        allowed = []
+        for key, value in tokens:
+            vocabulary = {'scenario': SCENARIOS, 'status': ('PASS', 'FAIL'),
+                          'reason': ('ok', 'refresh', 'wifi', 'busy', 'timeout', 'unknown')}
+            numeric = ('elapsedMs', 'internalMin', 'internalLargest', 'psramMin', 'phase', 'percent')
+            if (key in numeric and value.isdigit()) or value in vocabulary.get(key, ()):
+                allowed.append(f'{key}={value}')
+        kind = next((k for k in ('RESULT', 'READY', 'SAMPLE', 'PROGRESS') if f'[TEST] {k}' in line), 'EVENT')
+        return prefix + '[TEST] ' + kind + ' ' + ' '.join(allowed)
+    mem = re.search(r'heap free=(\d+) total=(\d+) min=(\d+) maxAlloc=(\d+)', line)
+    if mem:
+        return prefix + '[MEM] heap free=%s total=%s min=%s maxAlloc=%s' % mem.groups()
+    labels = []
+    for pattern, label in ((r'\[ERR\]', '[ERR]'), (r'\[OBF\]|unreadable|re-enter', 'credential-read-error'),
+                           (r'catalog storage timed out', 'catalog-storage-timeout'),
+                           (r'panic|watchdog|Guru Meditation|rst:|reset reason', 'reset-or-panic')):
+        if re.search(pattern, line, re.I):
+            labels.append(label)
+    return prefix + (' '.join(labels) if labels else '[suppressed]')
+
+
+class Parser:
+    def __init__(self, scenario, minimum=32768, largest=16384, progress_timeout=60):
+        self.scenario = scenario
+        self.minimum, self.largest, self.progress_timeout = minimum, largest, progress_timeout
+        self.errors = set()
+        self.result = None
+        self.low = self.block = None
+        self.percent = -1
+        self.last_progress = 0
+        self.started = None
+        self.last_time = 0
+
+    def feed(self, line, now=None):
+        if now is None:
+            stamp = re.search(r'^\[(\d+)\]', line)
+            now = int(stamp[1]) / 1000 if stamp else self.last_time
+        if self.started is None:
+            self.started = now
+            self.last_progress = now
+        self.last_time = now
+        for pattern, label in ((r'\[ERR\]', 'error-line'), (r'\[ERR\] \[OBF\]|unreadable|re-enter|credential-read-error', 'credential-read-error'),
+                               (r'catalog storage timed out|catalog-storage-timeout', 'storage-timeout'),
+                               (r'panic|watchdog|Guru Meditation|rst:|reset reason', 'reset-or-panic')):
+            if re.search(pattern, line, re.I):
+                self.errors.add(label)
+        for pattern in (r'internalMin=(\d+).*internalLargest=(\d+)',
+                        r'heap free=\d+ total=\d+ min=(\d+) maxAlloc=(\d+)'):
+            match = re.search(pattern, line)
+            if match:
+                low, block = map(int, match.groups())
+                self.low = low if self.low is None else min(self.low, low)
+                self.block = block if self.block is None else min(self.block, block)
+        progress = re.search(r'percent=(\d+)', line)
+        if progress and int(progress[1]) > self.percent:
+            if now - self.last_progress > self.progress_timeout and self.scenario == 'full-refresh':
+                self.errors.add('progress-stalled')
+            self.percent = int(progress[1])
+            self.last_progress = now
+        if self.scenario == 'full-refresh' and now - self.last_progress > self.progress_timeout:
+            self.errors.add('progress-stalled')
+        if re.match(r'^(?:\[\d+\]\s*)?\[TEST\] RESULT ', line):
+            fields = dict(re.findall(r'(\w+)=([^\s]+)', line))
+            if fields.get('scenario') == self.scenario:
+                if self.result is not None:
+                    self.errors.add('duplicate-result')
+                self.result = fields
+
+    def verdict(self):
+        if not self.result or self.result.get('status') != 'PASS':
+            self.errors.add('terminal-success-missing')
+        if self.low is None or self.low < self.minimum:
+            self.errors.add('internal-heap-floor')
+        if self.block is None or self.block < self.largest:
+            self.errors.add('internal-block-floor')
+        if self.result and any(not self.result.get(key, '').isdigit() for key in
+                               ('elapsedMs', 'internalMin', 'internalLargest', 'psramMin')):
+            self.errors.add('terminal-telemetry-missing')
+        if self.scenario == 'full-refresh' and self.percent < 100:
+            self.errors.add('progress-incomplete')
+        return not self.errors
+
+
+def flash(args, binary):
+    # Locked X4 Pro app0 size (pinned CrossInk partitions.csv). Refuse a
+    # merged/oversize image before opening a port or overwriting another slot.
+    with binary.open("rb") as image:
+        magic = image.read(1)
+    if not 32 <= binary.stat().st_size <= 0x640000 or magic != b"\xe9":
+        raise ValueError("expected an X4 Pro app image, maximum 0x640000 bytes")
+    boot = args.boot_app0
+    if not boot:
+        candidates = list((Path.home() / '.platformio/packages').glob('framework-arduinoespressif32*/tools/partitions/boot_app0.bin'))
+        if len(candidates) != 1:
+            raise ValueError('supply --boot-app0 from the matching build framework')
+        boot = candidates[0]
+    if boot.stat().st_size != 8192:
+        raise ValueError("expected an 8192-byte boot_app0 image")
+    # No erase_flash, bootloader, partition table or NVS writes. Existing table
+    # must match the X4 Pro build (coordinator prerequisite).
+    command = [str(PIO_PYTHON), '-m', 'esptool', '--chip', 'esp32s3', '--port', args.port,
+               '--after', 'hard_reset', 'write_flash', '0xe000', str(boot), '0x10000', str(binary)]
+    proc = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    if proc.returncode:
+        raise RuntimeError('flash failed (raw esptool output suppressed)')
+    print('PASS flash (NVS and user partitions preserved)')
+
+
+def run(args, scenario, log):
+    # Import only in the child using PlatformIO Python; parser tests need no serial.
+    import serial
+    from esptool.reset import HardReset
+    parser = Parser(scenario, args.min_internal, args.min_block, args.progress_timeout)
+    start = time.monotonic()
+    ready = False
+    initial_reset_seen = False
+    terminal_at = None
+    log.parent.mkdir(parents=True, exist_ok=True)
+    connection = serial.Serial(baudrate=115200, timeout=0.2, exclusive=True)
+    # Set idle control lines before open, avoiding an extra default-DTR reset.
+    connection.dtr = False
+    connection.rts = False
+    connection.port = args.port
+    with connection as wire, log.open('w') as output:
+        HardReset(wire, uses_usb=True).reset()
+        while time.monotonic() - start < args.timeout:
+            now = time.monotonic() - start
+            line = wire.readline(4096).decode(errors='replace').strip()
+            if line:
+                safe = re.sub(r'^\[\d+\]\s*', '', redact(line))
+                output.write(f'[{int(now*1000)}] {safe}\n')
+                output.flush()
+                # Initial reset banner is expected only before READY; credential
+                # and heap errors during boot are still included.
+                if not ready and not initial_reset_seen and re.search(r'rst:|reset reason', line, re.I):
+                    initial_reset_seen = True
+                    continue
+                parser.feed(line, now)
+                if re.match(r'^(?:\[\d+\]\s*)?\[TEST\] READY(?:\s|$)', line) and not ready:
+                    ready = True
+                    wire.write(f'test {scenario}\n'.encode())
+                    parser.last_progress = now
+                if parser.result and terminal_at is None:
+                    terminal_at = now
+            else:
+                parser.feed('', now)
+            # Drain late errors/reset banners rather than trusting the first PASS.
+            if terminal_at is not None and now - terminal_at >= 2:
+                break
+    ok = parser.verdict()
+    summary = (f'{"PASS" if ok else "FAIL"} {scenario} elapsed={time.monotonic()-start:.2f}s '
+               f'internalMin={parser.low} internalLargest={parser.block} reasons={",".join(sorted(parser.errors)) or "ok"}')
+    with log.open('a') as output:
+        output.write('[LOOP] ' + summary + '\n')
+    print(summary)
+    return 0 if ok else 1
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    sub = p.add_subparsers(dest='command', required=True)
+    for name in ('flash', 'run', 'upgrade'):
+        q = sub.add_parser(name)
+        q.add_argument('--port', required=True)
+        q.add_argument('--boot-app0', type=Path)
+        q.add_argument('--timeout', type=float, default=600)
+        q.add_argument('--min-internal', type=int, default=32768)
+        q.add_argument('--min-block', type=int, default=16384)
+        q.add_argument('--progress-timeout', type=float, default=60)
+        if name == 'flash':
+            q.add_argument('bin', type=Path)
+        elif name == 'run':
+            q.add_argument('scenario', choices=SCENARIOS)
+            q.add_argument('--log', type=Path, required=True)
+        else:
+            q.add_argument('old', type=Path)
+            q.add_argument('new', type=Path)
+            q.add_argument('--log', type=Path, default=Path('reports/upgrade'))
+    args = p.parse_args()
+    if args.command != 'flash' and Path(sys.executable).resolve() != PIO_PYTHON.resolve():
+        return subprocess.call([str(PIO_PYTHON), str(Path(__file__).resolve()), *sys.argv[1:]])
+    if args.command == 'flash':
+        flash(args, args.bin)
+        return 0
+    if args.command == 'run':
+        return run(args, args.scenario, args.log)
+    # Both images must carry the test protocol. Baseline must already have saved
+    # sign-in; a real successful catalog request proves authentication at each end.
+    for label, binary in (('old', args.old), ('new', args.new)):
+        flash(args, binary)
+        if run(args, 'boot', args.log / f'{label}-boot.log'):
+            return 1
+        if run(args, 'full-refresh', args.log / f'{label}-auth.log'):
+            return 1
+    return 0
+
+
+if __name__ == '__main__':
+    try:
+        sys.exit(main())
+    except (OSError, ValueError, RuntimeError):
+        print('FAIL operation (private diagnostics suppressed)', file=sys.stderr)
+        sys.exit(1)

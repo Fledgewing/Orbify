@@ -1,0 +1,13 @@
+diff --git a/src/network/UsbSerialFileTransfer.cpp b/src/network/UsbSerialFileTransfer.cpp
+--- a/src/network/UsbSerialFileTransfer.cpp
++++ b/src/network/UsbSerialFileTransfer.cpp
+@@ -1045,4 +1045,9 @@
+ ProcessResult process(bool allowed) {
++#ifdef BOOKSYNC_DEVICE_TEST
++  // The test reader owns every byte, including fragments arriving between
++  // its main-loop poll and this ordinary USB transfer service.
++  return ProcessResult::None;
++#endif
+   UsbProgressSync::expireBookList(allowed);
+   if (!usbResumeBook.empty()) {
+     if (allowed)

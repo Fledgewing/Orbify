@@ -1,3 +1,4 @@
+#include "DeviceTest.h"
 #include <CrossInkTailnetCuts.h>
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "RefreshRunner.h"
@@ -655,6 +656,9 @@ bool keepsParkedNetwork() {
   return state.active && !state.finished && !state.failures;
 }
 void service() {
+#ifdef BOOKSYNC_DEVICE_TEST
+  BookSyncDeviceTest::poll();
+#endif
   OrbifyRefreshAdmission::poll();
   OrbifyHomeRefresh::service();
   checkStorageDeadline();

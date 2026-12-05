@@ -1,0 +1,5 @@
+[0] [TEST] READY
+[10] [TEST] SAMPLE phase=0 percent=0 internalMin=64000 internalLargest=32000 psramMin=7000000
+[30000] [TEST] SAMPLE phase=1 percent=50 internalMin=54000 internalLargest=24000 psramMin=6900000
+[59000] [TEST] SAMPLE phase=4 percent=100 internalMin=48000 internalLargest=18000 psramMin=6800000
+[59001] [TEST] RESULT scenario=full-refresh status=PASS reason=refresh elapsedMs=58991 internalMin=48000 internalLargest=18000 psramMin=6800000

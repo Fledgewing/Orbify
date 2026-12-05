@@ -89,7 +89,7 @@ SIMULATOR = pioenv in SIM_ENVS
 # Size optimization and LTO for hardware reader activities. This already keeps
 # the X3 within budget; the final 2.0 base needs it on the X4 Pro as well.
 # Network, OTA, TLS, MicroLink and simulator sources keep their existing flags.
-SMALL_READER_ENVS = ("default", "x4-pro", "x4-classic")
+SMALL_READER_ENVS = ("default", "x4-pro", "x4-classic", "x4-pro-device-test")
 if pioenv in SMALL_READER_ENVS:
     def small_reader(node_env, node):
         build_env = node_env.Clone()

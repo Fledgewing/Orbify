@@ -1,0 +1,12 @@
+[1022] [INF] [MEM] Boot: heap free=189036 total=254860 min=169772 maxAlloc=147444 psram free=7698232 total=8388608 min=7698232 maxAlloc=7602164
+[10016] [INF] [MEM] Periodic: heap free=155876 total=254860 min=155252 maxAlloc=114676 psram free=7698160 total=8388608 min=7698160 maxAlloc=7602164
+[20031] [INF] [MEM] Periodic: heap free=140516 total=254860 min=140092 maxAlloc=98292 psram free=7628456 total=8388608 min=7628456 maxAlloc=7602164
+[25831] [ERR] [OBF] Saved credential is unreadable; re-enter it
+[30074] [INF] [MEM] Periodic: heap free=26084 total=254860 min=13424 maxAlloc=17396 psram free=7048048 total=8388608 min=7047848 maxAlloc=6946804
+[40247] [INF] [MEM] Periodic: heap free=23468 total=254860 min=4080 maxAlloc=9716 psram free=7491736 total=8388608 min=7047556 maxAlloc=7340020
+[52581] [INF] [MEM] Periodic: heap free=23468 total=254860 min=4080 maxAlloc=9716 psram free=7491732 total=8388608 min=7047556 maxAlloc=7340020
+[64111] [INF] [MEM] Periodic: heap free=23512 total=254860 min=4080 maxAlloc=9716 psram free=7491724 total=8388608 min=7047556 maxAlloc=7340020
+[64405] [ERR] [ORB] Catalog storage timed out: step=catalog storage inventory elapsedMs=30003; checkpoint retained
+[74129] [INF] [MEM] Periodic: heap free=119444 total=254860 min=4080 maxAlloc=32756 psram free=7668356 total=8388608 min=7047556 maxAlloc=7471092
+[85044] [INF] [MEM] Periodic: heap free=76336 total=254860 min=4080 maxAlloc=32756 psram free=7594068 total=8388608 min=7047556 maxAlloc=7471092
+[96089] [INF] [MEM] Periodic: heap free=23472 total=254860 min=3536 maxAlloc=10228 psram free=7491676 total=8388608 min=7047256 maxAlloc=7340020
