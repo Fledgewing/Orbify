@@ -92,8 +92,8 @@ The pinned server otherwise recomputes the filtered library for every request:
 `server/src/modules/koreader/koreader-catalog.service.ts:468-474` at
 `c1dd6b4f1947ff50843a155e12e70f1e7d15f0c7`.
 
-Progress follows processed rows and completed writes: discovery 0–10%, metadata
-10–25%, sources 25–70%, memberships 70–75%, first indexes 75–84%, publication 85%,
+Progress follows processed rows and completed writes: discovery 0–3%, metadata
+3–17%, sources 17–72%, memberships 72–75%, first indexes 75–85%, publication 85%,
 contextual series 85–94%, affected indexes 94–98%, actual journal copying to 99%.
 Only terminal success reaches 100%. No timer advances a percentage.
 
@@ -117,7 +117,7 @@ section rows and membership contributions, including shared-name aliases and
 secondary replacements. Derivation counts those contributions using cached file
 sizes; no extra full metadata read pass or library-sized allocation is added.
 A 10,020-book/1,480-empty-series regression at 80 ms per metadata read fails on
-the prior code at 118.400 s and passes at 13.200 s. The later series phases also
+the prior code at 118.400 s and passes at 11.840 s. The later series phases also
 receive range previously overallocated to the much faster membership derivation.
 A read-only aggregate probe of the failed disposable journal found 4,223 section
 rows, 8,141 ID memberships and 8,126 name memberships: 20,490 actual first-index
@@ -184,14 +184,14 @@ including session fallback, without a cross-request global.
 | Journal FAT, 1,500 segments | fanout 1,500 / lookup model 1,125,749 | fanout 64 / model 69,555 |
 | Legacy journal append | eight FAT parent-file failures | both legacy heads append/restart/consolidate |
 | Consolidation | 81 source opens | four for 81 values |
-| Rank allocation checks, 245 books plus resume | 6,860 | 168 |
+| Rank allocation checks, 245 books plus resume | 6,860 (then 168 at growth only) | 26 with known-cardinality reservation |
 | Tiny allocation admission | full heap walk per row | zero walks for 10,020 tiny admissions |
 | List projection | 17 fixture failures | 131 checks; every consumed field retained |
 | Retained HTTP client | stream selector assertion | request ownership and fallback pass |
 | Connected receive gap | five-second selector fails | twelve-second gap, one request, bounded cancel |
 | Valid stalled responder session | no recovery handshake | timed recovery, retry cap, RX clear, wrap pass |
-| Source progress timing, persisted-state boundary | CI 1066 policy: 63.000 s | calibrated hydration/state policy: 43.460 s |
-| Sparse-series index timing | 118.400 s | 13.200 s |
+| Source timing including rank IO and setup | CI 1071 policy: 64.950 s | revised phase budget: 54.800 s |
+| Sparse-series index timing | 118.400 s | 11.840 s |
 
 Host suites also cover the 10,020-book external arena cap and interruption,
 2355 journal assertions, and 103117 bulk assertions. Five current native Pro
@@ -286,3 +286,26 @@ Sharing encoded-key path construction at 36 call sites preserves paths and
 removes repeated string temporaries/code. The local Pro build drops from
 6,521,501 to 6,517,909 program bytes (3,592 B saved), passing the same reserve
 check by 2,923 B. Full host tests pass; the next CI image still needs every gate.
+
+CI 1071 built green for all readers and its full native CI passed. Its exact Pro
+image passed upgrade and settings (20 cycles/five Auth exits), but is rejected:
+a 62.159 guest-second 37–38% interval exceeded the source advancement limit.
+The run was stopped after observing that failure, so its retained JSON explicitly
+records an aborted observation, not a completed runner result. Memory remained
+48,944 B minimum /31,732 B largest. The previously assumed 1.06 s rank-page cost
+was too small: 321 rank HTTP samples had 592 ms median,1,202 ms p90 and5,556 ms
+maximum, with durable SD work in addition.
+
+The revised timing replay uses1.45 s durable rank pages and a5.5 s first-page
+cost: the1071 policy fails at64.950 s; the new policy passes at54.800 s. Manifest
+and derivation now retain three points each; metadata keeps fourteen points.
+Source work receives17–72%, and first indexing uses the idle point before base
+publication while keeping that publication at85%. The metadata latency regression
+still passes at51.000 s. Two native SDK checks now expect the3% manifest endpoint.
+All criteria retain the original60 guest-second limit and100% terminal requirement.
+
+Rank and per-series vectors also reserve their known cardinality before IO.
+Fourteen245-row ranks now need26 heap-admission checks instead of168; the previous
+implementation fails the tightened regression. This removes repeated PSRAM
+largest-block walks and allocation/copy growth during catalog saving. Series-key
+vectors receive the same reservation; no records, ranks or features are omitted.
