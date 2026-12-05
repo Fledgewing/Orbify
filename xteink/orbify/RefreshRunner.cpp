@@ -293,6 +293,20 @@ void runTask() {
     std::lock_guard<std::mutex> lock(stateMutex);state.active=!quiet.load();state.finished=true;state.failures=1;state.result=result;
     LOG_INF("ORB","%s",result.c_str());return;
   }
+#if CROSSINK_TAILNET_TLS_PSRAM
+  // The catalog can contain thousands of old physical files. Account for them
+  // before spending internal RAM on Wi-Fi/Tailscale or opening a catalog client.
+  OrbifyHeap::resetBulkMemory();
+  OrbifyBulk::invalidateInventory();
+  if(!OrbifyBulk::inventory()) {
+    if(!interrupted()) {
+      terminalThisBoot.store(true);
+      publish(OrbifyHeap::bulkMemoryBlocked()?MEMORY_PAUSE:"Paused: catalog inventory could not be read",true,true);
+      std::lock_guard<std::mutex> lock(stateMutex);state.finished=true;
+    }
+    return;
+  }
+#endif
   {
     OrbifyWifi::Hold radio(OrbifyWifi::Owner::Refresh);
     publish("Waiting for network",true);

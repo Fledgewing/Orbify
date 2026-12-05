@@ -53,18 +53,31 @@ class Arena final:public ArduinoJson::Allocator {
     if(!result){OrbifyHeap::noteBulkMemoryFailure();return nullptr;}result->size=n;live=live-old+n;peak=std::max(peak,live);return result+1;
   }
 };
-uint64_t treeBytes(const std::string& path) {
-  if(!Storage.exists(path.c_str()))return 0;
-  HalFile file=Storage.open(path.c_str());if(!file)return 0;
-  if(!file.isDirectory())return file.fileSize64();
-  uint64_t total=0;
-  while(HalFile child=file.openNextFile()) {
-    if(OrbifyMirror::cancelCatalogRequest())return 0;
-    char name[256]{};child.getName(name,sizeof(name));child.close();
-    total+=treeBytes(path+"/"+name);
+// Iterate the already-open child. Reopening every file by its full path makes
+// large FAT directories quadratic, and used to exhaust one absolute deadline.
+bool inventoryFile(HalFile& file,uint64_t& total,unsigned depth=0) {
+  if(OrbifyMirror::cancelCatalogRequest())return false;
+  if(!OrbifyHeap::roomForStorage())return false;
+  if(!file.isDirectory()){total+=file.fileSize64();return true;}
+  if(depth>=32)return false;
+  for(;;) {
+    if(OrbifyMirror::cancelCatalogRequest()||!OrbifyHeap::roomForStorage())return false;
+    HalFile child=file.openNextFile();
+    if(!child)return !file.allocationFailed()&&!file.iterationFailed();
+    if(!inventoryFile(child,total,depth+1))return false;
+    child.close();
+    // Only completed IO is progress. A blocked call still trips the watchdog.
+    OrbifyMirror::catalogStorageStep("catalog storage inventory");
+    delay(1);
   }
-  return total;
 }
+bool treeBytes(const std::string& path,uint64_t& total) {
+  if(OrbifyMirror::cancelCatalogRequest()||!OrbifyHeap::roomForStorage())return false;
+  if(!Storage.exists(path.c_str()))return true;
+  HalFile file=Storage.open(path.c_str());
+  return file&&inventoryFile(file,total);
+}
+
 std::string owner() {
   return BOOKORBIT_STORE.getBaseUrl()+"|"+BOOKORBIT_STORE.getUsername()+"|"+BookOrbitSyncClient::deviceId()+"|bulk-v2";
 }
@@ -93,6 +106,13 @@ class SdFiles final:public orbify::bulk::Files {
   uintptr_t thread()const override{return reinterpret_cast<uintptr_t>(xTaskGetCurrentTaskHandle());}
   void closeRead(){std::lock_guard<std::mutex> lock(readMutex);readFile.close();std::string{}.swap(readPath);}
   void resetBudget(){haveBudget=false;closeRead();}
+  bool prepareBudget(){
+    if(!haveBudget&&!OrbifyHeap::roomForStorage())return false;
+    const auto total=Storage.totalBytes(),taken=Storage.usedBytes();freeSnapshot=total>taken?total-taken:0;
+    diskSnapshot=diskBytes.load();cacheSnapshot=OrbifyCache::bytesOnSd();
+    if(!haveBudget){fixedBytes=0;if(!treeBytes("/.crosspoint/bookorbit_home",fixedBytes)||!treeBytes("/.crosspoint/orbify_sleep",fixedBytes))return false;}
+    budgetAt=millis();haveBudget=true;return true;
+  }
   bool readRange(const std::string& p,void* out,size_t offset,size_t n)override{
     StorageStep step("catalog page read");std::lock_guard<std::mutex> lock(readMutex);const auto file=path(p);if(readPath!=file||!readFile){readFile.close();if(!Storage.openFileForRead("ORBB",file,readFile))return false;readPath=file;}
     return offset<=readFile.fileSize()&&n<=readFile.fileSize()-offset&&readFile.seekSet(offset)&&(!n||readFile.read(out,n)==int(n));
@@ -146,12 +166,7 @@ class SdFiles final:public orbify::bulk::Files {
       OrbifyCache::setStorageStop(orbify::mirror::Stop::SdFull);return false;
     }
 #endif
-    if(!haveBudget||millis()-budgetAt>=30000){
-      const auto total=Storage.totalBytes(),taken=Storage.usedBytes();freeSnapshot=total>taken?total-taken:0;
-      diskSnapshot=diskBytes.load();cacheSnapshot=OrbifyCache::bytesOnSd();
-      if(!haveBudget)fixedBytes=treeBytes("/.crosspoint/bookorbit_home")+treeBytes("/.crosspoint/orbify_sleep");
-      budgetAt=millis();haveBudget=true;
-    }
+    if(!haveBudget||millis()-budgetAt>=30000)if(!prepareBudget())return false;
     const uint64_t limit=OrbifySettings::storageBytes();
     const auto used=OrbifyCache::bytesOnSd()+diskBytes.load()+fixedBytes;
     const auto delta=(diskBytes.load()>diskSnapshot?diskBytes.load()-diskSnapshot:0)+(OrbifyCache::bytesOnSd()>cacheSnapshot?OrbifyCache::bytesOnSd()-cacheSnapshot:0);
@@ -217,7 +232,7 @@ class SdFiles final:public orbify::bulk::Files {
     {std::lock_guard<std::mutex> lock(readMutex);readFile.close();readPath.clear();}
     const auto file=path(p);if(!Storage.exists(file.c_str()))return true;
     HalFile f=Storage.open(file.c_str());const bool directory=f.isDirectory();f.close();
-    const auto old=treeBytes(file);if(OrbifyMirror::cancelCatalogRequest())return false;
+    uint64_t old=0;if(!treeBytes(file,old)||OrbifyMirror::cancelCatalogRequest())return false;
     const bool ok=directory?Storage.removeDir(file.c_str()):Storage.remove(file.c_str());
     if(ok)diskBytes.fetch_sub(std::min<uint64_t>(diskBytes.load(),old));return ok;
   }
@@ -239,16 +254,24 @@ bool wasObserved(const std::string& url,const std::string& g){return !g.empty()&
 void noteObserved(const std::string& url,const std::string& g){
   if(!g.empty()&&g==generation())files.write("bulk/"+g+"/observed/"+std::to_string(orbify::cache::keyHash(url)),"1");
 }
+bool inventory(){
+  if(diskKnown.load())return true;
+  StorageStep step("catalog storage inventory");uint64_t total=0;
+  rawFiles.resetBudget();
+  if(!treeBytes(DIR,total))return false;
+  diskBytes.store(total);
+  if(!rawFiles.prepareBudget())return false;
+  diskKnown.store(true);return true;
+}
+void invalidateInventory(){diskKnown.store(false);}
 bool networkFetch(){return fetching.load()==xTaskGetCurrentTaskHandle();}
 bool refresh(bool fresh,bool (*cancelled)(),const std::function<void(unsigned)>& progress,bool manual) {
 #ifdef SIMULATOR
   writesSinceClear=0;
 #endif
-  uint64_t inventory;
-  { StorageStep step("catalog storage inventory"); inventory=treeBytes(DIR); }
+  if(!inventory())return false;
   if(cancelled())return false;
-  diskBytes.store(inventory);diskKnown.store(true);
-  rawFiles.resetBudget();
+  rawFiles.closeRead();
   Arena arena;orbify::bulk::Catalog catalog(files,&arena);
   unsigned long rowLogAt=millis();
   uint64_t loggedRows=0;unsigned loggedPhase=~0u;
