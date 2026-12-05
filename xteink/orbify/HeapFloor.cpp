@@ -88,7 +88,12 @@ bool roomForStorage(bool initial) {
   // already reserved task/body/TLS and PSRAM handles, like the transfer itself.
   if(!initial && OrbifyRefreshAdmission::ready())return bulkTransferReady();
   const auto free=heap_caps_get_free_size(INTERNAL_CAPS),block=heap_caps_get_largest_free_block(INTERNAL_CAPS);
-  const bool ok=free>=12*1024 && block>=2048;
+  // New S3 work retains the measured radio/control reserve even though its
+  // handles and page buffers are external. Never wait for a block held by this
+  // same task; refuse the inventory before opening a directory instead.
+  const bool ok=CROSSINK_TAILNET_TLS_PSRAM
+      ? (free>=32*1024 && block>=16*1024)
+      : (free>=12*1024 && block>=2048);
   if(!ok)noteBulkMemoryFailure();
   return ok;
 }

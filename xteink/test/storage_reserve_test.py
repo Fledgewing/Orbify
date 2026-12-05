@@ -27,9 +27,10 @@ int main(){
  assert(!INITIAL);blocked=false;assert(CLEANUP&&!blocked);
  reserved=false;assert(!CLEANUP);reserved=true;
  freeBytes=3500;blocked=false;assert(!CLEANUP&&blocked);
- freeBytes=23468;assert(INITIAL);
+ freeBytes=23468;assert(!INITIAL); // actual failure: PSRAM cannot replace the internal radio reserve
+ freeBytes=32768;blockBytes=16384;blocked=false;assert(INITIAL&&!blocked);
  blockBytes=1024;assert(!INITIAL&&!CLEANUP);
- puts("PASS storage reserve: strict 12 KiB preflight; prepaid cleanup at 5552/2292; exhausted/fragmented memory rejected");
+ puts("PASS storage reserve: strict S3 32/16 KiB preflight; recorded 23468/9716 rejected; prepaid cleanup retained");
 }
 '''.replace('INITIAL',initial).replace('CLEANUP',cleanup))
  subprocess.run([os.environ.get('CXX','c++'),'-std=c++17','-I'+str(root/'xteink/orbify/core'),str(d/'test.cpp'),'-o',str(d/'test')],check=True)

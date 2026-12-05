@@ -70,7 +70,7 @@ int main(){wifi_init_config_t cfg;
  assert(sizeof(tasks)/sizeof(tasks[0])==3&&stacks==33280);
  const unsigned saving=43008-stacks+(4-observed.static_rx_buf_num)*1600;
  assert(saving==12928);
- printf("PASS S3 active Arduino driver + actual MicroLink task table: stacks=%u saving=%u, free/min replay=%u/%u (counterfactual only)\\n",stacks,saving,23468+saving,4080+saving);
+ printf("PASS S3 active Arduino driver + actual MicroLink task table: stacks=%u driver/task saving=%u (not a full heap model)\\n",stacks,saving);
  cfg=wifi_init_config_t{};assert(__wrap_esp_wifi_init(&cfg)==0);
  assert(observed.static_tx_buf_num==4&&observed.static_rx_buf_num==2); // alternate SDK-static caller
 ''')

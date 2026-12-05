@@ -369,8 +369,24 @@ bool PageJournal::consolidate(const std::function<bool()>& cancel,const std::fun
   std::unique_lock<std::recursive_mutex> guard(mutex);
   if(!initialize()||batching)return false;
   IndexVector<Entry> positions{IndexAllocator<Entry>(allocator)};
-  if(!disk.room(table.size()*sizeof(Entry)+512*1024))return memoryFailure();
+  using Record=Table::value_type;
+  IndexVector<Record*> order{IndexAllocator<Record*>(allocator)};
+  if(!disk.room(table.size()*(sizeof(Entry)+sizeof(Record*))+512*1024))return memoryFailure();
   if(!positions.reserve(table.size()))return false;
+  if(!order.reserve(table.size()))return false;
+  for(auto& item:table)if(!order.push_back(&item))return false;
+  // Logical keys are sharded by book ID, so key order repeatedly reopened old
+  // FAT directory entries and sought backwards through the same segments.
+  // Keep source reads sequential; the additional pointer index is in PSRAM.
+  std::sort(order.begin(),order.end(),[](const auto* a,const auto* b){
+    const bool ap=a->second.length==DELETED&&a->first.back()=='/';
+    const bool bp=b->second.length==DELETED&&b->first.back()=='/';
+    // Reopening replays prefix tombstones. Emit them before retained children,
+    // including absence-cache tombstones with no physical source segment.
+    if(ap!=bp)return ap;
+    if(ap)return IndexLess{}(a->first,b->first);
+    return a->second.segment!=b->second.segment?a->second.segment<b->second.segment:a->second.offset<b->second.offset;
+  });
   Buffer bytes{IndexAllocator<uint8_t>(allocator)};
   if(!bytes.reserve(512*1024)||!bytes.resize(sizeof(Segment)))return false;
   const auto version=revision;const auto total=table.size();const auto newEpoch=epoch^1;
@@ -378,14 +394,14 @@ bool PageJournal::consolidate(const std::function<bool()>& cancel,const std::fun
   if(!disk.erase(prefix))return false;
   uint32_t count=0,number=0;
   auto flush=[&]{Segment h{MAGIC,count};std::memcpy(bytes.data(),&h,sizeof(h));if(!disk.writeBytes(segment(number++,newEpoch),bytes.data(),bytes.size()))return false;bytes.resize(sizeof(h));count=0;return true;};
-  auto it=table.begin();guard.unlock();
+  size_t source=0;guard.unlock();
   for(;;){
     if(cancel())return false;guard.lock();
-    // Check before touching the saved iterator: a concurrent writer may have
+    // Check before touching the saved pointer: a concurrent writer may have
     // retired its node. Defer optional collection without losing that write.
     if(revision!=version||batching)return true;
-    if(it==table.end())break;
-    const auto& item=*it;const auto& e=item.second;
+    if(source==order.size())break;
+    const auto& item=*order[source];const auto& e=item.second;
     const size_t n=sizeof(Header)+item.first.size()+(e.length==DELETED?0:e.length);
     if(n>512*1024-sizeof(Segment))return memoryFailure();
     if(bytes.size()+n>512*1024&&!flush())return false;
@@ -394,10 +410,10 @@ bool PageJournal::consolidate(const std::function<bool()>& cancel,const std::fun
     std::memcpy(bytes.data()+at,&h,sizeof(h));std::memcpy(bytes.data()+at+sizeof(h),item.first.data(),h.key);
     if(h.value!=DELETED&&!range(e,bytes.data()+at+sizeof(h)+h.key,0,h.value))return false;
     if(!positions.push_back({number,uint32_t(at+sizeof(h)+h.key),h.value}))return false;
-    ++count;++it;guard.unlock();progress(positions.size(),total);
+    ++count;++source;guard.unlock();progress(positions.size(),total);
   }
   if(!flush()||!publishHead(number,newEpoch))return false;
-  size_t i=0;for(auto& item:table)item.second=positions[i++];head=number;const auto oldEpoch=epoch;epoch=newEpoch;++revision;
+  for(size_t i=0;i<order.size();++i)order[i]->second=positions[i];head=number;const auto oldEpoch=epoch;epoch=newEpoch;++revision;
   return disk.erase(oldEpoch?"page-journal/b/":"page-journal/a/");
 }
 bool PageJournal::readJson(const std::string &p, JsonDocument &out) {

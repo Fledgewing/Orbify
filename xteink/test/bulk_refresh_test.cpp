@@ -128,17 +128,19 @@ int main(int argc, char** argv) {
   CHECK(disk.looseRows==0);
   // Manifest rows are one durable page, not two synced files per row.
   {
-    MemoryFiles batched;unsigned payloads=0;bool inspected=false;
-    batched.onWrite=[&](const std::string& path){if(path.find("/manifest/")!=std::string::npos)++payloads;};
+    MemoryFiles batched;unsigned payloads=0,metadataPercent=0;bool inspected=false,sawMetadataAdvance=false;
+    batched.onWrite=[&](const std::string& path){if(path.find("/manifest/pages/")!=std::string::npos)++payloads;};
     orbify::bulk::Catalog run(batched);
     CHECK(run.refresh("batch-fixture",[&](const std::string& path,JsonDocument& out){
+      if(path.find("/sections/")!=std::string::npos&&metadataPercent>15)sawMetadataAdvance=true;
       if(!inspected && path.find("/manifest?")==std::string::npos && path.find("size=1&")==std::string::npos){
         inspected=true;CHECK(payloads==1);CHECK(batched.exists("bulk/a/manifest.index"));
         for(const auto& file:batched.files)CHECK(file.first.find("/books/")==std::string::npos);
       }
       return fetch(path,out);
-    },[]{return false;},[&](unsigned value){if(value>=90)baseReady=true;}));
+    },[]{return false;},[&](unsigned value){metadataPercent=value;if(value>=90)baseReady=true;}));
     CHECK(inspected);
+    CHECK(sawMetadataAdvance); // Metadata saving must not sit at 15% until all twelve lists finish.
     // Power loss at each durable page boundary must replay safely. The active
     // generation never points at an incomplete new page/index/checkpoint.
     for(const char* boundary:{"manifest/pages/0","manifest.index","ids","manifest.state"}){
@@ -302,7 +304,13 @@ int main(int argc, char** argv) {
     }
   } arena;
   MemoryFiles large;
-  unsigned requests=0,progressEvents=0;
+  unsigned requests=0,progressEvents=0,sourcePercent=0,indexWrites=0;size_t largestHydrationCheckpoint=0;
+  bool checkedSourceAdvance=false,cutHydration=true;
+  large.onWrite=[&](const std::string& path){
+    if(path=="bulk/a/manifest.index")++indexWrites;
+    if(path=="bulk/a/rich.ids"||path.find("bulk/a/rich.pages/")==0)
+      largestHydrationCheckpoint=std::max(largestHydrationCheckpoint,large.files[path].size());
+  };
   {
     orbify::bulk::Catalog refresh(large,&arena);
     refresh.observe=[&](const orbify::bulk::Stats& stats){++progressEvents;CHECK(stats.listsDone<=stats.listsTotal);};
@@ -313,6 +321,13 @@ int main(int argc, char** argv) {
       const bool manifest=path.find("/manifest?")!=std::string::npos;
       const bool authors=path.find("/sections/authors?")!=std::string::npos;
       const bool books=path.find("/books?")!=std::string::npos;
+      if(books&&(q["sort"]=="title"||q["sort"]=="author"))
+        CHECK((q["page"]=="1")==bool(q.count("buckets")));
+      if(books&&q["page"]=="2"&&!checkedSourceAdvance) {
+        CHECK(sourcePercent>23&&sourcePercent<40); // first durable book page, not twelve metadata-list credits
+        checkedSourceAdvance=true;
+      }
+      if(books&&q["page"]=="2"&&cutHydration)return false;
       const size_t count=(manifest||authors||books)?245:0;
       const size_t size=q["size"].empty()?100:std::stoul(q["size"]);
       const size_t offset=manifest?(q["cursor"].empty()?0:std::stoul(q["cursor"])):
@@ -329,7 +344,20 @@ int main(int argc, char** argv) {
       if(manifest&&end<count)out["nextCursor"]=std::to_string(end);
       large.clock+=1;return true;
     };
-    CHECK(refresh.refresh("synthetic",transport,[]{return false;},[](unsigned){}));
+    CHECK(!refresh.refresh("synthetic",transport,[]{return false;},[&](unsigned value){sourcePercent=value;}));
+    CHECK(indexWrites==1);CHECK(largestHydrationCheckpoint<=100*sizeof(int64_t));
+    CHECK(large.exists("bulk/a/rich.pages/0"));
+    // The installed legacy checkpoint and new append checkpoints both resume
+    // a compacted page without clearing its already hydrated record fields.
+    const auto chunkedPartial=large;
+    large.files["bulk/a/rich.ids"]=large.files["bulk/a/rich.pages/0"];
+    large.erase("bulk/a/rich.pages/");large.erase("bulk/a/rich.count");cutHydration=false;
+    CHECK(refresh.refresh("synthetic",transport,[]{return false;},[&](unsigned value){sourcePercent=value;}));
+    CHECK(indexWrites==1);CHECK(largestHydrationCheckpoint<=100*sizeof(int64_t));
+    MemoryFiles appended=chunkedPartial;appended.onWrite={};
+    orbify::bulk::Catalog appendedResume(appended,&arena);
+    CHECK(appendedResume.refresh("synthetic",transport,[]{return false;},[](unsigned){}));
+    CHECK(checkedSourceAdvance);
     CHECK(refresh.stats.booksSaved==245);
     CHECK(refresh.stats.listsDone==refresh.stats.listsTotal);
   }

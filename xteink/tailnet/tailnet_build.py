@@ -158,16 +158,18 @@ SWITCHES = {
     "CONFIG_ML_H2_BUFFER_SIZE_KB":        (48,     None,   None),   # map buffers in internal RAM
     "CONFIG_ML_JSON_BUFFER_SIZE_KB":      (48,     None,   None),
     # --- System (shim/TailnetSysSwitches.h). Stack sizes are bytes, 0 = the framework's
-    # own size; each comment gives the size as created and the X3's worst use over catalog,
-    # download and sync (TAILNET_STACK_LOG report).
+    # own size. S3 QEMU first-HTTPS high-water use: timer 976, TCP/IP 1680,
+    # system events 1924, timer service 744 bytes. Keep 792–2096 bytes above
+    # those measurements; final full-refresh/settings gates validate the caps.
+    # X3 sizes retain its catalog/download/sync measurements.
     "TAILNET_STACK_LOG":                  (1,      0,      0),      # measurement: task stack report
-    "TAILNET_TASK_STACK_WRAP":            (1,      0,      0),      # links the size table below
-    "TAILNET_STACK_ESP_TIMER":            (2048,   0,      0),      # 4608: X3 used ~0.4 KB
-    "TAILNET_STACK_TCPIP":                (3072,   0,      0),      # 4608: X3 used ~1.2 KB
+    "TAILNET_TASK_STACK_WRAP":            (1,      1,      1),      # links the size table below
+    "TAILNET_STACK_ESP_TIMER":            (2048,   3072,   3072),      # 4608: X3 used ~0.4 KB
+    "TAILNET_STACK_TCPIP":                (3072,   3584,   3584),      # 4608: X3 used ~1.2 KB
     "TAILNET_STACK_ARDUINO_EVENTS":       (0,      0,      0),      # 4096: X3 used ~2.3 KB, kept
-    "TAILNET_STACK_SYS_EVT":              (2048,   0,      0),      # 4608: X3 used ~0.9 KB
+    "TAILNET_STACK_SYS_EVT":              (2048,   3072,   3072),      # 4608: X3 used ~0.9 KB
     "TAILNET_STACK_WIFI":                 (0,      0,      0),      # driver's own size (not tunable)
-    "TAILNET_STACK_TMR_SVC":              (1024,   0,      0),      # 2560: X3 used ~0.3 KB
+    "TAILNET_STACK_TMR_SVC":              (1024,   1536,   1536),      # 2560: X3 used ~0.3 KB
     "TAILNET_LAZY_WORKER":                (1,      1,      1),      # tailnet worker only while needed
     "TAILNET_WORKER_STACK":               (4096,   6144,   6144),   # worker stack bytes; 6144: X3 used ~2.6 KB
     # Low-memory stop only when free RAM stays < 8 KB this long (ms); 0 = first sample (lite builds only).
@@ -227,9 +229,9 @@ SWITCHES = {
     "CROSSINK_TAILNET_WOLFSSL_NO_SESSION_CACHE": (1, 1,     1),
     # .bss moved to the heap until used: dictionary worker stack (4452 B), MiniBidi
     # buffers (3072 B), font prewarm scan array (2052 B).
-    "CROSSINK_TAILNET_DICT_STACK_ON_DEMAND": (1,   0,      0),
-    "CROSSINK_TAILNET_BIDI_ON_DEMAND":    (1,      0,      0),
-    "CROSSINK_TAILNET_FONT_SCAN_ON_DEMAND": (1,    0,      0),
+    "CROSSINK_TAILNET_DICT_STACK_ON_DEMAND": (1,   1,      1),
+    "CROSSINK_TAILNET_BIDI_ON_DEMAND":    (1,      1,      1),
+    "CROSSINK_TAILNET_FONT_SCAN_ON_DEMAND": (1,    1,      1),
     # Catalog rows: the five strings of a row in one heap block (patch 0010). The 60-row
     # window reserve ~8.6 KB -> ~2.4 KB, one block per row instead of one per long string.
     "CROSSINK_TAILNET_PACKED_ROWS":       (1,      0,      0),

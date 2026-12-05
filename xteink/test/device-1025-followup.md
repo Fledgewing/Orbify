@@ -68,6 +68,11 @@ The fix:
   task layout above. CPU-owned SD wrappers and mbedTLS data use strict PSRAM,
   without silent internal fallback. DMA buffers and task stacks stay internal.
 
+The 1057 eink-qemu gate subsequently rejected this implementation. See
+`device-1057-emulator-followup.md` for measured evidence and the continuing fix.
+The isolated-driver replay below is historical and does not establish sufficient
+internal headroom or firmware acceptance.
+
 Regression evidence:
 
 - `storage_inventory_test.py` compiles the production inventory with 23,468 free
