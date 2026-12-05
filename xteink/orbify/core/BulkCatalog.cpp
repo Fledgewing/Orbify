@@ -102,6 +102,10 @@ namespace {struct Batch {Files& fs;bool ready,done=false;Batch(Files& f):fs(f),r
 Catalog::Catalog(Files& files, ArduinoJson::Allocator* a):fs(files),arena(a?a:&defaultArena),ids(IndexAllocator<int64_t>(a?a:&defaultArena)),
  manifestIndex(IndexAllocator<ManifestEntry>(a?a:&defaultArena)),previousIndex(IndexAllocator<ManifestEntry>(a?a:&defaultArena)),hydratedIds(IndexAllocator<int64_t>(a?a:&defaultArena)),hydrated(IndexAllocator<uint8_t>(a?a:&defaultArena)),manifestReadCache(IndexAllocator<uint8_t>(a?a:&defaultArena)),collected(IndexLess(),IndexAllocator<std::pair<const MemberKey,Ids>>(a?a:&defaultArena)) {}
 std::string Catalog::root(const std::string& gen) const {return "bulk/"+(gen.empty()?generation:gen)+"/";}
+// Keep encoded-key path construction shared on flash-constrained readers.
+[[gnu::noinline]] std::string Catalog::keyPath(const char* directory,const std::string& key,const std::string& gen) const {
+  auto path=root(gen);path+=directory;path+='/';path+=encode(key);return path;
+}
 std::string Catalog::record(int64_t id,const std::string& gen) const {return root(gen)+"books/"+leaf(id)+".json";}
 std::string Catalog::sectionRowPath(const char* section,size_t pos) const {
   auto path=root();path+="sections/";path+=section;path+='/';path+=std::to_string(pos);return path;
@@ -206,7 +210,7 @@ bool Catalog::pages(const std::string& endpoint,const std::string& q,const std::
   if(q.find("libraryId=")==0||q.find("collectionId=")==0||q.find("smartScopeId=")==0||
      q.find("seriesId=")==0||q.find("series=")==0) ++stats.listsTotal;
   for(size_t page=1;;++page) {
-    const auto marker=root()+"pages/"+encode(key)+"/"+std::to_string(page);
+    const auto marker=keyPath("pages",key)+"/"+std::to_string(page);
     JsonDocument body(arena);
     if(!load(marker,body)) {
       auto requestQuery=q;
@@ -304,7 +308,7 @@ bool Catalog::manifest() {
     Batch batch(fs);if(!batch.ready)return false;
     const std::string next=page["nextCursor"]|"";
     const auto requestCursor=cursor.cursor;
-    if(!next.empty() && fs.exists(root()+"manifest-seen/"+encode(next))) {error="manifest cursor loop";return false;}
+    if(!next.empty() && fs.exists(keyPath("manifest-seen",next))) {error="manifest cursor loop";return false;}
     if(!cursor.accept(page.as<JsonVariantConst>(),error))return false;
     if(page["restartRequired"]==true) {
       if(!fs.erase(root()))return false;
@@ -342,7 +346,7 @@ bool Catalog::manifest() {
       std::sort(ids.begin(),ids.end());ids.erase(std::unique(ids.begin(),ids.end()),ids.end());
       if((!chunked||cursor.complete)&&!writeIds(root()+"ids",ids))return false;
       if(chunked&&cursor.complete&&!fs.erase(root()+"manifest/index/"))return false;
-      if(!requestCursor.empty()&&!fs.write(root()+"manifest-seen/"+encode(requestCursor),"1"))return false;
+      if(!requestCursor.empty()&&!fs.write(keyPath("manifest-seen",requestCursor),"1"))return false;
     }
     if(cancelled()){error="cancelled while saving manifest";return false;}
     checkpoint["total"]=stats.stepTotal;
@@ -380,14 +384,14 @@ bool Catalog::metadata() {
   // differently sized lists as twelve equal amounts of book work.
   metadataWorkDone=metadataWorkTotal=sourceMemberships=seriesCount=sectionRowTotal=0;
   for(const char* entry:{"/root","/dashboard","/dashboard/discover","/dashboard/sections/want-to-read","/dashboard/sections/up-next-in-series"}) {
-    const auto path=root()+"entries/"+encode(entry);const bool cached=fs.exists(path);
+    const auto path=keyPath("entries",entry);const bool cached=fs.exists(path);
     JsonDocument doc(arena);
     if(cached) {if(std::strcmp(entry,"/dashboard")==0&&!load(path,doc))return false;}
     else {
       if(!ask(BASE+entry,doc))return false;
       if(!manualRun&&!previous.empty()) {
         JsonDocument prior(arena);
-        if(load(root(previous)+"entries/"+encode(entry),prior)&&!prior["discover"].isNull())doc["discover"].set(prior["discover"]);
+        if(load(keyPath("entries",entry,previous),prior)&&!prior["discover"].isNull())doc["discover"].set(prior["discover"]);
       }
     }
     if(std::strcmp(entry,"/dashboard")==0) {
@@ -427,7 +431,7 @@ bool Catalog::metadata() {
 
 bool Catalog::members(const std::string& key,int64_t id) {
   if(collecting){if(collected.size()>=100&&!flushMembers())return false;auto it=indexEntry(collected,key,IndexAllocator<int64_t>(arena));return it!=collected.end()&&it->second.push_back(id);}
-  Ids values{IndexAllocator<int64_t>(arena)};const auto path=root()+"members/"+encode(key);
+  Ids values{IndexAllocator<int64_t>(arena)};const auto path=keyPath("members",key);
   if(fs.exists(path)&&!readIds(path,values)){error="SD read error";return false;}
   // Membership append is idempotent across interrupted page replay.
   auto at=std::lower_bound(values.begin(),values.end(),id);
@@ -459,7 +463,7 @@ bool Catalog::sources() {
       }))return false;
       std::sort(membersInScope.begin(),membersInScope.end());
       membersInScope.erase(std::unique(membersInScope.begin(),membersInScope.end()),membersInScope.end());
-      if(!writeIds(root()+"members/"+encode(key),membersInScope))return false;
+      if(!writeIds(keyPath("members",key),membersInScope))return false;
     }
   }
   // Each global sequence is a server rank; no assumptions about database
@@ -480,7 +484,7 @@ bool Catalog::sources() {
     values.push_back(row["id"].as<int64_t>());return rich(row,true);
     }))return false;
     std::sort(values.begin(),values.end());
-    if(!writeIds(root()+"members/"+encode(std::string("status:")+state),values))return false;
+    if(!writeIds(keyPath("members",std::string("status:")+state),values))return false;
   }
   // Only remaining unhydrated manifest IDs use ids[] batches.
   Ids missing{IndexAllocator<int64_t>(arena)};
@@ -504,7 +508,7 @@ bool Catalog::flushMembers(){
  while(!collected.empty()){
   Batch batch(fs);if(!batch.ready)return false;size_t bytes=0;auto end=collected.begin();
   while(end!=collected.end()){
-   const auto path=root()+"members/"+encode(std::string(end->first.data(),end->first.size()));
+   const auto path=keyPath("members",std::string(end->first.data(),end->first.size()));
    int64_t previousPass=0;Ids values{IndexAllocator<int64_t>(arena)};
    if(fs.exists(path)&&fs.readRange(path,&previousPass,0,sizeof(previousPass))&&previousPass==-memberPass&&!readIds(path,values))return false;
    const size_t n=values.size()+end->second.size()+1;
@@ -539,7 +543,7 @@ bool Catalog::derive() {
       if(!members("series:"+name,id))return false;
       // Metadata name-to-id lists have no derive-pass sentinel. Count the
       // actual alias indexes, including shared names, without rereading JSON.
-      seriesIndexWork+=fs.size(root()+"members/"+encode("series-name-ids:"+name))/sizeof(int64_t);
+      seriesIndexWork+=fs.size(keyPath("members","series-name-ids:"+name))/sizeof(int64_t);
     }
   }
   if(!flushMembers())return false;collecting=false;return true;
@@ -560,11 +564,11 @@ bool Catalog::secondary() {
     JsonDocument entry(arena);const auto entryPath=sectionRowPath("series",n);
     if(!fs.exists(entryPath))break;if(!load(entryPath,entry)){error="SD read error";return false;}
     const std::string value=text(entry["seriesId"].isNull()?entry["id"]:entry["seriesId"]);
-    const auto key="seriesId:"+value;Ids primary{IndexAllocator<int64_t>(arena)};readIds(root()+"members/"+encode(key),primary);
+    const auto key="seriesId:"+value;Ids primary{IndexAllocator<int64_t>(arena)};readIds(keyPath("members",key),primary);
     const size_t total=entry["count"]|size_t(0);
     if(!needsSecondary(primary.size(),total))continue;
     bool unchanged=!previous.empty();Ids saved{IndexAllocator<int64_t>(arena)};
-    unchanged=unchanged&&readIds(root(previous)+"secondary/"+encode(key)+"/ids",saved)&&saved.size()==total;
+    unchanged=unchanged&&readIds(keyPath("secondary",key,previous)+"/ids",saved)&&saved.size()==total;
     if(unchanged) {
       // A membership replacement advances updatedAt, even when files and the
       // primary series did not change. Compare old/new record state as well as
@@ -585,17 +589,17 @@ bool Catalog::secondary() {
         if(!std::binary_search(ids.begin(),ids.end(),id))return false;
         saved.push_back(id);
         JsonDocument context(arena);for(const char* f:{"seriesId","seriesName","seriesIndex"})context[f].set(row[f]);
-        return context.overflowed()?memoryFailure():save(root()+"secondary/"+encode(key)+"/"+leaf(id),context.as<JsonVariantConst>());
+        return context.overflowed()?memoryFailure():save(keyPath("secondary",key)+"/"+leaf(id),context.as<JsonVariantConst>());
       }))return false;
       stats.seriesRequests+=stats.requests-before;
       Ids unique=saved;std::sort(unique.begin(),unique.end());
       if(saved.size()!=total||std::adjacent_find(unique.begin(),unique.end())!=unique.end()){error="incomplete series";return false;}
     }
     // A complete contextual series replaces the primary set only at this point.
-    if(!writeIds(root()+"secondary/"+encode(key)+"/ids",saved))return false;
+    if(!writeIds(keyPath("secondary",key)+"/ids",saved))return false;
     std::sort(saved.begin(),saved.end());
-    if(!writeIds(root()+"members/"+encode(key),saved))return false;
-    if(!fs.write(root()+"reindex/"+encode(key),"1"))return false;
+    if(!writeIds(keyPath("members",key),saved))return false;
+    if(!fs.write(keyPath("reindex",key),"1"))return false;
     seriesIndexWork+=saved.size();
   }
   return true;
@@ -607,12 +611,12 @@ bool Catalog::seriesNames() {
     if(!fs.exists(entryPath))break;
     JsonDocument entry(arena);if(!load(entryPath,entry))return false;
     const auto name=text(entry["title"]),key="series:"+name;
-    const auto marker=root()+"named/"+encode(name);
+    const auto marker=keyPath("named",name);
     if(fs.exists(marker))continue;
     Ids series{IndexAllocator<int64_t>(arena)},expected{IndexAllocator<int64_t>(arena)};
-    if(!readIds(root()+"members/"+encode("series-name-ids:"+name),series))return false;
+    if(!readIds(keyPath("members","series-name-ids:"+name),series))return false;
     for(int64_t sid:series) {
-      Ids set{IndexAllocator<int64_t>(arena)};readIds(root()+"members/"+encode("seriesId:"+std::to_string(sid)),set);
+      Ids set{IndexAllocator<int64_t>(arena)};readIds(keyPath("members","seriesId:"+std::to_string(sid)),set);
       if(!fs.room(2*(expected.size()+set.size())*sizeof(int64_t))){error="memory";return memoryFailure();}
       expected.insert(expected.end(),set.begin(),set.end());
     }
@@ -620,9 +624,9 @@ bool Catalog::seriesNames() {
     Ids selected=expected;bool contextual=series.size()!=1;
     if(series.size()!=1) {
       Ids oldSeries{IndexAllocator<int64_t>(arena)},oldNames{IndexAllocator<int64_t>(arena)};
-      bool reuse=!previous.empty()&&fs.exists(root(previous)+"named/"+encode(name))&&
-        readIds(root(previous)+"members/"+encode("series-name-ids:"+name),oldSeries)&&oldSeries==series&&
-        readIds(root(previous)+"members/"+encode(key),oldNames)&&oldNames==expected;
+      bool reuse=!previous.empty()&&fs.exists(keyPath("named",name,previous))&&
+        readIds(keyPath("members","series-name-ids:"+name,previous),oldSeries)&&oldSeries==series&&
+        readIds(keyPath("members",key,previous),oldNames)&&oldNames==expected;
       if(reuse)for(int64_t id:expected) {
         JsonDocument a(arena),b(arena);
         if(!book(id,a)||!book(id,b,previous)||text(a["updatedAt"])!=text(b["updatedAt"])||
@@ -637,7 +641,7 @@ bool Catalog::seriesNames() {
           if(!std::binary_search(ids.begin(),ids.end(),id)){error="catalog changed during enumeration";return false;}
           selected.push_back(id);JsonDocument context(arena);
           for(const char* field:{"seriesId","seriesName","seriesIndex"})context[field].set(row[field]);
-          return context.overflowed()?memoryFailure():save(root()+"secondary/"+encode(key)+"/"+leaf(id),context.as<JsonVariantConst>());
+          return context.overflowed()?memoryFailure():save(keyPath("secondary",key)+"/"+leaf(id),context.as<JsonVariantConst>());
         }))return false;
         stats.seriesRequests+=stats.requests-before;
         std::sort(selected.begin(),selected.end());
@@ -647,16 +651,16 @@ bool Catalog::seriesNames() {
       const auto idKey="seriesId:"+std::to_string(series.front());
       for(int64_t id:expected) {
         JsonDocument context(arena);
-        if(!load(root()+"secondary/"+encode(idKey)+"/"+leaf(id),context))continue;
+        if(!load(keyPath("secondary",idKey)+"/"+leaf(id),context))continue;
         contextual=true;
-        if(!save(root()+"secondary/"+encode(key)+"/"+leaf(id),context.as<JsonVariantConst>()))return false;
+        if(!save(keyPath("secondary",key)+"/"+leaf(id),context.as<JsonVariantConst>()))return false;
       }
     }
     Ids primary{IndexAllocator<int64_t>(arena)};
-    const auto membership=root()+"members/"+encode(key);
+    const auto membership=keyPath("members",key);
     if(fs.exists(membership)&&!readIds(membership,primary))return false;
     if(contextual||primary!=selected) {
-      if(!fs.write(root()+"reindex/"+encode(key),"1"))return false;
+      if(!fs.write(keyPath("reindex",key),"1"))return false;
       seriesIndexWork+=selected.size()*series.size();
     }
     if(!writeIds(membership,selected)||!fs.write(marker,"1"))return false;
@@ -731,13 +735,13 @@ bool Catalog::indexes(unsigned base,unsigned span,bool seriesOnly) {
       advance();
       if(std::strcmp(section,"series")!=0)continue;
       for(const auto& key:{"seriesId:"+text(row["seriesId"].isNull()?row["id"]:row["seriesId"]),"series:"+text(row["title"])}) {
-        if(seriesOnly&&!fs.exists(root()+"reindex/"+encode(key)))continue;
-        Ids set{IndexAllocator<int64_t>(arena)};readIds(root()+"members/"+encode(key),set);
+        if(seriesOnly&&!fs.exists(keyPath("reindex",key)))continue;
+        Ids set{IndexAllocator<int64_t>(arena)};readIds(keyPath("members",key),set);
         IndexVector<SeriesKey> keys{IndexAllocator<SeriesKey>(arena)};
         for(int64_t id:set) {
           if(cancelled()){error="cancelled";return false;}
           JsonDocument b(arena),ctx(arena);if(!book(id,b))return false;
-          if(load(root()+"secondary/"+encode(key)+"/"+leaf(id),ctx))b["seriesIndex"].set(ctx["seriesIndex"]);
+          if(load(keyPath("secondary",key)+"/"+leaf(id),ctx))b["seriesIndex"].set(ctx["seriesIndex"]);
           if((keys.size()==keys.capacity()&&!fs.room(2*(keys.size()+1)*sizeof(SeriesKey)))){error="memory";return memoryFailure();}
           keys.push_back(seriesKey(id,b.as<JsonVariantConst>(),titleRank(id)));advance();
         }
@@ -814,7 +818,7 @@ bool Catalog::reply(const std::string& requested,JsonDocument& out) {
   const auto start=requested.find(BASE);if(start==std::string::npos)return false;
   const auto path=requested.substr(start+BASE.size(),requested.find('?',start)-start-BASE.size());
   auto q=query(requested);
-  if(path=="/root"||path=="/dashboard"||path.find("/dashboard/")==0)return load(root()+"entries/"+encode(path),out);
+  if(path=="/root"||path=="/dashboard"||path.find("/dashboard/")==0)return load(keyPath("entries",path),out);
   if(path.find("/books/")==0) {
     const auto id=strtoll(path.substr(7).c_str(),nullptr,10);
     Ids present{IndexAllocator<int64_t>(arena)};
@@ -859,7 +863,7 @@ bool Catalog::reply(const std::string& requested,JsonDocument& out) {
     if((smart&&std::string(field)!="smartScopeId") || q[field].empty() || (std::strcmp(field,"series")==0&&!q["seriesId"].empty()))continue;
     const std::string key=(std::strcmp(field,"readStatus")==0?"status":field)+std::string(":")+q[field];
     Ids set{IndexAllocator<int64_t>(arena)};
-    readIds(root()+"members/"+encode(key),set);filters.push_back(std::move(set));
+    readIds(keyPath("members",key),set);filters.push_back(std::move(set));
   }
   if(!smart&&!q["ids"].empty()) {
     Ids set{IndexAllocator<int64_t>(arena)};std::string values=q["ids"];size_t at=0;
@@ -878,14 +882,14 @@ bool Catalog::reply(const std::string& requested,JsonDocument& out) {
     JsonDocument row(arena);if(!book(selected[i],row))return false;
     if(!seriesKey.empty()) {
       JsonDocument ctx(arena);
-      if(load(root()+"secondary/"+encode(seriesKey)+"/"+leaf(selected[i]),ctx))
+      if(load(keyPath("secondary",seriesKey)+"/"+leaf(selected[i]),ctx))
         for(const char* field:{"seriesId","seriesName","seriesIndex"})row[field].set(ctx[field]);
     }
     items.add(row.as<JsonVariantConst>());
   }
   if((sort=="title"||sort=="author")&&!q["buckets"].empty()) {
     JsonDocument first(arena);
-    if(!load(root()+"pages/"+encode(sort+":"+order)+"/1",first))return false;
+    if(!load(keyPath("pages",sort+":"+order)+"/1",first))return false;
     auto buckets=out["buckets"].to<JsonArray>();
     size_t selectedAt=0;std::string last;
     for(size_t i=0;i<rank.size();++i) {
@@ -909,7 +913,7 @@ bool Catalog::patch(int64_t id,JsonObjectConst fields) {
   if(!save(record(id),row.as<JsonVariantConst>()))return false;
   if(fields["readStatus"].isNull())return true;
   for(const char* group:{"unread","reading","finished"}) {
-    Ids set{IndexAllocator<int64_t>(arena)};const auto path=root()+"members/"+encode(std::string("status:")+group);
+    Ids set{IndexAllocator<int64_t>(arena)};const auto path=keyPath("members",std::string("status:")+group);
     if(!readIds(path,set))return false;
     auto at=std::lower_bound(set.begin(),set.end(),id);
     if(at!=set.end()&&*at==id)set.erase(at);
@@ -927,7 +931,7 @@ bool Catalog::patch(int64_t id,JsonObjectConst fields) {
     const auto path=sectionRowPath(section,n);JsonDocument entry(arena);
     if(!load(path,entry))break;
     const auto key=std::strcmp(section,"authors")==0?"author:"+text(entry["id"]):"seriesId:"+text(entry["seriesId"]);
-    Ids set{IndexAllocator<int64_t>(arena)};if(!readIds(root()+"members/"+encode(key),set)||!std::binary_search(set.begin(),set.end(),id))continue;
+    Ids set{IndexAllocator<int64_t>(arena)};if(!readIds(keyPath("members",key),set)||!std::binary_search(set.begin(),set.end(),id))continue;
     for(const char* group:{"reading","finished"}) {
       const auto field=std::string(group)+"Count";
       if(!entry[field].isNull())entry[field]=std::max<int64_t>(0,(entry[field]|int64_t(0))+(after==group)-(before==group));

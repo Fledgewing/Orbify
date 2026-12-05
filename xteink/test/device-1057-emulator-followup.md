@@ -279,3 +279,10 @@ former 90% base-publication point. The current base-publication point is 85%;
 the test still verifies that base lists are readable before contextual requests.
 The assertion is corrected and the source rerun locally before the next build.
 No 1067 image is qualified or handed back.
+
+CI 1069 is rejected at the Pro flash-reserve check: 6,521,173 program bytes,
+341 B over the 99.5% limit of 6,520,832 B. Physical slot fit alone was insufficient.
+Sharing encoded-key path construction at 36 call sites preserves paths and
+removes repeated string temporaries/code. The local Pro build drops from
+6,521,501 to 6,517,909 program bytes (3,592 B saved), passing the same reserve
+check by 2,923 B. Full host tests pass; the next CI image still needs every gate.

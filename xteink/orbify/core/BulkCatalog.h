@@ -145,6 +145,7 @@ class Catalog {
   bool indexes(unsigned base,unsigned span,bool seriesOnly);
   bool members(const std::string& key, int64_t id);
   std::string root(const std::string& gen = "") const;
+  std::string keyPath(const char* directory,const std::string& key,const std::string& gen = "") const;
   std::string record(int64_t id, const std::string& gen = "") const;
   __attribute__((noinline)) std::string sectionRowPath(const char*,size_t) const;
   void tick(unsigned value);
