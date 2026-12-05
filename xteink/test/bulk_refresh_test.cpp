@@ -140,7 +140,7 @@ int main(int argc, char** argv) {
     batched.onRead=[&](const std::string& path){if(path.find("bulk/a/sections/authors/")==0)++authorReads;if(path.find("bulk/a/manifest/pages/")==0)++manifestReads;};
     orbify::bulk::Catalog run(batched);
     CHECK(run.refresh("batch-fixture",[&](const std::string& path,JsonDocument& out){
-      if(path.find("/sections/")!=std::string::npos&&metadataPercent>10)sawMetadataAdvance=true;
+      if(path.find("/sections/")!=std::string::npos&&metadataPercent>3)sawMetadataAdvance=true;
       if(!inspected && path.find("/manifest?")==std::string::npos && path.find("size=1&")==std::string::npos){
         inspected=true;CHECK(payloads==1);CHECK(batched.exists("bulk/a/manifest.index"));
         for(const auto& file:batched.files)CHECK(file.first.find("/books/")==std::string::npos);
@@ -151,7 +151,7 @@ int main(int argc, char** argv) {
     std::printf("manifest hydration: reads=%u books=%zu\n",manifestReads,books.size());
     CHECK(manifestReads<=2); // One bounded read-ahead, rather than per-book SD reads.
     CHECK(authorReads==fx["sections"]["authors"].size()); // Count ranks reuse one scan; final contextual rebuild touches only series.
-    CHECK(sawMetadataAdvance); // Metadata saving must not sit at 15% until all twelve lists finish.
+    CHECK(sawMetadataAdvance); // Metadata saving must advance past the manifest endpoint before all lists finish.
     // Power loss at each durable page boundary must replay safely. The active
     // generation never points at an incomplete new page/index/checkpoint.
     for(const char* boundary:{"manifest/pages/0","manifest.index","ids","manifest.state"}){
@@ -360,7 +360,7 @@ int main(int argc, char** argv) {
     },[]{return false;},[&](unsigned value){
       if(value==75&&!indexing){indexing=true;lastAdvance=elapsed;}
       if(indexing&&value>percent){maxGap=std::max(maxGap,elapsed-lastAdvance);lastAdvance=elapsed;}
-      if(value>=84)indexing=false;percent=value;
+      if(value>=85)indexing=false;percent=value;
     }));
     CHECK(percent==100);CHECK(maxGap<=60000);CHECK(unchangedRankRewrites==0);
     std::printf("sparse series index latency replay: largest advance gap %llu ms\n",(unsigned long long)maxGap);
@@ -406,7 +406,7 @@ int main(int argc, char** argv) {
       if(books&&(q["sort"]=="title"||q["sort"]=="author"))
         CHECK((q["page"]=="1")==bool(q.count("buckets")));
       if(books&&q["page"]=="2"&&!checkedSourceAdvance) {
-        CHECK(sourcePercent>25&&sourcePercent<40); // first durable book page, not twelve metadata-list credits
+        CHECK(sourcePercent>17&&sourcePercent<32); // first durable book page, not twelve metadata-list credits
         checkedSourceAdvance=true;
       }
       if(books&&q["page"]=="2"&&cutHydration)return false;
@@ -448,7 +448,7 @@ int main(int argc, char** argv) {
     CHECK(appendedResume.refresh("synthetic",transport,[]{return false;},[](unsigned){}));
     CHECK(checkedSourceAdvance);
     std::printf("rank allocation admission: checks=%u for fourteen 245-row ranks\n",rankRoomChecks);
-    CHECK(rankRoomChecks<200);
+    CHECK(rankRoomChecks<30);
     CHECK(refresh.stats.booksSaved==245);
     CHECK(refresh.stats.listsDone==refresh.stats.listsTotal);
     JsonDocument previews;CHECK(refresh.reply("/plugin/catalog/sections/authors?size=20",previews));

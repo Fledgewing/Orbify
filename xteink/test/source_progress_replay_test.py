@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Measured source-work timing replay; the complete CI image is authoritative.
 
-CI1066 recorded a 62.847 s gap at the read-state boundary. First hydration of
-5013 rows took about 61 guest s; rank pages cost about 1.06 s/100 rows, while
-persisted read-state rereads cost about 1.4 s. Exercise both classes rather than
-assuming all already-hydrated rows cost the same. Only numeric fixture data is
-retained. No server contents or identifiers are used.
+CI1071 recorded a 62.159 s advancing gap during a global rank. Rank HTTP
+median was 592 ms, p90 1202 ms and maximum 5556 ms; durable SD page completion
+adds work beyond HTTP. Replay 1.45 s/100 rows and a 5.5 s first-page setup cost,
+with hydration/state classes retained. These measured classes replace the old
+1.06 s/rank assumption. No server contents or identifiers are retained.
 """
 from pathlib import Path
 import re,sys
@@ -30,10 +30,10 @@ def page(rows,new,cost,state=False):
 # Three disjoint library scopes perform first hydration. One additional
 # catalog of memberships, fourteen ranks and disjoint states complete the plan.
 for count in (5013,4800,207):
- for at in range(0,count,100):page(min(100,count-at),min(100,count-at),1.3)
+ for at in range(0,count,100):page(min(100,count-at),min(100,count-at),1.4)
 for _ in range(15):
- for at in range(0,n,100):page(min(100,n-at),0,1.06)
-for at in range(0,n,100):page(min(100,n-at),0,1.4,True)
+ for at in range(0,n,100):page(min(100,n-at),0,1.45+(5.5 if at==0 else 0))
+for at in range(0,n,100):page(min(100,n-at),0,1.45,True)
 assert done==total and shown==start+span-1
 # Only completion advances the final source point; terminal success owns100%.
 gap=max(gap,elapsed-last)
