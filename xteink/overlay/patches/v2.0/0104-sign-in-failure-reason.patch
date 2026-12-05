@@ -1,0 +1,74 @@
+Subject: [PATCH] Say why a BookOrbit sign-in failed, in one line, and log a reason code
+
+--- a/lib/I18n/translations/english.yaml
++++ b/lib/I18n/translations/english.yaml
+@@ -1296,3 +1296,7 @@ STR_WORD_HOLD_ACTION: "Long-press Text"
+ STR_ASK: "Ask"
+ 
+ STR_ORBIFY_PASSWORD_REENTER: "Saved password unreadable. Re-enter it."
++STR_SIGN_IN_WRONG_CREDENTIALS: "Wrong username or password"
++STR_SIGN_IN_UNREACHABLE: "Server not reachable"
++STR_SIGN_IN_SERVER_REPLY_FORMAT: "Server answered HTTP %d"
++STR_SIGN_IN_BAD_REPLY: "Server reply not understood"
+--- a/src/activities/settings/BookOrbitAuthActivity.cpp
++++ b/src/activities/settings/BookOrbitAuthActivity.cpp
+@@ -2,6 +2,7 @@
+ 
+ #include <GfxRenderer.h>
+ #include <I18n.h>
++#include <Logging.h>
+ #include <WiFi.h>
+ 
+ #include "BookOrbitSyncClient.h"
+@@ -13,6 +14,7 @@
+ #include "components/UITheme.h"
+ #include "fontIds.h"
+ #include "orbify/ServerTrustNet.h"
++#include "orbify/SignInReason.h"
+ 
+ void BookOrbitAuthActivity::onWifiSelectionComplete(const bool success) {
+   if (!success) {
+@@ -21,6 +23,7 @@ void BookOrbitAuthActivity::onWifiSelectionComplete(const bool success) {
+       state = FAILED;
+       errorMessage = tr(STR_CONNECTION_FAILED);
+     }
++    LOG_INF("BookOrbit", "Sign-in failed: reason=no-wifi");
+     requestUpdate();
+     return;
+   }
+@@ -65,7 +68,34 @@ void BookOrbitAuthActivity::performAuthentication() {
+       statusMessage = tr(STR_AUTH_SUCCESS);
+     } else {
+       state = FAILED;
+-      errorMessage = BookOrbitSyncClient::errorString(result);
++      // BookSync: say which of the usual causes it was, in words that fit one line
++      // (orbify/SignInReason.h). The log code never carries the username, password or address.
++      using orbify::sign_in::Reason;
++      const int httpCode = BookOrbitSyncClient::lastHttpCode;
++      const Reason reason = orbify::sign_in::classify(
++          httpCode, result == BookOrbitSyncClient::LOW_MEMORY, result == BookOrbitSyncClient::NO_CREDENTIALS,
++          result == BookOrbitSyncClient::JSON_ERROR || result == BookOrbitSyncClient::INVALID_AUTH_RESPONSE);
++      LOG_INF("BookOrbit", "Sign-in failed: reason=%s http=%d", orbify::sign_in::code(reason), httpCode);
++      switch (reason) {
++        case Reason::WrongCredentials:
++          errorMessage = tr(STR_SIGN_IN_WRONG_CREDENTIALS);
++          break;
++        case Reason::Unreachable:
++          errorMessage = tr(STR_SIGN_IN_UNREACHABLE);
++          break;
++        case Reason::ServerReply: {
++          char line[64];
++          snprintf(line, sizeof(line), tr(STR_SIGN_IN_SERVER_REPLY_FORMAT), httpCode);
++          errorMessage = line;
++          break;
++        }
++        case Reason::BadReply:
++          errorMessage = tr(STR_SIGN_IN_BAD_REPLY);
++          break;
++        default:
++          errorMessage = BookOrbitSyncClient::errorString(result);
++          break;
++      }
+     }
+   }
+   requestUpdate();

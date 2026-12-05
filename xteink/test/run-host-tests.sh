@@ -160,6 +160,13 @@ fi
   "$here/resumed_work_test.cpp" -o "$out/resumed_work_test"
 "$out/resumed_work_test"
 
+# A failed BookOrbit sign-in names its cause and logs a code without what the reader typed.
+"${CXX:-c++}" -std=c++17 -Wall -Wextra -O1 -I"$repo/xteink/orbify" \
+  "$here/sign_in_reason_test.cpp" -o "$out/sign_in_reason_test"
+"$out/sign_in_reason_test"
+grep -q 'orbify::sign_in::classify' "$up/src/activities/settings/BookOrbitAuthActivity.cpp" \
+  || { echo "BookOrbitAuthActivity no longer reports the sign-in reason (patch 0104)" >&2; exit 1; }
+
 # BookSync's own logic (xteink/orbify/core): pure C++, tested with ArduinoJson, the JSON library the
 # firmware links: the build fetches it, so CI runs these after the build.
 ajson="${ARDUINOJSON_DIR:-}"
