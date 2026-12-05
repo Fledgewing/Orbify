@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: MIT
 """Persistent BookSync eink-qemu loop. No physical-device transports.
 
-See docs/design/emu-loop.md. All emulator output is private and temporary;
-only the device-loop parser's audited telemetry and numeric heap data escape.
+See docs/design/emu-loop.md. Console recordings stay private; only audited
+telemetry, decoded diagnostics and numeric heap data reach the terminal.
 """
 import argparse
 import base64
@@ -32,6 +32,7 @@ sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[1]
 BASE = Path.home() / 'booksync-review'
 PIN = '08ab82fc6a74e6dbde3aac9cd118f7191b543261'
+LOCAL_PATCH_SHA256 = '7b9d785bbe4b23b1af3a6d28d41a04b651ab7f3caee3794417b8c40f84132e15'
 CONFIGURE = ['--target-list=xtensa-softmmu,riscv32-softmmu', '--enable-gcrypt',
              '--enable-slirp', '--enable-sdl', '--enable-png', '--disable-gnutls',
              '--disable-strip', '--disable-user', '--disable-capstone',
@@ -100,6 +101,196 @@ def sanitize_console(line, redactor):
     return redactor.redact(line)
 
 
+class QMP:
+    """Private Unix-domain monitor; no TCP/serial transport."""
+    def __init__(self, path):
+        self.socket = socket.socket(socket.AF_UNIX)
+        self.socket.settimeout(3)
+        self.socket.connect(str(path))
+        self.stream = self.socket.makefile('rwb', buffering=0)
+        self.stream.readline()
+        self.call('qmp_capabilities')
+
+    def call(self, command, **arguments):
+        self.stream.write(json.dumps({'execute': command, 'arguments': arguments}).encode() + b'\n')
+        while True:
+            reply = json.loads(self.stream.readline())
+            if 'error' in reply:
+                raise LoopFailure('emulator monitor command failed')
+            if 'return' in reply:
+                return reply['return']
+
+    def close(self):
+        self.stream.close()
+        self.socket.close()
+
+
+def terminate_emulator(proc):
+    if proc.poll() is None:
+        proc.terminate()
+    try:
+        return proc.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        return proc.wait(timeout=5)
+
+
+class ConsoleState:
+    """Safe diagnostics assembled from numeric fields and fixed vocabularies."""
+    def __init__(self):
+        self.resets = []
+        self.panics = []
+        self.current_panic = None
+        self.reasons = set()
+        self.booted = False
+        self.pending_reset = None
+        self.sleeping = False
+        self.usb_sleep = False
+        self.reboot_hang = False
+        self.hang_diagnostics = {}
+        self.lock = threading.RLock()
+
+    def feed(self, line, now=None):
+        now = time.monotonic() if now is None else now
+        safe = []
+        with self.lock:
+            banner = re.search(r'rst:(0x[0-9a-f]{1,2})\b', line, re.I)
+            if banner:
+                code = banner[1].lower()
+                self.resets.append(code)
+                self.current_panic = None
+                self.sleeping = False
+                if self.booted and code not in ('0x1', '0x5'):
+                    self.pending_reset = now
+                safe.append('RESET code=' + code)
+            if re.search(r'\[BOOT\]|\[MEM\] Boot:', line):
+                self.booted = True
+                self.pending_reset = None
+                safe.append('FIRMWARE_BOOT')
+            if 'AfterUSBPower route: returning to sleep' in line:
+                self.usb_sleep = True
+            if 'Deep sleep:' in line:
+                self.sleeping = True
+                safe.append('SLEEP')
+            panic = re.search(r'Guru Meditation Error: Core\s+(\d+) panic.ed \((\w+(?: \w+)*)\)', line)
+            fatal = re.search(r'assert failed:|abort\(\)|stack (?:overflow|smashing)|CORRUPT HEAP', line, re.I)
+            if panic or fatal:
+                kind = panic[2] if panic else 'assert-or-abort'
+                allowed = ('LoadProhibited', 'StoreProhibited', 'InstrFetchProhibited',
+                           'IllegalInstruction', 'LoadStorePIFAddrError', 'InstrPIFAddrError',
+                           'Unhandled debug exception', 'assert-or-abort')
+                kind = kind if kind in allowed else 'other'
+                if self.current_panic is None:
+                    self.current_panic = {'core': int(panic[1]) if panic else None,
+                                          'kind': kind, 'addresses': []}
+                    self.panics.append(self.current_panic)
+                safe.append('PANIC core=%s kind=%s' % (self.current_panic['core'], kind))
+            if re.match(r'^\s*Backtrace:', line):
+                addresses = re.findall(r'(0x[0-9a-f]{8}):0x[0-9a-f]+', line, re.I)[:40]
+                if self.current_panic is not None:
+                    self.current_panic['addresses'].extend(addresses)
+                safe.append('BACKTRACE ' + ' '.join(addresses))
+            registers = re.findall(r'\b(PC|PS|A\d{1,2}|EXCCAUSE|EXCVADDR|DEPC|DEBUGCAUSE|MEPC|MCAUSE|MTVAL|RA|SP)\s*:\s*(0x[0-9a-f]+)', line, re.I)
+            if registers and re.match(r'^\s*(?:PC|PS|A\d{1,2}|EXCCAUSE|EXCVADDR|DEPC|DEBUGCAUSE|MEPC|MCAUSE|MTVAL|RA|SP)\s*:', line):
+                safe.append('REGISTERS ' + ' '.join(k.upper() + '=' + v for k, v in registers))
+            if re.search(r'auth|sign.in|login|credential|\[BOS\]|\[TNET\]', line, re.I):
+                public_prefix = re.split(r'https?://|authurl|loginurl', line, maxsplit=1, flags=re.I)[0]
+                for key, value in re.findall(r'\b(reason|code|status|http)[=: ]+(-?\d{1,5})\b', public_prefix, re.I):
+                    self.reasons.add(key.lower() + '=' + value)
+                for pattern, label in ((r'unreadable|re-enter', 'unreadable-credential'),
+                                       (r'missing.*credential|credential.*missing', 'missing-credential'),
+                                       (r'login\.tailscale\.com/|authurl|loginurl', 'interactive-auth-required')):
+                    if re.search(pattern, line, re.I):
+                        self.reasons.add(label)
+                if self.reasons:
+                    safe.append('SIGN_IN_REASONS ' + ','.join(sorted(self.reasons)))
+        return safe
+
+    def overdue(self, now=None, timeout=30):
+        now = time.monotonic() if now is None else now
+        with self.lock:
+            return self.pending_reset is not None and now - self.pending_reset >= timeout
+
+
+def rom_reboot_hang(state, monitor):
+    if not state.overdue():
+        return False
+    # Require CPU 0 still in ROM, not an application task with a firmware fault.
+    status = monitor.call('query-status').get('status')
+    if status != 'running':
+        state.pending_reset = time.monotonic()
+        return False  # a debugger pause or genuine sleep is not a reboot failure
+    registers = monitor.call('human-monitor-command', **{'command-line': 'info registers -a'})
+    pcs = re.findall(r'\bPC(?:=|\s+)(?:0x)?([0-9a-f]{8})', registers, re.I)
+    hung = bool(pcs and 0x40000000 <= int(pcs[0], 16) < 0x40070000)
+    if hung:
+        state.hang_diagnostics = {'status': status, 'pcs': pcs}
+        for name, address in (('rtcOptions', 0x60008000), ('rtcStall', 0x600080bc), ('core1Control', 0x600c0000)):
+            text = monitor.call('human-monitor-command', **{'command-line': f'xp /1wx {address:#x}'})
+            value = re.search(r': (0x[0-9a-f]+)', text, re.I)
+            if value:
+                state.hang_diagnostics[name] = value[1]
+    return hung
+
+
+def private_recording(directory):
+    if directory.is_symlink():
+        raise LoopFailure('private console directory must not be a symlink')
+    directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+    directory.chmod(0o700)
+    name = 'interactive-' + time.strftime('%Y%m%d-%H%M%S') + '-' + str(time.time_ns() % 1000000)
+    path = directory / (name + '.log')
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    return path, os.fdopen(fd, 'w', buffering=1)
+
+
+def decoded_panics(args, state, directory):
+    """Decode only with an ELF whose SHA matches the app's descriptor."""
+    candidate = args.elf
+    if candidate is None:
+        candidate = next((p for p in (args.binary.with_suffix('.elf'), args.binary.with_suffix('.elf.gz')) if p.is_file()), None)
+    if candidate is None:
+        return 'matching-elf-unavailable', []
+    import gzip
+    data = candidate.read_bytes()
+    if candidate.suffix == '.gz':
+        data = gzip.decompress(data)
+    app = args.binary.read_bytes()
+    if hashlib.sha256(data).digest() != app[176:208]:
+        return 'elf-mismatch', []
+    tool = args.addr2line
+    if tool is None:
+        pattern = ('toolchain-riscv32*/bin/riscv32-esp-elf-addr2line' if args.device == 'x3'
+                   else 'toolchain-xtensa-esp-elf/bin/xtensa-esp32s3-elf-addr2line')
+        tool = next(iter(sorted((Path.home() / '.platformio/packages').glob(pattern))), None)
+    if tool is None:
+        return 'addr2line-unavailable', []
+    if not tool.is_file():
+        return 'addr2line-unavailable', []
+    addresses = [address for panic in state.panics for address in panic['addresses']]
+    if not addresses:
+        return 'no-backtrace', []
+    with tempfile.TemporaryDirectory(prefix='decode-', dir=directory) as temp:
+        elf = Path(temp) / 'firmware.elf'
+        elf.write_bytes(data)
+        output = quiet([tool, '-f', '-C', '-e', elf, *addresses])
+    lines = output.splitlines()
+    frames = []
+    for i, address in enumerate(addresses):
+        symbol = lines[i * 2] if i * 2 < len(lines) else '??'
+        source = lines[i * 2 + 1] if i * 2 + 1 < len(lines) else '??:0'
+        source = source.replace('\\', '/').rsplit('/', 1)[-1]
+        # Neither symbols nor paths from debug info are trusted diagnostic prose.
+        if not re.fullmatch(r'[\w :<>,*&()\[\]~.?=+\-]{1,200}', symbol) or re.search(r'\.ts\.net|https?://|@', symbol):
+            symbol = '[suppressed-symbol]'
+        if (not re.fullmatch(r'[A-Za-z0-9_.-]+:\d+(?: \(discriminator \d+\))?|\?\?:\?', source)
+                or re.search(r'\.ts\.net|(?:\d{1,3}\.){3}\d{1,3}', source)):
+            source = '[suppressed-source]'
+        frames.append({'address': address, 'function': symbol, 'source': source})
+    return 'decoded', frames
+
+
+
 def qemu_shim():
     """CLI launch adapter: keep its heap/input engine, persist the real flash.
 
@@ -116,8 +307,11 @@ def qemu_shim():
         if value.endswith(',if=mtd,format=raw'):
             argv[i] = f"file={os.environ['BOOKSYNC_FLASH']},if=mtd,format=raw"
     redactor = module(Path(os.environ['BOOKSYNC_PARSER']), 'wire_redactor')
+    watch_path = Path(os.environ['BOOKSYNC_CONSOLE']).with_name('reboot-watch.sock')
+    argv += ['-qmp', f'unix:{watch_path},server=on,wait=off']
     proc = subprocess.Popen([str(binary), *argv], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                             stderr=subprocess.STDOUT)
+    state = ConsoleState()
     def forward(sig, _frame):
         if proc.poll() is None:
             proc.send_signal(sig)
@@ -147,15 +341,51 @@ def qemu_shim():
                         except BrokenPipeError:
                             return
     threading.Thread(target=inject, daemon=True).start()
-    for raw in proc.stdout:
-        line = raw.decode(errors='replace')
-        if re.search(r'login\.tailscale\.com/|authurl|loginurl', line, re.I):
-            # Unattended authentication belongs in interactive, never a recording.
-            print('[ERR] authentication-interaction-required', flush=True)
-            proc.terminate()
-            break
-        print(sanitize_console(line, redactor), flush=True)
-    return proc.wait()
+    def collect():
+        for raw in proc.stdout:
+            line = raw.decode(errors='replace')
+            pending = state.pending_reset
+            panic_count = len(state.panics)
+            state.feed(line)
+            if len(state.panics) > panic_count:
+                print('[ERR] firmware panic', flush=True)
+            if pending is not None and state.pending_reset is None:
+                print('[EMULATOR] reboot complete', flush=True)
+            if re.search(r'login\.tailscale\.com/|authurl|loginurl', line, re.I):
+                print('[ERR] authentication-interaction-required', flush=True)
+                proc.terminate()
+                break
+            print(sanitize_console(line, redactor), flush=True)
+    reader = threading.Thread(target=collect, daemon=True)
+    reader.start()
+    monitor = None
+    try:
+        while proc.poll() is None:
+            if monitor is None and watch_path.exists():
+                with contextlib.suppress(Exception):
+                    monitor = QMP(watch_path)
+            try:
+                hung = monitor is not None and rom_reboot_hang(state, monitor)
+            except (OSError, ValueError, LoopFailure):
+                hung = state.overdue()
+            if hung:
+                state.reboot_hang = True
+                print('[ERR] emulator reboot hang', flush=True)
+                proc.terminate()
+                break
+            time.sleep(0.1)
+        status = terminate_emulator(proc) if proc.poll() is None else proc.wait()
+        reader.join(timeout=2)
+        return 1 if state.reboot_hang else status
+    finally:
+        if monitor is not None:
+            monitor.close()
+
+
+def emulator_patch_hash(checkout):
+    diff = subprocess.run(['git', 'diff', '--binary', 'HEAD'], cwd=checkout,
+                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=True).stdout
+    return hashlib.sha256(diff).hexdigest() if diff else None
 
 
 def initialize(args):
@@ -165,6 +395,17 @@ def initialize(args):
         quiet(['git', 'checkout', PIN], cwd=checkout)
     if quiet(['git', 'rev-parse', 'HEAD'], cwd=checkout).strip() != PIN:
         raise LoopFailure('emulator commit differs from reviewed pin')
+    patch = BASE / 'toolchains/eink-qemu-rwdt-reset-fallback.patch'
+    if patch.exists():
+        if hashlib.sha256(patch.read_bytes()).hexdigest() != LOCAL_PATCH_SHA256:
+            raise LoopFailure('local emulator patch differs from reviewed digest')
+        if emulator_patch_hash(checkout) is None:
+            quiet(['git', 'apply', '--check', patch], cwd=checkout)
+            quiet(['git', 'apply', patch], cwd=checkout)
+        elif emulator_patch_hash(checkout) != LOCAL_PATCH_SHA256:
+            raise LoopFailure('emulator has unreviewed tracked changes')
+    elif emulator_patch_hash(checkout) is not None:
+        raise LoopFailure('emulator has unreviewed tracked changes')
     build = checkout / 'build'
     build.mkdir(exist_ok=True)
     if not (build / 'build.ninja').exists():
@@ -179,7 +420,8 @@ def initialize(args):
             flash.write_bytes(b'\xff' * 0x1000000)
         if not (state / 'sd.img').exists():
             quiet([sys.executable, checkout / 'eink-qemu/mksd.py', state / 'sd.img'])
-    return 'setup verified emulator=' + PIN
+    patch = emulator_patch_hash(checkout)
+    return 'setup verified emulator=' + PIN + (' localPatchSHA256=' + patch if patch else '')
 
 
 def compose(args, binary):
@@ -280,6 +522,18 @@ class Session:
             wire.connect(self.env['BOOKSYNC_CONSOLE'])
             wire.sendall(f'test {scenario}\n'.encode())
 
+    def drain_reboot(self):
+        text = self.log()
+        if 'panic' not in text.lower():
+            return
+        panic_at = text.lower().rfind('panic')
+        deadline = time.monotonic() + 36
+        while time.monotonic() < deadline and self.process.poll() is None:
+            tail = self.log()[panic_at:]
+            if 'emulator reboot hang' in tail or '[EMULATOR] reboot complete' in tail:
+                return
+            time.sleep(0.1)
+
     def stop(self):
         ready = self.directory / 'ready.json'
         if ready.exists():
@@ -351,6 +605,8 @@ def telemetry(args, session, scenario, report):
     allowed = {'startup-reset': 0, 'missing-modeled-imu': 0, 'requested-network-restart': 0}
     clean = []
     for line in lines:
+        if '[ERR] emulator reboot hang' in line:
+            parser.errors.add('emulator reboot hang')
         if '[ERR] authentication-interaction-required' in line:
             parser.errors.add('authentication-interaction-required')
             clean.append('[ERR] authentication-interaction-required')
@@ -421,7 +677,9 @@ def telemetry(args, session, scenario, report):
                     last, percent = stamp, value
     result = {'ok': not parser.errors, 'scenario': scenario, 'internalMin': parser.low,
               'internalLargest': parser.block, 'heaps': heaps, 'allowlisted': allowed,
-              'reasons': sorted(parser.errors)}
+              'reasons': sorted(parser.errors),
+              'failureDomains': {'firmwarePanic': bool(re.search(r'\[ERR\] (?:firmware )?panic', session.log())),
+                                 'emulatorRebootHang': '[ERR] emulator reboot hang' in session.log()}}
     (report / 'result.json').write_text(json.dumps(result, indent=2) + '\n')
     return result
 
@@ -521,6 +779,7 @@ def exercise(args, binary, scenario):
             elif args.steps:
                 session.command('do', *args.steps.read_text().splitlines())
         except (RuntimeError, ValueError, subprocess.TimeoutExpired) as error:
+            session.drain_reboot()
             reason = str(error)
             errors.append(reason if reason in ('progress-stalled', 'terminal-timeout', 'firmware-test-failed') else 'emulator-step-failed')
         finally:
@@ -540,6 +799,7 @@ def exercise(args, binary, scenario):
             result['detailTarget'] = 'book-action-menu'
         result['firmwareSHA256'] = hashlib.sha256(binary.read_bytes()).hexdigest()
         result['emulatorCommit'] = PIN
+        result['emulatorLocalPatchSHA256'] = emulator_patch_hash(args.emulator)
         # Never export automatic frames: they can contain QR URLs/sign-in values.
         # Explicit captures are permitted only for a fresh or test-only baseline.
         if args.test_only_captures and capture_safe(args):
@@ -641,15 +901,100 @@ def interactive(args):
     (args.state / args.device / 'test-only').unlink(missing_ok=True)
     compose(args, args.binary)
     binary = args.emulator / 'build' / ('qemu-system-xtensa' if args.device == 'x4pro' else 'qemu-system-riscv32')
-    # SDL only: discard every console byte; no screenshots/frames/report.
-    command = [binary, '-machine', args.device, '-icount', 'shift=0,sleep=on',
-               '-drive', f'file={args.state / args.device / "flash.bin"},if=mtd,format=raw',
-               '-drive', f'file={args.state / args.device / "sd.img"},if=sd,format=raw',
-               '-nic', 'user,model=esp32_wifi', '-serial', 'null', '-chardev', 'null,id=cdc',
-               '-global', 'driver=misc.esp32s3.usb_serial_jtag,property=chardev,value=cdc',
-               '-display', 'sdl,show-cursor=on']
-    quiet(command)
-    return 'interactive closed; state retained'
+    private = BASE / 'emu/private'
+    path, recording = private_recording(private)
+    state = ConsoleState()
+    fallback = type('Suppressed', (), {'redact': staticmethod(lambda _line: '[suppressed]')})
+    redactor = module(args.parser, 'interactive_redactor') if args.parser.is_file() else fallback
+    with tempfile.TemporaryDirectory(prefix='booksync-interactive-', dir='/tmp') as temp:
+        monitor_path = Path(temp) / 'monitor.sock'
+        command = [binary, '-machine', args.device, '-icount', 'shift=0,sleep=on',
+                   '-drive', f'file={args.state / args.device / "flash.bin"},if=mtd,format=raw',
+                   '-drive', f'file={args.state / args.device / "sd.img"},if=sd,format=raw',
+                   '-nic', 'user,model=esp32_wifi', '-serial', 'null', '-chardev', 'stdio,id=cdc,mux=off',
+                   '-global', 'driver=misc.esp32s3.usb_serial_jtag,property=chardev,value=cdc',
+                   '-object', 'guest-clock,id=eink-clock',
+                   '-qmp', f'unix:{monitor_path},server=on,wait=off',
+                   '-display', 'sdl,show-cursor=on']
+        proc = subprocess.Popen([str(x) for x in command], stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT, stdin=subprocess.PIPE)
+        def collect():
+            for raw in proc.stdout:
+                line = raw.decode(errors='replace')
+                events = state.feed(line)
+                for event in events:
+                    recording.write(event + '\n')
+                recording.write(sanitize_console(line, redactor) + '\n')
+        reader = threading.Thread(target=collect, daemon=True)
+        reader.start()
+        monitor = None
+        auto_woke = False
+        sleep_notified = False
+        status = 1
+        monitor_failed = False
+        try:
+            while proc.poll() is None:
+                if monitor is None and monitor_path.exists():
+                    monitor = QMP(monitor_path)
+                if monitor is not None:
+                    suspended = monitor.call('query-status').get('status') == 'suspended'
+                    if suspended and args.device == 'x4pro' and not auto_woke and state.usb_sleep:
+                        # The cold USB boot has actually entered sleep: its initial
+                        # synthetic Power hold has ended, so this is a fresh wake.
+                        monitor.call('qom-set', path='/machine/x4pro-keys', property='power', value=True)
+                        time.sleep(0.15)
+                        monitor.call('qom-set', path='/machine/x4pro-keys', property='power', value=False)
+                        auto_woke = True
+                        suspended = False
+                        state.sleeping = False
+                    asleep = suspended or state.sleeping
+                    if asleep and not sleep_notified:
+                        print('press P to wake', flush=True)
+                    sleep_notified = asleep
+                    if rom_reboot_hang(state, monitor):
+                        state.reboot_hang = True
+                        recording.write('EMULATOR_REBOOT_HANG\n')
+                        proc.terminate()
+                        break
+                time.sleep(0.1)
+            status = proc.wait(timeout=5)
+        except KeyboardInterrupt:
+            terminate_emulator(proc)
+            status = 0  # coordinator-requested close, not a firmware failure
+        except (OSError, ValueError, LoopFailure):
+            # Closing SDL can close QMP just before poll observes QEMU exit.
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                status = proc.wait(timeout=1)
+            monitor_failed = proc.poll() is None
+            if monitor_failed and state.pending_reset is not None:
+                while state.pending_reset is not None and not state.overdue() and proc.poll() is None:
+                    time.sleep(0.1)
+                if state.overdue():
+                    state.reboot_hang = True
+                    state.hang_diagnostics = {'status': 'monitor-unresponsive-after-reset'}
+                    recording.write('EMULATOR_REBOOT_HANG monitor-unresponsive\n')
+        finally:
+            if proc.poll() is None:
+                terminate_emulator(proc)
+            reader.join(timeout=2)
+            if monitor is not None:
+                monitor.close()
+            recording.close()
+    decode_status, frames = 'decode-unavailable', []
+    with contextlib.suppress(Exception):
+        decode_status, frames = decoded_panics(args, state, private)
+    summary = {'firmwarePanics': state.panics, 'decodedFrames': frames, 'decodeStatus': decode_status,
+               'resets': state.resets, 'signInReasonCodes': sorted(state.reasons),
+               'emulatorRebootHang': state.reboot_hang, 'rebootDiagnostics': state.hang_diagnostics,
+               'autoPowerWake': auto_woke, 'monitorFailure': monitor_failed, 'emulatorCommit': PIN,
+               'emulatorLocalPatchSHA256': emulator_patch_hash(args.emulator)}
+    summary_path = path.with_suffix('.json')
+    with os.fdopen(os.open(summary_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), 'w') as output:
+        json.dump(summary, output, indent=2)
+        output.write('\n')
+    ok = status == 0 and not state.panics and not state.reboot_hang
+    print(('PASS' if ok else 'FAIL') + ' interactive ' + json.dumps(summary, separators=(',', ':')))
+    return 0 if ok else 1
 
 
 def main():
@@ -663,6 +1008,8 @@ def main():
     p.add_argument('--captures', type=Path, default=BASE / 'captures/emu')
     p.add_argument('--parser', type=Path, default=ROOT / 'tools/device-loop')
     p.add_argument('--partitions', type=Path)
+    p.add_argument('--elf', type=Path, help='interactive: matching ELF for private panic decoding')
+    p.add_argument('--addr2line', type=Path, help='interactive: existing toolchain addr2line executable')
     p.add_argument('--steps', type=Path, help='eink-qemu CLI script; test-only input, never credentials')
     p.add_argument('--control', choices=('ui', 'test'), default='ui')
     p.add_argument('--success', default=r'\[HOME\].*(?:render|Home|tile)|\[ACT\].*Home', help='terminal log regex; full-refresh defaults to done with zero errors')
@@ -673,6 +1020,9 @@ def main():
     p.add_argument('--books', type=int, default=0, help='seed-e2e: total synthetic books (0 keeps kit default)')
     p.add_argument('--test-only-captures', action='store_true', help='export explicit shots ONLY with fresh/test-only credentials')
     args = p.parse_args()
+    for name in ('elf', 'addr2line'):
+        if getattr(args, name) is not None:
+            setattr(args, name, getattr(args, name).expanduser().resolve())
     for name in ('state', 'emulator', 'reports', 'captures', 'parser'):
         setattr(args, name, getattr(args, name).expanduser().resolve())
     os.umask(0o077)
@@ -700,7 +1050,7 @@ def main():
         for source in binaries:
             args.binary = Path(source).expanduser().resolve()
             if args.command == 'interactive':
-                print('PASS ' + interactive(args)); return 0
+                return interactive(args)
             results.append(exercise(args, args.binary, 'boot' if scenario == 'upgrade' else scenario))
         ok = all(r['ok'] for r in results)
         if scenario == 'upgrade':

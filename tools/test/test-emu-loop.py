@@ -133,6 +133,62 @@ class RunnerTests(unittest.TestCase):
         with patch.object(loop.subprocess, 'run', side_effect=AssertionError('must not read test credentials')):
             self.assertTrue(loop.capture_safe(self.args))
 
+    def test_reset_hang_is_distinct_and_firmware_boot_clears_it(self):
+        state = loop.ConsoleState()
+        state.feed('[1] [INF] [BOOT] starting', now=0)
+        state.feed("Guru Meditation Error: Core 1 panic'ed (LoadProhibited).", now=1)
+        state.feed('Backtrace: 0x403842ee:0x3fce0010', now=1)
+        state.feed('rst:0xc (RTC_SW_CPU_RST)', now=2)
+        self.assertFalse(state.overdue(now=31))
+        self.assertTrue(state.overdue(now=32))
+        monitor = SimpleNamespace(call=lambda cmd, **_kw: {'status':'running'} if cmd == 'query-status' else 'CPU#0\nPC=40000123\nCPU#1\nPC=40370000')
+        with patch.object(loop.time, 'monotonic', return_value=32):
+            self.assertTrue(loop.rom_reboot_hang(state, monitor))
+        monitor.call = lambda cmd, **_kw: {'status':'running'} if cmd == 'query-status' else 'PC=42001000'
+        with patch.object(loop.time, 'monotonic', return_value=32):
+            self.assertFalse(loop.rom_reboot_hang(state, monitor))
+        monitor.call = lambda cmd, **_kw: {'status':'paused'} if cmd == 'query-status' else 'PC=40000123'
+        with patch.object(loop.time, 'monotonic', return_value=32):
+            self.assertFalse(loop.rom_reboot_hang(state, monitor))
+        state.feed('[1] [INF] [BOOT] starting', now=33)
+        self.assertFalse(state.overdue(now=100))
+        self.assertEqual(state.panics[0]['addresses'], ['0x403842ee'])
+        self.assertEqual(state.panics[0]['kind'], 'LoadProhibited')
+
+    def test_private_capture_permissions_and_fixed_reason_codes(self):
+        directory = self.root / 'private'
+        path, output = loop.private_recording(directory)
+        self.assertEqual(directory.stat().st_mode & 0o777, 0o700)
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        state = loop.ConsoleState()
+        secret = 'https://login.tailscale.com/a/secret-token user=private-user private.ts.net 192.0.2.20'
+        events = state.feed('[AUTH] status=401 reason=7 ' + secret)
+        output.write('\n'.join(events)); output.close()
+        self.assertEqual(state.reasons, {'status=401', 'reason=7', 'interactive-auth-required'})
+        saved = path.read_text()
+        for token in ('secret-token', 'private-user', 'private.ts.net', '192.0.2.20'):
+            self.assertNotIn(token, saved)
+
+    def test_decode_requires_matching_elf_and_removes_host_paths(self):
+        import hashlib
+        elf = self.root / 'app.elf'
+        elf.write_bytes(b'synthetic ELF fixture')
+        app = bytearray(256)
+        binary = self.root / 'app.bin'
+        binary.write_bytes(app)
+        tool = self.root / 'addr2line'; tool.touch()
+        args = SimpleNamespace(elf=elf, binary=binary, addr2line=tool)
+        state = loop.ConsoleState()
+        state.panics = [{'addresses': ['0x403842ee']}]
+        self.assertEqual(loop.decoded_panics(args, state, self.root), ('elf-mismatch', []))
+        app[176:208] = hashlib.sha256(elf.read_bytes()).digest()
+        binary.write_bytes(app)
+        with patch.object(loop, 'quiet', return_value='heap_caps_free\n/private-user/project/heap.c:86\n'):
+            status, frames = loop.decoded_panics(args, state, self.root)
+        self.assertEqual(status, 'decoded')
+        self.assertEqual(frames[0]['source'], 'heap.c:86')
+        self.assertNotIn('private-user', json.dumps(frames))
+
     def test_reports_export_only_audited_telemetry_and_internal_heap(self):
         parser = Path(os.environ.get('EMU_LOOP_PARSER', ROOT / 'tools/device-loop'))
         if not parser.is_file():
@@ -156,6 +212,10 @@ class RunnerTests(unittest.TestCase):
         self.assertFalse(result['ok'])
         self.assertEqual(result['internalMin'], 30000)
         self.assertEqual(result['internalLargest'], 12000)
+        session.log = lambda: '[100] [ACT] Screen open: Home\n[ERR] firmware panic\n[ERR] emulator reboot hang'
+        classified = loop.telemetry(self.args, session, 'boot', report)
+        self.assertIn('emulator reboot hang', classified['reasons'])
+        self.assertEqual(classified['failureDomains'], {'firmwarePanic': True, 'emulatorRebootHang': True})
         for path in report.iterdir():
             self.assertNotIn(secret, path.read_text())
             self.assertNotIn('private.example', path.read_text())

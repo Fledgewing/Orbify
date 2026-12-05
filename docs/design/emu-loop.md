@@ -90,8 +90,16 @@ This follows pinned CrossInk's USB/power route, rather than changing firmware:
 `upstream/crossink-v2.0/lib/hal/HalGPIO.cpp:464` and
 `src/main.cpp:1890` at `0695f2e1456e2cfcaa7218027f1b3b71050a8f7b`.
 
-Interactive mode uses SDL and discards all console output; it creates no report
-or screenshots. The user performs Tailscale QR authorization in the live window.
+Interactive mode uses SDL, automatically wakes the initial X4 Pro USB-triggered
+sleep with a fresh Power press, and prints `press P to wake` on later sleep. It
+creates no report or screenshots. A sanitized diagnostic console and decoded
+summary are retained only in `~/booksync-review/emu/private/` (directory mode
+0700, new files 0600). Their contents are never printed verbatim or copied into
+reports; exit prints only reconstructed panic/reset/sign-in reason-code fields
+and decoded frames with host paths removed. Login URLs, hosts, addresses and
+usernames are discarded at ingress. `--elf` selects a matching ELF (an adjacent
+`.elf`/`.elf.gz` is discovered automatically), and `--addr2line` selects an existing
+PlatformIO-compatible decoder. The app descriptor SHA must match before decoding. The user performs Tailscale QR authorization in the live window.
 The coordinator may show the live screen, but must not save a QR code or copy the
 login URL into chat/logs. Interactive mode invalidates the test-only capture marker.
 After a successful user login, snapshot that baseline and run the Tailscale case.
@@ -329,3 +337,72 @@ CLI, suppresses automatic frames/failure dumps, and withholds explicit screensho
 from real-account baselines. The original proof used only fresh or synthetic
 accounts and never requested a Tailscale authentication URL. An additional boot
 check validates the recording controls without repeating the failing refresh.
+
+
+## Interactive feedback and reboot diagnostics
+
+The interactive wake/private-console follow-up keeps firmware unchanged. A real
+SDL check reached Home through POWERON → USB sleep → DSLEEP wake and returned
+`autoPowerWake: true`. Headless boot also passed after the local emulator change.
+A replay of the preexisting private console produced six panic records, eleven
+reset records and 38 decoded frames with a matching 1025 ELF. Decoded low-level
+frames include `insert_free_block`, `multi_heap_free_impl`, `multi_heap_free`,
+`heap_caps_free` and `free`. The private console itself was not printed or copied.
+
+Both transports watch for a non-cold software reset that does not reach a new
+firmware boot within 30 host seconds. The monitor must report a running VM with
+CPU 0 still in ROM; debugger pauses and genuine sleep do not count. Headless
+failure contains exactly `emulator reboot hang` and records separate
+`failureDomains.firmwarePanic` / `failureDomains.emulatorRebootHang` booleans.
+A failed firmware step drains its reboot outcome before stopping the VM, so an
+immediate panic assertion cannot hide the secondary emulator failure. Interactive
+summary retains only numeric ROM PCs/stall/control registers for this diagnosis.
+The runner never resets a failed VM to manufacture success.
+
+A **demonstrated missing fallback** in the base emulator was fixed locally:
+S3 RTC watchdog CONFIG0–4, FEED and WPROTECT writes were ignored and reads returned
+zero. ESP-IDF v5.5.5 arms this watchdog during `esp_restart_noos()` to reset the
+system/RTC when software restart cannot finish. Sources: installed
+`framework-espidf` package 3.50505,
+`components/esp_system/port/soc/esp32s3/system_internal.c:72`,
+`components/soc/esp32s3/register/soc/rtc_cntl_reg.h:1988`, and
+`components/hal/esp32s3/include/hal/rwdt_ll.h:119`. The 1025 app descriptor also
+identifies v5.5.5. The base emulator omission is visible in
+`hw/misc/esp32s3_rtc_cntl.c:294` at the reviewed commit.
+
+Local artifacts, deliberately outside this repository and never pushed upstream:
+
+- `~/booksync-review/toolchains/eink-qemu-rwdt-reset-fallback.patch`
+- `~/booksync-review/toolchains/eink-qemu-rwdt-reset-fallback.txt` (source details, limits and commands)
+- `~/booksync-review/toolchains/test-reboot-watchdog.py`
+
+Patch SHA-256:
+`7b9d785bbe4b23b1af3a6d28d41a04b651ab7f3caee3794417b8c40f84132e15`.
+`setup` checks and applies that external patch on a clean pinned checkout when
+present, refuses other tracked diffs, and rebuilds. Results identify the base
+commit and local diff hash. A machine without the external patch still has the
+hang detector but lacks this watchdog-model correction; copy the reviewed local
+artifact before setup to reproduce the corrected build.
+
+Four focused local watchdog checks pass: protected readback/system reset, feed
+and write protection, recovery from a stalled CPU-only reset, and second-stage
+RTC reset with correct scratch retention across the first digital reset. The
+first two failed before the patch because CONFIG0 always read as zero. Four
+existing CPU-reset checks also passed during the investigation. The ten updated
+runner checks pass, including privacy/modes, ELF mismatch rejection, stripped
+source paths, paused-VM exclusion and firmware/emulator failure separation.
+
+**Remaining uncertainty:** the initiating cause of the user's final ROM-only
+banner has not been reproduced or proven. Eight controlled Core 1 fault/reset
+trials and simultaneous-core faults rebooted on the base emulator; a patched
+single-fault trial also rebooted. A saved-baseline gesture probe did not reach
+Settings and is not evidence that the separate Settings crash was fixed. The
+watchdog patch corrects the missing hardware recovery path; it must not be
+presented as proof of the original ROM stall's initiating race. Non-default
+watchdog eFuse delays, pause-in-sleep, full RTC reset fidelity, interrupt wiring
+and migration remain unvalidated. The coordinator can now retain the actual
+hang's ROM diagnostics privately if the original failure recurs.
+
+No Homebrew install or upgrade ran in this follow-up. The earlier llhttp upgrade
+broke the existing Node binary's dylib dependency; this work used Python and the
+existing native toolchains and did not repair or further alter that dependency.
