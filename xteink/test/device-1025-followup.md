@@ -60,6 +60,11 @@ Regression evidence:
   accounting completes; fixed source completes a modeled 101-second scan without
   reopening children. A 3,500-byte condition fails before IO; iteration errors
   never yield a usable partial budget.
+- `storage_preflight_test.py` compiles the worker preflight with a prior UI
+  estimate and a shared-cache callback. The separate prepared flag prevents a
+  UI estimate from skipping inventory; publishing its result before budget
+  callbacks prevents an older usage marker from overwriting it. Both cases
+  fail against the first preflight implementation and pass after the fix.
 - `wifi_driver_budget_test.py` compiles the production tier and initializer.
   Old source fails to cap static TX. Fixed source produces 4/4 static RX/TX,
   handles dynamic TX, preserves the C3 policy and rejects a low-memory start.

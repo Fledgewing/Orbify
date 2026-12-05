@@ -33,6 +33,8 @@ namespace {
 constexpr const char* DIR="/.crosspoint/orbify-catalog";
 std::atomic<uint64_t> diskBytes{0};
 std::atomic<bool> diskKnown{false};
+// A UI usage estimate is not a completed worker preflight.
+std::atomic<bool> inventoryPrepared{false};
 #ifdef SIMULATOR
 unsigned writesSinceClear=0;
 #endif
@@ -255,15 +257,17 @@ void noteObserved(const std::string& url,const std::string& g){
   if(!g.empty()&&g==generation())files.write("bulk/"+g+"/observed/"+std::to_string(orbify::cache::keyHash(url)),"1");
 }
 bool inventory(){
-  if(diskKnown.load())return true;
+  if(inventoryPrepared.load())return true;
   StorageStep step("catalog storage inventory");uint64_t total=0;
   rawFiles.resetBudget();
   if(!treeBytes(DIR,total))return false;
-  diskBytes.store(total);
+  diskBytes.store(total);diskKnown.store(true);
+  // prepareBudget asks the shared cache for usage, which calls bytes(). Publish
+  // the authoritative total first so it cannot reload an older usage marker.
   if(!rawFiles.prepareBudget())return false;
-  diskKnown.store(true);return true;
+  inventoryPrepared.store(true);return true;
 }
-void invalidateInventory(){diskKnown.store(false);}
+void invalidateInventory(){inventoryPrepared.store(false);}
 bool networkFetch(){return fetching.load()==xTaskGetCurrentTaskHandle();}
 bool refresh(bool fresh,bool (*cancelled)(),const std::function<void(unsigned)>& progress,bool manual) {
 #ifdef SIMULATOR
