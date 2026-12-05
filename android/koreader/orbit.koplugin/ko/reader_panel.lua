@@ -103,7 +103,7 @@ function ReaderSheet:build()
     self.focus_controls={}
     if self.screen=="details" then
         EndSheet.build(self)
-        self.sheet_h=self.plan.h;self.sheet_y=0;self.sheet_x=0
+        self.sheet_h=self.screen_h;self.sheet_y=0;self.sheet_x=0
         self.too_small=self.plan.h>self.screen_h
         self.frame.height=self.sheet_h
         self[1]=require("ui/widget/container/topcontainer"):new{

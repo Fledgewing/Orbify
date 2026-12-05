@@ -104,8 +104,15 @@ function BookSyncUI.new(scale)
     end
     function K.card(o)
         local c=K.canvas(o.w,o.h);local pad=K.px(16)
-        if o.title then K.label(c,o.title,pad,pad,o.w-2*pad-(o.all and K.px(90) or 0),"small",{bold=true,ink=o.ink}) end
-        if o.all then K.put(c,K.button{text="All"..(o.count~=nil and " "..tostring(o.count) or ""),trailingIcon="chevR",w=K.px(90),h=K.px(52),variant="ghost",size="small",ink=o.ink,callback=o.all},o.w-pad-K.px(90),0) end
+        local allText="All"..(o.count~=nil and " "..K.formatCount(o.count) or "")
+        local allWidth=0
+        if o.all then
+            local measure=K.text{text=allText,w=o.w-2*pad,size="small",bold=true}
+            allWidth=math.min(o.w-2*pad,math.max(K.px(90),measure:getSize().w+K.px(52)))
+            if measure.free then measure:free() end
+        end
+        if o.title then K.label(c,o.title,pad,pad,o.w-2*pad-allWidth,"small",{bold=true,ink=o.ink}) end
+        if o.all then K.put(c,K.button{text=allText,trailingIcon="chevR",w=allWidth,h=K.px(52),variant="ghost",size="small",ink=o.ink,callback=o.all},o.w-pad-allWidth,0) end
         local frame=K.frame(c,{w=o.w,h=o.h,radius=K.px(16),border=K.px(K.tokens.line.card),ink=o.ink,color=K.black})
         frame.content=c;return frame
     end
