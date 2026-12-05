@@ -94,6 +94,8 @@ def persisted_refresh_result(args):
         text = quiet(['mtype', '-i', image, '::/.crosspoint/orbify/refresh.status'])
     except LoopFailure:
         return 'unavailable'
+    if text.strip() in ('Running', 'Waiting for network', 'Waiting for memory'):
+        return text.strip()
     return terminal_label(text)
 
 
@@ -131,6 +133,60 @@ def sanitize_console(line, redactor):
         if value:
             return prefix + '[INF] [ORB] Full refresh progress: ' + (value[1] or value[2]) + '%'
     return redactor.redact(line)
+
+
+class NetworkTrace:
+    """Inspect raw console in memory; persist only fixed milestones/numeric errors."""
+    PATTERNS = (
+        ('wifi-no-saved-network', r'No saved network to join in the background'),
+        ('wifi-joining', r'Joining saved network'),
+        ('wifi-joined', r'\[WIFI\] Joined '),
+        ('wifi-join-failed', r'Could not join|No saved network joined'),
+        ('wifi-up-request', r'Wi-Fi up reason='),
+        ('name-not-resolved', r'name not resolved'),
+        ('wifi-associated', r'connected with|WiFi connected|Connected to WiFi|wifi.*got ip|got ip|ip address:'),
+        ('clock-sync', r'\bSNTP\b|\bNTP\b|time.*synchron|clock.*sync'),
+        ('ts-started', r'MicroLink started|Starting on cached state'),
+        ('ts-registered', r'\bRegistered\b.*WireGuard|registration successful'),
+        ('peer-handshake-wait', r'waiting for peer handshake'),
+        ('wireguard-ready', r'WireGuard session ready|Handshake complete|handshake.*connected'),
+        ('tls-handshake', r'handshake.*TLS|TLS.*handshake|Performing the SSL/TLS handshake'),
+        ('tls-verified', r'Certificate verified|certificate verification.*success|handshake successful|ssl handshake returned.*0\b'),
+        ('tailnet-target', r'tailnet: connect .*\(tailnet\)'),
+        ('dns-failed', r'host.*not found|DNS.*fail|resolv.*fail'),
+        ('ts-not-up', r'Tailscale not up|tailnet not connected|Tailscale not ready'),
+        ('refresh-stopped', r'Refresh stopped: reason='),
+        ('catalog-phase', r'Catalog phase=|Bulk manifest saved|Bulk catalog:|Catalog manifest|Full refresh worker|Full refresh.*(?:phase=|phase:)|Catalog storage|Manifest.*(?:batch|request)'),
+    )
+
+    def __init__(self, path):
+        self.started = time.monotonic()
+        self.events = []
+        self.output = os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), 'w', buffering=1)
+
+    def feed(self, raw):
+        if re.search(r'login\.tailscale\.com/|authurl|loginurl|password|username', raw, re.I):
+            return
+        raw = re.split(r'https?://', raw, maxsplit=1, flags=re.I)[0]
+        labels = [name for name, pattern in self.PATTERNS if re.search(pattern, raw, re.I)]
+        codes = re.findall(r'\b(errno|sock_errno|reason|mbedtls|tlsCode|flags|status)[=: ]+(-?0x[0-9a-f]+|-?\d+)\b', raw, re.I)
+        if re.search(r'connect.*fail|failed.*errno|TLS error|ssl.*error', raw, re.I):
+            labels.append('transport-error')
+        if not labels and not codes:
+            return
+        stamp = re.match(r'^\[(\d+)\]', raw)
+        event = {'events': labels, 'firmwareMs': int(stamp[1]) if stamp else None,
+                 'hostSeconds': round(time.monotonic()-self.started, 3),
+                 'codes': [(key.lower(), value) for key, value in codes]}
+        phase = re.search(r'Catalog phase=(\d+) done=(\d+) total=(\d+)', raw)
+        if phase:
+            event['catalog'] = dict(zip(('phase', 'done', 'total'), map(int, phase.groups())))
+        if len(self.events) < 10000:
+            self.events.append(event)
+            self.output.write(json.dumps(event) + '\n')
+
+    def close(self):
+        self.output.close()
 
 
 class QMP:
@@ -265,12 +321,12 @@ def rom_reboot_hang(state, monitor):
     return hung
 
 
-def private_recording(directory):
+def private_recording(directory, prefix="interactive"):
     if directory.is_symlink():
         raise LoopFailure('private console directory must not be a symlink')
     directory.mkdir(parents=True, exist_ok=True, mode=0o700)
     directory.chmod(0o700)
-    name = 'interactive-' + time.strftime('%Y%m%d-%H%M%S') + '-' + str(time.time_ns() % 1000000)
+    name = prefix + '-' + time.strftime('%Y%m%d-%H%M%S') + '-' + str(time.time_ns() % 1000000)
     path = directory / (name + '.log')
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     return path, os.fdopen(fd, 'w', buffering=1)
@@ -344,6 +400,7 @@ def qemu_shim():
     proc = subprocess.Popen([str(binary), *argv], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                             stderr=subprocess.STDOUT)
     state = ConsoleState()
+    trace = NetworkTrace(Path(os.environ['BOOKSYNC_NETWORK_TRACE']))
     def forward(sig, _frame):
         if proc.poll() is None:
             proc.send_signal(sig)
@@ -376,6 +433,7 @@ def qemu_shim():
     def collect():
         for raw in proc.stdout:
             line = raw.decode(errors='replace')
+            trace.feed(line)
             pending = state.pending_reset
             panic_count = len(state.panics)
             state.feed(line)
@@ -409,10 +467,12 @@ def qemu_shim():
         status = terminate_emulator(proc) if proc.poll() is None else proc.wait()
         reader.join(timeout=2)
         diagnostics = {'panics': state.panics, 'resets': state.resets,
-                       'emulatorRebootHang': state.reboot_hang, 'rebootDiagnostics': state.hang_diagnostics}
+                       'emulatorRebootHang': state.reboot_hang, 'rebootDiagnostics': state.hang_diagnostics,
+                       'networkEvents': trace.events}
         watch_path.with_name('diagnostics.json').write_text(json.dumps(diagnostics))
         return 1 if state.reboot_hang else status
     finally:
+        trace.close()
         if monitor is not None:
             monitor.close()
 
@@ -497,7 +557,11 @@ class Session:
         self.args, self.directory = args, directory
         self.out = directory / 'run'
         self.cli = args.emulator / 'eink-qemu/desktop/target/debug/eink-qemu'
-        self.env = dict(os.environ, BOOKSYNC_FLASH=str(args.state / args.device / 'flash.bin'),
+        private = BASE / 'emu/private'
+        path, recording = private_recording(private, prefix='headless')
+        recording.close()
+        path.unlink()  # only the corresponding protocol trace is retained
+        self.env = dict(os.environ, BOOKSYNC_NETWORK_TRACE=str(path.with_suffix('.network.jsonl')), BOOKSYNC_FLASH=str(args.state / args.device / 'flash.bin'),
                         BOOKSYNC_QEMU_REAL=str(args.emulator / 'build'),
                         BOOKSYNC_CONSOLE=str(directory / 'console.sock'),
                         BOOKSYNC_PARSER=str(args.parser.resolve()))
@@ -531,7 +595,7 @@ class Session:
         command = [self.cli, 'run', self.env['BOOKSYNC_FLASH'], '--out', self.out,
                    '--qemu', self.shim, '--machine', self.args.device, '--wifi',
                    '--sd', self.args.state / self.args.device / 'sd.img', '--sd-in-place',
-                   '--power-hold', '1500', '--sleep', 'on', '--timeout', str(self.args.timeout),
+                   '--power-hold', '1500', '--sleep', 'on', '--rtc', self.args.rtc, '--timeout', str(self.args.timeout),
                    '--hold', '--ready-file', ready, '--claim', self.claim, '--no-frames',
                    *wake, 'ready', *home, *(['shot:home'] if self.capture else []), 'heap:boot']
         self.process = subprocess.Popen([str(x) for x in command], env=self.env,
@@ -752,11 +816,35 @@ def wait_refresh(args, session):
     raise RuntimeError('terminal-timeout')
 
 
-def select_bookorbit_home(args):
-    """Opt-in UI adaptation, restricted to a disposable copy outside canonical state."""
+def require_disposable_state(args):
     canonical = (BASE / 'emu').resolve()
     if args.state == canonical or canonical in args.state.parents:
-        raise LoopFailure('BookOrbit Home adaptation requires a disposable --state outside emu')
+        raise LoopFailure('emulator adaptation requires a disposable --state outside emu')
+
+
+def provision_emulator_wifi(args):
+    """Configure the known open emulated AP; never edit any real AP credential."""
+    require_disposable_state(args)
+    image = str(args.state / args.device / 'sd.img') + '@@1048576'
+    settings = json.loads(quiet(['mtype', '-i', image, '::/.crosspoint/wifi.json']))
+    credentials = settings.setdefault('credentials', [])
+    if not isinstance(credentials, list):
+        raise LoopFailure('unsupported Wi-Fi state format')
+    name = 'PICSimLabWifi'  # eink-qemu's synthetic open AP, never a real SSID.
+    added = not any(c.get('ssid') == name for c in credentials)
+    if added:
+        credentials.append({'ssid': name, 'password_obf': ''})
+    settings['lastConnectedSsid'] = name
+    with tempfile.TemporaryDirectory(prefix='emulator-wifi-', dir=args.state) as temporary:
+        path = Path(temporary) / 'wifi.json'
+        path.write_text(json.dumps(settings))
+        quiet(['mcopy', '-o', '-i', image, path, '::/.crosspoint/wifi.json'])
+    return {'syntheticOpenApAdded': added}
+
+
+def select_bookorbit_home(args):
+    """Opt-in UI adaptation, restricted to a disposable copy outside canonical state."""
+    require_disposable_state(args)
     image = str(args.state / args.device / 'sd.img') + '@@1048576'
     settings = json.loads(quiet(['mtype', '-i', image, '::/.crosspoint/crossink-settings.json']))
     before = settings.get('uiTheme')
@@ -811,6 +899,7 @@ def screen_tour(args, session):
 
 
 def exercise(args, binary, scenario):
+    wifi_adaptation = provision_emulator_wifi(args) if args.emulator_wifi else None
     adaptation = select_bookorbit_home(args) if args.bookorbit_home else None
     compose(args, binary)
     stamp = time.strftime('%Y%m%d-%H%M%S') + '-' + str(time.time_ns() % 1000000)
@@ -865,6 +954,8 @@ def exercise(args, binary, scenario):
             with contextlib.suppress(Exception):
                 decode_status, frames = decoded_panics(args, state, Path(directory))
             result['diagnostics'] = dict(diagnostics, decodeStatus=decode_status, decodedFrames=frames)
+        result['wifiAdaptation'] = wifi_adaptation
+        result['rtc'] = args.rtc
         result['homeAdaptation'] = adaptation
         result['refreshStarted'] = 'Home: Full refresh asked for from the sync tile' in session.log()
         if scenario == 'full-refresh' and result['refreshStarted']:
@@ -1096,10 +1187,12 @@ def main():
     p.add_argument('--partitions', type=Path)
     p.add_argument('--elf', type=Path, help='interactive: matching ELF for private panic decoding')
     p.add_argument('--addr2line', type=Path, help='interactive: existing toolchain addr2line executable')
+    p.add_argument('--emulator-wifi', action='store_true', help='provision the synthetic open AP in a disposable --state copy only')
     p.add_argument('--bookorbit-home', action='store_true', help='select BookOrbit Home in a disposable --state copy only')
     p.add_argument('--steps', type=Path, help='eink-qemu CLI script; test-only input, never credentials')
     p.add_argument('--control', choices=('ui', 'test'), default='ui')
     p.add_argument('--success', default=r'\[HOME\].*(?:render|Home|tile)|\[ACT\].*Home', help='terminal log regex; full-refresh defaults to done with zero errors')
+    p.add_argument('--rtc', default='now', help='network runs use current RTC; fixed dates are for offline comparisons only')
     p.add_argument('--timeout', type=int, default=3600)
     p.add_argument('--min-internal', type=int, default=32768)
     p.add_argument('--min-block', type=int, default=16384)

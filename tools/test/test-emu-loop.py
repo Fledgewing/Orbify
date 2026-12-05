@@ -159,6 +159,42 @@ class RunnerTests(unittest.TestCase):
                          '[ORB] Full refresh terminal result: Catalog storage timed out')
         self.assertIn('[ERR] panic', loop.sanitize_console('assert failed: ' + secret, fallback))
 
+    def test_synthetic_wifi_provisioning_preserves_other_credentials(self):
+        self.args.state = loop.BASE / 'emu'
+        with self.assertRaisesRegex(ValueError, 'disposable'):
+            loop.provision_emulator_wifi(self.args)
+        self.args.state = self.root
+        original = {'lastConnectedSsid': 'private-ssid',
+                    'credentials': [{'ssid': 'private-ssid', 'password_obf': 'private-token'}]}
+        imported = []
+        def command(argv):
+            if argv[0] == 'mtype': return json.dumps(original)
+            imported.append(json.loads(Path(argv[4]).read_text()))
+            return ''
+        with patch.object(loop, 'quiet', side_effect=command):
+            self.assertEqual(loop.provision_emulator_wifi(self.args), {'syntheticOpenApAdded': True})
+        self.assertEqual(imported[0]['credentials'][0], original['credentials'][0])
+        self.assertEqual(imported[0]['credentials'][1], {'ssid': 'PICSimLabWifi', 'password_obf': ''})
+        self.assertEqual(imported[0]['lastConnectedSsid'], 'PICSimLabWifi')
+
+    def test_private_network_trace_inspects_raw_without_persisting_payloads(self):
+        path = self.root / 'network.jsonl'
+        trace = loop.NetworkTrace(path)
+        trace.feed('[10] [WIFI] No saved network to join in the background')
+        trace.feed('[20] [WIFI] Joined private-ssid user-secret 192.0.2.1')
+        trace.feed('connect failed errno=113 https://private.ts.net/private-token user-secret')
+        trace.feed('AuthURL=https://login.tailscale.com/a/private-token?status=98765')
+        trace.feed('[30] Catalog phase=1 done=200 total=10000 private-token')
+        trace.close()
+        text = path.read_text()
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        self.assertIn('wifi-no-saved-network', text)
+        self.assertIn('wifi-joined', text)
+        self.assertIn('113', text)
+        self.assertEqual(trace.events[-1]['catalog'], {'phase': 1, 'done': 200, 'total': 10000})
+        for private in ('private-ssid', 'private-token', 'user-secret', '192.0.2.1', 'ts.net', 'https:', '98765'):
+            self.assertNotIn(private, text)
+
     def test_terminal_categories_never_retain_private_payloads(self):
         secret = 'https://private.example/private user-secret private.ts.net 192.0.2.20'
         self.assertEqual(loop.terminal_label("Can't reach your server: the connection failed " + secret),

@@ -484,3 +484,102 @@ Validation: thirteen runner checks pass, including copied-state-only theme
 adaptation, preservation of other settings, page geometry and request-marker
 navigation, terminal failure detection and credential suppression. No new
 packages or Homebrew changes were needed.
+
+
+## Headless network diagnosis and emulator AP provisioning
+
+The generic 0% failure was **not a successful network test**. A controlled fresh
+copy with current RTC reproduced it, and the raw console (examined before
+redaction) emitted this fixed sequence:
+
+1. Wi-Fi up requested for refresh.
+2. `No saved network to join in the background`.
+3. `Refresh stopped: reason=0 automaticRetries=0` and the generic connection
+   failure. No Tailscale start occurred.
+
+The signed-in snapshot has the synthetic emulator AP as its last SSID but an
+empty `credentials` array. Interactive connection and background reconnection
+are different paths. At the pinned CrossInk commit
+`0695f2e1456e2cfcaa7218027f1b3b71050a8f7b`,
+`src/activities/network/WifiSelectionActivity.cpp:814` saves the last SSID;
+`:819` offers credential saving only for a nonempty entered password. An open
+network completes without adding a saved credential. In
+`src/network/SavedWifiConnect.cpp:119`, background join immediately returns false
+when the saved-credential count is zero. BookSync's
+`xteink/orbify/RefreshRunner.cpp:298` uses this background join;
+`:169` maps a failure with no network enum set (`reason=0`) to the generic
+connection message. This firmware behavior remains unchanged and is a finding.
+
+For catalog-load testing, `--emulator-wifi` explicitly adds the **known synthetic
+open emulator AP**, with an empty obfuscated password, to a disposable copied
+SD's saved credentials. It preserves all other credentials and refuses the
+canonical `emu/` tree. This is emulator configuration provisioning, not a
+firmware fix or proof that an unmodified open-AP snapshot reconnects correctly.
+The original snapshot and canonical reader state are never written.
+
+A second launch mismatch also existed: the Rust CLI defaults its RTC to
+`2026-01-01T09:00:00`, whereas interactive QEMU uses current host date. Network
+runs now pass `--rtc now` explicitly. Source:
+`eink-qemu/desktop/cli/src/main.rs:271` and `cli/src/launch.rs:387` at the reviewed
+emulator commit. A current-RTC-only trial still failed with the same zero-saved-
+network condition, ruling time out as this failure's cause. Accurate peripheral
+mode and `--sleep on` remain unchanged; no Turbo or timeout inflation is used.
+
+Run on a **fresh copy** of both snapshot images, with no screenshots:
+
+```sh
+tools/emu-loop run full-refresh FIRMWARE_1025.bin \
+  --state ~/booksync-review/emu-runs/TIMESTAMP \
+  --bookorbit-home --emulator-wifi \
+  --parser ~/booksync-review/wt/device-loop/tools/device-loop --timeout 3600
+```
+
+Existing raw interactive console files were inspected in place without printing
+or copying their content. New headless raw stdout is inspected in memory before
+the ordinary ingress filter. Only fixed protocol milestones and numeric
+errno/TLS/reason codes are persisted under `emu/private/` (0700 directory, 0600
+files). Unknown payloads and all endpoint/login/account text are discarded.
+Reports may contain these audited `networkEvents`, never the raw console.
+This provides evidence for Wi-Fi join, Tailscale registration, WireGuard and TLS
+without retaining a server address, SSID, username or login URL.
+
+
+1025 signed-in catalog run after provisioning (2026-12-04):
+
+| Measurement | Evidence |
+|---|---|
+| Isolated state | `~/booksync-review/emu-runs/20261204-231853/` |
+| Report | `~/booksync-review/emu/reports/20261204-231854-34000-x4pro-full-refresh/` |
+| Setup changes | Current RTC, copied SD theme 1 → 8, synthetic open AP saved in copied SD; sign-in data unchanged |
+| Network | Wi-Fi joined; Tailscale registered; WireGuard ready; server TLS handshake observed; catalog progressed to 15% |
+| Result | **FAIL**, progress stalled beyond 60 guest seconds at 15%; internal heap and largest-block floors also failed |
+| Firmware terminal | **None**. Copied SD `refresh.status` was still the fixed word `Running` after the runner stopped. No retry was run. |
+| Elapsed | **695.937 host seconds / 339.376 guest scenario seconds** |
+| Firmware `[MEM]` minimum / smallest largest block | **12548 / 9716 B** |
+| Independent heap snapshots | **12588 / 10176 B**, 104 snapshots |
+| Aggregate gate watermarks | **12548 / 9716 B** |
+| Storage timeout | **Not observed before the progress gate stopped the run** |
+| Device's 4080 B minimum | **Not reproduced**; the device's **9716 B largest block did reproduce** |
+| Resets | `0x1` cold, `0x5` wake, `0xc` requested network restart; no unexpected restart |
+| Panics / decoded frames / reboot hangs | **0 / 0 / 0** |
+
+The manifest-to-index boundary is 15% in
+`xteink/orbify/core/BulkCatalog.cpp:254`. Advancing through the manifest is
+successful server-data retrieval, unlike the earlier pre-network failure.
+The cause of the later stall remains unproven: this evidence establishes a
+catalog-phase progress failure and insufficient internal heap, not a diagnosed
+firmware deadlock. Guest pauses for heap walks, network host timing and emulated
+SD timing remain fidelity limits. The original storage-timeout/4080 B combination
+was not observed in this run; it cannot be ruled out later because the required
+60-second progress assertion stopped the run first.
+
+Firmware SHA-256 remained
+`81fcca8aa35ceb87fb7de40cc6dc854b775853e8e63eed154fecbf22454b7e61`.
+Both signed-in snapshot image hashes were verified unchanged after the run.
+No screenshots were requested or saved. The report audit found zero endpoint/IP
+patterns and zero exact private account values. No firmware, server data,
+Homebrew dependencies or external emulator code changed in this follow-up.
+The emulator remains the reviewed base plus the previously documented local
+watchdog patch. Fifteen focused runner checks pass, including synthetic AP
+provisioning without overwriting other credentials, refusal of canonical state,
+private trace modes, login-query suppression and numeric catalog milestones.
