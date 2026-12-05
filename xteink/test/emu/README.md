@@ -69,3 +69,11 @@ Local emulator patch that closes it (not in the reviewed commit): deliver RX fra
 the driver has `DMA_IN_STATUS` (MAC offset 0x84) bit 31 set (it sets it while RX runs and writes
 0 when Wi-Fi stops), and reset the MAC model when CPU 0 takes a software reset, as
 `esp_restart_noos()`'s `WIFIMAC_RST` does on the chip.
+
+Results on 2026-12-04 (X4 Pro, scratch seed-e2e state with a wrong password, e2e kit):
+
+| Firmware | Emulator | settings-stress | Failed sign-in, then 3 Settings cycles (x3) |
+|---|---|---|---|
+| build 1025 | reviewed commit | panic in the `after-wifi-scan` block (`reset-or-panic`, 4th Wi-Fi scan cycle) | not run |
+| this branch | reviewed commit | panic in the `after-wifi-scan` block (`reset-or-panic`, plus an emulator reboot hang) | 2 of 3 crashed (Guru `LoadProhibited`; one `CORRUPT HEAP` in `~SettingsActivity()`) |
+| this branch | local Wi-Fi patch | all 20 cycles: no panic, no corrupt heap in 21 heap walks; reported `reset` only for the 5 intentional sign-in restarts (`rst:0xc`) | 3 of 3 clean |
