@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "PageJournal.h"
 #include <cstdio>
+#include <cstdlib>
 #if !defined(CROSSINK_TAILNET_TLS_PSRAM) || CROSSINK_TAILNET_TLS_PSRAM
 namespace orbify::bulk {
 bool readJsonRange(Files& files,const std::string& path,uint32_t offset,uint32_t length,JsonDocument& out) {
@@ -378,14 +379,17 @@ bool PageJournal::consolidate(const std::function<bool()>& cancel,const std::fun
   // Logical keys are sharded by book ID, so key order repeatedly reopened old
   // FAT directory entries and sought backwards through the same segments.
   // Keep source reads sequential; the additional pointer index is in PSRAM.
-  std::sort(order.begin(),order.end(),[](const auto* a,const auto* b){
+  std::qsort(order.data(),order.size(),sizeof(Record*),[](const void* lhs,const void* rhs){
+    const auto* a=*static_cast<Record* const*>(lhs);
+    const auto* b=*static_cast<Record* const*>(rhs);
     const bool ap=a->second.length==DELETED&&a->first.back()=='/';
     const bool bp=b->second.length==DELETED&&b->first.back()=='/';
     // Reopening replays prefix tombstones. Emit them before retained children,
     // including absence-cache tombstones with no physical source segment.
-    if(ap!=bp)return ap;
-    if(ap)return IndexLess{}(a->first,b->first);
-    return a->second.segment!=b->second.segment?a->second.segment<b->second.segment:a->second.offset<b->second.offset;
+    if(ap!=bp)return ap?-1:1;
+    if(ap)return IndexLess{}(a->first,b->first)?-1:IndexLess{}(b->first,a->first)?1:0;
+    if(a->second.segment!=b->second.segment)return a->second.segment<b->second.segment?-1:1;
+    return a->second.offset<b->second.offset?-1:a->second.offset>b->second.offset?1:0;
   });
   Buffer bytes{IndexAllocator<uint8_t>(allocator)};
   if(!bytes.reserve(512*1024)||!bytes.resize(sizeof(Segment)))return false;

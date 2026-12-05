@@ -12,6 +12,7 @@
 #include "CatalogCache.h"
 #include <cctype>
 #include <cstring>
+#include <cstdlib>
 #include <map>
 #include <set>
 
@@ -32,6 +33,14 @@ void project(JsonVariantConst value,JsonVariantConst filter,JsonVariant out) {
 
 #if !defined(CROSSINK_TAILNET_TLS_PSRAM) || CROSSINK_TAILNET_TLS_PSRAM
 namespace {
+void sortManifest(ManifestIndex& index) {
+  std::qsort(index.data(),index.size(),sizeof(ManifestEntry),[](const void* lhs,const void* rhs){
+    const auto a=static_cast<const ManifestEntry*>(lhs)->id;
+    const auto b=static_cast<const ManifestEntry*>(rhs)->id;
+    return a<b?-1:a>b?1:0;
+  });
+}
+
 struct DefaultArena final : ArduinoJson::Allocator {
   void* allocate(size_t n) override {return std::malloc(n);}
   void deallocate(void* p) override {std::free(p);}
@@ -241,7 +250,7 @@ bool Catalog::manifest() {
         if(!manifestIndex.push_back(entry))return false;
       }
     }
-    std::sort(manifestIndex.begin(),manifestIndex.end(),[](const auto& a,const auto& b){return a.id<b.id;});
+    sortManifest(manifestIndex);
     for(const auto& entry:manifestIndex)if(!ids.push_back(entry.id))return false;
     ids.erase(std::unique(ids.begin(),ids.end()),ids.end());indexedGeneration=generation;
     checkpoint["chunkedIndex"]=true;
@@ -290,7 +299,7 @@ bool Catalog::manifest() {
         if(old!=manifestIndex.end()&&old->id==entry.id){*old=entry;entry.id=0;}
       }
       for(const auto& entry:entries)if(entry.id)manifestIndex.push_back(entry);
-      std::sort(manifestIndex.begin(),manifestIndex.end(),[](const auto& a,const auto& b){return a.id<b.id;});
+      sortManifest(manifestIndex);
       if(indexMemoryFailed||((!chunked||cursor.complete)&&!fs.writeBytes(root()+"manifest.index",manifestIndex.data(),manifestIndex.size()*sizeof(ManifestEntry))))return false;
       indexedGeneration=generation;
 
@@ -338,7 +347,7 @@ bool Catalog::metadata() {
   for(const char* entry:{"/root","/dashboard","/dashboard/discover","/dashboard/sections/want-to-read","/dashboard/sections/up-next-in-series"}) {
     const auto path=root()+"entries/"+encode(entry);const bool cached=fs.exists(path);
     JsonDocument doc(arena);
-    if(cached) {if(std::string(entry)=="/dashboard"&&!load(path,doc))return false;}
+    if(cached) {if(std::strcmp(entry,"/dashboard")==0&&!load(path,doc))return false;}
     else {
       if(!ask(BASE+entry,doc))return false;
       if(!manualRun&&!previous.empty()) {
@@ -346,11 +355,11 @@ bool Catalog::metadata() {
         if(load(root(previous)+"entries/"+encode(entry),prior)&&!prior["discover"].isNull())doc["discover"].set(prior["discover"]);
       }
     }
-    if(std::string(entry)=="/dashboard") {
+    if(std::strcmp(entry,"/dashboard")==0) {
       const auto counts=doc["browseCounts"];
       for(const char* name:{"libraries","collections","smartScopes","authors","series"}) {
         const uint64_t count=counts[name]|uint64_t(0);
-        metadataWorkTotal+=count*((std::string(name)=="authors"||std::string(name)=="series")?2:1);
+        metadataWorkTotal+=count*((std::strcmp(name,"authors")==0||std::strcmp(name,"series")==0)?2:1);
       }
     }
     if(!cached&&!save(path,doc.as<JsonVariantConst>()))return false;
@@ -360,9 +369,9 @@ bool Catalog::metadata() {
   tick(16);
   for(const char* section:{"libraries","collections","smart-scopes","authors","series"}) {
     if(!pages(std::string("/sections/")+section,"",std::string("section:")+section,[&](JsonObjectConst row,size_t pos){
-      if(std::string(section)=="libraries"||std::string(section)=="collections"||std::string(section)=="smart-scopes")
+      if(std::strcmp(section,"libraries")==0||std::strcmp(section,"collections")==0||std::strcmp(section,"smart-scopes")==0)
         sourceMemberships+=row["count"]|uint64_t(ids.size());
-      if(std::string(section)=="series" && !row["seriesId"].isNull() && !members("series-name-ids:"+text(row["title"]),row["seriesId"].as<int64_t>()))return false;
+      if(std::strcmp(section,"series")==0 && !row["seriesId"].isNull() && !members("series-name-ids:"+text(row["title"]),row["seriesId"].as<int64_t>()))return false;
       return save(root()+"sections/"+section+"/"+std::to_string(pos),row) &&
         fs.write(root()+"section-pos/"+section+"/"+encode(text(row["id"])),std::to_string(pos));
     }))return false;
@@ -395,13 +404,14 @@ bool Catalog::sources() {
   sourceWorkTotal=20*ids.size()+sourceMemberships;
   sourceWorkDone=3*hydratedIds.size();sourcePhase=true;
   struct EndSource {bool& active;~EndSource(){active=false;}} endSource{sourcePhase};
-  for(const auto& s:std::vector<std::pair<std::string,std::string>>{{"libraries","libraryId"},{"collections","collectionId"},{"smart-scopes","smartScopeId"}}) {
+  const std::pair<const char*,const char*> scopes[]={{"libraries","libraryId"},{"collections","collectionId"},{"smart-scopes","smartScopeId"}};
+  for(const auto& s:scopes) {
     for(size_t n=0;;++n) {
       JsonDocument entry(arena);const auto entryPath=root()+"sections/"+s.first+"/"+std::to_string(n);
       if(!fs.exists(entryPath))break;if(!load(entryPath,entry)){error="SD read error";return false;}
       const auto value=text(entry["id"]);
-      if(!pages("/books",s.second+"="+encode(value),s.second+":"+value,[&](JsonObjectConst row,size_t){
-        return rich(row)&&members(s.second+":"+value,row["id"].as<int64_t>());
+      if(!pages("/books",std::string(s.second)+"="+encode(value),std::string(s.second)+":"+value,[&](JsonObjectConst row,size_t){
+        return rich(row)&&members(std::string(s.second)+":"+value,row["id"].as<int64_t>());
       }))return false;
     }
   }
@@ -638,7 +648,7 @@ bool Catalog::indexes() {
       JsonDocument row(arena);const auto entryPath=root()+"sections/"+section+"/"+std::to_string(n);
       if(!fs.exists(entryPath))break;if(!load(entryPath,row)){error="SD read error";return false;}
       positions.push_back(n);
-      if(std::string(section)!="series")continue;
+      if(std::strcmp(section,"series")!=0)continue;
       for(const auto& key:{"seriesId:"+text(row["seriesId"].isNull()?row["id"]:row["seriesId"]),"series:"+text(row["title"])}) {
         Ids set{IndexAllocator<int64_t>(arena)};readIds(root()+"members/"+encode(key),set);
         IndexVector<SeriesKey> keys{IndexAllocator<SeriesKey>(arena)};
@@ -657,7 +667,7 @@ bool Catalog::indexes() {
       }
     }
     if(!writeIds(root()+"section-ranks/"+section+":name_asc",positions))return false;
-    if(std::string(section)!="authors"&&std::string(section)!="series") {
+    if(std::strcmp(section,"authors")!=0&&std::strcmp(section,"series")!=0) {
       std::reverse(positions.begin(),positions.end());if(!writeIds(root()+"section-ranks/"+section+":name_desc",positions))return false;
     }
     for(const char* field:{"count","readingCount","finishedCount","unreadCount"}) {
@@ -812,7 +822,7 @@ bool Catalog::patch(int64_t id,JsonObjectConst fields) {
   if(before!=after)for(const char* section:{"authors","series"})for(size_t n=0;;++n) {
     const auto path=root()+"sections/"+section+"/"+std::to_string(n);JsonDocument entry(arena);
     if(!load(path,entry))break;
-    const auto key=std::string(section)=="authors"?"author:"+text(entry["id"]):"seriesId:"+text(entry["seriesId"]);
+    const auto key=std::strcmp(section,"authors")==0?"author:"+text(entry["id"]):"seriesId:"+text(entry["seriesId"]);
     Ids set{IndexAllocator<int64_t>(arena)};if(!readIds(root()+"members/"+encode(key),set)||!std::binary_search(set.begin(),set.end(),id))continue;
     for(const char* group:{"reading","finished"}) {
       const auto field=std::string(group)+"Count";

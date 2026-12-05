@@ -126,11 +126,24 @@ one of five on the original and passes five of five with the narrow fix, while
 rejecting unrelated marks and unsuccessful touches. Settings tests use a fresh
 synthetic card, intentionally wrong test password, and Tailscale disabled.
 
-## Remaining evidence
+## Local settings evidence and remaining qualification
 
-Pending: complete signed-in local catalog gate; settings stress; CI and artifact
-verification; all three required gates repeated on the CI image. Diagnostic
-attempts and native throughput estimates are not acceptance evidence.
+Candidate 7 passed the documented synthetic settings stress using the narrow
+external runner fix: internal minimum 94,764 B, largest block 61,428 B, 20 cycle
+heap walks, five recognized Auth exits, completion marker present; elapsed
+2,141.278 host / 727.474 guest seconds. Report:
+`emu/reports/20261205-034652-713000-x4pro-settings-stress`.
+
+Host tests pass, including 102,535 bulk assertions, 833 journal assertions and
+the actual startup-body regression. Fixed literal scope tables and comparisons
+avoid temporary owned containers; physical-order consolidation uses the C sort
+entry point to avoid large template instantiations in the tight app slot.
+The local link shrank from 6,522,273 to 6,519,425 program bytes, retaining
+1,407 bytes below the repository's 99.5% flash guard.
+
+Pending: complete signed-in local catalog gate; CI and artifact verification;
+all three required gates repeated on the CI image. Diagnostic attempts and
+native throughput estimates are not acceptance evidence.
 
 ## 0.12 port map
 
