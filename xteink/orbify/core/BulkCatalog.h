@@ -7,8 +7,18 @@
 #include <functional>
 #include <string>
 #include <vector>
+#include <map>
+#include "IndexMemory.h"
 
 namespace orbify::bulk {
+// New readers accept the old layout; older firmware must ignore packed catalogs.
+inline bool compatibleOwner(const std::string& saved,const std::string& current){
+  if(saved==current)return true;
+  const std::string suffix="|bulk-v2";
+  if(current.size()<suffix.size()||current.compare(current.size()-suffix.size(),suffix.size(),suffix)!=0)return false;
+  auto legacy=current;legacy.back()='1';return saved==legacy;
+}
+
 void project(JsonVariantConst value, JsonVariantConst filter, JsonVariant out);
 // The same engine runs on the reader and in the host/simulator tests. Only the
 // storage/transport adapter knows about FreeRTOS, credentials or HalStorage.
@@ -16,15 +26,35 @@ struct Files {
   virtual ~Files() = default;
   virtual bool read(const std::string& path, std::string& out) = 0;
   virtual bool write(const std::string& path, const std::string& body) = 0;
+  virtual bool writeRecovery(const std::string& p,const std::string& s){return write(p,s);}
   virtual bool erase(const std::string& path) = 0;
   virtual bool exists(const std::string& path) = 0;
+  virtual bool quarantined(){return false;}
+  virtual bool repairQuarantine(){return true;}
+  virtual bool deferStageRetirement()const{return false;}
   virtual bool room(size_t) { return true; }
   virtual uint32_t now() const { return 0; }
+  virtual uintptr_t thread() const {return 0;}
+  virtual bool parentExists(const std::string&) {return true;}
+  virtual bool beginBatch(){return true;}
+  virtual bool endBatch(){return true;}
+  virtual void abortBatch(){}
+  virtual bool readRange(const std::string& p,void* out,size_t offset,size_t n){std::string body;if(!read(p,body)||offset>body.size()||n>body.size()-offset)return false;if(n)memcpy(out,body.data()+offset,n);return true;}
   virtual bool readJson(const std::string& path, JsonDocument& out) {
     std::string body; return read(path,body) && !deserializeJson(out,body);
   }
   virtual bool writeJson(const std::string& path, JsonVariantConst value) {
     std::string body; serializeJson(value,body); return write(path,body);
+  }
+  // One durable page publication, not one filesystem transaction per book.
+  virtual bool writeRows(const std::string& path, JsonArrayConst rows) {
+    std::string body;
+    for(JsonVariantConst row:rows){std::string encoded;serializeJson(row,encoded);body+=encoded;body+='\n';}
+    return write(path,body);
+  }
+  virtual bool readRow(const std::string& path, uint32_t offset, uint32_t length, JsonDocument& out) {
+    std::string body;if(!read(path,body)||offset>body.size()||length>body.size()-offset)return false;
+    return !deserializeJson(out,body.data()+offset,length);
   }
   virtual bool readIds(const std::string& path, void* out, size_t length) {
     std::string body; if(!read(path,body)||body.size()!=length)return false;
@@ -35,21 +65,15 @@ struct Files {
     return write(path,std::string(static_cast<const char*>(data),length));
   }
 };
+__attribute__((noinline)) bool readJsonRange(Files&,const std::string&,uint32_t,uint32_t,JsonDocument&);
 // Numeric catalog indexes may outgrow internal SRAM; the firmware adapter supplies
 // a PSRAM allocator. Rich JSON is always one page or one requested window.
-template<class T> struct IndexAllocator {
-  using value_type = T;
-  ArduinoJson::Allocator* arena = nullptr;
-  IndexAllocator() = default;
-  explicit IndexAllocator(ArduinoJson::Allocator* a) : arena(a) {}
-  template<class U> IndexAllocator(const IndexAllocator<U>& a) : arena(a.arena) {}
-  T* allocate(size_t n) { return static_cast<T*>(arena ? arena->allocate(n*sizeof(T)) : ::operator new(n*sizeof(T))); }
-  void deallocate(T* p, size_t) { if(arena) arena->deallocate(p); else ::operator delete(p); }
-  template<class U> bool operator==(const IndexAllocator<U>& a) const { return arena == a.arena; }
-  template<class U> bool operator!=(const IndexAllocator<U>& a) const { return !(*this == a); }
-};
-using Ids = std::vector<int64_t, IndexAllocator<int64_t>>;
+using Ids = IndexVector<int64_t>;
+struct ManifestEntry { int64_t id;uint64_t page;uint32_t offset,length; };
+using ManifestIndex=IndexVector<ManifestEntry>;
 struct Stats {
+  enum Phase {Manifest,ManifestIndex,Lists,Index,Publish};
+  Phase phase=Manifest;uint64_t stepDone=0,stepTotal=0;
   uint64_t requests = 0, bytes = 0, seriesRequests = 0, rows = 0;
   size_t peakPageBytes = 0, peakJsonBytes = 0;
   size_t listsDone = 0, listsTotal = 29, booksSaved = 0;
@@ -80,8 +104,23 @@ class Catalog {
   std::function<bool()> cancelled;
   std::function<void(unsigned)> progress;
   unsigned shown = 0;
-  bool manualRun = true;
-  Ids ids;
+  bool manualRun = true,sourcePhase=false;
+  uint64_t metadataWorkDone=0,metadataWorkTotal=0,sourceMemberships=0;
+  uint64_t sourceWorkDone=0,sourceWorkTotal=0;
+  Ids ids,hydratedIds;
+  size_t hydratedChunks=0;
+  bool loadHydrated();
+  bool saveHydrated(size_t before);
+  IndexVector<uint8_t> hydrated;
+  using MemberKey=IndexKey;
+  using Memberships=std::map<MemberKey,Ids,IndexLess,IndexAllocator<std::pair<const MemberKey,Ids>>>;
+  Memberships collected;bool collecting=false;
+  bool flushMembers();
+  int64_t memberPass=0;
+  ManifestIndex manifestIndex,previousIndex;
+  std::string indexedGeneration,previousIndexedGeneration;
+  bool manifestBook(int64_t id,JsonDocument& out,const std::string& gen="");
+  bool sameManifest(int64_t id);
   bool ask(const std::string& path, JsonDocument& out);
   bool save(const std::string& path, JsonVariantConst value);
   bool load(const std::string& path, JsonDocument& out);
@@ -96,6 +135,7 @@ class Catalog {
   bool sources();
   bool derive();
   bool secondary();
+  bool copyContexts(const std::string& key,const Ids& values);
   bool seriesNames();
   bool indexes();
   bool members(const std::string& key, int64_t id);

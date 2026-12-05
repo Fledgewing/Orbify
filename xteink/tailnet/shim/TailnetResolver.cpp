@@ -32,6 +32,8 @@
 #include <atomic>
 
 #include "Tailnet.h"
+#include "../../orbify/core/TunnelWindow.h"
+#include "../../orbify/RefreshNetwork.h"
 
 namespace {
 constexpr uint32_t WAIT_MS = 20000;
@@ -62,8 +64,7 @@ extern "C" int __wrap_lwip_getaddrinfo(const char* nodename, const char* servnam
   // No TCP/IP stack yet (Wi-Fi never started this boot): the real lookup would assert on the core
   // lock (TailnetLwipLock.c). It fails like a lookup with Wi-Fi down.
   if (!tailnet_lwip_started()) {
-    tailnet_log_emit("W (%lu) tailnet: lookup of %.48s refused: the network is not started\n",
-                     (unsigned long)esp_log_timestamp(), nodename ? nodename : "(null)");
+    tailnet_log_emit("W (%lu) tailnet: lookup refused: the network is not started\n",(unsigned long)esp_log_timestamp());
     return EAI_FAIL;
   }
   const bool v4_ok = !hints || hints->ai_family == AF_UNSPEC || hints->ai_family == AF_INET;
@@ -72,10 +73,12 @@ extern "C" int __wrap_lwip_getaddrinfo(const char* nodename, const char* servnam
   if (nodename && v4_ok && !numeric_only && !ip4addr_aton(nodename, &probe)) {
     uint32_t ip = tailnet_resolve(nodename);
     if (!ip && mayBeTailnetName(nodename)) {
-      tailnet_start_on_demand(nodename);  // lite builds: a boot that starts Tailscale only when needed
+      tailnet_start_on_demand("server lookup");  // lite builds: a boot that starts Tailscale only when needed
       char what[64];
       snprintf(what, sizeof(what), "resolve %.48s", nodename);
-      if (tailnet_wait_connected_for(what, WAIT_MS)) ip = tailnet_resolve(nodename);
+      OrbifyRefreshNetwork::tunnelWait(true);
+      if (tailnet_wait_connected_for("server resolution",booksync_http_budget_ms()?BOOKSYNC_TAILNET_SESSION_MS:WAIT_MS)) ip = tailnet_resolve(nodename);
+      OrbifyRefreshNetwork::tunnelWait(false);
     }
     if (ip) {
       char lit[16];
@@ -120,7 +123,8 @@ extern "C" int __wrap_lwip_connect(int s, const struct sockaddr* name, socklen_t
     tailnet_log_emit("W (%lu) tailnet: connect %u.%u.%u.%u:%u%s\n",
                   (unsigned long)esp_log_timestamp(), (unsigned)(ip >> 24) & 0xff, (unsigned)(ip >> 16) & 0xff,
                   (unsigned)(ip >> 8) & 0xff, (unsigned)ip & 0xff, port, isTailnetAddr(ip) ? " (tailnet)" : "");
-    if (isTailnetAddr(ip) && !tailnet_ensure_peer(ip, WAIT_MS)) {
+    if (isTailnetAddr(ip) && !tailnet_ensure_peer(ip, booksync_http_budget_ms()?BOOKSYNC_TAILNET_SESSION_MS:WAIT_MS)) {
+      OrbifyRefreshNetwork::fail(OrbifyRefreshNetwork::Failure::Tunnel);
       // Connected but not a peer (MicroLink would drop the packets), or
       // Tailscale is not up in this boot (the packets would go out over WiFi
       // to nowhere): the caller would wait out its whole timeout. Fail now.
