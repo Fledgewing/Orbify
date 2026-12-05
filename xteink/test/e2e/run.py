@@ -1342,7 +1342,8 @@ def catalog_loading_during_refresh(ctx: Context, tmp: Path) -> None:
     ctx.faults([{"match": {"path": "/plugin/catalog/books$", "query": {"readStatus": "reading"}},
                  "action": "delay", "ms": 5000}])
     run = ctx.sim.run(card, "loading-miss", timeout_s=26, quit_after_sync=False,
-        script=f"3000:SWIPE:0.8,0.5,0.2,0.5,250;4500:TAP:{cx},{cy};6500:CONFIRM:100;18000:QUIT",
+        boot_target=NetworkBootTarget.HOME_REFRESH,
+        script=f"1000:BACK:100;3000:SWIPE:0.8,0.5,0.2,0.5,250;4500:TAP:{cx},{cy};6500:CONFIRM:100;18000:QUIT",
         env={"ORBIFY_SIM_ROUTE_DELAY_MS": "60000", "ORBIFY_SIM_LOADING_SHOT": str(card.root / "shots/loading.bmp")},
         screenshots={15000: "loaded"})
     after(run.output, "Full refresh state: Waiting for network")
@@ -1575,44 +1576,36 @@ def open_catalog(ctx: Context, card: SdCard) -> tuple[int, int, int, int]:
 
 @scenario("x4-pro")
 def catalog_full_refresh_percent(ctx: Context, tmp: Path) -> None:
-    """One progress number (docs/design/sqlite-cache.md "Xteink: the same rule", patch 0041): holding
-    ⟳ shows one start popup, then the Full refresh walks while the catalog stays usable, its % in
-    the stamp's place, repainted in its own rectangle only, never going down; no per-step popups
-    ("saving for offline N/M"); "Done" at the end."""
+    """A catalog hold uses the shared admission screen, live progress and Done."""
+    import struct
     card = ctx.card(tmp)
     cx, cy, rx, ry = open_catalog(ctx, card)
-    # Each catalog request waits 400 ms at the proxy: the walk lasts long enough for the badge to move.
     ctx.faults([{"match": {"path": "/plugin/catalog/"}, "action": "delay", "ms": 400}])
     shots = {ms: f"x4-pro-full-{ms}" for ms in range(16000, 120001, 3000)}
     run = ctx.sim.run(card, "full", script=f"3000:SWIPE:0.8,0.5,0.2,0.5,250;4500:TAP:{cx},{cy};"
                       f"14000:TAP:{rx},{ry},1300;140000:QUIT", timeout_s=155, screenshots=shots)
-    full = after(run.output, "Catalog: Full refresh popup: about")
-    assert run.output.count("Catalog: Full refresh popup: about") == 1, "the start popup was shown more than once"
-    assert "saving for offline" not in run.output.lower(), "a per-step popup was shown"
-    after(full, "Catalog: Full refresh popup closed")
-    badges = [(int(m.group(1)), int(m.group(2)), *map(int, m.groups()[2:6])) for m in BADGE.finditer(full)]
-    assert len(badges) >= 2, f"the badge was repainted {len(badges)} times"
-    stamps = [m.group(2) for m in STAMP.finditer(full)]
-    shown = [int(t[:-1]) for t in stamps if re.fullmatch(r"\d+%", t)] + [b[1] for b in badges]
-    order = sorted([(int(m.group(1)), int(m.group(2)[:-1])) for m in STAMP.finditer(full) if re.fullmatch(r"\d+%", m.group(2))]
-                   + [(b[0], b[1]) for b in badges])
-    pcts = [p for _, p in order]
-    assert pcts == sorted(pcts), f"the % went down: {pcts}"
-    assert all(0 <= p < 100 for p in shown), f"a % out of range: {shown}"
-    # Partial repaints: a few seconds apart, and only when the % changed.
-    for (t0, p0, *_), (t1, p1, *_) in zip(badges, badges[1:]):
-        assert p1 > p0, f"a badge repaint with no change: {p0} then {p1}"
-        assert t1 - t0 >= 2900, f"badge repaints {t1 - t0} ms apart"
-    done = after(full, "Mirror: saved for offline")
-    final = after(done, "Catalog: Full refresh done")
-    assert any(m.group(2).startswith("Done") for m in STAMP.finditer(final)), "the stamp never read 'Done'"
-    # The badge's rectangle has ink after a partial repaint; the title beside it is still there.
-    at, _, x, y, w, h = badges[-1]
-    later = [ms for ms in sorted(shots) if at + 300 <= ms]
-    assert later, f"no screenshot after the badge was repainted at {at} ms"
-    shot = (card.root / "shots" / f"x4-pro-full-{later[0]}.bmp").read_bytes()
-    assert dark_pixels(shot, x, y, w, h) > 10, f"the badge is not on screen at {x},{y}"
-    assert dark_pixels(shot, 60, y, max(1, x - 80), h) > 10, "the header's title went with the badge repaint"
+    full = after(run.output, "Entering activity: BookOrbitHomeRefresh")
+    after(full,"Refresh controls: Back | Start over | Cancel")
+    assert "saving for offline" not in full.lower(), "a per-step popup was shown"
+    assert re.search(r"Refresh status: .*Full refresh · \d+%",full), "no live progress status"
+    assert re.search(r"Refresh counts: \d+ of \d+ lists · \d+ books saved",full), "no saved-list counts"
+    paints=[(int(t),int(p),int(terminal)) for t,p,terminal in re.findall(
+        r"\[(\d+)\].*Full refresh paint: partial percent=(\d+) focus=\d+ terminal=(\d+)",full)]
+    assert len(paints)>=3, "no intermediate progress paints"
+    percentages=[p for _,p,_ in paints]
+    assert percentages==sorted(percentages) and all(0<=p<=100 for p in percentages)
+    running=[(t,p) for t,p,terminal in paints if not terminal]
+    assert len({p for _,p in running})>=2, "progress never advanced on screen"
+    for (t0,p0),(t1,p1) in zip(running,running[1:]):
+        assert p1>p0 and t1-t0>=4900, "unchanged or unthrottled progress paint"
+    after(full,"Full refresh: Done")
+    after(full,"Refresh status: Full refresh done")
+    assert any(p==100 and terminal for _,p,terminal in paints)
+    at=next(t for t,p in running if p>0)
+    later=next(ms for ms in sorted(shots) if ms>=at+300)
+    shot=(card.root/"shots"/f"x4-pro-full-{later}.bmp").read_bytes()
+    width,height=struct.unpack_from("<ii",shot,18);height=abs(height)
+    assert dark_pixels(shot,40,height//4,width-80,height//2)>50, "progress frame is blank"
 
 
 @scenario("x4-pro")
@@ -1627,7 +1620,7 @@ def home_full_refresh_percent(ctx: Context, tmp: Path) -> None:
                       timeout_s=140,env={"ORBIFY_SIM_QUIT_BULK_DONE":"1"})
     after(run.output, "Full refresh: reboot notice suppressed")
     walk = after(run.output, "Entering activity: BookOrbitHomeRefresh")
-    assert re.search(r"Refresh status: Full refresh · \d+%(?: · about \d+ min left)?",walk),"no reader progress status"
+    assert re.search(r"Refresh status: .*Full refresh · \d+%(?: · about \d+ min left)?",walk),"no reader progress status"
     assert re.search(r"Refresh counts: \d+ of \d+ lists · \d+ books saved",walk),"no reader list/book counts"
     after(walk,"Refresh controls: Back | Start over | Cancel")
     assert "Home refresh: Full refresh popup: about" not in walk,"obsolete startup popup returned"

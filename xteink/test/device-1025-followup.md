@@ -117,7 +117,19 @@ catalog never presented the admission barrier, and normal Refresh repairing a
 quarantined catalog opened networking before reserving. Both now enter the
 existing Full refresh screen and admission path before network work. The latter
 retains crash accounting on automatic resumes and only starts a new reservation
-on an explicit repair.
+on an explicit repair. The catalog hold regression checks the shared screen’s
+intermediate percentages, monotone progress, five-second repaint throttle, list
+counts, terminal 100%/Done and rendered progress-frame ink. Home’s progress
+assertion accepts the phase label without dropping its counts/Back/background
+completion checks. The cache-miss scenario explicitly starts work before going
+Back to browse, rather than expecting a retained marker to authorize itself.
+
+Local isolated-server scenarios pass for C3 foreground pause/explicit resume;
+URLs/count probes; cancel/retry; all three quarantine network entries; restart/
+sleep; checkpoint IO; repair with retained/disabled catalogs; refresh while
+reading; offline last pages/file information; private-log-free override; and
+Loading during a background network wait. Each uses the pinned server and a
+frozen native simulator executable, without touching devices.
 
 ## Credential and boot status
 
