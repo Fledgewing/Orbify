@@ -382,11 +382,12 @@ Local artifacts, deliberately outside this repository and never pushed upstream:
 
 Patch SHA-256:
 `7b9d785bbe4b23b1af3a6d28d41a04b651ab7f3caee3794417b8c40f84132e15`.
-`setup` checks and applies that external patch on a clean pinned checkout when
-present, refuses other tracked diffs, and rebuilds. Results identify the base
-commit and local diff hash. A machine without the external patch still has the
-hang detector but lacks this watchdog-model correction; copy the reviewed local
-artifact before setup to reproduce the corrected build.
+`setup` now requires both reviewed local patches (watchdog and Wi-Fi MAC,
+see below), verifies each file digest, applies any missing whole patch, checks
+the combined tracked diff and rebuilds. It refuses unreviewed tracked changes
+or missing/tampered patch files. Boot/run/interactive also require the reviewed
+base and combined patch diff. Copy the reviewed external artifacts before setup
+on another machine. Results identify the base and combined local diff hash.
 
 Four focused local watchdog checks pass: protected readback/system reset, feed
 and write protection, recovery from a stalled CPU-only reset, and second-stage
@@ -583,3 +584,194 @@ The emulator remains the reviewed base plus the previously documented local
 watchdog patch. Fifteen focused runner checks pass, including synthetic AP
 provisioning without overwriting other credentials, refusal of canonical state,
 private trace modes, login-query suppression and numeric catalog milestones.
+
+
+## Wi-Fi MAC RX lifetime and software-reset fidelity
+
+At the reviewed emulator commit the Wi-Fi MAC model (`hw/misc/esp32s3_wifi.c`) delivers every
+received frame (the fake AP's beacons, and slirp traffic while it believes the station is
+associated) by DMA into the last RX descriptor ring the driver programmed (`DMA_INLINK`,
+`Esp32_sendFrame`), checking only that a ring address was ever set. Nothing turns that off:
+
+- `esp_wifi_stop()`/`esp_wifi_deinit()` free the ring's descriptors and buffers back to the heap;
+  the model neither sees the MAC's clock gate nor any stop register, so it keeps writing there.
+- A software CPU reset (`esp_restart()`, a panic, the sign-in's silent restart, `rst:0xc`)
+  resets only the CPU (`hw/xtensa/esp32s3.c`, `esp32s3_cpu_reset`); the model is reset only by a
+  QEMU system reset. `SYSTEM_CORE_RST_EN`'s `WIFIMAC_RST`, which `esp_restart_noos()` sets on the
+  chip, is not modelled. After the reboot the new firmware's heap owns that memory and the MAC
+  keeps writing 120-660 byte frames into it until the firmware starts Wi-Fi again.
+
+On the device the MAC stops with its clock and is reset by `esp_restart()`, so this cannot happen
+there. In the emulator it corrupts the heap at random: crashes then surface wherever the
+allocator next walks or frees the damaged blocks, typically in whatever screen opens next.
+Build 1025's four emulator restarts (`Settings`, `BookOrbitSettings`, `KeyboardEntry`) are this:
+each came after Wi-Fi was turned off or after the sign-in's restart, before Wi-Fi started again,
+and their stacks are the allocator detecting damage in unrelated code (`tlsf_free` from
+`DictionaryRegistry::clear()` in `SettingsActivity::onExit()`, `tlsf_walk_pool` from
+`logMemoryStats()`, a call through a destroyed `std::function` in `~SettingInfo()`).
+Reproduced on 2026-12-04 with this branch's firmware: a wrong-password sign-in, its restart, then
+Settings: `CORRUPT HEAP: Bad head ... Expected 0xabba1234 got 0x49500d00` in
+`~SettingsActivity()`. The word that replaced the heap canary is the bytes `00 0d 'P' 'I'`: the
+SSID element (id 0, length 13) of the emulator's fake access point `PICSimLabWifi`, i.e. a
+beacon frame written by the MAC model. An instrumented emulator logged those 128-byte RX DMA
+writes continuing after `rst:0xc` into the previous boot's ring, before the new boot set one.
+
+Treat a heap-corruption crash after a Wi-Fi teardown or a software restart in the emulator as
+this gap unless it reproduces with the gap closed (local emulator patch below) or on a device.
+
+Local emulator patch that closes it (not in the reviewed commit): deliver RX frames only while
+the driver has `DMA_IN_STATUS` (MAC offset 0x84) bit 31 set (it sets it while RX runs and writes
+0 when Wi-Fi stops), and reset the MAC model when CPU 0 takes a software reset, as
+`esp_restart_noos()`'s `WIFIMAC_RST` does on the chip.
+
+Results on 2026-12-04 (X4 Pro, scratch seed-e2e state with a wrong password, e2e kit):
+
+| Firmware | Emulator | settings-stress | Failed sign-in, then 3 Settings cycles (x3) |
+|---|---|---|---|
+| build 1025 | reviewed commit | panic in the `after-wifi-scan` block (`reset-or-panic`, 4th Wi-Fi scan cycle) | not run |
+| this branch | reviewed commit | panic in the `after-wifi-scan` block (`reset-or-panic`, plus an emulator reboot hang) | 2 of 3 crashed (Guru `LoadProhibited`; one `CORRUPT HEAP` in `~SettingsActivity()`) |
+| this branch | local Wi-Fi patch | all 20 cycles: no panic, no corrupt heap in 21 heap walks; reported `reset` only for the 5 intentional sign-in restarts (`rst:0xc`) | 3 of 3 clean |
+
+
+
+The fidelity analysis above is imported from `fix/011-settings-crash`
+(`d09338b0`) into the runner's design document; its code and fixtures were not
+merged. The source patch contained diagnostic printf calls and an environment
+switch disabling the fix. The reviewed local version keeps both functional
+corrections, removes that instrumentation/bypass, and puts the reset function
+prototype in the existing header. It is stored outside this repository:
+
+- `~/booksync-review/toolchains/eink-qemu-wifi-rx-reset.patch`
+- `~/booksync-review/toolchains/eink-qemu-wifi-rx-reset.txt`
+- Original worker diff retained as `eink-qemu-wifi-rx-worker-original.diff` there.
+
+Wi-Fi patch SHA-256:
+`fa4cfa4d9d9189784086c84443dc96487c954340ff86d2792e2b58bc0f91986c`.
+Combined tracked diff with the watchdog patch:
+`ac90924a3fdef9c0561ca8f63a3ea690201b3dd0318448097129c306655837e7`.
+Setup was run against the main checkout and verified/rebuilt this combination.
+No patch or emulator change is pushed upstream or embedded in firmware.
+CPU0 reset approximates WIFIMAC_RST; the full MAC clock/reset register matrix
+remains unmodeled. Hardware retains separate validation requirements.
+
+## Settings stress scenario and narrow exception handling
+
+`tools/emu-loop run settings-stress firmware.bin --state SYNTHETIC_STATE`
+runs the crash worker's `xteink/test/emu/settings-stress.steps`: five cycles
+each with Wi-Fi never started, after scan, connected, and after a failed sign-in.
+It requires a `test-only` state targeting the synthetic local NAT server, never
+the user's account. Provision with `seed-e2e`, set a deliberately wrong test
+password on the copied card, and run a dedicated fault proxy against the test
+kit. Tailscale remains off. The runner requires all 20 named cycle heap walks,
+the completion marker and five authorized Auth-exit resets, as well as the
+usual heap/corruption/panic/error assertions. Coordinates in this supplied step
+file are specific to this firmware's English X4 Pro Settings layout; waits check
+screen/log markers after transitions. Other screen layouts need a revised
+verified scenario; step delivery alone is not success.
+
+BookOrbit Auth exits intentionally call `silentRestart()` if Wi-Fi was started
+(pinned `src/activities/settings/BookOrbitAuthActivity.cpp:85`). The debug-only
+`Exiting activity: BookOrbitAuth` line is absent from release binaries. Release
+runs therefore require the INFO-level Auth screen marker plus either an actual
+recorded Auth Back action (the supplied script's `bookorbit-auth-exit` mark followed
+by a successful Back touch), or the next boot's specific `silentReboot=1
+silentTarget=0` Home marker. The initial runs used the original worker script;
+its successful Back touch immediately followed by `timeout:180` is retained as
+an equivalent legacy intent marker. The debug exit marker remains supported
+when present. Authorization is consumed once; another activity or panic clears
+it. A bare `rst:0xc` still fails. Full refresh restart authorization is separate.
+
+The worker's patched stress report retained nine non-IMU ERR lines only as generic
+`[ERR]`, so their original payloads cannot be reconstructed from that report.
+Related private sign-in recordings identify the exact warning
+`WiFi reset before begin failed; continuing with explicit begin`. Its source is
+pinned `WifiSelectionActivity.cpp:710`: it calls `WiFi.disconnect(true,true)`
+before an explicit begin and continues if that reset fails. Installed Arduino
+`libraries/WiFi/src/STA.cpp:537` returns false for a failed disconnect or an
+already-stopped station/config clear. That warning alone does not establish
+failed connectivity. The new recorder retains this exact static warning and a
+credential-free `station-connected` marker to review the full new stress run.
+Only `settings-stress` can allowlist it, and only if the same attempt then
+connects; another attempt/reset or end of scenario without recovery fails.
+Every other ERR remains a failure. Negative authentication responses themselves
+are expected in this wrong-password test; network/server failures are not
+allowlisted. The source's noisy ERR severity remains unchanged in firmware.
+
+
+Patched-emulator 1025 Full refresh, fresh signed-in copy:
+
+| Measurement | Result |
+|---|---|
+| State | `~/booksync-review/emu-runs/wifi-fixed-20261204-234700/` |
+| Report | `~/booksync-review/emu/reports/20261204-234701-79000-x4pro-full-refresh/` |
+| Verdict | **FAIL: progress stalled at 15%**, plus both internal heap floors |
+| Catalog phases observed | 0 (manifest), 1 (manifest index), 2 (lists) |
+| Firmware terminal | None; saved state still `Running` when the 60-guest-second progress gate stopped it |
+| Elapsed | **759.083 host seconds / 350.101 guest scenario seconds** |
+| Firmware `[MEM]` minimum / smallest largest block | **3820 / 7156 B** |
+| Independent heap walks | **3860 / 2540 B**, 108 walks, no detected corrupt heap |
+| Aggregate minimum / smallest largest block | **3820 / 2540 B** |
+| Storage timeout | Not observed before the progress gate stopped the run |
+| Physical comparison | The 15% stall persists; heap fell **below** both 4080 B and 9716 B. The exact historical 9716 B largest-block value was not sampled in this run. |
+| Panics / decoded frames / emulator reboot hangs | **0 / 0 / 0** |
+| Resets | Cold boot, USB-sleep wake and explicitly requested network restart only |
+
+This run used the same 1025 binary, copied signed-in baseline, synthetic AP
+provisioning, BookOrbit Home adaptation, current RTC and accurate non-Turbo
+peripherals. The MAC patch closes the documented stale-RX-ring corruption path;
+the low internal heap and catalog-phase progress failure remain with it closed.
+The precise cause of the catalog stall is still unproven, and these results do
+not establish why the physical device hit its SD-storage deadline. No firmware
+was edited, no failing catalog run was retried into green, and both snapshot
+image hashes verified unchanged after the run. No screenshots were captured.
+
+
+Settings-stress evidence on the same patched native build (completed 2026-12-05):
+
+| Binary | Verdict | Internal min / largest | Host / guest seconds | Cycles / heap walks / Auth resets |
+|---|---|---|---|---|
+| `dl/crash011/firmware-x4-pro-crash011.bin` | **PASS** | **75504 / 42996 B** | **1882.114 / 709.449** | **20 / 21 / 5** |
+| 1025 | **PASS** | **70744 / 38900 B** | **1901.681 / 712.052** | **20 / 21 / 5** |
+
+Reports under `~/booksync-review/emu/reports/`:
+
+- `20261204-234915-506000-x4pro-settings-stress/` (crash011)
+- `20261204-234916-625000-x4pro-settings-stress/` (1025)
+
+Both used independent fresh synthetic cards under
+`emu-runs/settings-stress-20261204-234850/`, an isolated fault proxy and the local
+e2e server. The proxy recorded exactly ten auth responses, all HTTP 401, across
+the ten attempted wrong-password sign-ins. Both runs have zero panics, zero
+corrupt-heap findings, zero reboot hangs and no unexpected reset. All seven boot
+IMU errors per run are the already documented missing modeled sensor.
+
+Each replay recorded **eight** non-IMU ERRs, all the exact reset-before-begin
+warning; each has later positive Wi-Fi connection evidence. No other error was
+excused. The worker's historical nine generic ERR payloads remain unavailable:
+these new runs establish the recovered warning class, rather than retroactively
+allowlisting arbitrary historical ERRs. Their count can vary with driver state.
+A reset warning without subsequent recovery remains a failure.
+
+The first classifier verdicts from these two runs were FAIL because the
+recorder had selected a debug-only Auth-exit marker and had discarded the Wi-Fi
+connection prose. **No firmware test was retried.** During the same emulation,
+the actual action timeline, sanitized console and numeric-only projections of
+all heap walks were retained in each private `<binary>-evidence/` directory.
+The pre-redaction private trace had also retained all ten Wi-Fi status polls per
+run with code 3 (`WL_CONNECTED`). Matching those polls to their exact firmware
+timestamps recovers connection evidence without a server/SSID/account string.
+The current parser re-evaluated that same evidence, required the five actual
+Auth Back actions and all twenty cycle walks, and produced PASS. Both original
+classifier results are preserved as `pre-recorder-review-result.json`, and the
+corrected result records this provenance. These are recorder corrections, not
+retries of firmware failures into green.
+
+Future captures preserve the specific Wi-Fi poll marker directly and version
+the private trace. Generic `status=3` is accepted only from legacy stress traces;
+new traces must explicitly identify a Wi-Fi connection event. The Auth step file
+now marks the Back action explicitly. Tests cover wrong/missing silent-boot
+markers, bare resets, recorded Back actions, unresolved Wi-Fi warnings, timestamp
+matching, patch idempotence/tampering and refusal to stress a real-server state.
+Twenty focused runner checks and four focused local watchdog checks pass.
+No new dependencies or Homebrew changes were needed. No firmware code changed.
+X3 Wi-Fi/software-reset stress is not covered by this X4 Pro scenario.

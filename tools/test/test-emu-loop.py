@@ -30,6 +30,113 @@ class RunnerTests(unittest.TestCase):
         self.args = SimpleNamespace(state=self.root, device='x4pro', emulator=self.root,
                                     partitions=None, command='snapshot', name='baseline')
 
+    def test_reviewed_local_patches_apply_idempotently_and_reject_tampering(self):
+        import hashlib
+        import subprocess
+        repo = self.root / 'emulator'
+        repo.mkdir()
+        def git(*args):
+            return subprocess.run(['git', *args], cwd=repo, check=True,
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE).stdout
+        git('init', '-q')
+        git('config', 'core.abbrev', '10')
+        for name in ('a', 'b'): (repo / name).write_text('old\n')
+        git('add', 'a', 'b')
+        git('-c', 'commit.gpgsign=false', '-c', 'user.name=BookSync Test', '-c', 'user.email=noreply@example.invalid',
+            'commit', '-qm', 'fixture')
+        patches = self.root / 'toolchains'; patches.mkdir()
+        specs = []
+        for name in ('a', 'b'):
+            (repo / name).write_text('new\n')
+            data = git('diff', '--binary', 'HEAD', '--', name)
+            filename = name + '.patch'; (patches / filename).write_bytes(data)
+            specs.append((filename, hashlib.sha256(data).hexdigest()))
+            (repo / name).write_text('old\n')
+        for name in ('a', 'b'): (repo / name).write_text('new\n')
+        combined = hashlib.sha256(git('diff', '--binary', 'HEAD')).hexdigest()
+        for name in ('a', 'b'): (repo / name).write_text('old\n')
+        with patch.object(loop, 'BASE', self.root), patch.object(loop, 'LOCAL_PATCHES', tuple(specs)), \
+             patch.object(loop, 'LOCAL_PATCH_SHA256', combined):
+            loop.apply_local_patches(repo)
+            loop.apply_local_patches(repo)
+            self.assertEqual(loop.emulator_patch_hash(repo), combined)
+            (repo / 'b').write_text('old\n')  # only the first reviewed patch applied
+            loop.apply_local_patches(repo)
+            self.assertEqual(loop.emulator_patch_hash(repo), combined)
+            (repo / 'a').write_text('unknown edit\n')
+            with self.assertRaisesRegex(ValueError, 'unreviewed'):
+                loop.apply_local_patches(repo)
+            (repo / 'a').write_text('new\n')
+            (patches / 'b.patch').write_text('tampered')
+            with self.assertRaisesRegex(ValueError, 'digest'):
+                loop.apply_local_patches(repo)
+
+    def test_settings_stress_requires_all_cycles_and_five_intentional_restarts(self):
+        out = self.root / 'stress'; out.mkdir()
+        rows = [{'step': 'mark', 'name': 'settings-stress-complete', 'ok': True}]
+        rows += [{'step': 'heap', 'name': f'{prefix}-{i}', 'ok': True}
+                 for prefix in ('no-wifi', 'after-scan', 'connected', 'after-sign-in') for i in range(1,6)]
+        session = SimpleNamespace(out=out)
+        def result(records, restarts):
+            (out / 'run.jsonl').write_text('\n'.join(json.dumps(r) for r in records))
+            r = {'ok': True, 'reasons': [], 'allowlisted': {'requested-auth-exit-restart': restarts}}
+            loop.verify_settings_stress(session, r)
+            return r
+        self.assertTrue(result(rows, 5)['ok'])
+        self.assertFalse(result(rows[:-1], 5)['ok'])
+        self.assertFalse(result(rows, 4)['ok'])
+        self.assertFalse(result(rows[1:], 5)['ok'])
+
+    def test_settings_stress_refuses_real_account_state(self):
+        self.args.control = 'ui'
+        with self.assertRaisesRegex(ValueError, 'test-only'):
+            loop.validate_stress_state(self.args)
+        (self.live / 'test-only').touch()
+        with patch.object(loop, 'quiet', return_value=json.dumps({'serverUrl': 'https://private.example'})):
+            with self.assertRaisesRegex(ValueError, 'local synthetic'):
+                loop.validate_stress_state(self.args)
+        with patch.object(loop, 'quiet', return_value=json.dumps({'serverUrl': 'http://10.0.2.2:8000'})):
+            loop.validate_stress_state(self.args)
+
+    def test_auth_exit_intent_requires_the_recorded_back_action(self):
+        out = self.root / 'intent'; out.mkdir()
+        session = SimpleNamespace(out=out)
+        path = out / 'run.jsonl'
+        rows = [{'step': 'mark', 'name': 'bookorbit-auth-exit', 'ok': True},
+                {'step': 'touch', 'text': 'touch:33,57', 'ok': True}]
+        path.write_text('\n'.join(json.dumps(r) for r in rows))
+        self.assertEqual(loop.auth_exit_intents(session), 1)
+        rows[-1]['ok'] = False
+        path.write_text('\n'.join(json.dumps(r) for r in rows))
+        self.assertEqual(loop.auth_exit_intents(session), 0)
+        rows = [{'step': 'touch', 'text': 'touch:33,57', 'ok': True},
+                {'step': 'timeout', 'text': 'timeout:180', 'ok': True}]
+        path.write_text('\n'.join(json.dumps(r) for r in rows))
+        self.assertEqual(loop.auth_exit_intents(session), 1)
+
+    def test_private_wifi_status_evidence_is_scoped_and_timestamp_matched(self):
+        out = self.root / 'recovery'; out.mkdir()
+        text = '[10] [ERR] [WIFI] reset\n[20] [suppressed]\n[30] [ACT] Screen open: Home'
+        session = SimpleNamespace(out=out, log=lambda: text)
+        diagnostic = {'networkEvents': [{'firmwareMs': 20, 'events': [], 'codes': [['status', '3']]}]}
+        path = out / 'diagnostics.json'; path.write_text(json.dumps(diagnostic))
+        lines, count = loop.network_recovery_lines(session, 'settings-stress')
+        self.assertEqual(count, 1)
+        self.assertIn('[20] [INF] [WIFI] station-connected', lines)
+        self.assertEqual(loop.network_recovery_lines(session, 'boot'), (text.splitlines(), 0))
+        diagnostic['networkTraceVersion'] = 2
+        path.write_text(json.dumps(diagnostic))
+        self.assertEqual(loop.network_recovery_lines(session, 'settings-stress')[1], 0)
+        diagnostic['networkEvents'][0]['events'] = ['wifi-ip-ready']
+        path.write_text(json.dumps(diagnostic))
+        self.assertEqual(loop.network_recovery_lines(session, 'settings-stress')[1], 1)
+        fallback = SimpleNamespace(redact=lambda _: '[suppressed]')
+        marker = loop.sanitize_console('[20] [WIFI] Connection poll: elapsed=100ms status=3/CONNECTED rssi=-20', fallback)
+        self.assertEqual(marker, '[20] [INF] [WIFI] station-connected')
+        self.assertEqual(loop.sanitize_console(marker, fallback), marker)
+        self.assertIn('station-connect-begin', loop.sanitize_console(
+            '[20] [WIFI] Network selection/connection requested; private fields omitted', fallback))
+
     def test_app_update_preserves_nvs_and_filesystems(self):
         # The fixture includes arbitrary nonblank NVS, OTA and filesystem bytes.
         old = bytes(range(256)) * 65536
@@ -307,6 +414,26 @@ class RunnerTests(unittest.TestCase):
         classified = loop.telemetry(self.args, session, 'boot', report)
         self.assertIn('emulator reboot hang', classified['reasons'])
         self.assertEqual(classified['failureDomains'], {'firmwarePanic': True, 'emulatorRebootHang': True})
+        session.log = lambda: '[ACT] Exiting activity: BookOrbitAuth\nrst:0xc (emulated boot)\n[ACT] Screen open: Home'
+        classified = loop.telemetry(self.args, session, 'boot', report)
+        self.assertEqual(classified['allowlisted']['requested-auth-exit-restart'], 1)
+        self.assertNotIn('reset-or-panic', classified['reasons'])
+        session.log = lambda: '[ACT] Screen open: BookOrbitAuth\nrst:0xc (emulated boot)\n[BOOT] silentReboot=1 silentTarget=0\n[ACT] Screen open: Home'
+        classified = loop.telemetry(self.args, session, 'boot', report)
+        self.assertEqual(classified['allowlisted']['requested-auth-exit-restart'], 1)
+        self.assertNotIn('reset-or-panic', classified['reasons'])
+        session.log = lambda: '[ACT] Screen open: BookOrbitAuth\nrst:0xc (emulated boot)\n[BOOT] silentReboot=1 silentTarget=3\n[ACT] Screen open: Home'
+        self.assertIn('reset-or-panic', loop.telemetry(self.args, session, 'boot', report)['reasons'])
+        session.log = lambda: '[ACT] Exiting activity: BookOrbitAuth\n[ACT] Screen open: Home\nrst:0xc (emulated boot)'
+        self.assertIn('reset-or-panic', loop.telemetry(self.args, session, 'boot', report)['reasons'])
+        warning = '[ERR] [WIFI] WiFi reset before begin failed; continuing with explicit begin ' + secret
+        session.log = lambda: warning + '\n[INF] [WIFI] station-connected\n[ACT] Screen open: Home'
+        classified = loop.telemetry(self.args, session, 'settings-stress', report)
+        self.assertEqual(classified['allowlisted']['wifi-reset-before-explicit-begin'], 1)
+        self.assertNotIn('error-line', classified['reasons'])
+        self.assertIn('error-line', loop.telemetry(self.args, session, 'boot', report)['reasons'])
+        session.log = lambda: warning + '\n[ACT] Screen open: Home'
+        self.assertIn('wifi-reset-without-recovery', loop.telemetry(self.args, session, 'settings-stress', report)['reasons'])
         for path in report.iterdir():
             self.assertNotIn(secret, path.read_text())
             self.assertNotIn('private.example', path.read_text())

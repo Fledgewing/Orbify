@@ -32,7 +32,11 @@ sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[1]
 BASE = Path.home() / 'booksync-review'
 PIN = '08ab82fc6a74e6dbde3aac9cd118f7191b543261'
-LOCAL_PATCH_SHA256 = '7b9d785bbe4b23b1af3a6d28d41a04b651ab7f3caee3794417b8c40f84132e15'
+LOCAL_PATCHES = (
+    ('eink-qemu-rwdt-reset-fallback.patch', '7b9d785bbe4b23b1af3a6d28d41a04b651ab7f3caee3794417b8c40f84132e15'),
+    ('eink-qemu-wifi-rx-reset.patch', 'fa4cfa4d9d9189784086c84443dc96487c954340ff86d2792e2b58bc0f91986c'),
+)
+LOCAL_PATCH_SHA256 = 'ac90924a3fdef9c0561ca8f63a3ea690201b3dd0318448097129c306655837e7'
 CONFIGURE = ['--target-list=xtensa-softmmu,riscv32-softmmu', '--enable-gcrypt',
              '--enable-slirp', '--enable-sdl', '--enable-png', '--disable-gnutls',
              '--disable-strip', '--disable-user', '--disable-capstone',
@@ -109,13 +113,34 @@ def sanitize_console(line, redactor):
         return 'rst:' + banner[1] + ' (emulated boot)'
     if re.search(r'assert failed:|abort\(\)|stack (?:overflow|smashing)|CORRUPT HEAP|^Backtrace:', line, re.I):
         return prefix + '[ERR] panic'
+    silent = re.search(r'\[BOOT\] (?:Post-GPIO diagnostic: .*?)?silentReboot=([01]) silentTarget=(\d+)', line)
+    if silent:
+        return prefix + '[INF] [BOOT] silentReboot=' + silent[1] + ' silentTarget=' + silent[2]
+    auth = re.search(r'\[BookOrbit\] Auth response: (-?\d+)', line)
+    if auth:
+        return prefix + '[INF] [BookOrbit] Auth response: ' + auth[1]
+    sign_in = re.search(r'Sign-in failed: reason=(wrong-credentials|no-wifi|unreachable|server-reply|bad-reply)(?: http=(-?\d+))?', line)
+    if sign_in:
+        return prefix + '[INF] [BookOrbit] Sign-in failed: reason=' + sign_in[1] + (' http=' + sign_in[2] if sign_in[2] else '')
+    if (re.search(r'\[WIFI\] Connection poll: .*status=3/(?:WL_)?CONNECTED\b', line, re.I)
+            or '[WIFI] station-connected' in line):
+        return prefix + '[INF] [WIFI] station-connected'
+    if ('[WIFI] station-connect-begin' in line or '[WIFI] Connecting to ssid=' in line
+            or '[WIFI] Network selection/connection requested; private fields omitted' in line):
+        return prefix + '[INF] [WIFI] station-connect-begin'
+    if '[WIFI] Connected to ssid=' in line:
+        return prefix + '[INF] [WIFI] station-connected'
+    if '[ACT] Exiting activity: BookOrbitAuth' in line:
+        return prefix + '[INF] [ACT] Exiting activity: BookOrbitAuth'
+    if '[ERR] [WIFI] WiFi reset before begin failed; continuing with explicit begin' in line:
+        return prefix + '[ERR] [WIFI] WiFi reset before begin failed; continuing with explicit begin'
     if '[ERR] [GYR] SDK IMU not found' in line:
         return prefix + '[ERR] [GYR] SDK IMU not found'
     if '[ERR] [OBF]' in line or re.search(r'unreadable|re-enter', line, re.I):
         return prefix + '[ERR] [OBF] Saved credential is unreadable; re-enter it'
     activity = re.search(r'\[ACT\] Screen (paint|open): (\w+)(?: elapsedMs=(\d+))?', line)
     if activity and activity[2] in ('Home', 'Settings', 'ReleaseNotes', 'WifiSelection',
-                                   'BookOrbitCatalogBrowser', 'BookOrbitHomeRefresh', 'FileBrowserAction'):
+                                   'BookOrbitCatalogBrowser', 'BookOrbitHomeRefresh', 'FileBrowserAction', 'BookOrbitAuth', 'BookOrbitSettings', 'TailnetSettings'):
         return prefix + f'[INF] [ACT] Screen {activity[1]}: {activity[2]} elapsedMs={activity[3] or 0}'
     tile = re.search(r'\[HOME\] BookOrbit Home: (sync|catalog) tile at (\d+),(\d+) (\d+)x(\d+)', line)
     if tile:
@@ -140,6 +165,7 @@ class NetworkTrace:
     PATTERNS = (
         ('wifi-no-saved-network', r'No saved network to join in the background'),
         ('wifi-joining', r'Joining saved network'),
+        ('wifi-ip-ready', r'\[WIFI\] Connection poll: .*status=3/(?:WL_)?CONNECTED\b'),
         ('wifi-joined', r'\[WIFI\] Joined '),
         ('wifi-join-failed', r'Could not join|No saved network joined'),
         ('wifi-up-request', r'Wi-Fi up reason='),
@@ -468,7 +494,7 @@ def qemu_shim():
         reader.join(timeout=2)
         diagnostics = {'panics': state.panics, 'resets': state.resets,
                        'emulatorRebootHang': state.reboot_hang, 'rebootDiagnostics': state.hang_diagnostics,
-                       'networkEvents': trace.events}
+                       'networkTraceVersion': 2, 'networkEvents': trace.events}
         watch_path.with_name('diagnostics.json').write_text(json.dumps(diagnostics))
         return 1 if state.reboot_hang else status
     finally:
@@ -478,9 +504,32 @@ def qemu_shim():
 
 
 def emulator_patch_hash(checkout):
-    diff = subprocess.run(['git', 'diff', '--binary', 'HEAD'], cwd=checkout,
+    diff = subprocess.run(['git', 'diff', '--binary', '--no-color', '--no-ext-diff', '--no-textconv',
+                           '--abbrev=10', '--diff-algorithm=myers', '--unified=3',
+                           '--src-prefix=a/', '--dst-prefix=b/', 'HEAD'], cwd=checkout,
                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=True).stdout
     return hashlib.sha256(diff).hexdigest() if diff else None
+
+
+def apply_local_patches(checkout):
+    # Only whole reviewed patches, or their reviewed combination, may be present.
+    known = {None, LOCAL_PATCH_SHA256, *(digest for _, digest in LOCAL_PATCHES)}
+    if emulator_patch_hash(checkout) not in known:
+        raise LoopFailure('emulator has unreviewed tracked changes')
+    patches = []
+    for name, digest in LOCAL_PATCHES:
+        patch = BASE / 'toolchains' / name
+        if not patch.is_file() or hashlib.sha256(patch.read_bytes()).hexdigest() != digest:
+            raise LoopFailure('reviewed local emulator patch missing or digest differs')
+        patches.append(patch)
+    for patch in patches:
+        applied = subprocess.run(['git', 'apply', '--reverse', '--check', str(patch)], cwd=checkout,
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+        if not applied:
+            quiet(['git', 'apply', '--check', patch], cwd=checkout)
+            quiet(['git', 'apply', patch], cwd=checkout)
+    if emulator_patch_hash(checkout) != LOCAL_PATCH_SHA256:
+        raise LoopFailure('combined local emulator patches not verified')
 
 
 def initialize(args):
@@ -490,17 +539,7 @@ def initialize(args):
         quiet(['git', 'checkout', PIN], cwd=checkout)
     if quiet(['git', 'rev-parse', 'HEAD'], cwd=checkout).strip() != PIN:
         raise LoopFailure('emulator commit differs from reviewed pin')
-    patch = BASE / 'toolchains/eink-qemu-rwdt-reset-fallback.patch'
-    if patch.exists():
-        if hashlib.sha256(patch.read_bytes()).hexdigest() != LOCAL_PATCH_SHA256:
-            raise LoopFailure('local emulator patch differs from reviewed digest')
-        if emulator_patch_hash(checkout) is None:
-            quiet(['git', 'apply', '--check', patch], cwd=checkout)
-            quiet(['git', 'apply', patch], cwd=checkout)
-        elif emulator_patch_hash(checkout) != LOCAL_PATCH_SHA256:
-            raise LoopFailure('emulator has unreviewed tracked changes')
-    elif emulator_patch_hash(checkout) is not None:
-        raise LoopFailure('emulator has unreviewed tracked changes')
+    apply_local_patches(checkout)
     build = checkout / 'build'
     build.mkdir(exist_ok=True)
     if not (build / 'build.ninja').exists():
@@ -693,19 +732,90 @@ def progress_points(text):
     return points
 
 
+def auth_exit_intents(session):
+    path = session.out / 'run.jsonl'
+    rows = [json.loads(x) for x in path.read_text().splitlines()] if path.exists() else []
+    rows = [r for r in rows if r.get('type', 'step') == 'step']
+    explicit = 0
+    legacy = 0
+    for i, row in enumerate(rows):
+        if not row.get('ok'):
+            continue
+        if row.get('step') == 'mark' and row.get('name') == 'bookorbit-auth-exit' and i+1 < len(rows):
+            action = rows[i+1]
+            explicit += action.get('step') == 'touch' and action.get('text') == 'touch:33,57' and action.get('ok', False)
+        if (row.get('step') == 'timeout' and row.get('text') == 'timeout:180' and i
+                and rows[i-1].get('step') == 'touch' and rows[i-1].get('text') == 'touch:33,57'
+                and rows[i-1].get('ok')):
+            legacy += 1
+    return explicit or legacy
+
+
+def network_recovery_lines(session, scenario):
+    lines = session.log().splitlines()
+    if scenario != 'settings-stress':
+        return lines, 0
+    path = getattr(session, 'directory', session.out) / 'diagnostics.json'
+    if not path.exists():
+        return lines, 0
+    diagnostics = json.loads(path.read_text())
+    legacy = diagnostics.get('networkTraceVersion', 1) == 1
+    insertions = set()
+    cursor = 0
+    for event in diagnostics.get('networkEvents', []):
+        stamp = event.get('firmwareMs')
+        if stamp is None:
+            continue
+        recovered = ('wifi-ip-ready' in event.get('events', []) or 'wifi-joined' in event.get('events', [])
+                     or (legacy and event.get('codes') == [['status', '3']]))
+        if not recovered:
+            continue
+        # Legacy private traces preserved the numeric WiFi Connection poll status
+        # (3 == WL_CONNECTED) before ingress discarded its prose. Match the
+        # timestamp in chronological order; never invent a join across a reset.
+        for i in range(cursor, len(lines)):
+            if re.match(r'^\[' + str(stamp) + r'\]', lines[i]):
+                if '[WIFI] station-connected' not in lines[i]:
+                    insertions.add(i)
+                cursor = i + 1
+                break
+    result = []
+    for i, line in enumerate(lines):
+        result.append(line)
+        if i in insertions:
+            stamp = re.match(r'^\[(\d+)\]', line)[1]
+            result.append('[' + stamp + '] [INF] [WIFI] station-connected')
+    return result, len(insertions)
+
+
 def telemetry(args, session, scenario, report):
     # Shared with the other worker: never import or invoke its serial/flash paths.
     parser_module = module(args.parser, 'booksync_device_parser')
     parser = parser_module.Parser(scenario if args.control == 'test' else 'boot',
                                   args.min_internal, args.min_block, 60)
-    lines = session.log().splitlines()
+    lines, recovery_evidence = network_recovery_lines(session, scenario)
     boot_banners = ['0x1', '0x5'] if args.device == 'x4pro' else ['0x1']
     requested_restart = False
-    allowed = {'startup-reset': 0, 'missing-modeled-imu': 0, 'requested-network-restart': 0}
+    auth_restart = False
+    auth_screen = False
+    pending_auth_reset = None
+    auth_intents = auth_exit_intents(session) if scenario == 'settings-stress' else 0
+    pending_wifi_reset = 0
+    allowed = {'startup-reset': 0, 'missing-modeled-imu': 0, 'requested-network-restart': 0, 'requested-auth-exit-restart': 0, 'wifi-reset-before-explicit-begin': 0}
     clean = []
     for line in lines:
         if '[ERR] emulator reboot hang' in line:
             parser.errors.add('emulator reboot hang')
+        if pending_wifi_reset and ('[WIFI] station-connect-begin' in line or re.search(r'rst:0x[0-9a-f]+', line, re.I)):
+            parser.errors.add('wifi-reset-without-recovery')
+            pending_wifi_reset = 0
+        if scenario == 'settings-stress' and '[ERR] [WIFI] WiFi reset before begin failed; continuing with explicit begin' in line:
+            pending_wifi_reset += 1
+            clean.append(sanitize_console(line, parser_module))
+            continue
+        if '[WIFI] station-connected' in line and pending_wifi_reset:
+            allowed['wifi-reset-before-explicit-begin'] += pending_wifi_reset
+            pending_wifi_reset = 0
         if '[ERR] authentication-interaction-required' in line:
             parser.errors.add('authentication-interaction-required')
             clean.append('[ERR] authentication-interaction-required')
@@ -718,6 +828,37 @@ def telemetry(args, session, scenario, report):
             continue
         if scenario == 'full-refresh' and 'Home: Full refresh asked for from the sync tile' in line:
             requested_restart = True
+        if pending_auth_reset and '[BOOT] silentReboot=' in line:
+            if '[BOOT] silentReboot=1 silentTarget=0' in line:
+                allowed['requested-auth-exit-restart'] += 1
+            else:
+                parser.feed(pending_auth_reset)
+            pending_auth_reset = None
+        activity = re.search(r'\[ACT\] Screen (?:open|paint): (\w+)', line)
+        if activity:
+            auth_restart = False
+            auth_screen = activity[1] == 'BookOrbitAuth'
+        if '[ACT] Exiting activity: BookOrbitAuth' in line:
+            auth_restart = True
+        if re.search(r'panic|Guru Meditation|watchdog', line, re.I):
+            auth_restart = auth_screen = False
+            if pending_auth_reset:
+                parser.feed(pending_auth_reset)
+                pending_auth_reset = None
+        if banner:
+            if pending_auth_reset:
+                parser.feed(pending_auth_reset)
+                pending_auth_reset = None
+            if banner[1] == '0xc' and (auth_restart or (auth_screen and auth_intents)):
+                allowed['requested-auth-exit-restart'] += 1
+                auth_intents = max(0, auth_intents-1)
+                auth_restart = auth_screen = False
+                continue
+            if banner[1] == '0xc' and auth_screen:
+                pending_auth_reset = line  # require the next boot's silent-Home marker
+                auth_restart = auth_screen = False
+                continue
+            auth_restart = auth_screen = False
         if banner and requested_restart and banner[1] == '0xc':
             requested_restart = False
             allowed['requested-network-restart'] += 1
@@ -726,6 +867,10 @@ def telemetry(args, session, scenario, report):
             allowed['missing-modeled-imu'] += 1
             continue  # x4pro model lacks the firmware's IMU; retained in redacted evidence
         parser.feed(line)
+    if pending_auth_reset:
+        parser.feed(pending_auth_reset)
+    if pending_wifi_reset:
+        parser.errors.add('wifi-reset-without-recovery')
     (report / 'firmware.log').write_text('\n'.join(clean) + '\n')
     (report / 'progress.json').write_text(json.dumps(
         [{'firmwareSeconds': t, 'percent': p} for t, p in progress_points(session.log())], indent=2) + '\n')
@@ -755,7 +900,7 @@ def telemetry(args, session, scenario, report):
     else:
         if not re.search(args.success, session.log()):
             parser.errors.add('terminal-success-missing')
-        if scenario == 'boot':
+        if scenario in ('boot', 'settings-stress'):
             opened = re.findall(r'\[ACT\] Screen (?:open|paint): (\w+)', session.log())
             if not opened or opened[-1] != 'Home':
                 parser.errors.add('home-not-current')
@@ -776,7 +921,7 @@ def telemetry(args, session, scenario, report):
                     last, percent = stamp, value
     result = {'ok': not parser.errors, 'scenario': scenario, 'internalMin': parser.low,
               'internalLargest': parser.block, 'heaps': heaps, 'allowlisted': allowed,
-              'reasons': sorted(parser.errors),
+              'reasons': sorted(parser.errors), 'derivedConnectionMarkers': recovery_evidence,
               'failureDomains': {'firmwarePanic': bool(re.search(r'\[ERR\] (?:firmware )?panic', session.log())),
                                  'emulatorRebootHang': '[ERR] emulator reboot hang' in session.log()}}
     (report / 'result.json').write_text(json.dumps(result, indent=2) + '\n')
@@ -898,7 +1043,34 @@ def screen_tour(args, session):
                     'wait-quiet:2', 'shot:book-detail')
 
 
+def validate_stress_state(args):
+    if not (args.state / args.device / 'test-only').is_file() or args.control != 'ui':
+        raise LoopFailure('settings-stress requires a synthetic test-only UI state')
+    import urllib.parse
+    image = str(args.state / args.device / 'sd.img') + '@@1048576'
+    account = json.loads(quiet(['mtype', '-i', image, '::/.crosspoint/bookorbit.json']))
+    url = urllib.parse.urlparse(account.get('serverUrl', ''))
+    if url.scheme != 'http' or url.hostname != '10.0.2.2':
+        raise LoopFailure('settings-stress is restricted to the local synthetic server')
+
+
+def verify_settings_stress(session, result):
+    records = session.out / 'run.jsonl'
+    rows = [json.loads(x) for x in records.read_text().splitlines()] if records.exists() else []
+    marks = {r.get('name') for r in rows if r.get('step') == 'mark' and r.get('ok')}
+    heaps = {r.get('name') for r in rows if r.get('step') == 'heap' and r.get('ok')}
+    expected = {f'{prefix}-{i}' for prefix in ('no-wifi', 'after-scan', 'connected', 'after-sign-in') for i in range(1,6)}
+    complete = ('settings-stress-complete' in marks and expected <= heaps
+                and result['allowlisted']['requested-auth-exit-restart'] == 5)
+    result['settingsStress'] = {'complete': complete, 'cycleHeapWalks': len(heaps - {'boot'})}
+    if not complete:
+        result['reasons'].append('settings-stress-incomplete')
+        result['ok'] = False
+
+
 def exercise(args, binary, scenario):
+    if scenario == 'settings-stress':
+        validate_stress_state(args)
     wifi_adaptation = provision_emulator_wifi(args) if args.emulator_wifi else None
     adaptation = select_bookorbit_home(args) if args.bookorbit_home else None
     compose(args, binary)
@@ -926,6 +1098,12 @@ def exercise(args, binary, scenario):
                 else:
                     start_full_refresh(args, session)
                 elapsed_guest = wait_refresh(args, session)
+            elif scenario == 'settings-stress':
+                if not (args.state / args.device / 'test-only').is_file():
+                    raise LoopFailure('settings-stress requires a synthetic test-only state')
+                steps = ROOT / 'xteink/test/emu/settings-stress.steps'
+                session.command('do', *steps.read_text().splitlines())
+                session.command('do', 'mark:settings-stress-complete')
             elif scenario == 'screens':
                 if not session.capture:
                     raise LoopFailure('screens requires --test-only-captures and a fresh/test-only baseline')
@@ -954,6 +1132,8 @@ def exercise(args, binary, scenario):
             with contextlib.suppress(Exception):
                 decode_status, frames = decoded_panics(args, state, Path(directory))
             result['diagnostics'] = dict(diagnostics, decodeStatus=decode_status, decodedFrames=frames)
+        if scenario == 'settings-stress':
+            verify_settings_stress(session, result)
         result['wifiAdaptation'] = wifi_adaptation
         result['rtc'] = args.rtc
         result['homeAdaptation'] = adaptation
@@ -1216,11 +1396,14 @@ def main():
         if args.command in ('snapshot', 'restore'):
             args.name, = args.items
             print('PASS ' + snapshot(args)); return 0
+        if (quiet(['git', 'rev-parse', 'HEAD'], cwd=args.emulator).strip() != PIN
+                or emulator_patch_hash(args.emulator) != LOCAL_PATCH_SHA256):
+            raise LoopFailure('reviewed emulator patch set required; run setup')
         if not args.parser.is_file() and args.command != 'interactive':
             raise LoopFailure('tools/device-loop parser required; use --parser until that worker lands')
         scenario = args.items[0] if args.command == 'run' else 'boot'
         binaries = args.items[1:] if args.command == 'run' else args.items
-        if scenario not in ('boot', 'full-refresh', 'upgrade', 'screens'):
+        if scenario not in ('boot', 'full-refresh', 'upgrade', 'screens', 'settings-stress'):
             raise LoopFailure('unknown scenario')
         if len(binaries) != (2 if scenario == 'upgrade' else 1):
             raise LoopFailure('upgrade takes old.bin new.bin; other scenarios take one bin')

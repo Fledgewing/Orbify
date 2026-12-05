@@ -1,0 +1,119 @@
+mark:no-wifi
+repeat:5
+swipe:down:250
+wait-log:Screen (?:paint|open): Settings
+wait-quiet:1
+touch:412,113
+wait-quiet:1
+touch:105,532
+wait-quiet:2
+wait-quiet:1
+touch:33,57
+wait-log:Screen (?:paint|open): Settings
+wait-quiet:1
+touch:412,113
+wait-quiet:1
+touch:105,648
+wait-quiet:2
+wait-quiet:1
+touch:33,57
+wait-log:Screen (?:paint|open): Settings
+wait-quiet:1
+touch:33,57
+wait-log:Screen (?:paint|open): Home
+wait-quiet:1
+heap:no-wifi-{i}
+end
+mark:after-wifi-scan
+repeat:5
+swipe:down:250
+wait-log:Screen (?:paint|open): Settings
+wait-quiet:1
+touch:412,113
+wait-quiet:1
+touch:105,474
+wait-log:Screen open: WifiSelection
+wait:4
+wait-quiet:2
+touch:33,57
+wait-log:Screen (?:paint|open): Settings
+wait-quiet:1
+touch:412,113
+wait-quiet:1
+touch:105,532
+wait-quiet:2
+wait-quiet:1
+touch:33,57
+wait-log:Screen (?:paint|open): Settings
+wait-quiet:1
+touch:33,57
+wait-log:Screen (?:paint|open): Home
+wait-quiet:1
+heap:after-scan-{i}
+end
+mark:wifi-connected
+repeat:5
+swipe:down:250
+wait-log:Screen (?:paint|open): Settings
+wait-quiet:1
+touch:412,113
+wait-quiet:1
+touch:105,474
+wait-log:Screen open: WifiSelection
+wait:4
+wait-quiet:2
+touch:105,175
+wait:15
+wait-quiet:2
+touch:33,57
+wait-log:Screen (?:paint|open): Settings
+wait-quiet:1
+touch:412,113
+wait-quiet:1
+touch:105,532
+wait-quiet:2
+wait-quiet:1
+touch:33,57
+wait-log:Screen (?:paint|open): Settings
+wait-quiet:1
+touch:33,57
+wait-log:Screen (?:paint|open): Home
+wait-quiet:1
+heap:connected-{i}
+end
+mark:after-failed-sign-in
+repeat:5
+swipe:down:250
+wait-log:Screen (?:paint|open): Settings
+wait-quiet:1
+touch:412,113
+wait-quiet:1
+touch:105,532
+wait-quiet:2
+wait-quiet:1
+touch:96,372
+wait:20
+wait-quiet:2
+mark:bookorbit-auth-exit
+touch:33,57
+timeout:180
+wait-log:Screen open: Home
+timeout:60
+wait-quiet:2
+swipe:down:250
+wait-log:Screen (?:paint|open): Settings
+wait-quiet:1
+touch:412,113
+wait-quiet:1
+touch:105,532
+wait-quiet:2
+wait-quiet:1
+touch:33,57
+wait-log:Screen (?:paint|open): Settings
+wait-quiet:1
+touch:33,57
+wait-log:Screen (?:paint|open): Home
+wait-quiet:1
+heap:after-sign-in-{i}
+end
+expect-no-log:Guru Meditation
