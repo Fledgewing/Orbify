@@ -3,7 +3,7 @@
 - Build-942 Full refresh: fit tailnet memory on X4 Pro, X4 Classic and X3 using PSRAM or bounded streaming; retain the radio during memory waits and report the real reason (building; maintainer-requested repair).
 
 Outcomes BookSync plans, in order. A design doc and mockups need the user's approval before an item
-moves to building; when it ships it moves into [`docs/FEATURES.md`](docs/FEATURES.md)
+moves to building, except Kindle's owner-approved 2026-12-03 device-first iteration; when it ships it moves into [`docs/FEATURES.md`](docs/FEATURES.md)
 (AGENTS.md "Features and roadmap"). Items are outcomes only: designs live in
 [`docs/design/`](docs/design/).
 
@@ -12,6 +12,7 @@ CrossInk 2.x only; 1.6 is retired).
 
 | Outcome | Platforms | Status | Design |
 |---|---|---|---|
+| Kindle 0.13: browse, download and read over required on-device Tailscale; PW11/Oasis first, older Paperwhites after validation; no button-only models. | Kindle; Android/X4 Pro/X4/X3 unchanged | building (r1 test bundles; approved derived-credential fallback; device-first iteration; device acceptance pending) | [Kindle design and K2 proof](docs/design/kindle/DESIGN.md) |
 | Full refresh waits for server route and heap, exposes retries/completion, and cached catalog screens reopen promptly. | X4 Pro, X4; Android unchanged; X3 has no bulk mirror | building (maintainer-requested repair of shipped refresh) | [X4-801 repair](docs/design/XTEINK-BUILD-NOTES.md#x4-pro-build-801-refresh-repair) |
 | Withdraw broken releases through a signed Android feed and require reader opening flows before publication. | Android | building (W35 implementation requested) | [release safety](docs/design/release-safety.md) |
 | Caller-verified companion commands and one tested plugin–companion contract, with file operations confined to BookSync data. | Android | building (approved design; caller checks merged) | [security](docs/design/security.md), [contract](android/docs/INTERFACE.md) |
