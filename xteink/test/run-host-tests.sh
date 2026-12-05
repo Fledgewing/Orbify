@@ -23,6 +23,8 @@ fi
 "$out/credential_decode_test"
 
 python3 "$repo/tools/test/test-product-names.py"
+python3 "$here/credentials/wifi_1010_test.py" "$up"
+python3 "$here/credentials/wifi_store_test.py" "$up"
 
 # Exercise the generated simulator clock and its guarded/idempotent package edit.
 python3 - "$repo/xteink/tailnet/sim/sim_package.py" "$out" <<'PY'
