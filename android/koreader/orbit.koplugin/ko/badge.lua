@@ -159,6 +159,7 @@ function Badge.update(s)
     local resumed = Badge.resume_notice
     if resumed then Badge.text_now, Badge.resume_notice = nil, nil end
     local changed = pct ~= Badge.pct or resumed
+        or Badge.widget and Badge.widget.text ~= Badge.long(s,pct)
     Badge.pct = pct
     if not changed and not Badge.expanded and Badge.widget then return end
     if nowT() - (Badge.drawn_at or 0) < Badge.EVERY_S then return end

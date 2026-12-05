@@ -10,7 +10,7 @@ instead of changing a later fresh fixture’s 59-book catalog.
 
 Tested with Android 14 Google APIs ARM64, KOReader v2026.07.1 ARM64, a Pixel Tablet
 AVD adjusted to 1200×1600 at 240 dpi, and the four-column `android-tablet` layout.
-This is emulator acceptance, not a physical M8C timing measurement.
+The release gate now uses M8C geometry (1404×1872, 300 dpi). This is emulator acceptance, not a physical M8C timing measurement.
 
 ```sh
 sdkmanager 'emulator' 'system-images;android-34;google_apis;arm64-v8a'

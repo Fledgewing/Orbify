@@ -18,11 +18,16 @@ class FastCatalogRefresh(
     private val clock: () -> Long = { System.nanoTime() / 1_000_000 },
     private val dataRoom: (Long) -> Boolean = { true },
     private val onWork: (Map<String, Any?>) -> Unit = {},
+    private val memoryRoom: (Long) -> Boolean = { growth ->
+        val runtime = Runtime.getRuntime()
+        runtime.maxMemory() - (runtime.totalMemory() - runtime.freeMemory()) >= growth + 8L * 1024 * 1024
+    },
 ) {
     private val db get() = store.db()
     private val base = "/koreader/plugin/catalog"
     private var generation = 0L
     private var requests = 0L
+    class MemoryPressure : RuntimeException("memory pressure")
     class FetchFailure(val receivedBytes: Long = 0L) : RuntimeException("catalog unavailable")
     private var received = 0L
     private var failures = 0L
@@ -68,11 +73,13 @@ class FastCatalogRefresh(
         phasePaused += (clock() - pausedAt).coerceAtLeast(0)
         work()
         check(!stopped()) { "stopped" }
+        if (!memoryRoom(2L * 1024 * 1024)) throw MemoryPressure()
         plan.limit?.let { check(store.fileBytes() < it) { "storage limit" } }
         check(dataRoom(1)) { "storage limit" }
     }
     private fun ask(path: String): Map<*, *> {
         boundary()
+        if (!memoryRoom(CacheWorker.MAX_BULK_BODY * 8)) throw MemoryPressure()
         requests++
         val body = try { fetch(path) } catch(e:Exception) {
             failures++
@@ -130,7 +137,22 @@ class FastCatalogRefresh(
             BulkCatalog.status(row["readStatus"]), row["addedAt"], row["updatedAt"], generation, id)
     }
     private fun context(row: Map<*, *>) = listOf("seriesId", "seriesName", "seriesIndex").associateWith { row[it] }
-    private fun allBooks(): List<Map<*, *>> = db.query("SELECT item FROM bulk_books WHERE g=? ORDER BY id", generation) { LuaValue.parse(it.bytes(0)!!) as Map<*, *> }
+    // Keyset windows bound decoded memory and the number of writer commits, even on 10k+ libraries.
+    private fun bookCount() = db.query("SELECT count(*) FROM bulk_books WHERE g=?", generation) { it.long(0)!!.toInt() }.single()
+    private fun bookBatches(after: Long = 0, consume: (List<Map<*, *>>, Long) -> Unit) {
+        var cursor = after
+        while (true) {
+            boundary()
+            val bytes = db.query("SELECT coalesce(sum(n),0) FROM (SELECT length(item)+256 AS n FROM bulk_books WHERE g=? AND id>? ORDER BY id LIMIT 100)", generation, cursor) { it.long(0)!! }.single()
+            if (!memoryRoom(bytes * 8)) throw MemoryPressure()
+            val batch = db.query("SELECT item FROM bulk_books WHERE g=? AND id>? ORDER BY id LIMIT 100", generation, cursor) {
+                LuaValue.parse(it.bytes(0)!!) as Map<*, *>
+            }
+            if (batch.isEmpty()) return
+            cursor = (batch.last()["id"] as Number).toLong()
+            consume(batch, cursor)
+        }
+    }
 
     fun run(): String {
         log("bulk: start op=${plan.op}")
@@ -162,6 +184,7 @@ class FastCatalogRefresh(
             phase("secondary series") { secondary() }; tick(99)
             phase("finishing") {
             boundary()
+            work(0, 2)
             store.transaction {
                 if (store.meta("run_op") == "full" || store.meta("full_at") == null) store.setMeta("full_at", stamp())
                 plan.m["lib_version"]?.let { store.setMeta("lib_version", LuaValue.text(it)) }
@@ -170,7 +193,9 @@ class FastCatalogRefresh(
                 // Release old generations only after a complete successful run.
                 for (table in BulkCatalog.tables) db.exec("DELETE FROM $table WHERE g<>?", generation)
             }
+            work(1, 2)
             store.retireLegacyCatalog()
+            work(2, 2)
             }
             // Resume/incremental work may skip completed stages; it cannot train a full-run ETA.
             if(plan.op=="full") store.transaction {
@@ -182,8 +207,8 @@ class FastCatalogRefresh(
             return outcome
         } catch (e: Exception) {
             set("pct", percent)
-            log("bulk: paused (${e.message?.takeIf { it in setOf("stopped", "storage limit") } ?: "incomplete coverage"}); published generation retained")
-            outcome = if (stopped()) "stopped" else if (e.message == "storage limit") "storage limit" else if(e is FetchFailure) "unreachable" else "incomplete coverage"
+            log("bulk: paused (${e.message?.takeIf { it in setOf("stopped", "storage limit", "memory pressure") } ?: "incomplete coverage"}); published generation retained")
+            outcome = if (stopped()) "stopped" else if (e.message == "storage limit") "storage limit" else if(e is MemoryPressure) "memory pressure" else if(e is FetchFailure) "unreachable" else "incomplete coverage"
             return outcome
         } finally {
             log("bulk: finish result=$outcome requests=$requests bytes=$received failures=$failures elapsedMs=${clock()-start} databaseBytes=${store.fileBytes()}")
@@ -193,6 +218,7 @@ class FastCatalogRefresh(
         if (meta("manifest_done") != null) return
         var cursor = meta("cursor")
         var restarted = false
+        var saved = bookCount()
         while (true) {
             val query = linkedMapOf("size" to "200")
             val detailQuery = plan.detailTemplate?.let { MirrorLogic.parseQuery(MirrorLogic.splitPath(it).second) }.orEmpty()
@@ -206,7 +232,7 @@ class FastCatalogRefresh(
                     for (table in BulkCatalog.tables) db.exec("DELETE FROM $table WHERE g=?", generation)
                     set("cursor", null)
                 }
-                cursor = null; continue
+                cursor = null; saved = 0; continue
             }
             val next = body["nextCursor"] as? String
             val more = body["hasNext"] == true
@@ -225,6 +251,8 @@ class FastCatalogRefresh(
                 set("cursor", next)
                 if (!more) set("manifest_done", true)
             }
+            saved += items(body).size
+            work(saved, if (more) null else saved)
             if (!more) return
             cursor = next
         }
@@ -245,6 +273,7 @@ class FastCatalogRefresh(
                     rows.forEachIndexed { i, row -> consume(row, (page-1)*100+i) }
                     mark(request, g); set("total:$tag", total)
                 }
+                work(completedUnits + rows.size, null)
             }
             page++
         } while ((page-1)*100 < total)
@@ -270,7 +299,11 @@ class FastCatalogRefresh(
             store.transaction { db.exec("INSERT OR REPLACE INTO bulk_replies VALUES (?,?,?)", generation, CacheStore.u(request), LuaValue.encode(body)); mark(request) }
         }
     }
-    private fun entries(section: String) = db.query("SELECT item FROM bulk_sections WHERE g=? AND section=? ORDER BY pos", generation, section) { LuaValue.parse(it.bytes(0)!!) as Map<*, *> }
+    private fun entries(section: String, g: Long = generation): List<Map<*, *>> {
+        val bytes = db.query("SELECT coalesce(sum(length(item)+256),0) FROM bulk_sections WHERE g=? AND section=?", g, section) { it.long(0)!! }.single()
+        if (!memoryRoom(bytes * 8)) throw MemoryPressure()
+        return db.query("SELECT item FROM bulk_sections WHERE g=? AND section=? ORDER BY pos", g, section) { LuaValue.parse(it.bytes(0)!!) as Map<*, *> }
+    }
     private fun scopes() {
         for ((section, selector) in listOf("libraries" to "libraryId", "collections" to "collectionId", "smart-scopes" to "smartScopeId"))
             for (entry in entries(section)) {
@@ -302,8 +335,10 @@ class FastCatalogRefresh(
         source("recently_read", "desc", "finished")
     }
     private fun hydrate() {
-        val missing = db.query("SELECT id FROM bulk_books WHERE g=? AND status IS NULL ORDER BY id", generation) { it.long(0)!! }
-        for (ids in missing.chunked(100)) {
+        while (true) {
+            boundary()
+            val ids = db.query("SELECT id FROM bulk_books WHERE g=? AND status IS NULL ORDER BY id LIMIT 100", generation) { it.long(0)!! }
+            if (ids.isEmpty()) return
             val request = path("$base/books", mapOf("ids" to ids.joinToString(","), "size" to "100"))
             val body = ask(request)
             store.transaction {
@@ -311,6 +346,7 @@ class FastCatalogRefresh(
                 // Missing IDs are explicitly inaccessible/deleted, never endlessly retried.
                 for (id in ids) db.exec("DELETE FROM bulk_books WHERE g=? AND id=? AND status IS NULL", generation, id)
             }
+            work(completedUnits + ids.size, null)
         }
     }
     private fun ordering() {
@@ -322,44 +358,53 @@ class FastCatalogRefresh(
     private fun derive() {
         if (meta("derived") != null) return
         val series = entries("series")
-        val books = allBooks()
-        for ((index, book) in books.withIndex()) {
-            boundary()
-            work(index, books.size)
-            val id = (book["id"] as Number).toLong()
-            val name = book["seriesName"] as? String ?: continue
-            val sid = book["seriesId"]?.toString()
-            check(dataRoom(LuaValue.encode(context(book)).size * 4L + 16384)) { "storage limit" }
-            val matching = if (sid != null) series.filter { it["seriesId"].toString() == sid } else series.filter { it["title"] == name }
+        val byId = series.groupBy { it["seriesId"].toString() }
+        val byName = series.groupBy { it["title"] }
+        val total = bookCount()
+        val cursor = meta("derive_cursor")?.toLongOrNull() ?: 0L
+        var count = db.query("SELECT count(*) FROM bulk_books WHERE g=? AND id<=?", generation, cursor) { it.long(0)!!.toInt() }.single()
+        work(count, total * 2)
+        bookBatches(cursor) { batch, last ->
+            check(dataRoom(batch.sumOf { LuaValue.encode(context(it)).size.toLong() } * 4 + 16384)) { "storage limit" }
             store.transaction {
-                val c = context(book)
-                member("series", name.trim().lowercase(), id, c)
-                if (matching.size == 1) {
-                    val sid = matching.single()["seriesId"].toString()
-                    member("seriesId", sid, id, c); member("primarySeriesId", sid, id, c)
+                for (book in batch) {
+                    val id = (book["id"] as Number).toLong()
+                    val name = book["seriesName"] as? String ?: continue
+                    val sid = book["seriesId"]?.toString()
+                    val matching = if (sid != null) byId[sid].orEmpty() else byName[name].orEmpty()
+                    val c = context(book)
+                    member("series", name.trim().lowercase(), id, c)
+                    if (matching.size == 1) {
+                        val matched = matching.single()["seriesId"].toString()
+                        member("seriesId", matched, id, c); member("primarySeriesId", matched, id, c)
+                    }
                 }
+                set("derive_cursor", last)
             }
+            count += batch.size
+            work(count, total * 2)
         }
-        work(books.size, books.size)
+        work(total, total * 2)
         set("derived", true)
     }
     private fun publishBase() {
         if (meta("base_published") != null) return
-        boundary()
-        val searches=allBooks().map { it["id"] to CacheStore.searchText(it) }
-        val heads=old?.let { prior -> db.query("SELECT coalesce(sum(length(head)),0) FROM bulk_heads WHERE g=?",prior) {it.long(0)!!}.first() } ?: 0L
-        check(dataRoom(searches.sumOf {it.second.toByteArray(Charsets.UTF_8).size.toLong()}*2+heads+16384)) { "storage limit" }
-        // Prepare generation-independent search rows in bounded commits. Published
-        // catalog reads still select bulk_active until the atomic pointer flip below.
-        for (batch in searches.chunked(100)) {
-            boundary()
+        val total = bookCount()
+        var count = 0
+        // No whole-catalog map or search-text copy. Committed batches are idempotent on resume.
+        bookBatches { batch, _ ->
+            val searches = batch.map { it["id"] to CacheStore.searchText(it) }
+            check(dataRoom(searches.sumOf { it.second.toByteArray(Charsets.UTF_8).size.toLong() } * 2 + 16384)) { "storage limit" }
             store.transaction {
-                for ((id, text) in batch) {
+                for ((id, text) in searches) {
                     db.exec("INSERT OR IGNORE INTO books(id) VALUES (?)", id)
                     db.exec("UPDATE books SET search=? WHERE id=?", text, id)
                 }
             }
+            count += batch.size
+            work(total + count, total * 2)
         }
+        boundary()
         store.transaction {
             // Previously fetched detail-only fields survive until observed metadata changes.
             db.exec("UPDATE books SET detail=NULL,detail_at=NULL WHERE id IN (SELECT n.id FROM bulk_books n JOIN bulk_books o ON o.id=n.id WHERE n.g=? AND o.g=? AND (n.manifest<>o.manifest OR n.updated<>o.updated))", generation, old ?: 0L)
@@ -386,26 +431,38 @@ class FastCatalogRefresh(
             store.setMeta("bulk_active", generation); store.setMeta("bulk_at", stamp()); set("base_published", true)
         }
     }
-    private fun seriesNames(prior: Long?) {
+    private fun seriesNames(prior: Long?, previousSeries: List<Map<*, *>>) {
+        val previousByName = previousSeries.groupBy { it["title"]?.toString()?.trim()?.lowercase() }
         val groups = entries("series").groupBy { it["title"]?.toString()?.trim()?.lowercase() }
+        val writes = arrayListOf<() -> Unit>()
+        fun flush() {
+            if (writes.isNotEmpty()) {
+                store.transaction { writes.forEach { it() } }
+                writes.clear()
+            }
+        }
+        fun enqueue(write: () -> Unit) { writes.add(write); if (writes.size == 100) flush() }
         val offset = completedUnits
         for ((index, group) in groups.entries.withIndex()) {
-            boundary()
-            work(offset + index, offset + groups.size)
+            if (index % 100 == 0) {
+                flush(); boundary()
+                work(offset + index, offset + groups.size)
+            }
             val (name, rows) = group
             if (name == null) continue
             val series = rows.mapNotNull { it["seriesId"]?.toString() }.distinct()
             val ambiguous = series.size != 1
             val tag = "secondary-name:$name"
             val changed = prior == null || db.query("SELECT 1 FROM bulk_members m LEFT JOIN bulk_books o ON o.g=? AND o.id=m.id LEFT JOIN bulk_books n ON n.g=? AND n.id=m.id WHERE m.g IN (?,?) AND m.kind='series' AND m.value=? AND (o.id IS NULL OR n.id IS NULL OR n.manifest<>o.manifest OR coalesce(n.updated,'')<>coalesce(o.updated,'')) LIMIT 1", prior, generation, prior, generation, CacheStore.u(name)) { 1 }.isNotEmpty()
-            val oldSeries = prior?.let { g -> db.query("SELECT item FROM bulk_sections WHERE g=? AND section='series'",g) { LuaValue.parse(it.bytes(0)!!) as Map<*,*> }.filter { it["title"]?.toString()?.trim()?.lowercase()==name }.mapNotNull { it["seriesId"]?.toString() }.toSet() }
+            val oldSeries = if(prior==null) null else previousByName[name].orEmpty().mapNotNull { it["seriesId"]?.toString() }.toSet()
             if (ambiguous && prior != null && !changed && oldSeries == series.toSet() && done(tag,prior)) {
-                store.transaction {
+                enqueue {
                     db.exec("DELETE FROM bulk_members WHERE g=? AND kind='series' AND value=?",generation,CacheStore.u(name))
                     db.exec("INSERT INTO bulk_members SELECT ?,'series',value,id,context,ix1,ix2,ix FROM bulk_members WHERE g=? AND kind='series' AND value=?",generation,prior,CacheStore.u(name))
                     mark(tag)
                 }
             } else if (ambiguous) {
+                flush()
                 pages("$base/books",mapOf("series" to name,"sort" to "series","order" to "asc"),tag,-generation) {row,_->
                     member("series",name,(row["id"] as Number).toLong(),context(row),-generation)
                 }
@@ -421,27 +478,30 @@ class FastCatalogRefresh(
             } else {
                 // Rebuild even when the ID feed was reused: the copied contextual
                 // membership must replace the primary row made by derive().
-                store.transaction {
+                enqueue {
                     db.exec("DELETE FROM bulk_members WHERE g=? AND kind='series' AND value=?",generation,CacheStore.u(name))
                     for (sid in series) db.exec("INSERT OR REPLACE INTO bulk_members SELECT ?,'series',?,id,context,ix1,ix2,ix FROM bulk_members WHERE g=? AND kind='seriesId' AND value=?",generation,CacheStore.u(name),generation,sid)
                 }
             }
         }
+        flush()
     }
 
     private fun secondary() {
         val prior = meta("previous")?.toLongOrNull()
         val series = entries("series")
+        val previousSeries = prior?.let { entries("series", it) }.orEmpty()
+        val previousById = previousSeries.associateBy { it["seriesId"].toString() }
+        val currentByName = series.groupBy { it["title"]?.toString()?.trim()?.lowercase() }
         val total = series.size + series.map { it["title"]?.toString()?.trim()?.lowercase() }.distinct().size
         for ((index, entry) in series.withIndex()) {
-            boundary()
-            work(index, total)
+            if (index % 100 == 0) { boundary(); work(index, total) }
             val sid = entry["seriesId"]?.toString() ?: continue
             val count = (entry["count"] as? Number)?.toLong() ?: 0L
             val primary = db.query("SELECT count(*) FROM bulk_members WHERE g=? AND kind='primarySeriesId' AND value=?", generation, sid) { it.long(0)!! }.first()
             if (primary == count) continue
             val known = db.query("SELECT count(*) FROM bulk_books b WHERE g=? AND id IN (SELECT id FROM bulk_members WHERE g=? AND kind='seriesId' AND value=?)", generation, generation, sid) { it.long(0)!! }.first()
-            val previous = prior?.let { g -> db.query("SELECT item FROM bulk_sections WHERE g=? AND section='series'", g) { LuaValue.parse(it.bytes(0)!!) as Map<*, *> }.find { it["seriesId"].toString() == sid } }
+            val previous = previousById[sid]
             val changed = prior == null || db.query("SELECT 1 FROM bulk_members m LEFT JOIN bulk_books o ON o.g=? AND o.id=m.id LEFT JOIN bulk_books n ON n.g=? AND n.id=m.id WHERE m.g IN (?,?) AND m.kind='seriesId' AND m.value=? AND (o.id IS NULL OR n.id IS NULL OR n.manifest<>o.manifest OR coalesce(n.updated,'')<>coalesce(o.updated,'')) LIMIT 1", prior, generation, prior, generation, sid) { 1 }.isNotEmpty()
             if (known == count && (previous == null || (!changed && previous["count"] == entry["count"]))) continue
             val tag = "secondary:$sid"
@@ -457,14 +517,14 @@ class FastCatalogRefresh(
                 // A name route is the union of distinct IDs, never a merge of server series identities.
                 val name = entry["title"]?.toString()?.trim()?.lowercase()
                 if (name != null) {
-                    val matching = entries("series").filter { it["title"]?.toString()?.trim()?.lowercase() == name }.mapNotNull { it["seriesId"]?.toString() }
+                    val matching = currentByName[name].orEmpty().mapNotNull { it["seriesId"]?.toString() }
                     db.exec("DELETE FROM bulk_members WHERE g=? AND kind='series' AND value=?", generation, CacheStore.u(name))
                     for (id in matching.sorted()) db.exec("INSERT OR REPLACE INTO bulk_members SELECT ?,'series',?,id,context,ix1,ix2,ix FROM bulk_members WHERE g=? AND kind='seriesId' AND value=?", generation, CacheStore.u(name), generation, id)
                 }
             }
         }
         work(series.size, total)
-        seriesNames(prior)
+        seriesNames(prior, previousSeries)
         work(total, total)
     }
 }

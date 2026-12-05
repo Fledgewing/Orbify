@@ -108,6 +108,17 @@ return function(here, test, ok, eq, audit)
         end
         error("missing reader row "..text)
     end
+    test("reader menus default to BookSync and preserve an explicit opt-out",function()
+        local W,E=world();local ui=W.ui
+        E.Library.restoreReaderMenus(ui);E.S.clean_menus=nil
+        E.Library.installReaderMenus(ui)
+        ui.menu:onTapShowMenu()
+        ok(E.ReaderPanel.sheet,"unset preference must open BookSync reading menu")
+        eq(E.ReaderPanel.sheet.screen,"reader-top-panel")
+        E.ReaderPanel.close();E.Library.setReaderMenus(ui,false)
+        ui.menu:onTapShowMenu()
+        eq(E.ReaderPanel.sheet,nil);ok(W.stock_taps)
+    end)
     test("bottom activation stays tap-only with native menus too",function()
         local W,E=world();local ui=W.ui
         ui.config.activation_menu="swipe";ui.menu.activation_menu="swipe"

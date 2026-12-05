@@ -57,7 +57,9 @@ object OLog {
     }
 
     fun w(msg: String, e: Throwable? = null) {
-        Log.w(TAG, msg, e)
+        // Transport/storage exceptions may include credentials, URLs or private paths.
+        // Keep the failure type; Android must never format the raw throwable/cause.
+        Log.w(TAG, msg + (e?.let { " (${it.javaClass.simpleName})" } ?: ""))
     }
 
     /** Extra detail, only with Settings › Debug log on. */

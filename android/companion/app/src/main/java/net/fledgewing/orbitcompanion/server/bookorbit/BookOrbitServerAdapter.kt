@@ -299,7 +299,7 @@ internal class BookOrbitServerAdapter(private val credentials: ServerCredentials
         val saved=credentials.login("sync")?.takeIf { it.owner()==owner }?.let { login("sync") }
         val c=saved?.let { CacheWorker.Creds(it.server,it.user,it.secret) }
             ?: legacyAccount()?.takeIf { it.owner==owner }?.credentials ?: throw ServerFailure("canceled")
-        catalogJob(c,owner,action,manual,done)
+        catalogJob(c,owner,action,manual) { result,error -> done(result?.let(CatalogPlan::wireStatus),error) }
     }
     override fun acquireCoverReference(reference: String, refresh: Boolean, owner: String, done: (Map<String, Any?>?, String?) -> Unit) {
         require(reference.length in 1..4096)

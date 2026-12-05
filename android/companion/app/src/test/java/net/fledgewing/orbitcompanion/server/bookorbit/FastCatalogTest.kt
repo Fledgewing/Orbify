@@ -59,6 +59,132 @@ class FastCatalogTest {
     private fun run(store: CacheStore, op: String = "full", request: (String) -> Map<*, *> = ::reply, progress: (Int)->Unit = {}) =
         FastCatalogRefresh(store, plan(op), request, {}, {false}, {1000}, progress, { println(it) }).run()
 
+    @Test fun memoryPressurePausesBeforeAnotherFetchAndResumesTheCommittedManifest() {
+        val root=Files.createTempDirectory("bulk-memory-pressure").toFile()
+        var room=true
+        val paths=arrayListOf<String>()
+        try {
+            CacheStore(root,{},::JdbcSql).use { store ->
+                fun execute(op:String) = FastCatalogRefresh(store,plan(op),{ paths.add(it);reply(it) },{},{false},{1000},{},{},
+                    memoryRoom={room},onWork={ if(it["phase"]=="Manifest" && (it["phase_done"] as Int)>0) room=false }).run()
+                assertEquals("memory pressure",execute("full"))
+                assertEquals(1,paths.size)
+                assertNotNull(store.meta("bulk_stage_manifest_done"))
+                assertNull(store.meta("bulk_active"))
+                room=true
+                assertEquals("finished",execute("resume"))
+                assertEquals(1,paths.count { "/manifest" in it })
+            }
+        } finally { root.deleteRecursively() }
+    }
+
+    @Test fun failedStatusPublicationCannotReportACompletedRefresh() {
+        val root=Files.createTempDirectory("bulk-status-failure").toFile()
+        File(root,"mirror/status.lua").mkdirs() // a deterministic rename failure
+        var requests=0
+        val worker=CacheWorker(root,{ _,_,_,_ -> requests++; error("must not fetch") },log={},openSql=::JdbcSql)
+        try {
+            try {
+                worker.run(plan(),CacheWorker.Creds("https://books.example/api/v1","reader","fixture"))
+                fail("unpublished progress must fail admission")
+            } catch(e:IllegalStateException) { assertEquals("catalog status publication failed",e.message) }
+            assertEquals(0,requests)
+            assertNull(worker.store.meta("bulk_active"))
+        } finally { worker.store.close();root.deleteRecursively() }
+    }
+
+    @Test fun secondaryPublicationDoesNotRescanTheOldSeriesCatalogPerGroup() {
+        val root=Files.createTempDirectory("bulk-series-scans").toFile()
+        var scans=0
+        try {
+            CacheStore(root, {}, { file ->
+                val jdbc=JdbcSql(file)
+                object:Sql by jdbc {
+                    override fun <T> query(sql:String,vararg args:Any?,row:(Sql.Row)->T):List<T> {
+                        if(sql.startsWith("SELECT item FROM bulk_sections") && sql.contains("section='series'")) scans++
+                        return jdbc.query(sql,*args,row=row)
+                    }
+                }
+            }).use { store ->
+                assertEquals("finished",run(store))
+                assertEquals("finished",run(store))
+                assertTrue("$scans whole old-series scans", scans<=1)
+            }
+        } finally { root.deleteRecursively() }
+    }
+
+    @Test fun noticeExposesCommittedWorkAndFinishingInsteadOfAnUnchangingPercent() {
+        assertTrue(CatalogPlan.display(mapOf("phase" to "Manifest", "phase_done" to 200L, "pct" to 0L)).contains("200 books saved"))
+        assertTrue(CatalogPlan.display(mapOf("phase" to "Finishing", "pct" to 99L)).contains("Finishing"))
+    }
+
+    @Test fun tenThousandBooksIndexAndPublishInBoundedBatches() {
+        val root = Files.createTempDirectory("bulk-bounded").toFile()
+        val n = 10020
+        var phase = ""
+        var stopped = false
+        var interrupt = true
+        var commits = 0
+        var secondaryCommits = 0
+        var secondaryChecks = 0
+        var checks = 0
+        var largestWindow = 0
+        val states = arrayListOf<Map<String, Any?>>()
+        try {
+            CacheStore(root, {}, { file ->
+                val jdbc = JdbcSql(file)
+                object : Sql by jdbc {
+                    override fun <T> query(sql: String, vararg args: Any?, row: (Sql.Row) -> T): List<T> {
+                        val result = jdbc.query(sql, *args, row = row)
+                        if (sql.startsWith("SELECT item FROM bulk_books")) largestWindow = maxOf(largestWindow, result.size)
+                        return result
+                    }
+                    override fun <T> transaction(block: () -> T): T {
+                        if (phase == "Local indexing/publication") commits++
+                        if (phase == "Secondary series") secondaryCommits++
+                        return jdbc.transaction(block)
+                    }
+                }
+            }).use { store ->
+                fun book(id: Int) = mapOf("id" to id.toLong(), "title" to "Book $id", "seriesName" to "Series $id", "seriesId" to id.toLong(),
+                    "seriesIndex" to id.toString(), "readStatus" to "unread", "authors" to listOf("Author $id"), "formats" to listOf("epub"))
+                fun execute(op: String) = FastCatalogRefresh(store, plan(op), { request ->
+                    val (path, encoded) = MirrorLogic.splitPath(request)
+                    val q = MirrorLogic.parseQuery(encoded)
+                    val size = q["size"]?.toInt() ?: 100
+                    val start = q["cursor"]?.toInt() ?: (((q["page"]?.toInt() ?: 1)-1)*size)
+                    val end = minOf(n, start+size)
+                    when {
+                        path.endsWith("/manifest") -> mapOf("items" to (start+1..end).map(::book), "hasNext" to (end<n), "nextCursor" to if(end<n) end.toString() else null)
+                        path.endsWith("/sections/series") -> mapOf("items" to (start+1..end).map { id -> mapOf("id" to "series:$id", "seriesId" to id.toLong(), "title" to "Series $id", "count" to 1L) }, "total" to n.toLong())
+                        path.endsWith("/books") -> {
+                            val selected = if(q["readStatus"] != null) emptyList() else (start+1..end).map(::book)
+                            mapOf("items" to selected, "total" to if(q["readStatus"] != null) 0L else n.toLong())
+                        }
+                        else -> mapOf("items" to emptyList<Any>(), "total" to 0L)
+                    }
+                }, {}, { stopped }, { 1000 }, {}, {}, dataRoom = { if(phase=="Local indexing/publication") checks++; if(phase=="Secondary series") secondaryChecks++; true }, onWork = {
+                    phase = it["phase"].toString(); states.add(it)
+                    if(interrupt && phase=="Local indexing/publication" && it["phase_done"]==100) { stopped=true; interrupt=false }
+                }).run()
+                assertEquals("stopped", execute("full"))
+                assertEquals("100", store.meta("bulk_stage_derive_cursor"))
+                assertNull(store.meta("bulk_active"))
+                stopped=false
+                val result=execute("resume")
+                assertEquals("finished", result)
+                assertEquals(n.toLong(), store.db().query("SELECT count(*) FROM books") { it.long(0) }.single())
+                assertTrue("decoded book window $largestWindow exceeds 100", largestWindow <= 100)
+                assertTrue("$commits commits: indexing must batch rows", commits < 500)
+                assertTrue("$checks storage checks: never per book", checks < 500)
+                assertTrue("$secondaryCommits series commits: never per book", secondaryCommits < 500)
+                assertTrue("$secondaryChecks series storage checks: never per book", secondaryChecks < 500)
+                assertTrue("manifest must publish committed row progress", states.any { it["phase"]=="Manifest" && (it["phase_done"] as Int)>0 })
+                assertTrue("finishing must report completed work", states.any { it["phase"]=="Finishing" && (it["phase_done"] as Int)>0 })
+            }
+        } finally { root.deleteRecursively() }
+    }
+
     @Test fun measuredStageEstimateExcludesReadingPauseAndDoesNotEstimateWholeRunFromPercent() {
         val root = Files.createTempDirectory("bulk-stage-throughput").toFile()
         var clock = 0L
@@ -70,7 +196,7 @@ class FastCatalogTest {
                     clock = { clock.also { clock += 500 } }, onWork = stages::add)
                 assertEquals("finished", executor.run())
                 val local = stages.filter { it["phase"] == "Local indexing/publication" && it["phase_total"] != null }
-                assertTrue(local.size >= books.size)
+                assertTrue(local.size >= 2)
                 val measured = local.first { (it["phase_done"] as Int) >= 3 && it["phase_eta_s"] != null }
                 assertTrue("reading time must not inflate throughput ETA", (measured["phase_eta_s"] as Long) < 60)
                 assertNull(local.first()["phase_eta_s"])
@@ -130,8 +256,9 @@ class FastCatalogTest {
             assertEquals("finished", worker.run(plan(), CacheWorker.Creds("https://books.example/api/v1", "reader", "key")))
             assertTrue(requests > 0)
             assertTrue(labels.last().startsWith("Full refresh done at "))
-            assertEquals(state()["notice_label"],labels.last())
-            assertTrue(labels.none { it.contains("indexing") || it.contains("series") || it.contains(" of ") })
+            assertEquals(labels.last(),LuaValue.utf8(state()["notice_label"] as String))
+            assertTrue(labels.any { it.contains("Finishing") })
+            assertTrue(labels.none { it.contains("indexing/publication") })
             assertNull(state()["eta_s"])
             assertEquals("Finishing", state()["phase"])
             assertEquals(0L, progress.first())

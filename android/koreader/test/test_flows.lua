@@ -3857,6 +3857,19 @@ test("library ready model: real SQLite reads stay bounded and batch once", funct
     ok(success,err)
 end)
 
+test("refresh badge redraws changed work at the same percent",function()
+    local b=RE.Badge
+    local saved={draw=b.draw,widget=b.widget,running=b.running,status=b.status,pct=b.pct,at=b.drawn_at}
+    local draws=0
+    b.draw=function() draws=draws+1 end
+    b.widget={text="Full refresh · Listing books · 200 books saved · 0%"}
+    b.running=true;b.pct=0;b.expanded=nil;b.drawn_at=W.clock-4
+    b.status={pct=0,notice_label=b.widget.text}
+    b.update({pct=0,notice_label="Full refresh · Listing books · 400 books saved · 0%"})
+    eq(draws,1,"durable row progress must redraw even before percent changes")
+    b.draw,b.widget,b.running,b.status,b.pct,b.drawn_at=saved.draw,saved.widget,saved.running,saved.status,saved.pct,saved.at
+end)
+
 dofile(here .. "/settings_flows.lua")(test,eq,ok,RE,W,Widget)
 
 dofile(here .. "/home_host_flows.lua")(test,eq,ok,RE,W,Widget)

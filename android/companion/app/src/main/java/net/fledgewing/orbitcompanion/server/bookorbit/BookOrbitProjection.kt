@@ -138,7 +138,7 @@ internal class BookOrbitProjection(private val store: CacheStore, private val cl
         if (op == "connector.root") return connectorRoot(owner)
         if (op == "connector.home") return connectorHome(owner,a)
         if (op == "connector.catalog") return connectorCatalog(owner,a)
-        if (op == "catalog.state") return CatalogPlan.status(store)
+        if (op == "catalog.state") return CatalogPlan.wireStatus(CatalogPlan.status(store))
         if (op == "reader") {
             val path = a["path"] as? String ?: return empty(false)
             val entry = BookOrbitLibrary.localEntries(store, owner)?.firstOrNull { it["path"] == path }
