@@ -256,13 +256,13 @@ bool Catalog::pages(const std::string& endpoint,const std::string& q,const std::
     stats.stepDone=pos;stats.stepTotal=total;tick(shown);
     if(endpoint!="/books") {
       metadataWorkDone+=items.size()*(endpoint=="/sections/series"?2:1);
-      tick(4+std::min<uint64_t>(12,metadataWorkDone*13/std::max<uint64_t>(1,metadataWorkTotal)));
+      tick(5+std::min<uint64_t>(12,metadataWorkDone*13/std::max<uint64_t>(1,metadataWorkTotal)));
     } else if(sourcePhase) {
       // Two units per returned row, plus one for first hydration or the
       // persisted-row reread performed by a read-state list. Both cost about
       // 1.5 times a rank row after buffered IO; count only durable pages.
       sourceWorkDone+=(2+(key.compare(0,7,"status:")==0))*items.size()+(hydratedIds.size()-hydratedBefore);
-      tick(17+std::min<uint64_t>(54,sourceWorkDone*55/std::max<uint64_t>(1,sourceWorkTotal)));
+      tick(18+std::min<uint64_t>(53,sourceWorkDone*54/std::max<uint64_t>(1,sourceWorkTotal)));
     }
     if(page*pageSize>=total && body["hasNext"]!=true){++stats.listsDone;tick(shown);return true;}
   }
@@ -297,14 +297,14 @@ bool Catalog::manifest() {
   stats.stepTotal=checkpoint["total"]|uint64_t(0);
   if(!stats.stepTotal){JsonDocument count(arena);if(!ask(BASE+"/books?size=1&page=1",count))return false;stats.stepTotal=count["total"]|uint64_t(0);}
   stats.rows=stats.booksSaved=stats.stepDone=ids.size();
-  if(cursor.complete){tick(3);return true;}
+  if(cursor.complete){tick(4);return true;}
   while(!cursor.complete) {
     JsonDocument page(arena);
     if(!ask(BASE+"/manifest?size=200"+(cursor.cursor.empty()?"":"&cursor="+encode(cursor.cursor)),page))return false;
     // Discovery has begun; retaining 0 until the whole manifest commits hides
     // slow SD work. One percent is a phase marker, not a guessed book total.
     if(page["total"].is<uint64_t>())stats.stepTotal=page["total"].as<uint64_t>();
-    tick(stats.stepTotal?std::min<uint64_t>(2,ids.size()*3/stats.stepTotal):1);
+    tick(stats.stepTotal?std::min<uint64_t>(3,ids.size()*4/stats.stepTotal):1);
     Batch batch(fs);if(!batch.ready)return false;
     const std::string next=page["nextCursor"]|"";
     const auto requestCursor=cursor.cursor;
@@ -355,9 +355,9 @@ bool Catalog::manifest() {
     checkpoint["cursor"]=cursor.cursor;checkpoint["complete"]=cursor.complete;checkpoint["restarts"]=cursor.restarts;
     if(checkpoint.overflowed())return memoryFailure();
     if(!save(root()+"manifest.state",checkpoint.as<JsonVariantConst>())||!batch.commit())return false;
-    stats.rows=stats.booksSaved=stats.stepDone=ids.size();tick(stats.stepTotal?std::min<uint64_t>(2,ids.size()*3/stats.stepTotal):1);
+    stats.rows=stats.booksSaved=stats.stepDone=ids.size();tick(stats.stepTotal?std::min<uint64_t>(3,ids.size()*4/stats.stepTotal):1);
   }
-  stats.phase=Stats::ManifestIndex;stats.rows=stats.booksSaved=stats.stepDone=ids.size();stats.stepTotal=ids.size();tick(3);
+  stats.phase=Stats::ManifestIndex;stats.rows=stats.booksSaved=stats.stepDone=ids.size();stats.stepTotal=ids.size();tick(4);
   return true;
 }
 bool Catalog::rich(JsonObjectConst row, bool freshState) {
@@ -404,10 +404,10 @@ bool Catalog::metadata() {
       }
     }
     if(!cached&&!save(path,doc.as<JsonVariantConst>()))return false;
-    ++stats.listsDone;tick(3+std::min<size_t>(1,stats.listsDone/5));
+    ++stats.listsDone;tick(4+std::min<size_t>(1,stats.listsDone/5));
   }
   if(!metadataWorkTotal){metadataWorkTotal=std::max<uint64_t>(1,4*ids.size());sectionRowTotal=metadataWorkTotal/2;}
-  tick(4);
+  tick(5);
   seriesCount=sectionRowTotal=0;
   for(const char* section:{"libraries","collections","smart-scopes","authors","series"}) {
     if(!pages(std::string("/sections/")+section,"",std::string("section:")+section,[&](JsonObjectConst row,size_t pos){
@@ -445,7 +445,7 @@ bool Catalog::sources() {
   // Fourteen ranks and disjoint status partitions account for fifteen
   // catalogs. In half-row units, hydration and persisted state rereads each
   // add one more catalog. Source work dominates elapsed time, so it owns
-  // 17–72%; metadata owns 3–17%. No percentage advances on a clock.
+  // 18–72%; metadata owns 4–18%. No percentage advances on a clock.
   sourceWorkTotal=32*ids.size()+2*sourceMemberships;
   sourceWorkDone=hydratedIds.size();sourcePhase=true;
   struct EndSource {bool& active;~EndSource(){active=false;}} endSource{sourcePhase};
@@ -687,10 +687,10 @@ bool Catalog::refresh(const std::string& owner,const Fetch& transport,const std:
     if(!fs.erase(root())||!fs.write("bulk/stage",generation)||!fs.write("bulk/stage-owner",owner)||!fs.write("bulk/stage-previous",previous)||!fs.write(root()+"at",std::to_string(fs.now())))return false;
   }
   auto run=[&] {
-    if(!manifest())return false;tick(3);
+    if(!manifest())return false;tick(4);
     if(!loadHydrated())return false;
-    stats.phase=Stats::Lists;stats.stepDone=stats.stepTotal=0;tick(3);
-    if(!metadata())return false;tick(17);
+    stats.phase=Stats::Lists;stats.stepDone=stats.stepTotal=0;tick(4);
+    if(!metadata())return false;tick(18);
     if(!sources())return false;manifestReadCache=IndexVector<uint8_t>(IndexAllocator<uint8_t>(arena));manifestCachePath.clear();stats.rows=ids.size();tick(72);
     if(!derive()||!indexes(75,10,false))return false;tick(84);stats.phase=Stats::Lists;stats.stepDone=stats.stepTotal=0;tick(84);
     // Publish all base lists first. No completion stamp until later series succeeds.

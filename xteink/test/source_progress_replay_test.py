@@ -21,7 +21,20 @@ hydration_extra=int(m[1]or 1)
 m=re.search(r'tick\((\d+)\+std::min<uint64_t>\(\d+,sourceWorkDone\*(\d+)',s)
 start,span=map(int,m.groups())
 assert total_weight==15*base+hydration_extra+state_extra
-n=10020;total=total_weight*n+base*2*n;done=0;elapsed=last=0.;shown=start;gap=0.
+n=10020
+# Include the measured interval from Full's first0% marker to manifest HTTP,
+# then 200-row pages with network+SD time. Leave startup margin, not just space
+# for the steady-state source stream.
+manifest_span=int(re.search(r'min<uint64_t>\(\d+,ids.size\(\)\*(\d+)/stats.stepTotal',s)[1])
+clock=14.513;last_manifest=0.;manifest_gap=0.;manifest_shown=0
+for saved in range(200,n+200,200):
+ clock+=2.5
+ percent=min(manifest_span-1,min(saved,n)*manifest_span//n)
+ if percent>manifest_shown:manifest_gap=max(manifest_gap,clock-last_manifest);last_manifest=clock;manifest_shown=percent
+manifest_gap=max(manifest_gap,clock-last_manifest)
+print(f'Manifest progress replay: span={manifest_span} maxAdvanceGap={manifest_gap:.3f}s')
+assert manifest_gap<=60
+total=total_weight*n+base*2*n;done=0;elapsed=last=0.;shown=start;gap=0.
 def page(rows,new,cost,state=False):
  global done,elapsed,last,shown,gap
  done+=base*rows+hydration_extra*new+(state_extra*rows if state else 0);elapsed+=cost

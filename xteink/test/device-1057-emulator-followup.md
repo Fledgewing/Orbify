@@ -92,8 +92,8 @@ The pinned server otherwise recomputes the filtered library for every request:
 `server/src/modules/koreader/koreader-catalog.service.ts:468-474` at
 `c1dd6b4f1947ff50843a155e12e70f1e7d15f0c7`.
 
-Progress follows processed rows and completed writes: discovery 0–3%, metadata
-3–17%, sources 17–72%, memberships 72–75%, first indexes 75–85%, publication 85%,
+Progress follows processed rows and completed writes: discovery 0–4%, metadata
+4–18%, sources 18–72%, memberships 72–75%, first indexes 75–85%, publication 85%,
 contextual series 85–94%, affected indexes 94–98%, actual journal copying to 99%.
 Only terminal success reaches 100%. No timer advances a percentage.
 
@@ -297,11 +297,11 @@ was too small: 321 rank HTTP samples had 592 ms median,1,202 ms p90 and5,556 ms
 maximum, with durable SD work in addition.
 
 The revised timing replay uses1.45 s durable rank pages and a5.5 s first-page
-cost: the1071 policy fails at64.950 s; the new policy passes at54.800 s. Manifest
-and derivation now retain three points each; metadata keeps fourteen points.
-Source work receives17–72%, and first indexing uses the idle point before base
+cost: the1071 policy fails at64.950 s; the new policy passes at54.800 s. Manifest retains four points for measured startup/first-page latency;
+derivation retains three points; metadata keeps fourteen points.
+Source work receives18–72%, and first indexing uses the idle point before base
 publication while keeping that publication at85%. The metadata latency regression
-still passes at51.000 s. Two native SDK checks now expect the3% manifest endpoint.
+still passes at51.000 s. Two native SDK checks now expect the4% manifest endpoint.
 All criteria retain the original60 guest-second limit and100% terminal requirement.
 
 Rank and per-series vectors also reserve their known cardinality before IO.
@@ -309,3 +309,8 @@ Fourteen245-row ranks now need26 heap-admission checks instead of168; the previo
 implementation fails the tightened regression. This removes repeated PSRAM
 largest-block walks and allocation/copy growth during catalog saving. Series-key
 vectors receive the same reservation; no records, ranks or features are omitted.
+
+The final four-point manifest allocation also covers measured startup latency:
+a14.513 s pre-HTTP interval plus2.5 s per200-row manifest page predicts47.013 s
+maximum advancement at10,020books, retaining startup margin. The source replay
+still passes at54.800 s with54source points. Both use completed work only.
