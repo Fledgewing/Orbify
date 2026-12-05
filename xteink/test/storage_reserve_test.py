@@ -27,7 +27,7 @@ int main(){
  assert(!INITIAL);blocked=false;assert(CLEANUP&&!blocked);
  reserved=false;assert(!CLEANUP);reserved=true;
  freeBytes=3500;blocked=false;assert(!CLEANUP&&blocked);
- freeBytes=23468;assert(!INITIAL); // actual failure: PSRAM cannot replace the internal radio reserve
+ freeBytes=23468;blockBytes=9716;assert(!INITIAL); // actual failure: PSRAM cannot replace the internal radio reserve
  freeBytes=32768;blockBytes=16384;blocked=false;assert(INITIAL&&!blocked);
  blockBytes=1024;assert(!INITIAL&&!CLEANUP);
  puts("PASS storage reserve: strict S3 32/16 KiB preflight; recorded 23468/9716 rejected; prepaid cleanup retained");
