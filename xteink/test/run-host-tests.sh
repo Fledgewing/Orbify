@@ -32,6 +32,8 @@ python3 "$here/storage_reserve_test.py"
 python3 "$here/storage_failure_test.py"
 python3 "$here/tls_memory_test.py"
 python3 "$here/wifi_driver_budget_test.py"
+python3 "$here/s3_heap_replay_test.py"
+python3 "$here/peer_preload_test.py"
 python3 "$repo/xteink/tailnet/sdk_package.py" "$up"
 python3 "$here/test-private-logs.py" "$up"
 python3 "$here/credentials/wifi_1010_test.py" "$up"
@@ -202,6 +204,7 @@ signing="$repo/shared/fixtures/release-signing"
 "$out/ota_signature_test" "$signing"
 # shared/fixtures/REGISTRY.json: these tests read every rule table that names "cpp" (registry_test.cpp).
 orbify_test registry
+orbify_test buffered_reader
 orbify_test page_journal "$core/PageJournal.cpp"
 orbify_test journal_quarantine "$core/PageJournal.cpp"
 orbify_test index_memory "$core/PageJournal.cpp"

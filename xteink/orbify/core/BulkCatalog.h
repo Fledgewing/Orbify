@@ -104,8 +104,13 @@ class Catalog {
   std::function<bool()> cancelled;
   std::function<void(unsigned)> progress;
   unsigned shown = 0;
-  bool manualRun = true;
+  bool manualRun = true,sourcePhase=false;
+  uint64_t metadataWorkDone=0,metadataWorkTotal=0,sourceMemberships=0;
+  uint64_t sourceWorkDone=0,sourceWorkTotal=0;
   Ids ids,hydratedIds;
+  size_t hydratedChunks=0;
+  bool loadHydrated();
+  bool saveHydrated(size_t before);
   IndexVector<uint8_t> hydrated;
   using MemberKey=IndexKey;
   using Memberships=std::map<MemberKey,Ids,IndexLess,IndexAllocator<std::pair<const MemberKey,Ids>>>;

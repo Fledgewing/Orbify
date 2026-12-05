@@ -7,7 +7,11 @@ struct Disk : orbify::bulk::Files {
   std::map<std::string, std::string> data;
   bool fail = false, refuseBatch = false;
   uintptr_t owner = 1;
-  size_t writes = 0;
+  size_t writes = 0, opens=0;std::string opened;
+  bool readRange(const std::string& p,void* out,size_t offset,size_t n)override {
+    if(opened!=p){opened=p;++opens;}
+    return Files::readRange(p,out,offset,n);
+  }
   bool beginBatch() override {return !refuseBatch;}
   uintptr_t thread() const override { return owner; }
   bool read(const std::string &p, std::string &out) override {
@@ -35,6 +39,33 @@ struct Disk : orbify::bulk::Files {
   }
 };
 int main() {
+  {
+    Disk sequential;orbify::bulk::PageJournal compacted(sequential,nullptr);
+    for(unsigned segment=0;segment<4;++segment) {
+      CHECK(compacted.beginBatch());
+      if(!segment) {
+        CHECK(!compacted.exists("newparent/child"));
+        CHECK(compacted.write("newparent/child","new"));
+      }
+      for(unsigned row=0;row<20;++row)
+        CHECK(compacted.write("keys/"+std::to_string(row)+"/"+std::to_string(segment),"retained"));
+      CHECK(compacted.endBatch());
+    }
+    sequential.opened.clear();sequential.opens=0;
+    CHECK(compacted.consolidate([]{return false;},[](size_t,size_t){}));
+    std::printf("journal compaction: source opens=%zu for 81 values\n",sequential.opens);
+    CHECK(sequential.opens<=4); // one source open per physical segment, not per logical key
+    orbify::bulk::PageJournal reopened(sequential,nullptr);std::string retained;
+    CHECK(reopened.read("keys/19/3",retained)&&retained=="retained");
+    CHECK(reopened.read("newparent/child",retained)&&retained=="new");
+    bool changed=false;
+    CHECK(compacted.consolidate([]{return false;},[&](size_t,size_t){
+      if(!changed){changed=true;CHECK(compacted.erase("keys/"));CHECK(compacted.write("concurrent","preserved"));}
+    }));
+    orbify::bulk::PageJournal afterWrite(sequential,nullptr);
+    CHECK(afterWrite.read("concurrent",retained)&&retained=="preserved");
+    CHECK(!afterWrite.exists("keys/19/3"));
+  }
   Disk disk;
   orbify::bulk::PageJournal journal(disk, nullptr);
   std::string value;
