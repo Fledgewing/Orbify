@@ -31,6 +31,8 @@ python3 "$here/tls_memory_test.py"
 python3 "$here/wifi_driver_budget_test.py"
 python3 "$repo/xteink/tailnet/sdk_package.py" "$up"
 python3 "$here/test-private-logs.py" "$up"
+python3 "$here/credentials/wifi_1010_test.py" "$up"
+python3 "$here/credentials/wifi_store_test.py" "$up"
 
 # Exercise the generated simulator clock and its guarded/idempotent package edit.
 python3 - "$repo/xteink/tailnet/sim/sim_package.py" "$out" <<'PY'
