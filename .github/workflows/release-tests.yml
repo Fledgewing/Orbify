@@ -97,9 +97,10 @@ jobs:
     if: (inputs.platform || 'all') != 'android'
     needs: kit
     runs-on: ubuntu-24.04
-    # X4 Pro completes 40 passing scenarios near 40 minutes including its build.
-    # Leave room for artifact upload/cleanup; scenario deadlines remain in run.py.
-    timeout-minutes: 60
+    # Pro now runs 73 scenarios; the old 60-minute job cap cut off the suite.
+    # Individual scenario deadlines remain unchanged. Keep the passing smaller
+    # profiles at their existing limit, with headroom for the complete Pro run.
+    timeout-minutes: ${{ matrix.profile == 'x4-pro' && 100 || 60 }}
     strategy:
       fail-fast: false
       matrix:

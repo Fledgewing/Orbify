@@ -315,7 +315,8 @@ bool refresh(bool fresh,bool (*cancelled)(),const std::function<void(unsigned)>&
     static_cast<unsigned long long>(catalog.stats.bytes),millis()-start,static_cast<unsigned long long>(catalog.stats.rows),
     static_cast<unsigned>(arena.peak),static_cast<unsigned long long>(bytes()),catalog.error.c_str());
   if(catalog.error=="memory"||orbify::bulk::indexMemoryFailed)OrbifyHeap::noteBulkMemoryFailure();
-  if(!ok&&!cancelled()&&!OrbifyHeap::bulkMemoryBlocked()&&catalog.error!="network")OrbifyCache::setStorageStop(orbify::mirror::Stop::Io);
+  // Keep the concrete card/budget cause recorded by the storage adapter.
+  if(!ok&&!cancelled()&&!OrbifyHeap::bulkMemoryBlocked()&&catalog.error!="network"&&OrbifyCache::storageStop()==orbify::mirror::Stop::None)OrbifyCache::setStorageStop(orbify::mirror::Stop::Io);
   if(ok)progress(100);
   HalFile usage;if(Storage.openFileForWrite("ORBB",std::string(DIR)+"/usage",usage)) {
     const auto count=std::to_string(bytes());usage.write(count.data(),count.size());usage.sync();

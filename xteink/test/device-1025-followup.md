@@ -190,3 +190,24 @@ emits the neutral `request` endpoint. The corrected oracle pairs that safe log
 with the fault proxy's actual catalog-root request, still requires the busy
 paint before HTTP, and checks the final stamp's rendered ink. The original
 scenario fails; the corrected isolated-server scenario passes (92.8 seconds).
+
+## Complete Pro release gate
+
+The 60-minute CI cap interrupted Pro after 50 of its 73 scenarios. Its saved logs
+contained 48 passes and two failures, both reproduced and fixed:
+
+- The 3,000-row `bulk_bench.py` caller wrote a request but used an ordinary boot.
+  Explicit-resume policy correctly left it idle for its full 580-second deadline.
+  The benchmark now uses the real Home refresh boot target. The native worker
+  saves all 3,000 rows in 45.8 seconds, with 534 requests, 325,017 bytes peak
+  catalog allocator use, and the required internal-stack flash-write assertion.
+- The partial-card scenario exposed a real reason-mapping error: the adapter's
+  `SdFull` was overwritten by generic `Io`. Generic IO is now recorded only when
+  no specific storage cause exists. `storage_failure_test.py` compiles the actual
+  mapping, fails before the change and passes after. The complete partial-card
+  native scenario passes, including offline access to the previously saved page.
+
+Pro's job budget is now 100 minutes; Classic/X3 retain 60. Individual scenario
+and memory/IO deadlines are unchanged. Results are atomically checkpointed after
+every completed scenario, so later job cancellation preserves those verdicts.
+A scenario was never simply rerun in place of diagnosing its failure.
