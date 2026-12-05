@@ -30,8 +30,8 @@ function SettingsPage.new(o)
         K.put(back,icon("settings-chevL",p(18)),p(9),p(20))
         K.label(back,o.backText or "Back",p(30),p(18),p(58),"small",{bold=true})
         put(K.hit(back,{w=p(88),h=p(58),text=o.backText or "Back",callback=o.onBack}),p(15),p(3),"back")
-        K.label(c,o.title,p(103),p(9),w-p(125),"medium",{bold=true})
-        K.label(c,o.subtitle or "BookSync settings",p(103),p(35),w-p(125),"caption",{muted=true})
+        K.label(c,o.title,p(103),p(o.subtitle==false and 18 or 9),w-p(125),"medium",{bold=true})
+        if o.subtitle~=false then K.label(c,o.subtitle or "BookSync settings",p(103),p(35),w-p(125),"caption",{muted=true}) end
         put(K.frame(K.canvas(w,p(1)),{w=w,h=p(1),ink=true}),0,p(63))
     end
     local y=o.startY or p(o.modal and 92 or o.root and 63 or 67)

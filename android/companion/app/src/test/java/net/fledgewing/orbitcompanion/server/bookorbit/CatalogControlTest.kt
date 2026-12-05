@@ -24,6 +24,10 @@ class CatalogControlTest {
         assertTrue(bytes.size<=16384)
         return LuaValue.parse(bytes) as Map<*,*>
     }
+    @Test fun statusLabelsAreUtf8ByteStringsAtTheLibraryBoundary() = store { st ->
+        val result=snapshot(st,mapOf("op" to "catalog.state","limit" to 1L))
+        assertTrue(LuaValue.utf8(result["notice_label"] as String).contains("Full refresh ·"))
+    }
     @Test fun plannerOwnsTheSharedInventoryAndEveryTemplate() {
         assertEquals(inventory,CatalogPlan.inventory)
         val plan=CatalogPlan.create(owner,"full",listOf(3L,1L,3L),true,"/fixture/covers",1234L,true,run="fixture")

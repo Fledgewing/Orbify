@@ -197,7 +197,7 @@
       "platforms": {
         "android": {
           "status": "supported",
-          "note": "Refresh tap expands running Full refresh progress; otherwise refreshes normally; hold offers Full refresh On the 0.12 branch, completed refresh job state no longer replaces account identity. Bulk refresh uses the shared native toast above the pager/footer with plain progress, measured whole-refresh estimates when available, actual retry times and completion time. Companion status uses the same wording. Scheduled retries back off and stop after five failures; reading pauses are excluded from throughput.; writer-selected WAL and bounded busy timeouts prevent plugin snapshots blocking refresh commits; contention silently uses saved data; explicit resumes name saved progress once",
+          "note": "Refresh tap expands running Full refresh progress; otherwise refreshes normally; hold offers Full refresh On the 0.12 branch, completed refresh job state no longer replaces account identity. Bulk refresh uses the reserved Home/catalog subtitle with plain phase and percent, actual retry times and completion time. Companion status uses the same wording. Scheduled retries back off and stop after five failures; reading pauses are excluded from throughput.; writer-selected WAL and bounded busy timeouts prevent plugin snapshots blocking refresh commits; contention silently uses saved data; explicit resumes name saved progress once. The 0.12.1 device-review repair shows committed work and Finishing even when percent stays unchanged, serializes labels as UTF-8, batches 100 book/name updates, bounds bulk replies and pauses before decoding under memory pressure. Coordinator M8C review: Full refresh uses the reserved Home/catalog subtitle, never a floating toast over navigation. Labels use plain phase words and percent, with no internal row/update counts.",
           "reason": null,
           "evidence": [
             {
@@ -209,8 +209,8 @@
         },
         "x4_pro": {
           "status": "supported",
-          "note": "Persistent checkpoint and worker with native refresh progress controls Android emulator review does not change this firmware implementation. Android SQLite recovery, native toast and status formatting do not apply to this separate firmware worker.",
-          "reason": "shared SQLite WAL and resume-message repair applies to Android; firmware uses its SD catalog without a companion/plugin database",
+          "note": "Persistent checkpoint and worker with native refresh progress controls Android emulator review does not change this firmware implementation. Android SQLite recovery, subtitle status and status formatting do not apply to this separate firmware worker. This M8C coordinator repair applies to KOReader UI and companion projections; firmware retains its independent renderer.",
+          "reason": "shared SQLite WAL, UTF-8 notices, heap admission and 100-row SQLite batch repairs apply to Android; firmware uses its separate SD catalog and memory owner The KOReader header/row/folder-label repair does not run on this firmware.",
           "evidence": [
             {
               "path": "xteink/orbify/RefreshRunner.cpp",
@@ -221,8 +221,8 @@
         },
         "x4": {
           "status": "supported",
-          "note": "Persistent checkpoint and worker with native refresh progress controls Android emulator review does not change this firmware implementation. Android SQLite recovery, native toast and status formatting do not apply to this separate firmware worker.",
-          "reason": "shared SQLite WAL and resume-message repair applies to Android; firmware uses its SD catalog without a companion/plugin database",
+          "note": "Persistent checkpoint and worker with native refresh progress controls Android emulator review does not change this firmware implementation. Android SQLite recovery, subtitle status and status formatting do not apply to this separate firmware worker. This M8C coordinator repair applies to KOReader UI and companion projections; firmware retains its independent renderer.",
+          "reason": "shared SQLite WAL, UTF-8 notices, heap admission and 100-row SQLite batch repairs apply to Android; firmware uses its separate SD catalog and memory owner The KOReader header/row/folder-label repair does not run on this firmware.",
           "evidence": [
             {
               "path": "xteink/orbify/RefreshRunner.cpp",
@@ -233,8 +233,8 @@
         },
         "x3": {
           "status": "missing",
-          "note": "X3 flash gate; no PSRAM Android emulator review does not change this firmware implementation.",
-          "reason": "hardware: X3 flash gate and no PSRAM exclude the Full refresh worker and its progress controls Android SQLite retries and native refresh notices do not change this hardware limit.; shared SQLite WAL and resume-message repair applies to Android; firmware uses its SD catalog without a companion/plugin database",
+          "note": "X3 flash gate; no PSRAM Android emulator review does not change this firmware implementation. This M8C coordinator repair applies to KOReader UI and companion projections; firmware retains its independent renderer.",
+          "reason": "hardware: X3 flash gate and no PSRAM exclude the Full refresh worker and its progress controls Android SQLite retries and native refresh notices do not change this hardware limit.; shared SQLite WAL, UTF-8 notices, heap admission and 100-row SQLite batch repairs apply to Android; firmware uses its separate SD catalog and memory owner The KOReader header/row/folder-label repair does not run on this firmware.",
           "evidence": [
             {
               "path": "xteink/tailnet/tailnet_build.py",
@@ -2219,7 +2219,7 @@
       "platforms": {
         "android": {
           "status": "supported",
-          "note": "Eight sections with search. LOOK (0.12.1, unreleased): owned KOReader lists use denser 9.48 mm M8C action rows and subtle full-width dividers; height-based paging reduces Sync from three pages to two. LOOK012 (0.12.1, design review): native companion restores 0.11 Android SP sizes, regular setting labels, font padding, row heights and margins; explicit 0.12 launcher and form roles stay separate.",
+          "note": "Eight sections with search. LOOK (0.12.1, unreleased): owned KOReader lists use denser 9.48 mm M8C action rows and subtle full-width dividers; height-based paging reduces Sync from three pages to two. LOOK012 (0.12.1, design review): native companion restores 0.11 Android SP sizes, regular setting labels, font padding, row heights and margins; explicit 0.12 launcher and form roles stay separate. Coordinator M8C review: Library & downloads displays a companion-formatted Internal storage/folder label instead of a raw filesystem path.",
           "reason": null,
           "evidence": [
             {
@@ -2235,8 +2235,8 @@
         },
         "x4_pro": {
           "status": "partial",
-          "note": "Native categories and web settings; no shared-schema search UI. LOOK changes the Android kit and native bitmap lifecycle; existing firmware presentation is retained. LOOK012 restores Android companion styling only.",
-          "reason": "deliberately deferred: Native firmware categories do not implement the shared-schema search UI. Maintainer Android-first ruling: firmware UI has its own renderer; LOOK density, line weights and native cover lifecycle await firmware acceptance. This firmware has no Android companion, Android SP density or native View style kit to restore.",
+          "note": "Native categories and web settings; no shared-schema search UI. LOOK changes the Android kit and native bitmap lifecycle; existing firmware presentation is retained. LOOK012 restores Android companion styling only. This M8C coordinator repair applies to KOReader UI and companion projections; firmware retains its independent renderer.",
+          "reason": "deliberately deferred: Native firmware categories do not implement the shared-schema search UI. Maintainer Android-first ruling: firmware UI has its own renderer; LOOK density, line weights and native cover lifecycle await firmware acceptance. This firmware has no Android companion, Android SP density or native View style kit to restore. The KOReader header/row/folder-label repair does not run on this firmware.",
           "evidence": [
             {
               "path": "xteink/orbify/Settings.cpp",
@@ -2251,8 +2251,8 @@
         },
         "x4": {
           "status": "partial",
-          "note": "Native categories and web settings; no shared-schema search UI. LOOK changes the Android kit and native bitmap lifecycle; existing firmware presentation is retained. LOOK012 restores Android companion styling only.",
-          "reason": "deliberately deferred: Native firmware categories do not implement the shared-schema search UI. Maintainer Android-first ruling: firmware UI has its own renderer; LOOK density, line weights and native cover lifecycle await firmware acceptance. This firmware has no Android companion, Android SP density or native View style kit to restore.",
+          "note": "Native categories and web settings; no shared-schema search UI. LOOK changes the Android kit and native bitmap lifecycle; existing firmware presentation is retained. LOOK012 restores Android companion styling only. This M8C coordinator repair applies to KOReader UI and companion projections; firmware retains its independent renderer.",
+          "reason": "deliberately deferred: Native firmware categories do not implement the shared-schema search UI. Maintainer Android-first ruling: firmware UI has its own renderer; LOOK density, line weights and native cover lifecycle await firmware acceptance. This firmware has no Android companion, Android SP density or native View style kit to restore. The KOReader header/row/folder-label repair does not run on this firmware.",
           "evidence": [
             {
               "path": "xteink/orbify/Settings.cpp",
@@ -2267,8 +2267,8 @@
         },
         "x3": {
           "status": "partial",
-          "note": "Native categories and web settings; no shared-schema search UI. LOOK changes the Android kit and native bitmap lifecycle; existing firmware presentation is retained. LOOK012 restores Android companion styling only.",
-          "reason": "deliberately deferred: Native firmware categories do not implement the shared-schema search UI. Maintainer Android-first ruling: firmware UI has its own renderer; LOOK density, line weights and native cover lifecycle await firmware acceptance. This firmware has no Android companion, Android SP density or native View style kit to restore.",
+          "note": "Native categories and web settings; no shared-schema search UI. LOOK changes the Android kit and native bitmap lifecycle; existing firmware presentation is retained. LOOK012 restores Android companion styling only. This M8C coordinator repair applies to KOReader UI and companion projections; firmware retains its independent renderer.",
+          "reason": "deliberately deferred: Native firmware categories do not implement the shared-schema search UI. Maintainer Android-first ruling: firmware UI has its own renderer; LOOK density, line weights and native cover lifecycle await firmware acceptance. This firmware has no Android companion, Android SP density or native View style kit to restore. The KOReader header/row/folder-label repair does not run on this firmware.",
           "evidence": [
             {
               "path": "xteink/orbify/Settings.cpp",
@@ -2857,7 +2857,7 @@
       "platforms": {
         "android": {
           "status": "partial",
-          "note": "Private Companion crash fingerprints plus the last bounded KOReader Lua main-loop traceback; reader-local diagnostics in Setup → Details with explicit Clear and Copy for support; never uploaded automatically.",
+          "note": "Private Companion crash fingerprints plus the last bounded KOReader Lua main-loop code trace (no arbitrary error values, private paths or function names); reader-local diagnostics in Setup → Details with explicit Clear and Copy for support; never uploaded automatically.",
           "reason": "deliberately deferred: Slice X1 implements the Lua fatal handoff; native signals and OS process kills remain outside the Lua boundary. Device validation remains pending.",
           "evidence": [
             {
@@ -2877,8 +2877,8 @@
         },
         "x4_pro": {
           "status": "supported",
-          "note": "Existing S3 core-dump summary logged; no automatic remote upload; Android Companion Details controls do not apply; Slice X1 Lua diagnostics apply only to the Android KOReader process",
-          "reason": null,
+          "note": "Existing S3 core-dump summary logged; no automatic remote upload; Android Companion Details controls do not apply; Slice X1 Lua diagnostics and the safe-code-location privacy repair apply only to the Android KOReader process",
+          "reason": "The Lua diagnostic privacy repair applies only to KOReader; firmware uses its separate core-dump summary.",
           "evidence": [
             {
               "path": "xteink/orbify/CrashRecord.cpp",
@@ -2889,8 +2889,8 @@
         },
         "x4": {
           "status": "supported",
-          "note": "Existing S3 core-dump summary logged; no automatic remote upload; Android Companion Details controls do not apply; Slice X1 Lua diagnostics apply only to the Android KOReader process",
-          "reason": null,
+          "note": "Existing S3 core-dump summary logged; no automatic remote upload; Android Companion Details controls do not apply; Slice X1 Lua diagnostics and the safe-code-location privacy repair apply only to the Android KOReader process",
+          "reason": "The Lua diagnostic privacy repair applies only to KOReader; firmware uses its separate core-dump summary.",
           "evidence": [
             {
               "path": "xteink/orbify/CrashRecord.cpp",
@@ -2901,8 +2901,8 @@
         },
         "x3": {
           "status": "missing",
-          "note": "Crash summary implementation is S3-only; Slice X1 Lua diagnostics apply only to the Android KOReader process",
-          "reason": "hardware: firmware core-dump implementation gated to S3; maintainer-approved Companion-only Android outcome does not add a C3 crash handoff",
+          "note": "Crash summary implementation is S3-only; Slice X1 Lua diagnostics and the safe-code-location privacy repair apply only to the Android KOReader process",
+          "reason": "hardware: firmware core-dump implementation gated to S3; maintainer-approved Companion-only Android outcome does not add a C3 crash handoff; the Lua diagnostic privacy repair applies only to KOReader",
           "evidence": [
             {
               "path": "xteink/orbify/CrashRecord.cpp",
@@ -5401,7 +5401,7 @@
       "platforms": {
         "android": {
           "status": "partial",
-          "note": "Implemented on feature/0.12: approved §4 Home and Stats defaults for M8C installs and upgrades; preserves saved layouts and sync settings, shows upgrade news once, and offers sign-in from empty first-run shelves; retains design-review Settings/Battery destinations, page titles/Back and minimum touch targets; local windows, stats and custom covers also work without a server owner Stats provenance clears measured title height on portrait tablets. Fresh same-version startup avoids stale mismatch caching; revealed Home resumes pending updates and hero covers clear measured headings. Slice X1: signed-out local reading does not block Home; every KOReader Home recovery carries an explicit Home command. Opening the companion app retains its own visible task root. V1 uses the shared native UI kit for the approved freshness/Search header, serif hero, two-row Also reading, icon-well Lists, counts, three-cover shelves and tab-dot footer. It consumes the published data unchanged. Review round 1 includes seeded/empty Stats proof, full-width measured labels, short Battery empty copy, owned charge/flame icons, streak dots and independent hourly bars. LOOK (0.12.1, unreleased): shared kit card outlines are solid black at four M8C pixels; Home list separators use black three-pixel rules.",
+          "note": "Implemented on feature/0.12: approved §4 Home and Stats defaults for M8C installs and upgrades; preserves saved layouts and sync settings, shows upgrade news once, and offers sign-in from empty first-run shelves; retains design-review Settings/Battery destinations, page titles/Back and minimum touch targets; local windows, stats and custom covers also work without a server owner Stats provenance clears measured title height on portrait tablets. Fresh same-version startup avoids stale mismatch caching; revealed Home resumes pending updates and hero covers clear measured headings. Slice X1: signed-out local reading does not block Home; every KOReader Home recovery carries an explicit Home command. Opening the companion app retains its own visible task root. V1 uses the shared native UI kit for the approved freshness/Search header, serif hero, two-row Also reading, icon-well Lists, counts, three-cover shelves and tab-dot footer. It consumes the published data unchanged. Review round 1 includes seeded/empty Stats proof, full-width measured labels, short Battery empty copy, owned charge/flame icons, streak dots and independent hourly bars. LOOK (0.12.1, unreleased): shared kit card outlines are solid black at four M8C pixels; Home list separators use black three-pixel rules. The Home “All” action measures its count label before reserving header width, preventing truncation at M8C resolution. Coordinator M8C review: the storage tile displays the projected local-book count or zero; refresh status fits the existing subtitle without hiding the title or actions.",
           "reason": "deliberately deferred: real-device acceptance; the Android native presentation is unreleased",
           "evidence": [
             {
@@ -5417,8 +5417,8 @@
         },
         "x4_pro": {
           "status": "missing",
-          "note": "Default Home cutover, upgrade news, device-specific default pages and filtered lists follow the Android build; device-local ownership follows in the firmware slice Android emulator review does not change this firmware implementation.; Slice X1 changes Android launcher/KOReader routing only V1 changes KOReader presentation only; the firmware clients use their owned renderers. This review changes KOReader presentation only; firmware uses its existing native UI. LOOK changes the Android kit and native bitmap lifecycle; existing firmware presentation is retained.",
-          "reason": "deliberately deferred: maintainer authorised Android first on 2026-11-25; firmware follows later; this KOReader widget kit cannot run on ESP32 firmware, whose Home/editor implementation follows its own approved slices. Maintainer Android-first ruling: firmware UI has its own renderer; LOOK density, line weights and native cover lifecycle await firmware acceptance.",
+          "note": "Default Home cutover, upgrade news, device-specific default pages and filtered lists follow the Android build; device-local ownership follows in the firmware slice Android emulator review does not change this firmware implementation.; Slice X1 changes Android launcher/KOReader routing only V1 changes KOReader presentation only; the firmware clients use their owned renderers. This review changes KOReader presentation only; firmware uses its existing native UI. LOOK changes the Android kit and native bitmap lifecycle; existing firmware presentation is retained. The M8C All-count sizing repair applies only to KOReader; this firmware uses its own renderer. This M8C coordinator repair applies to KOReader UI and companion projections; firmware retains its independent renderer.",
+          "reason": "deliberately deferred: maintainer authorised Android first on 2026-11-25; firmware follows later; this KOReader widget kit cannot run on ESP32 firmware, whose Home/editor implementation follows its own approved slices. Maintainer Android-first ruling: firmware UI has its own renderer; LOOK density, line weights and native cover lifecycle await firmware acceptance; the M8C All-count width repair is specific to the KOReader widget kit. The KOReader header/row/folder-label repair does not run on this firmware.",
           "evidence": [
             {
               "path": "docs/design/booksync-home/F12-J-NOTES.md",
@@ -5428,8 +5428,8 @@
         },
         "x4": {
           "status": "missing",
-          "note": "Default Home cutover, upgrade news, device-specific default pages and filtered lists follow the Android build; device-local ownership follows in the firmware slice Android emulator review does not change this firmware implementation.; Slice X1 changes Android launcher/KOReader routing only V1 changes KOReader presentation only; the firmware clients use their owned renderers. This review changes KOReader presentation only; firmware uses its existing native UI. LOOK changes the Android kit and native bitmap lifecycle; existing firmware presentation is retained.",
-          "reason": "deliberately deferred: maintainer authorised Android first on 2026-11-25; firmware follows later; this KOReader widget kit cannot run on ESP32 firmware, whose Home/editor implementation follows its own approved slices. Maintainer Android-first ruling: firmware UI has its own renderer; LOOK density, line weights and native cover lifecycle await firmware acceptance.",
+          "note": "Default Home cutover, upgrade news, device-specific default pages and filtered lists follow the Android build; device-local ownership follows in the firmware slice Android emulator review does not change this firmware implementation.; Slice X1 changes Android launcher/KOReader routing only V1 changes KOReader presentation only; the firmware clients use their owned renderers. This review changes KOReader presentation only; firmware uses its existing native UI. LOOK changes the Android kit and native bitmap lifecycle; existing firmware presentation is retained. The M8C All-count sizing repair applies only to KOReader; this firmware uses its own renderer. This M8C coordinator repair applies to KOReader UI and companion projections; firmware retains its independent renderer.",
+          "reason": "deliberately deferred: maintainer authorised Android first on 2026-11-25; firmware follows later; this KOReader widget kit cannot run on ESP32 firmware, whose Home/editor implementation follows its own approved slices. Maintainer Android-first ruling: firmware UI has its own renderer; LOOK density, line weights and native cover lifecycle await firmware acceptance; the M8C All-count width repair is specific to the KOReader widget kit. The KOReader header/row/folder-label repair does not run on this firmware.",
           "evidence": [
             {
               "path": "docs/design/booksync-home/F12-J-NOTES.md",
@@ -5439,8 +5439,8 @@
         },
         "x3": {
           "status": "missing",
-          "note": "Default Home cutover, upgrade news, device-specific default pages and filtered lists follow the Android build; device-local ownership follows in the firmware slice Android emulator review does not change this firmware implementation.; Slice X1 changes Android launcher/KOReader routing only V1 changes KOReader presentation only; the firmware clients use their owned renderers. This review changes KOReader presentation only; firmware uses its existing native UI. LOOK changes the Android kit and native bitmap lifecycle; existing firmware presentation is retained.",
-          "reason": "deliberately deferred: maintainer authorised Android first on 2026-11-25; firmware follows later; this KOReader widget kit cannot run on ESP32 firmware, whose Home/editor implementation follows its own approved slices. Maintainer Android-first ruling: firmware UI has its own renderer; LOOK density, line weights and native cover lifecycle await firmware acceptance.",
+          "note": "Default Home cutover, upgrade news, device-specific default pages and filtered lists follow the Android build; device-local ownership follows in the firmware slice Android emulator review does not change this firmware implementation.; Slice X1 changes Android launcher/KOReader routing only V1 changes KOReader presentation only; the firmware clients use their owned renderers. This review changes KOReader presentation only; firmware uses its existing native UI. LOOK changes the Android kit and native bitmap lifecycle; existing firmware presentation is retained. The M8C All-count sizing repair applies only to KOReader; this firmware uses its own renderer. This M8C coordinator repair applies to KOReader UI and companion projections; firmware retains its independent renderer.",
+          "reason": "deliberately deferred: maintainer authorised Android first on 2026-11-25; firmware follows later; this KOReader widget kit cannot run on ESP32 firmware, whose Home/editor implementation follows its own approved slices. Maintainer Android-first ruling: firmware UI has its own renderer; LOOK density, line weights and native cover lifecycle await firmware acceptance; the M8C All-count width repair is specific to the KOReader widget kit. The KOReader header/row/folder-label repair does not run on this firmware.",
           "evidence": [
             {
               "path": "docs/design/booksync-home/F12-J-NOTES.md",
@@ -5513,7 +5513,7 @@
       "platforms": {
         "android": {
           "status": "partial",
-          "note": "Kit-based opt-in reader panels: Home pill, serif title/author, round action tiles, compact progress/battery summary, chapter scrubber and two-column preset controls with status toggles and supported hardware sliders. Cover-led Book info reads open-document pages and EPUB description, per-book Started/Time read and the saved series count; measured native pace drives chapter/book time left. Search includes whole-word matching, centred snippets and chapter/page locations. Existing companion read budgets and clean_menus default stay unchanged.",
+          "note": "Kit-based reader panels (default when unset; explicit opt-outs retained): Home pill, serif title/author, round action tiles, compact progress/battery summary, chapter scrubber and two-column preset controls with status toggles and supported hardware sliders. Cover-led Book info reads open-document pages and EPUB description, per-book Started/Time read and the saved series count; measured native pace drives chapter/book time left. Search includes whole-word matching, centred snippets and chapter/page locations. Existing companion read budgets stay unchanged. The device-review repair enables BookSync menus for an unset clean_menus preference and makes Details paint an opaque full-screen background. Coordinator M8C review: Details uses the catalog Back header, cover placeholder, Home progress/pill actions and a compact reading-history list; absent history becomes one No reading stats yet line.",
           "reason": "deliberately deferred: 0.12 Android implementation is building, not released or device validated; battery estimates need measured rates and 24 h of observed use, while reading stats require saved KOReader records plus the tracked-file ledger.",
           "evidence": [
             {
@@ -5532,8 +5532,8 @@
         },
         "x4_pro": {
           "status": "missing",
-          "note": "The V2 Android reader-panel visual repair uses the approved shared UI kit; firmware presentation remains in the later Xteink slice.",
-          "reason": "deliberately deferred: maintainer approved this Android-owned V2 slice; firmware implementation and device acceptance remain.",
+          "note": "The V2 Android reader-panel visual repair uses the approved shared UI kit; firmware presentation remains in the later Xteink slice. This M8C coordinator repair applies to KOReader UI and companion projections; firmware retains its independent renderer.",
+          "reason": "deliberately deferred: maintainer approved this Android-owned V2 slice; firmware implementation and device acceptance remain; the unset clean_menus repair applies only to KOReader, which this firmware does not run. The KOReader header/row/folder-label repair does not run on this firmware.",
           "evidence": [
             {
               "path": "ROADMAP.md",
@@ -5547,8 +5547,8 @@
         },
         "x4": {
           "status": "missing",
-          "note": "The V2 Android reader-panel visual repair uses the approved shared UI kit; firmware presentation remains in the later Xteink slice.",
-          "reason": "deliberately deferred: maintainer approved this Android-owned V2 slice; firmware implementation and device acceptance remain.",
+          "note": "The V2 Android reader-panel visual repair uses the approved shared UI kit; firmware presentation remains in the later Xteink slice. This M8C coordinator repair applies to KOReader UI and companion projections; firmware retains its independent renderer.",
+          "reason": "deliberately deferred: maintainer approved this Android-owned V2 slice; firmware implementation and device acceptance remain; the unset clean_menus repair applies only to KOReader, which this firmware does not run. The KOReader header/row/folder-label repair does not run on this firmware.",
           "evidence": [
             {
               "path": "ROADMAP.md",
@@ -5562,8 +5562,8 @@
         },
         "x3": {
           "status": "missing",
-          "note": "The V2 Android reader-panel visual repair uses the approved shared UI kit; firmware presentation remains in the later Xteink slice.",
-          "reason": "deliberately deferred: maintainer approved this Android-owned V2 slice; firmware implementation and device acceptance remain; X3 also requires measured flash fit.",
+          "note": "The V2 Android reader-panel visual repair uses the approved shared UI kit; firmware presentation remains in the later Xteink slice. This M8C coordinator repair applies to KOReader UI and companion projections; firmware retains its independent renderer.",
+          "reason": "deliberately deferred: maintainer approved this Android-owned V2 slice; firmware implementation and device acceptance remain; X3 also requires measured flash fit; the unset clean_menus repair applies only to KOReader, which this firmware does not run. The KOReader header/row/folder-label repair does not run on this firmware.",
           "evidence": [
             {
               "path": "ROADMAP.md",
@@ -5916,7 +5916,7 @@
       "platforms": {
         "android": {
           "status": "partial",
-          "note": "Real StatFs capacity, tracked file/cache figures, patterned bar, confirmed local removal, Collections paging and folder selection One-row Library captions fit the measured portrait-tablet tile height. V3 adds the kit Storage header, large free-space figure, patterned rounded bars and cleanup rows; eligibility and sizes remain worker-owned. STORE adds selected storage choices and parent values, retains last-known figures during an atomic folder change, and paints saved Library pages/counts immediately.",
+          "note": "Real StatFs capacity, tracked file/cache figures, patterned bar, confirmed local removal, Collections paging and folder selection One-row Library captions fit the measured portrait-tablet tile height. V3 adds the kit Storage header, large free-space figure, patterned rounded bars and cleanup rows; eligibility and sizes remain worker-owned. STORE adds selected storage choices and parent values, retains last-known figures during an atomic folder change, and paints saved Library pages/counts immediately. Coordinator M8C review: Library uses full-row Settings-style icon/title/count/chevron actions and a Home header, with no catalog-index jargon. On-device counts are numeric; Settings receives a companion-formatted human folder label.",
           "reason": "deliberately deferred: real-device acceptance and release follow the Android 0.12 foundation",
           "evidence": [
             {
@@ -5931,8 +5931,8 @@
         },
         "x4_pro": {
           "status": "missing",
-          "note": "Owned storage and Collections screens follow Android Android emulator review fixes follow in the deferred firmware implementation.",
-          "reason": "deliberately deferred: maintainer authorised Android first on 2026-11-25; firmware implementation follows. V3 and STORE repair KOReader presentation and companion storage publication only; the approved Android-first staging remains in effect.",
+          "note": "Owned storage and Collections screens follow Android Android emulator review fixes follow in the deferred firmware implementation. This M8C coordinator repair applies to KOReader UI and companion projections; firmware retains its independent renderer.",
+          "reason": "deliberately deferred: maintainer authorised Android first on 2026-11-25; firmware implementation follows. V3 and STORE repair KOReader presentation and companion storage publication only; the approved Android-first staging remains in effect. The KOReader header/row/folder-label repair does not run on this firmware.",
           "evidence": [
             {
               "path": "docs/design/booksync-home/DESIGN-NOTES.md",
@@ -5942,8 +5942,8 @@
         },
         "x4": {
           "status": "missing",
-          "note": "Owned storage and Collections screens follow Android Android emulator review fixes follow in the deferred firmware implementation.",
-          "reason": "deliberately deferred: maintainer authorised Android first on 2026-11-25; firmware implementation follows. V3 and STORE repair KOReader presentation and companion storage publication only; the approved Android-first staging remains in effect.",
+          "note": "Owned storage and Collections screens follow Android Android emulator review fixes follow in the deferred firmware implementation. This M8C coordinator repair applies to KOReader UI and companion projections; firmware retains its independent renderer.",
+          "reason": "deliberately deferred: maintainer authorised Android first on 2026-11-25; firmware implementation follows. V3 and STORE repair KOReader presentation and companion storage publication only; the approved Android-first staging remains in effect. The KOReader header/row/folder-label repair does not run on this firmware.",
           "evidence": [
             {
               "path": "docs/design/booksync-home/DESIGN-NOTES.md",
@@ -5953,8 +5953,8 @@
         },
         "x3": {
           "status": "missing",
-          "note": "Owned storage and Collections screens follow Android Android emulator review fixes follow in the deferred firmware implementation.",
-          "reason": "deliberately deferred: maintainer authorised Android first on 2026-11-25; firmware implementation follows. V3 and STORE repair KOReader presentation and companion storage publication only; the approved Android-first staging remains in effect.",
+          "note": "Owned storage and Collections screens follow Android Android emulator review fixes follow in the deferred firmware implementation. This M8C coordinator repair applies to KOReader UI and companion projections; firmware retains its independent renderer.",
+          "reason": "deliberately deferred: maintainer authorised Android first on 2026-11-25; firmware implementation follows. V3 and STORE repair KOReader presentation and companion storage publication only; the approved Android-first staging remains in effect. The KOReader header/row/folder-label repair does not run on this firmware.",
           "evidence": [
             {
               "path": "docs/design/booksync-home/DESIGN-NOTES.md",

@@ -3340,7 +3340,7 @@ test("main-loop diagnostics: slow callbacks log, preserve returns/errors and can
     ok(table.concat(W.logs, "\n"):find("booksync: main-loop stall 125 ms in test callback", 1, true), "persistent stall diagnostic")
     local bad = RE.MainLoop.wrap(function() W.clock = W.clock + 0.125; error("timing regression") end, "test error")
     local good, err = pcall(bad)
-    ok(not good and tostring(err):find("timing regression", 1, true), "errors propagate")
+    ok(not good and type(err)=="string" and err:find("Lua failure", 1, true), "errors propagate without arbitrary message values")
     local slow = setfenv(function() W.clock = W.clock + 0.125 end, RE)
     local nlogs = #W.logs
     UIManager:nextTick(slow)
@@ -3353,7 +3353,22 @@ test("main-loop diagnostics: slow callbacks log, preserve returns/errors and can
     run(0.1)
 end)
 
-test("main-loop fatal: original Lua traceback is logged, persisted and rethrown", function()
+test("main-loop diagnostics never retain arbitrary error values", function()
+    local write,dir=RE.Store.writeFile,RE.Store.dir
+    local marker="private-fixture-value"
+    local saved
+    RE.Store.dir=function() return "/fixture" end
+    RE.Store.writeFile=function(_,text) saved=text;return true end
+    local before=#W.logs
+    W.handle_input=function() error(marker) end
+    local success,err=pcall(UIManager.handleInput,UIManager)
+    eq(success,false);ok(not err:find(marker,1,true),"rethrown diagnostic must not leak an error value")
+    ok(saved and not saved:find(marker,1,true),"persisted diagnostic must not leak an error value")
+    for i=before+1,#W.logs do ok(not W.logs[i]:find(marker,1,true),"logged diagnostic must not leak an error value") end
+    RE.Store.writeFile,RE.Store.dir=write,dir;W.handle_input=nil
+end)
+
+test("main-loop fatal: safe Lua traceback is logged, persisted and rethrown", function()
     local write,dir=RE.Store.writeFile,RE.Store.dir
     local path,saved
     RE.Store.dir=function() return "/fixture" end
@@ -3363,11 +3378,11 @@ test("main-loop fatal: original Lua traceback is logged, persisted and rethrown"
     eq(a,nil);eq(b,false);eq(c,2)
     W.handle_input=function() error("fixture main loop cause") end
     local success,err=pcall(UIManager.handleInput,UIManager)
-    eq(success,false);ok(err:find("fixture main loop cause",1,true));ok(err:find("stack traceback:",1,true))
-    eq(path,"/fixture/koreader-crash.txt");ok(saved:find("fixture main loop cause",1,true));ok(#saved<=4096)
+    eq(success,false);ok(err:find("Lua failure",1,true));ok(err:find("stack traceback:",1,true))
+    eq(path,"/fixture/koreader-crash.txt");ok(saved:find("Lua failure",1,true));ok(#saved<=4096)
     RE.Store.writeFile=function() error("unwritable diagnostics") end
     success,err=pcall(UIManager.handleInput,UIManager)
-    eq(success,false);ok(err:find("fixture main loop cause",1,true),"diagnostic failure preserves cause")
+    eq(success,false);ok(err:find("Lua failure",1,true),"diagnostic failure preserves the failure signal")
     RE.Store.writeFile,RE.Store.dir=write,dir
     W.handle_input=nil
 end)
@@ -3855,6 +3870,34 @@ test("library ready model: real SQLite reads stay bounded and batch once", funct
     RE.LibraryAdapter.owner,RE.Companion.send,RE.Companion.workerProblem=owner,send,problem
     st.conn:close(); os.execute("rm -rf '" .. dir .. "'")
     ok(success,err)
+end)
+
+test("refresh status belongs to header text and never shows a floating widget",function()
+    local b=RE.Badge
+    local old=RE.HomeHost.active
+    local updates=0;local observed;RE.HomeHost.active={refreshHeader=function() updates=updates+1;observed=b.headerText() end}
+    local shown=#W.shown
+    b.start(true,{pct=15,notice_label="Full refresh · Saving lists · 15%"})
+    eq(#W.shown,shown);eq(b.widget,nil)
+    eq(b.headerText(),"Full refresh · Saving lists · 15%")
+    ok(updates>0)
+    b.finish("Full refresh done at 16:50")
+    eq(observed,"Full refresh done at 16:50","completion is visible during synchronous header repaint")
+    RE.UIManager:unschedule(b.closing);b.closing=nil
+    b.close();RE.HomeHost.active=old;b.running=nil
+end)
+
+test("refresh badge redraws changed work at the same percent",function()
+    local b=RE.Badge
+    local saved={draw=b.draw,widget=b.widget,running=b.running,status=b.status,pct=b.pct,at=b.drawn_at}
+    local draws=0
+    b.draw=function() draws=draws+1 end
+    b.widget={text="Full refresh · Listing books · 200 books saved · 0%"}
+    b.running=true;b.pct=0;b.expanded=nil;b.drawn_at=W.clock-4
+    b.status={pct=0,notice_label=b.widget.text}
+    b.update({pct=0,notice_label="Full refresh · Listing books · 400 books saved · 0%"})
+    eq(draws,1,"durable row progress must redraw even before percent changes")
+    b.draw,b.widget,b.running,b.status,b.pct,b.drawn_at=saved.draw,saved.widget,saved.running,saved.status,saved.pct,saved.at
 end)
 
 dofile(here .. "/settings_flows.lua")(test,eq,ok,RE,W,Widget)

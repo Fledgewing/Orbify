@@ -88,8 +88,7 @@ function ReaderSheet:onTapAnywhere(_arg,ges)
     return false
 end
 function ReaderSheet:onCloseDialog() ReaderPanel.close() end
--- The catalog Details page belongs to the Home/detail slice. Keep its existing
--- EndSheet presentation while these reader-only surfaces adopt the kit.
+-- Legacy row actions remain shared; CatalogUI composes the owned Details page.
 function ReaderSheet:rowWidget(block,w,h,mt)
     local widget=EndSheet.rowWidget(self,block,w,h,mt)
     if block.kind=="button" then self:control(widget) end
@@ -102,12 +101,9 @@ function ReaderSheet:build()
     local finish=Budgets.span(self.screen..".draw",now_s,log)
     self.focus_controls={}
     if self.screen=="details" then
-        EndSheet.build(self)
-        self.sheet_h=self.plan.h;self.sheet_y=0;self.sheet_x=0
-        self.too_small=self.plan.h>self.screen_h
-        self.frame.height=self.sheet_h
-        self[1]=require("ui/widget/container/topcontainer"):new{
-            dimen=require("ui/geometry"):new{w=self.screen_w,h=self.screen_h},self.frame}
+        local previous=self[1]
+        CatalogUI.details(self)
+        if previous and previous.free then previous:free() end
         finish();return
     end
     local previous=self[1]

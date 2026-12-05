@@ -455,7 +455,7 @@ return function(test, eq, ok, here, Cache)
         local lines={}
         e.Badge.draw=function() lines[#lines+1]=e.Badge.text_now or e.Badge.long(e.Badge.status,e.Badge.pct) end
         e.Badge.start(true,{pct=85,resumed=true})
-        eq(lines[1],"Full refresh · 85% · picking up where it left off")
+        eq(lines[1],"Full refresh · Resuming · 85%")
         e.Badge.update({pct=85,notice_label="Full refresh · 85%"})
         e.Badge.expand()
         eq(lines[2],"Full refresh · 85%")

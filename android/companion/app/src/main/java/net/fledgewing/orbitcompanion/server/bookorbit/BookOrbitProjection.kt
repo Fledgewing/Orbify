@@ -138,7 +138,7 @@ internal class BookOrbitProjection(private val store: CacheStore, private val cl
         if (op == "connector.root") return connectorRoot(owner)
         if (op == "connector.home") return connectorHome(owner,a)
         if (op == "connector.catalog") return connectorCatalog(owner,a)
-        if (op == "catalog.state") return CatalogPlan.status(store)
+        if (op == "catalog.state") return CatalogPlan.wireStatus(CatalogPlan.status(store))
         if (op == "reader") {
             val path = a["path"] as? String ?: return empty(false)
             val entry = BookOrbitLibrary.localEntries(store, owner)?.firstOrNull { it["path"] == path }
@@ -395,7 +395,7 @@ internal class BookOrbitProjection(private val store: CacheStore, private val cl
                 if(incomplete) null else roots[if(name=="lists") "smart-scopes" else name] ?: 0L
             }
             return mapOf("total" to total,"in_progress" to selected.count { it["status"] in setOf("reading","rereading") },
-                "on_device" to local?.let { selected.count { b -> b["local_path"] != null } },"browse" to browse,
+                "on_device" to (local?.let { selected.count { b -> b["local_path"] != null } } ?: 0),"browse" to browse,
                 "coverage" to if(incomplete) "Catalog indexes updating" else "Saved catalog indexes","freshness" to freshness(true))
         }
         val counts = selected.groupingBy { it["status"].toString() }.eachCount()

@@ -58,7 +58,7 @@ class CatalogPlanTest {
                 val state=CatalogPlan.recovery(store,false)
                 assertEquals(at+120,state["retry_at"])
                 assertEquals("Refresh paused: can't reach your server. Trying again at 16:52.",CatalogPlan.display(state))
-                assertEquals("Full refresh · 87% · about 2 min left",CatalogPlan.display(mapOf("pct" to 87L,"eta_s" to 122L,"phase" to "Local indexing/publication","phase_done" to 5000)))
+                assertEquals("Full refresh · Preparing library · 87%",CatalogPlan.display(mapOf("pct" to 87L,"eta_s" to 122L,"phase" to "Local indexing/publication","phase_done" to 5000)))
                 assertEquals("Full refresh done at 16:50",CatalogPlan.display(mapOf("why" to "finished","at" to at)))
                 val terminal=File(root,"mirror/status.lua").apply { parentFile.mkdirs() }
                 terminal.writeBytes(LuaValue.encode(mapOf("engine" to "bulk","owner" to "fixture","op" to "full","left" to 0L,"why" to "failed")))

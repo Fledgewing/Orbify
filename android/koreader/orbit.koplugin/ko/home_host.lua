@@ -149,6 +149,7 @@ function HomeHost.create()
         self.caps=caps
         local account=caps.account or {}
         self.account=account
+        local oldRefreshLabel,oldRefreshButton=self.refresh_label,self.refresh_button
         local previous=self.signatures or {}
         self.signatures,self.changed_rects={},{}
         self.presentation=self.presentation or {}
@@ -232,10 +233,16 @@ function HomeHost.create()
             local accountStatus,kind=AccountPlan.sync(account,true)
             self.account_status=accountStatus
             local last=Library.settings.read("last_sleep_sync") or {}
-            local freshness=HomeHostPlan.syncFreshness(last,os.time(),accountStatus)
+            local refreshText=Badge.headerText()
+            if self.refresh_text~=refreshText then
+                self.changed_rects[#self.changed_rects+1]={x=0,y=0,w=w,h=top}
+                self.refresh_text=refreshText
+            end
+            self.sync_freshness=HomeHostPlan.syncFreshness(last,os.time(),accountStatus)
+            local freshness=refreshText or self.sync_freshness
             local sync=K.canvas(w-px(412),px(30))
-            K.label(sync,freshness,0,0,w-px(412),"caption",{muted=true})
-            K.put(canvas,K.hit(sync,{w=w-px(412),h=px(30),text=freshness,
+            self.refresh_label=K.label(sync,freshness,0,0,w-px(412),"caption",{muted=true})
+            self.refresh_button=K.put(canvas,K.hit(sync,{w=w-px(412),h=px(30),text=freshness,
                 callback=function() if accountStatus then AccountView.open(kind=="sync" and "sync" or nil) else Library.localWidgetAction("control-sync") end end}),px(20),px(46))
             local signature=freshness..tostring(self.library_total)..title
             if self.header_signature~=signature then self.changed_rects[#self.changed_rects+1]={x=0,y=0,w=w,h=top};self.header_signature=signature end
@@ -292,6 +299,7 @@ function HomeHost.create()
             -- tree: replacing it would leave new gesture ranges at (0,0) and
             -- cover nodes unstarted until some unrelated repaint.
             frame:free()
+            self.refresh_label,self.refresh_button=oldRefreshLabel,oldRefreshButton
         else
             self[1]=frame
             if old then old:free() end
@@ -320,6 +328,19 @@ function HomeHost.create()
     end
     function Host:onNext() return self:turn(1) end
     function Host:onPrevious() return self:turn(-1) end
+    -- Progress changes only a memo-backed subtitle. Retain the painted cards and
+    -- their native resources; no read-model batch is needed for a status label.
+    function Host:refreshHeader()
+        if HomeHost.active~=self or topWidget()~=self or reading() then return end
+        if self.list_layout or self.series_key then self:invalidate();return end
+        if not self.refresh_label then return end
+        self.refresh_text=Badge.headerText()
+        local text=self.refresh_text or self.sync_freshness or ""
+        self.refresh_label:setText(text)
+        self.refresh_button.text=text
+        local px=HomeWidgets.kit().px
+        UIManager:setDirty(self,"ui",Geom:new{x=px(20),y=px(46),w=self.dimen.w-px(412),h=px(30)})
+    end
     function Host:invalidate()
         self.invalid=true
         if self.redraw then return end

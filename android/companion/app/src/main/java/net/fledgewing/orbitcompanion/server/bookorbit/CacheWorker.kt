@@ -744,7 +744,7 @@ class CacheWorker(
         return est
     }
 
-    private fun shortPath(p: String) = LuaValue.utf8(p).removePrefix("/koreader/plugin/catalog") // orbify:not-a-route: a log line's prefix, not a call
+    private fun shortPath(p: String) = MirrorLogic.diagnosticPath(p)
 
     /** Fetches a job on a pool thread: a page or detail reply, or a cover written to its file. */
     private fun fetch(r: Run, creds: Creds, job: Job): Landed {
@@ -921,12 +921,12 @@ class CacheWorker(
     }
 
     private fun writeStatus(r: Run, running: Boolean, why: String? = null): Boolean {
-        onProgress(if (running && store.meta("run_op") == "full") r.pct else null)
         val display=status(r,running,why)
+        check(write(File(mirrorDir, "status.lua"), LuaValue.encode(CatalogPlan.wireStatus(display)))) { "catalog status publication failed" }
+        onProgress(if (running && store.meta("run_op") == "full") r.pct else null)
         onStatus(display)
-        val written=write(File(mirrorDir, "status.lua"), LuaValue.encode(display))
-        if(written) runCatching { publishCatalogState() }.onFailure { log("catalog status projection deferred") }
-        return written
+        runCatching { publishCatalogState() }.onFailure { log("catalog status projection deferred") }
+        return true
     }
 
     fun publishCatalogState() {
@@ -994,7 +994,7 @@ class CacheWorker(
             }
             val failureDisplay=state+mapOf("notice_label" to CatalogPlan.display(state))
             onStatus(failureDisplay)
-            write(File(mirrorDir, "status.lua"), LuaValue.encode(failureDisplay))
+            write(File(mirrorDir, "status.lua"), LuaValue.encode(CatalogPlan.wireStatus(failureDisplay)))
             summary(plan, "failed", r, (state["done"] as? Number)?.toLong() ?: r.done, state = failureDisplay)
             // A failed SQLite session must not poison every later resume in this process.
             // Closing rolls back uncommitted work; committed pages/cursors remain on disk.
@@ -1025,7 +1025,7 @@ class CacheWorker(
             coverUsageRoot=allowed(plan.coverDir)
             coverUsage=if(plan.limit!=null)CoverUsage(storageItems(plan.coverDir,plan.coversOn)) else null
             val fast = FastCatalogRefresh(st, plan, { path ->
-                val reply = http.get(url(creds, path), headers(creds), null, MAX_BODY)
+                val reply = http.get(url(creds, path), headers(creds), null, MAX_BULK_BODY)
                 if(reply.code != 200 || reply.body == null) throw FastCatalogRefresh.FetchFailure(reply.body?.size?.toLong() ?: 0L)
                 val body = try { decodeJson(String(reply.body, Charsets.UTF_8)) as? Map<*, *> } catch(_:Exception) { null }
                     ?: throw FastCatalogRefresh.FetchFailure(reply.body.size.toLong())
@@ -1307,7 +1307,7 @@ class CacheWorker(
                         val status = rep?.code?.takeIf { it in 1..499 }
                         if (status != null) allTransport = false
                         val tries = (st.db().query("SELECT tries FROM jobs WHERE kind = ? AND ref = ?", j.kind, ref) { it.long(0) ?: 0L }.firstOrNull() ?: 0L) + 1
-                        val p = l.path?.let { shortPath(it) } ?: j.ref
+                        val p = l.path?.let { shortPath(it) } ?: j.kind
                         val whyFail = rep?.err ?: rep?.code?.takeIf { it != 0 }?.toString() ?: "no answer"
                         val retry = if (status != null) MirrorLogic.Retry(true) else MirrorLogic.retry(tries.toInt(), if (j.kind == "page" || j.kind == "recheck") j.size else null, if (j.kind == "page" || j.kind == "recheck") j.page else null)
                         if (retry.skip) {
@@ -1364,10 +1364,10 @@ class CacheWorker(
 
     private fun summary(plan: Plan, why: String, r: Run, jobs: Long, saved: Boolean = false, revalidated: Boolean = false,
         state: Map<String, Any?> = status(r, false, why)) {
-        write(File(mirrorDir,"status.lua"),LuaValue.encode(state))
+        write(File(mirrorDir,"status.lua"),LuaValue.encode(CatalogPlan.wireStatus(state)))
         runCatching { publishCatalogState() }.onFailure { log("catalog status projection deferred") }
         write(File(mirrorDir, "summary.lua"), LuaValue.encode(sortedMapOf<String, Any?>(
-            "run" to plan.run, "why" to why, "jobs" to jobs, "status" to state,
+            "run" to plan.run, "why" to why, "jobs" to jobs, "status" to CatalogPlan.wireStatus(state),
             "changed" to r.changed.toList(), "written" to r.written.toList(), "written_more" to r.writtenMore.takeIf { it },
             "saved" to saved.takeIf { it }, "revalidated" to revalidated.takeIf { it })))
     }
@@ -1387,6 +1387,8 @@ class CacheWorker(
         const val WRITTEN_MAX = 100
         const val STATUS_EVERY_MS = 2000L
         const val PROGRESS_EVERY_MS = 10_000L
+        /** Paged bulk metadata needs bounded parse headroom; other legacy replies retain their limit. */
+        const val MAX_BULK_BODY = 4L * 1024 * 1024
         const val MAX_BODY = 32L * 1024 * 1024
         const val MAX_COVER = 4L * 1024 * 1024
         const val MB = 1048576.0
