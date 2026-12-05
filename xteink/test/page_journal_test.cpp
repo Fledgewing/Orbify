@@ -3,6 +3,7 @@
 #include "StepRate.h"
 #include "TestSupport.h"
 #include <map>
+#include <set>
 struct Disk : orbify::bulk::Files {
   std::map<std::string, std::string> data;
   bool fail = false, refuseBatch = false;
@@ -39,6 +40,41 @@ struct Disk : orbify::bulk::Files {
   }
 };
 int main() {
+  {
+    struct FatDisk : Disk {
+      std::map<std::string,std::set<std::string>> directories;
+      size_t maxFanout=0;uint64_t lookupWork=0;
+      bool write(const std::string& p,const std::string& value)override{
+        if(p.find("page-journal/a/")==0)for(size_t slash=p.find('/');slash!=std::string::npos;slash=p.find('/',slash+1)){
+          const auto end=p.find('/',slash+1);auto& entries=directories[p.substr(0,slash)];
+          lookupWork+=entries.size();entries.insert(p.substr(slash+1,end-slash-1));maxFanout=std::max(maxFanout,entries.size());
+        }
+        return Disk::write(p,value);
+      }
+    } disk;
+    {
+      orbify::bulk::PageJournal journal(disk,nullptr);
+      for(unsigned n=0;n<1500;++n)CHECK(journal.write("item/"+std::to_string(n),"kept"));
+    }
+    CHECK(disk.maxFanout<=64);
+    std::printf("journal FAT model: segments=1500 max directory entries=%zu lookup work=%llu\n",disk.maxFanout,(unsigned long long)disk.lookupWork);
+    orbify::bulk::PageJournal reopened(disk,nullptr);std::string value;
+    CHECK(reopened.read("item/1499",value)&&value=="kept");
+  }
+  {
+    Disk original;orbify::bulk::PageJournal writer(original,nullptr);CHECK(writer.write("old","retained"));
+    std::string bytes;for(const auto& entry:original.data)if(entry.first.find("page-journal/a/")==0)bytes=entry.second;
+    CHECK(!bytes.empty());
+    for(const char* head:{"1","1 0"}) {
+      Disk legacy;legacy.data["page-journal/a/0"]=bytes;legacy.data["page-journal/head"]=head;
+      {orbify::bulk::PageJournal upgraded(legacy,nullptr);std::string value;CHECK(upgraded.read("old",value)&&value=="retained");CHECK(upgraded.write("new","retained too"));}
+      CHECK(legacy.data["page-journal/head"]=="2 0 1");
+      {orbify::bulk::PageJournal mixed(legacy,nullptr);std::string value;CHECK(mixed.read("old",value)&&value=="retained");CHECK(mixed.read("new",value)&&value=="retained too");CHECK(mixed.consolidate([]{return false;},[](size_t,size_t){}));}
+      CHECK(legacy.data["page-journal/head"]=="1 1 0");
+      orbify::bulk::PageJournal compacted(legacy,nullptr);std::string value;CHECK(compacted.read("old",value)&&value=="retained");CHECK(compacted.read("new",value)&&value=="retained too");
+    }
+  }
+
   {
     Disk sequential;orbify::bulk::PageJournal compacted(sequential,nullptr);
     for(unsigned segment=0;segment<4;++segment) {

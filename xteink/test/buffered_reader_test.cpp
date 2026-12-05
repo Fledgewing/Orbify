@@ -29,5 +29,11 @@ int main() {
     char out[9]{};CHECK(stream.readBytes(out,sizeof(out))==4);
     CHECK(std::string(out,4)==partial.bytes);CHECK(stream.read()==-1);
   }
+  Card unused;std::string body=R"({"title":"owned copy"})";
+  orbify::BufferedReader<Card> memory(unused,body.data(),body.size(),true);
+  JsonDocument saved;CHECK(!deserializeJson(saved,memory));
+  body.assign(body.size(),'x');CHECK(saved["title"]=="owned copy");
+  CHECK(unused.calls==0&&memory.read()==-1);
+  orbify::BufferedReader<Card> empty(unused,nullptr,0,true);CHECK(empty.read()==-1&&unused.calls==0);
   return report("buffered catalog JSON and bounded SD calls");
 }

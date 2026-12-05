@@ -1,0 +1,25 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "SpillReply.h"
+#include <cassert>
+#include <string>
+#include <vector>
+#include <cstdio>
+int main(){
+ std::vector<uint8_t> memory(512*1024);orbify::SpillReply reply;
+ std::string payload(84301,'x'),disk;unsigned calls=0;
+ auto write=[&](const uint8_t* p,size_t n){++calls;disk.append(reinterpret_cast<const char*>(p),n);return true;};
+ reply.reset(memory.data(),memory.size());
+ for(size_t i=0;i<payload.size();i+=2048)assert(reply.append(reinterpret_cast<const uint8_t*>(payload.data()+i),std::min<size_t>(2048,payload.size()-i),write));
+ assert(reply.inMemory()&&reply.size()==payload.size()&&calls==0&&disk.empty());
+ assert(std::string(reinterpret_cast<char*>(memory.data()),reply.size())==payload);
+ payload.resize(2*memory.size()+37,'z');disk.clear();calls=0;reply.reset(memory.data(),memory.size());
+ for(size_t i=0;i<payload.size();i+=3001)assert(reply.append(reinterpret_cast<const uint8_t*>(payload.data()+i),std::min<size_t>(3001,payload.size()-i),write));
+ assert(!reply.inMemory()&&disk==payload&&calls>1);
+ reply.reset(nullptr,0);disk.clear();calls=0;
+ assert(reply.append(reinterpret_cast<const uint8_t*>(payload.data()),payload.size(),write));assert(!reply.inMemory()&&calls==1&&disk==payload);
+ reply.reset(memory.data(),2);assert(reply.append(reinterpret_cast<const uint8_t*>("ab"),2,write));
+ assert(!reply.append(reinterpret_cast<const uint8_t*>("c"),1,[](const uint8_t*,size_t){return false;}));
+ reply.reset(memory.data(),memory.size());assert(reply.inMemory()&&reply.size()==0);
+ assert(reply.append(nullptr,0,write));
+ puts("bounded reply: 84301-byte response, zero SD writes; oversized spill exact; failed spill aborts; reset and empty chunks pass");
+}

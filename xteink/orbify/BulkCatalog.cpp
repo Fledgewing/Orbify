@@ -302,11 +302,11 @@ bool refresh(bool fresh,bool (*cancelled)(),const std::function<void(unsigned)>&
     fetching.store(xTaskGetCurrentTaskHandle());
     const bool result=BookOrbitCatalogClient::fetchBulk(path+(path.find("/manifest?")!=std::string::npos?"&deviceId="+orbify::bulk::encode(BookOrbitSyncClient::deviceId()):""),out);
     fetching.store(nullptr);OrbifyHeap::logHeap("after bulk HTTP and JSON");return result;
-  },[&]{if(heap_caps_get_free_size(MALLOC_CAP_SPIRAM)<1024*1024)OrbifyHeap::noteBulkMemoryFailure();return cancelled()||OrbifyHeap::bulkMemoryBlocked();},[&](unsigned p){progress(std::min(95u,p));},fresh,manual);
+  },[&]{if(heap_caps_get_free_size(MALLOC_CAP_SPIRAM)<1024*1024)OrbifyHeap::noteBulkMemoryFailure();return cancelled()||OrbifyHeap::bulkMemoryBlocked();},[&](unsigned p){progress(std::min(97u,p));},fresh,manual);
   if(ok){
     StorageStep step("catalog page consolidation");
     LOG_INF("ORB","Catalog consolidation started");const auto began=millis();
-    ok=files.consolidate(cancelled,[&](size_t done,size_t total){OrbifyMirror::catalogStep(4,done,total);progress(95+std::min<size_t>(4,done*4/std::max<size_t>(1,total)));});
+    ok=files.consolidate(cancelled,[&](size_t done,size_t total){OrbifyMirror::catalogStep(4,done,total);progress(97+std::min<size_t>(2,done*2/std::max<size_t>(1,total)));});
     if(ok)ok=files.finishStage();
     LOG_INF("ORB","Catalog consolidation finished: ok=%d elapsedMs=%lu",ok,millis()-began);
   }

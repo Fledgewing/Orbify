@@ -13,18 +13,6 @@ def prepare(source: Path, output: Path) -> Path:
     if count != SOURCES[source.name]:
         raise RuntimeError(f"MicroLink packet allocation anchors changed: {source.name}: {count}")
     text = '#include "TailnetPacketMemory.h"\n' + re.sub(r"\bmalloc\(", "tailnet_packet_malloc(", text)
-    if source.name == "ml_wg_mgr.c":
-        # This generated source is S3-only. S3 always requests a full map;
-        # importing an older key for the same address before that map leaves
-        # two active peers (NVS omits node_id, so rotation cannot match it).
-        # Keep persistent authentication and the C3 cached-start path intact.
-        start = "    /* Load cached peers from NVS for fast boot */"
-        end = '\n}\n\n/* Once registered:'
-        if text.count(start) != 1 or text.count(end) != 1:
-            raise RuntimeError("MicroLink peer preload anchors changed")
-        before, rest = text.split(start)
-        _, after = rest.split(end, 1)
-        text = before + "    /* Full-map startup: install only current control-plane peers. */" + end + after
     output.parent.mkdir(parents=True, exist_ok=True)
     if not output.exists() or output.read_text() != text:
         output.write_text(text)

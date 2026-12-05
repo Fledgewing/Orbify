@@ -12,9 +12,10 @@ template<class File> class BufferedReader {
   char* buffer;
   size_t capacity, position=0, available=0;
  public:
-  BufferedReader(File& source,char* bytes,size_t length):file(source),buffer(bytes),capacity(length) {}
+  BufferedReader(File& source,char* bytes,size_t length,bool inMemory=false):file(source),buffer(bytes),capacity(inMemory?0:length),available(inMemory?length:0) {}
   int read() {
     if(position==available) {
+      if(!capacity)return -1;
       const int n=file.read(buffer,capacity);
       position=0;available=n>0?size_t(n):0;
       if(!available)return -1;
