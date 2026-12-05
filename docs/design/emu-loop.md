@@ -1,0 +1,331 @@
+# Firmware emulator loop
+
+Maintainer-requested developer tooling, 2026-12-04. Run `tools/emu-loop run full-refresh` and
+`tools/emu-loop run upgrade` for **every firmware change before requesting a device test**.
+A failing scenario is evidence to investigate, never something to retry into green.
+This does not replace device release sign-off. Agents never use physical devices or
+serial ports. Firmware defects found here are reported separately.
+
+`tools/emu-loop` is one standard-library Python script. It runs unmodified app
+bytes in an external GPL emulator, never included in the firmware or repository.
+The platform scope is X4 Pro and X3. X4 Classic needs a separately verified board
+profile; Android retains the existing stage-3 AVD release tests. No shipped
+feature/setting changes, so the shipped feature matrix is unchanged.
+
+## Installation and source
+
+External checkout: `~/booksync-review/toolchains/eink-qemu`.
+Reviewed emulator commit: `08ab82fc6a74e6dbde3aac9cd118f7191b543261`.
+The runner refuses another HEAD during setup; it does not move an existing checkout.
+
+On macOS, upstream's build dependencies are GLib, pixman, Ninja, pkg-config,
+Python, libgcrypt, libpng, libslirp, SDL2, dosfstools and mtools. The Rust CLI
+additionally needs Cargo/Rust. Install missing packages, then:
+
+```sh
+tools/emu-loop setup
+```
+
+Setup clones the reviewed revision if absent, configures both
+`xtensa-softmmu,riscv32-softmmu`, builds both QEMU binaries and the Rust CLI,
+and creates both readers' flash/SD images without overwriting existing state.
+The SD image is 2050 MiB FAT32 with 32 KiB clusters; copies may consume its full size.
+The first configure/Cargo build needs network access. No `esptool` or serial
+library is required by this runner.
+
+Source references, all at the reviewed emulator commit:
+
+- [README.md](https://github.com/serialx/eink-qemu/blob/08ab82fc6a74e6dbde3aac9cd118f7191b543261/README.md),
+  “Run it on your computer”, and
+  [EINK-QEMU.md:67](https://github.com/serialx/eink-qemu/blob/08ab82fc6a74e6dbde3aac9cd118f7191b543261/EINK-QEMU.md#L67): build flags/dependencies.
+- [run.sh:16](https://github.com/serialx/eink-qemu/blob/08ab82fc6a74e6dbde3aac9cd118f7191b543261/eink-qemu/run.sh#L16) and
+  [drive.py:37](https://github.com/serialx/eink-qemu/blob/08ab82fc6a74e6dbde3aac9cd118f7191b543261/eink-qemu/drive.py#L37): both copy flash; the Python driver supplies
+  QOM key presses and panel `screendump`. Neither is the persistent-state owner.
+- [mkflash.py:273](https://github.com/serialx/eink-qemu/blob/08ab82fc6a74e6dbde3aac9cd118f7191b543261/eink-qemu/mkflash.py#L273): app/merged/dump handling; the runner calls its
+  validated composition/partition helpers and requires the build's `.parttable`.
+- [mksd.py:26](https://github.com/serialx/eink-qemu/blob/08ab82fc6a74e6dbde3aac9cd118f7191b543261/eink-qemu/mksd.py#L26): reproducible FAT32 geometry and creation.
+- [Rust CLI guide](https://github.com/serialx/eink-qemu/blob/08ab82fc6a74e6dbde3aac9cd118f7191b543261/eink-qemu/desktop/cli/README.md): sessions, touch/key coordinates,
+  wait-log, guest time, heap snapshots, script syntax and their limits.
+- [core/session.rs:857](https://github.com/serialx/eink-qemu/blob/08ab82fc6a74e6dbde3aac9cd118f7191b543261/eink-qemu/desktop/core/src/session.rs#L857): the CLI also creates a temporary flash copy.
+  A temporary symlink to this script acts as its QEMU launcher, replacing only
+  the mtd drive path with the persistent flash path. It forwards console input
+  through a private Unix socket to QEMU stdin; it opens no host serial device.
+- [core/heap.rs:243](https://github.com/serialx/eink-qemu/blob/08ab82fc6a74e6dbde3aac9cd118f7191b543261/eink-qemu/desktop/core/src/heap.rs#L243): heap discovery/walking; snapshot
+  `INTERNAL` capability selects internal heaps and excludes PSRAM. We sum their
+  `infoMinFree`, and take their maximum `largest`; minima of different heaps need
+  not have occurred simultaneously. Firmware `maxAlloc` is slightly smaller due
+  to allocator overhead. Retain both independent measurements.
+
+## Persistent state and baseline
+
+The default state is `~/booksync-review/emu/{x4pro,x3}/{flash.bin,sd.img}`.
+Only the first composition initializes bootloader/table/data. Thereafter the
+runner checks the partition table is identical, updates the default app slot,
+and erases OTA selection so that slot boots. **NVS, filesystem partitions,
+bootloader, partition table and SD contents survive**. A layout change fails;
+create a separate state root to test a migration. This models our USB app-only
+sideload, including its OTA selection reset, rather than the OTA updater.
+
+A per-reader advisory lock excludes overlapping runner operations. Snapshot and
+restore copy both complete images while holding it. Snapshots have unique names;
+existing snapshots cannot be overwritten. Disk interruption between copying the
+two images is not a transactional restore; repeat restore before booting.
+
+```sh
+tools/emu-loop interactive firmware.bin
+# Human signs in once in the SDL window, then closes it.
+tools/emu-loop snapshot signed-in
+tools/emu-loop restore signed-in
+tools/emu-loop run full-refresh firmware.bin
+tools/emu-loop restore signed-in
+tools/emu-loop run upgrade old.bin new.bin
+# Every command also accepts --device x3 and --state PATH.
+```
+
+Keep matching `.parttable` files beside each app, or pass `--partitions`.
+X4 Pro's modeled USB SOF traffic causes a cable-insertion cold boot to sleep;
+the headless sequence waits five guest seconds, then presses Power to wake it.
+The first two ROM reset banners must be POWERON then DSLEEP. X3 boots directly.
+This follows pinned CrossInk's USB/power route, rather than changing firmware:
+`upstream/crossink-v2.0/lib/hal/HalGPIO.cpp:464` and
+`src/main.cpp:1890` at `0695f2e1456e2cfcaa7218027f1b3b71050a8f7b`.
+
+Interactive mode uses SDL and discards all console output; it creates no report
+or screenshots. The user performs Tailscale QR authorization in the live window.
+The coordinator may show the live screen, but must not save a QR code or copy the
+login URL into chat/logs. Interactive mode invalidates the test-only capture marker.
+After a successful user login, snapshot that baseline and run the Tailscale case.
+A saved emulator login belongs to the emulator's synthetic identity, never a real
+reader's copied credential files.
+
+## Scenarios and assertions
+
+```sh
+tools/emu-loop boot firmware.bin
+tools/emu-loop run boot firmware.bin
+tools/emu-loop run full-refresh firmware.bin
+tools/emu-loop run upgrade old.bin new.bin
+tools/emu-loop run screens firmware.bin
+# Other layouts: append --steps /path/to/verified-screens.txt
+```
+
+Ordinary release builds use the UI. Full refresh finds the Home sync tile's
+rectangle in the firmware log and holds its center for 1200 guest ms, then waits
+for the terminal log. Other themes/X3 can supply a verified `--steps` file.
+The default screen tour targets the X4 Pro BookOrbit Home after one Home sync
+has saved its Library snapshot. It captures Home, Library and Settings, then
+opens the catalog and a book action menu as `book-detail.png`; the report labels
+this target `book-action-menu`. These builds do not have a separate metadata
+detail screen (`BookOrbitCatalogBrowserActivity.cpp:1107` and `:1199` at the
+pinned CrossInk commit). Shelf taps download directly. A missing Library snapshot
+fails rather than silently capturing another page. Other layouts/X3 accept CLI
+steps and must produce explicit `shot:library`, `shot:settings` and
+`shot:book-detail` (Home is already captured). Inspect the Home shot before
+recording a path. A script must assert each screen's activity with `wait-log` or
+`expect-log`, rather than treating a delivered touch as a navigation success.
+Do not put sign-in text or credentials in scripts.
+
+For a `BOOKSYNC_DEVICE_TEST` build, add `--control test`. The runner waits for
+startup, injects `test boot` / `test full-refresh` over the emulated console,
+and requires the single `[TEST] RESULT` via the other worker's parser. It imports
+only `Parser` and `redact` from `tools/device-loop`, never its flashing/serial
+functions. Until that branch lands, pass `--parser /path/to/device-loop/tools/device-loop`.
+The runner deliberately does not carry a second copy of that parser.
+
+Defaults: minimum internal heap 32768 B, largest internal free block 16384 B,
+percentage advance within 60 guest seconds, terminal success, no unexpected
+`[ERR]`, credential/unreadable/re-enter errors, panic, watchdog or reset. A missing
+heap measurement fails. Full-refresh UI runs sample heaps every five guest seconds;
+firmware `[MEM]` watermarks also count. Wall-clock timeouts protect stuck emulators;
+reports distinguish host elapsed time and measured scenario guest time. Headless
+runs use accurate peripherals with `sleep=on`, **not Turbo**. The live NAT server uses host time; accelerated idle clocks can otherwise manufacture a guest-time network/progress timeout. Host pacing can
+change wall time substantially. A process group and explicit reap prevent a
+failed/startup-timed-out session retaining the SD lock or writing state later.
+
+Narrow allowlist (counts are retained in results):
+
+- Initial POWERON; on X4 Pro only, the scripted initial DSLEEP wake.
+- One RTC software reset after the logged UI request for Full refresh, which is
+  CrossInk/BookSync's intentional clean network boot. Other resets still fail.
+- Exactly `[ERR] [GYR] SDK IMU not found` on X4 Pro. The board model attaches
+  touch/RTC/gauge, but no IMU (`hw/xtensa/esp32s3.c:1239` at the emulator pin).
+  The line remains visible as a redacted error label. No network, authentication,
+  storage, allocation or credential error is allowlisted.
+
+Exit status is 0/1 with one verdict line. The launch shim sanitizes console
+output **before** the CLI receives it: structural activity/tile/progress records
+are reconstructed from audited names/numbers, and other text goes through the
+shared parser's redactor. Unknown payloads never reach a log file. An unattended
+Tailscale login URL terminates the run with a fixed authentication-required error.
+`--no-frames` disables automatic screen recording; at the pinned CLI revision,
+the five automatic failure-bundle files are redirected to the null sink, including
+its screenshot and heap/register dump. Explicit shots are disabled entirely for
+real-account baselines. Reports contain only audited telemetry and numerical
+heap totals, hashes and verdicts;
+unknown payloads are suppressed, not pattern-redacted. Thus unlabelled usernames,
+SSIDs, server URLs, tailnet hosts, addresses and device IDs cannot leak through
+new log messages. No CLI report HTML/JSONL is exported. The controls follow
+`desktop/cli/src/main.rs:283` (`--no-frames`) and
+`desktop/core/src/script/mod.rs:1616` (failure-bundle files) at the emulator pin. Explicit screenshot
+export requires `--test-only-captures` and either no configured account or a
+provisioned synthetic test-only baseline. Never export automatic frames or login
+screens. Persistent images/snapshots necessarily contain saved settings and must
+stay outside git; treat them as private.
+
+## Local e2e server and large library
+
+Use a separate state root so the local test account cannot replace a human login:
+
+```sh
+python3 tools/e2e/kit.py up
+python3 tools/e2e/bofault.py  # separate terminal, no raw request-log file
+tools/emu-loop setup --state ~/booksync-review/emu/e2e
+tools/emu-loop seed-e2e --state ~/booksync-review/emu/e2e --books 10000
+tools/emu-loop boot firmware.bin --state ~/booksync-review/emu/e2e
+tools/emu-loop snapshot e2e-signed-in --state ~/booksync-review/emu/e2e
+tools/emu-loop restore e2e-signed-in --state ~/booksync-review/emu/e2e
+tools/emu-loop run full-refresh firmware.bin --state ~/booksync-review/emu/e2e
+```
+
+`seed-e2e` refuses the default interactive state root and an existing account. It
+uses only `tools/e2e/e2e.env` test values, the emulator's open AP and slirp host
+alias, and writes firmware JSON settings to the virtual SD. Its CPV1 envelope
+follows `lib/Serialization/ObfuscationUtils.cpp:19` at the pinned CrossInk commit,
+using the emulator's default synthetic NIC/eFuse (emulator
+`hw/xtensa/esp32s3.c:1022`). Firmware subsequently owns and saves the settings.
+This tests saved credential decoding; it does not exercise typing into sign-in UI.
+Never copy the user's real account or a physical reader's credentials into it.
+
+The kit seeds 59 books by default. `seed-e2e --books 10000` uses a copy of the
+kit's spec, increases `standalones`, generates one chapter/paragraph without
+covers, uploads through `kit.Admin.upload`, and verifies exactly 10,000 books.
+It preserves the original role books and does not change the committed fixture.
+The proof run uses the real pinned server behind `bofault.py`, not a catalog
+mock. Missing synthetic covers return 404 if a separate Home refresh asks for
+them; this is retained as a failing error, not broadly allowlisted. The server
+is HTTP without Tailscale; it does not reproduce TLS/tailnet allocations.
+
+## Fidelity and interpretation
+
+The emulator models S3 dual core, 8 MiB octal PSRAM, SDMMC, UC8279 revision 0x68,
+GT911 touch and slirp Wi-Fi. X3 uses C3, no PSRAM, SPI SD and its own panel/keys.
+See upstream [calibration and limits](https://github.com/serialx/eink-qemu/blob/08ab82fc6a74e6dbde3aac9cd118f7191b543261/eink-qemu/desktop/cli/README.md#what-stays-on-the-device):
+X3 SD timing is fitted within 3%, CPU roughly 8%; X4 Pro PSRAM paths can be 60–90%
+too fast. These are effective instruction/peripheral costs, not cache/pipeline
+simulation. Real Wi-Fi RF, roaming, interference, throughput, USB OTG/composite
+CDC/MSC, charger STAT, frontlight, physical SD failure behavior, optics and exact
+deep-sleep latency are not release-tested here. Ghosting/animation are disabled
+for captures; panel busy timing remains modeled. Firmware heap allocation shape
+is valuable evidence, but timing/concurrency and allocation peaks can differ on
+hardware. An emulator pass does not prove absence of the device's failure.
+
+Tailscale can use native slirp UDP/TCP networking after the user's one-time QR
+login, but an authenticated NAT traversal/DERP/TLS Full refresh still has to be
+run and measured. Do not claim a direct HTTP test covered it. Emulation cannot
+guarantee that **every** device failure is found first; this gate is a minimum
+repeatable regression check, with those limits recorded beside its evidence.
+
+Runner-only checks:
+
+```sh
+python3 tools/test/test-emu-loop.py
+# Before the parser lands: EMU_LOOP_PARSER=/path/to/tools/device-loop ...
+```
+
+## Proof on 2026-12-04
+
+The emulator was built locally from the reviewed commit above. No physical reader,
+USB device or serial port was opened. Artifacts came from CI runs `47274962777`
+(1010, commit `d07cff9afc35c2fc3ef9f585f90171ad4f0d3295`) and `47418582403`
+(1025, commit `343ed712862835601ba7c593fae0c77cb9c1797e`). Both are app-only
+binaries with their matching published partition tables. Run 1010 was found via
+Actions and downloaded; no firmware rebuild was necessary.
+
+| Check | Result | Internal min / largest block, bytes | Evidence under `~/booksync-review/` |
+|---|---|---|---|
+| X4 Pro 1010 to Home | PASS; screenshot inspected | 158940 / 122868 | `captures/emu/20261204-205134-29000-x4pro-boot/home.png` |
+| X3 1010 to Home | PASS; screenshot inspected | 140148 / 114676 | `captures/emu/20261204-205136-416000-x3-boot/home.png` |
+| Fresh 1010 → 1025 app-only upgrade | PASS; no credential errors | old 163052 / 122868; new 161428 / 118772 | `captures/emu/20261204-205314-193000-x4pro-boot/home.png` |
+| Saved e2e credential, 1010 → 1025 | PASS; no OBF/unreadable/re-enter error | old 158188 / 118772; new 159468 / 118772 | `captures/emu/20261204-205526-515000-x4pro-boot/home.png` |
+| 1025, 10000 books, real e2e server + fault proxy, HTTP, no Tailscale | **FAIL: progress stayed at 42% for more than 60 guest seconds; no terminal success** | firmware 77376 / 42996; independent snapshots 77416 / 43000 | `emu/reports/20261204-210959-920000-x4pro-full-refresh/`; `captures/emu/20261204-210959-920000-x4pro-full-refresh/stalled.png` |
+
+The failing Full refresh ran for 626.156 host seconds (295.751 recorded guest
+seconds including startup), retaining 87 heap snapshots as numeric summaries.
+The screen reads “Saving lists”, 12 of 30 lists, 10000 books saved, 42%.
+`progress.json` records the advances: last advance to 42% at firmware 233.133 s;
+subsequent 42% paints do not reset the deadline. There was no unexpected ERR or
+panic in this run. The only exclusions were two startup reset banners, three
+missing-IMU lines, and the one requested network restart. Neither memory floor
+was breached. No firmware change or repeat of this corrected failing scenario
+was made.
+
+This finds a progress-gate failure, **not** the physical reader's 4080-byte low,
+0% “Catalog storage timed out”, or unreadable saved credential. The credential
+check uses a valid synthetic CPV1 credential and the same emulated identity;
+it cannot establish what happened to an older real reader's saved bytes. The
+Tailscale + TLS allocation path remains untested pending the user's one-time QR
+login in `interactive` and a baseline snapshot. Do not claim either original
+failure has been reproduced.
+
+Harness-development failures are retained under `emu/reports/` too. The initial
+headless cold boot slept before Home; a hold alone was insufficient, and a timed
+Power wake fixed the harness. An exploratory Full refresh was interrupted while
+adding continuous heap sampling and recognizing the deliberate network reboot.
+Two progress-gate development runs incorrectly included frontlight percentages;
+the parser was corrected to accept only Full refresh/TEST progress lines and a
+regression check was added. One used accelerated idle time, which is unsuitable
+for comparing live host-network time to guest deadlines. These are not passing
+firmware evidence and are not represented as firmware regressions.
+
+The seven runner-only tests pass with the other worker's parser supplied through
+`EMU_LOOP_PARSER`. They cover app/NVS/data preservation and layout refusal,
+snapshot/restore, guest-time deadline and terminal handling, ignoring unrelated
+percentages, private-account capture refusal, redacted internal-only heap
+reporting, and console redaction before any log write. No untouched Android, firmware or e2e-kit tests were run.
+
+Packages installed: Ninja 1.13.2, libgcrypt 1.12.4, libslirp 4.9.8, dosfstools 4.2,
+mtools 4.0.50 and Rust 1.100.1. New dependencies: libgpg-error 1.62, OpenSSL 4.1.1,
+libgit2 1.9.7_3, Z3 5.4.2 and LLVM 23.1.7. Homebrew also upgraded GLib to 2.90.2,
+ca-certificates to 2026-12-03, libssh2 to 1.11.1_7, llhttp to 9.5.0, zstd to 1.6.0,
+pkgconf to 3.0.11, readline to 8.3.6 and sqlite to 3.54.1. QEMU configure installed
+its Meson/pycotap/QMP Python build requirements in its external build environment.
+
+The final default X4 Pro screen tour also passed (117.115 host seconds, internal
+minimum 122124 B, largest block 114676 B). All four explicit images were inspected
+in `captures/emu/20261204-212413-955000-x4pro-screens/`: `home.png`, `library.png`,
+`settings.png`, `book-detail.png`. The last is the **book action menu**, explicitly
+recorded as `detailTarget: book-action-menu`, not a nonexistent metadata page.
+Its prepared test-only baseline includes a prior Home sync and cached catalog
+page; it did not retry the failing Full refresh. The preparation's missing-cover
+404s and Wi-Fi reset warning were observed separately, not added to the gate's
+allowlist. A separate clean screen-tour boot produced no unexpected errors.
+
+Commands used (paths abbreviated; each app has its matching `.parttable`):
+
+```sh
+# External checkout build, performed by setup:
+# configure: xtensa-softmmu,riscv32-softmmu; gcrypt/slirp/SDL/PNG enabled
+# ninja qemu-system-xtensa qemu-system-riscv32; cargo build -p eink-qemu-cli
+tools/emu-loop setup
+tools/emu-loop boot OLD_1010.bin --test-only-captures --parser DEVICE_LOOP
+tools/emu-loop boot X3_1010.bin --device x3 --test-only-captures --parser DEVICE_LOOP
+tools/emu-loop run upgrade OLD_1010.bin NEW_1025.bin --test-only-captures --parser DEVICE_LOOP
+python3 tools/e2e/kit.py up
+python3 tools/e2e/bofault.py
+tools/emu-loop setup --state E2E_STATE
+tools/emu-loop seed-e2e --state E2E_STATE --books 10000
+# Proof library generation originally used kit.generate/Admin.upload directly;
+# seed-e2e now incorporates the same procedure.
+tools/emu-loop run upgrade OLD_1010.bin NEW_1025.bin --state E2E_STATE --test-only-captures --parser DEVICE_LOOP
+tools/emu-loop snapshot e2e-signed-in --state E2E_STATE
+tools/emu-loop restore e2e-signed-in --state E2E_STATE
+tools/emu-loop run full-refresh NEW_1025.bin --state E2E_STATE --timeout 7200 --test-only-captures --parser DEVICE_LOOP
+tools/emu-loop run screens NEW_1025.bin --state SCREEN_STATE --timeout 180 --test-only-captures --parser DEVICE_LOOP
+EMU_LOOP_PARSER=DEVICE_LOOP python3 tools/test/test-emu-loop.py
+```
+
+The final privacy pass additionally checks that no raw console line reaches the
+CLI, suppresses automatic frames/failure dumps, and withholds explicit screenshots
+from real-account baselines. The original proof used only fresh or synthetic
+accounts and never requested a Tailscale authentication URL. An additional boot
+check validates the recording controls without repeating the failing refresh.

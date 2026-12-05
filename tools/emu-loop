@@ -1,0 +1,725 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Persistent BookSync eink-qemu loop. No physical-device transports.
+
+See docs/design/emu-loop.md. All emulator output is private and temporary;
+only the device-loop parser's audited telemetry and numeric heap data escape.
+"""
+import argparse
+import base64
+import struct
+import contextlib
+import concurrent.futures
+import fcntl
+import hashlib
+import importlib.machinery
+import importlib.util
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+sys.dont_write_bytecode = True
+
+ROOT = Path(__file__).resolve().parents[1]
+BASE = Path.home() / 'booksync-review'
+PIN = '08ab82fc6a74e6dbde3aac9cd118f7191b543261'
+CONFIGURE = ['--target-list=xtensa-softmmu,riscv32-softmmu', '--enable-gcrypt',
+             '--enable-slirp', '--enable-sdl', '--enable-png', '--disable-gnutls',
+             '--disable-strip', '--disable-user', '--disable-capstone',
+             '--disable-vnc', '--disable-gtk', '--disable-docs']
+
+
+class LoopFailure(ValueError):
+    """An audited, credential-free diagnostic safe for a verdict."""
+
+
+class ArgumentParser(argparse.ArgumentParser):
+    def error(self, _message):
+        self.exit(1, 'FAIL emu-loop invalid arguments (see --help)\n')
+
+
+def quiet(command, **kwargs):
+    result = subprocess.run([str(x) for x in command], stdout=subprocess.PIPE,
+                            stderr=subprocess.STDOUT, **kwargs)
+    if result.returncode:
+        raise LoopFailure('subprocess failed (private output suppressed)')
+    return result.stdout.decode(errors='replace')
+
+
+def module(path, name):
+    loader = importlib.machinery.SourceFileLoader(name, str(path))
+    spec = importlib.util.spec_from_loader(name, loader)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[name] = mod
+    sys.path.insert(0, str(Path(path).parent))
+    try:
+        loader.exec_module(mod)
+    finally:
+        sys.path.pop(0)
+    return mod
+
+
+def sanitize_console(line, redactor):
+    """Audit at ingress: raw firmware text never reaches the CLI's log files."""
+    line = line.rstrip('\r\n')
+    stamp = re.match(r'^\[(\d+)\]', line)
+    prefix = '[' + stamp[1] + '] ' if stamp else ''
+    banner = re.search(r'^rst:(0x[0-9a-f]+) ', line, re.I)
+    if banner:
+        return 'rst:' + banner[1] + ' (emulated boot)'
+    if re.search(r'assert failed:|abort\(\)|stack (?:overflow|smashing)|CORRUPT HEAP|^Backtrace:', line, re.I):
+        return prefix + '[ERR] panic'
+    if '[ERR] [GYR] SDK IMU not found' in line:
+        return prefix + '[ERR] [GYR] SDK IMU not found'
+    if '[ERR] [OBF]' in line or re.search(r'unreadable|re-enter', line, re.I):
+        return prefix + '[ERR] [OBF] Saved credential is unreadable; re-enter it'
+    activity = re.search(r'\[ACT\] Screen (paint|open): (\w+)(?: elapsedMs=(\d+))?', line)
+    if activity and activity[2] in ('Home', 'Settings', 'ReleaseNotes', 'WifiSelection',
+                                   'BookOrbitCatalogBrowser', 'BookOrbitHomeRefresh', 'FileBrowserAction'):
+        return prefix + f'[INF] [ACT] Screen {activity[1]}: {activity[2]} elapsedMs={activity[3] or 0}'
+    tile = re.search(r'\[HOME\] BookOrbit Home: (sync|catalog) tile at (\d+),(\d+) (\d+)x(\d+)', line)
+    if tile:
+        return prefix + '[INF] [HOME] BookOrbit Home: %s tile at %s,%s %sx%s' % tile.groups()
+    if '[ORB] Home: Full refresh asked for from the sync tile' in line:
+        return prefix + '[INF] [ORB] Home: Full refresh asked for from the sync tile'
+    if '[ORB] Full refresh: Done' in line:
+        return prefix + '[INF] [ORB] Full refresh: Done'
+    if 'Full refresh' in line and '[ORB]' in line:
+        value = re.search(r'percent=(\d+)|\b(\d+)%', line)
+        if value:
+            return prefix + '[INF] [ORB] Full refresh progress: ' + (value[1] or value[2]) + '%'
+    return redactor.redact(line)
+
+
+def qemu_shim():
+    """CLI launch adapter: keep its heap/input engine, persist the real flash.
+
+    A symlink to this script takes QEMU's argv. The temporary copy made by
+    eink-core/session.rs is replaced only in the mtd argument. stdout remains
+    the firmware console; a private Unix socket feeds the child's stdin.
+    """
+    name = Path(sys.argv[0]).name
+    argv = sys.argv[1:]
+    binary = Path(os.environ['BOOKSYNC_QEMU_REAL']) / name
+    if '-machine' not in argv:  # CLI feature detection, e.g. -object help
+        os.execv(str(binary), [str(binary), *argv])
+    for i, value in enumerate(argv):
+        if value.endswith(',if=mtd,format=raw'):
+            argv[i] = f"file={os.environ['BOOKSYNC_FLASH']},if=mtd,format=raw"
+    redactor = module(Path(os.environ['BOOKSYNC_PARSER']), 'wire_redactor')
+    proc = subprocess.Popen([str(binary), *argv], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                            stderr=subprocess.STDOUT)
+    def forward(sig, _frame):
+        if proc.poll() is None:
+            proc.send_signal(sig)
+    signal.signal(signal.SIGTERM, forward)
+    signal.signal(signal.SIGINT, forward)
+    def inject():
+        with socket.socket(socket.AF_UNIX) as server:
+            server.bind(os.environ['BOOKSYNC_CONSOLE'])
+            server.listen()
+            while proc.poll() is None:
+                wire, _ = server.accept()
+                with wire:
+                    wire.settimeout(2)
+                    data = b''
+                    try:
+                        while b'\n' not in data and len(data) < 128:
+                            part = wire.recv(128 - len(data))
+                            if not part:
+                                break
+                            data += part
+                    except socket.timeout:
+                        continue
+                    if data in (b'test boot\n', b'test full-refresh\n', b'test idle-wifi\n'):
+                        try:
+                            proc.stdin.write(data)
+                            proc.stdin.flush()
+                        except BrokenPipeError:
+                            return
+    threading.Thread(target=inject, daemon=True).start()
+    for raw in proc.stdout:
+        line = raw.decode(errors='replace')
+        if re.search(r'login\.tailscale\.com/|authurl|loginurl', line, re.I):
+            # Unattended authentication belongs in interactive, never a recording.
+            print('[ERR] authentication-interaction-required', flush=True)
+            proc.terminate()
+            break
+        print(sanitize_console(line, redactor), flush=True)
+    return proc.wait()
+
+
+def initialize(args):
+    checkout = args.emulator
+    if not checkout.exists():
+        quiet(['git', 'clone', '--no-checkout', 'https://github.com/serialx/eink-qemu', checkout])
+        quiet(['git', 'checkout', PIN], cwd=checkout)
+    if quiet(['git', 'rev-parse', 'HEAD'], cwd=checkout).strip() != PIN:
+        raise LoopFailure('emulator commit differs from reviewed pin')
+    build = checkout / 'build'
+    build.mkdir(exist_ok=True)
+    if not (build / 'build.ninja').exists():
+        quiet([checkout / 'configure', *CONFIGURE], cwd=build)
+    quiet(['ninja', '-C', build, '-j', str(args.jobs), 'qemu-system-xtensa', 'qemu-system-riscv32'])
+    quiet(['cargo', 'build', '--manifest-path', checkout / 'eink-qemu/desktop/Cargo.toml', '-p', 'eink-qemu-cli'])
+    for device in ('x4pro', 'x3'):
+        state = args.state / device
+        state.mkdir(parents=True, exist_ok=True, mode=0o700)
+        flash = state / 'flash.bin'
+        if not flash.exists():
+            flash.write_bytes(b'\xff' * 0x1000000)
+        if not (state / 'sd.img').exists():
+            quiet([sys.executable, checkout / 'eink-qemu/mksd.py', state / 'sd.img'])
+    return 'setup verified emulator=' + PIN
+
+
+def compose(args, binary):
+    """Bootstrap once; thereafter replace only app and OTA selection bytes.
+
+    NVS, bootloader, table, filesystem and other data stay byte identical.
+    Refuse layout drift rather than silently migrating persistent data.
+    """
+    mk = module(args.emulator / 'eink-qemu/mkflash.py', 'emu_mkflash')
+    flash = args.state / args.device / 'flash.bin'
+    table = args.partitions or binary.with_suffix('.parttable')
+    if not table.is_file():
+        raise LoopFailure('matching .parttable required (or --partitions)')
+    fresh = mk.make_flash(binary, args.device, table)
+    old = bytearray(flash.read_bytes())
+    if old == b'\xff' * len(old):
+        temp = flash.with_suffix('.tmp')
+        temp.write_bytes(fresh)
+        os.replace(temp, flash)
+        return
+    if old[0x8000:0x8c00] != fresh[0x8000:0x8c00]:
+        raise LoopFailure('partition layout changed; app-only update refused')
+    entries = mk.read_partitions(bytes(old[0x8000:0x8c00]))
+    target = mk.app_partition(entries)
+    _, _, offset, size = target
+    old[offset:offset + size] = fresh[offset:offset + size]
+    # Like test sideloading: erase OTA selection, boot the lowest OTA slot.
+    for kind, subtype, offset, size in entries:
+        if kind == 1 and subtype == 0:
+            old[offset:offset + size] = b'\xff' * size
+    temp = flash.with_suffix('.tmp')
+    temp.write_bytes(old)
+    os.replace(temp, flash)
+
+
+class Session:
+    def __init__(self, args, directory):
+        self.args, self.directory = args, directory
+        self.out = directory / 'run'
+        self.cli = args.emulator / 'eink-qemu/desktop/target/debug/eink-qemu'
+        self.env = dict(os.environ, BOOKSYNC_FLASH=str(args.state / args.device / 'flash.bin'),
+                        BOOKSYNC_QEMU_REAL=str(args.emulator / 'build'),
+                        BOOKSYNC_CONSOLE=str(directory / 'console.sock'),
+                        BOOKSYNC_PARSER=str(args.parser.resolve()))
+        shim = directory / 'bin'
+        shim.mkdir()
+        for name in ('qemu-system-xtensa', 'qemu-system-riscv32'):
+            (shim / name).symlink_to(Path(__file__).resolve())
+        self.shim = shim
+        self.process = None
+        self.capture = args.test_only_captures and capture_safe(args)
+        self.claim = str(os.getpid()) + '-' + str(time.time_ns())
+        self.out.mkdir()
+        (self.out / '.eink-qemu-run').write_text(self.claim)
+        failure = self.out / 'fail'
+        failure.mkdir()
+        for name in ('step.json', 'last.png', 'log-tail.txt', 'heap.json', 'registers.txt'):
+            (failure / name).symlink_to(os.devnull)
+
+    def command(self, verb, *steps):
+        if not self.capture:
+            steps = tuple(step for step in steps if not step.startswith('shot:'))
+        if not steps:
+            return ''
+        cmd = [self.cli, verb, '--session', self.out, *steps]
+        return quiet(cmd, env=self.env, timeout=self.args.timeout + 30)
+
+    def start(self):
+        ready = self.directory / 'ready.json'
+        wake = ['wait:5', 'press:power'] if self.args.device == 'x4pro' else []
+        home = ['press:home', 'wait-quiet:2'] if self.args.device == 'x4pro' else []
+        command = [self.cli, 'run', self.env['BOOKSYNC_FLASH'], '--out', self.out,
+                   '--qemu', self.shim, '--machine', self.args.device, '--wifi',
+                   '--sd', self.args.state / self.args.device / 'sd.img', '--sd-in-place',
+                   '--power-hold', '1500', '--sleep', 'on', '--timeout', str(self.args.timeout),
+                   '--hold', '--ready-file', ready, '--claim', self.claim, '--no-frames',
+                   *wake, 'ready', *home, *(['shot:home'] if self.capture else []), 'heap:boot']
+        self.process = subprocess.Popen([str(x) for x in command], env=self.env,
+                                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                        start_new_session=True)
+        deadline = time.monotonic() + self.args.timeout + 15
+        while not ready.exists():
+            if self.process.poll() is not None or time.monotonic() > deadline:
+                raise RuntimeError('emulator startup failed')
+            time.sleep(0.1)
+        if not json.loads(ready.read_text()).get('ok', False):
+            raise RuntimeError('initial steps failed')
+        opened = re.findall(r'\[ACT\] Screen (?:open|paint): (\w+)', self.log())
+        if self.args.device == 'x3' and opened and opened[-1] == 'ReleaseNotes':
+            self.command('do', 'press:back', 'wait-quiet:2', 'shot:home-current', 'heap:home-current')
+
+    def log(self):
+        path = self.out / 'log.txt'
+        return path.read_text(errors='replace') if path.exists() else ''
+
+    def send_test(self, scenario):
+        with socket.socket(socket.AF_UNIX) as wire:
+            wire.connect(self.env['BOOKSYNC_CONSOLE'])
+            wire.sendall(f'test {scenario}\n'.encode())
+
+    def stop(self):
+        ready = self.directory / 'ready.json'
+        if ready.exists():
+            with contextlib.suppress(Exception):
+                address = json.loads(ready.read_text())['socket'].removeprefix('unix:')
+                with socket.socket(socket.AF_UNIX) as wire:
+                    wire.settimeout(2)
+                    wire.connect(address)
+                    wire.sendall(b'{"stop":true}\n')
+                    wire.recv(4096)
+        if self.process is not None:
+            try:
+                self.process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                os.killpg(self.process.pid, signal.SIGTERM)
+                try:
+                    self.process.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    os.killpg(self.process.pid, signal.SIGKILL)
+                    self.process.wait()
+
+
+def snapshot(args):
+    if not re.fullmatch(r'[a-zA-Z0-9_-]+', args.name):
+        raise LoopFailure('snapshot name must be letters, numbers, underscore or hyphen')
+    live = args.state / args.device
+    saved = args.state / 'snapshots' / args.device / args.name
+    source, target = (live, saved) if args.command == 'snapshot' else (saved, live)
+    if not all((source / p).is_file() for p in ('flash.bin', 'sd.img')):
+        raise LoopFailure('source state is incomplete')
+    if args.command == 'snapshot' and target.exists():
+        raise LoopFailure('snapshot already exists; choose a new name')
+    target.mkdir(parents=True, exist_ok=True, mode=0o700)
+    for name in ('flash.bin', 'sd.img'):
+        temp = target / (name + '.tmp')
+        quiet(['cp', source / name, temp])  # macOS sparse/cloned files when available
+        os.replace(temp, target / name)
+    marker = target / 'test-only'
+    if (source / 'test-only').exists():
+        marker.touch()
+    else:
+        marker.unlink(missing_ok=True)
+    return args.command + ' complete'
+
+
+def progress_points(text):
+    """Only refresh telemetry, never battery/frontlight/reader percentages."""
+    points = []
+    for line in text.splitlines():
+        if 'Full refresh' not in line and '[TEST] PROGRESS' not in line:
+            continue
+        stamp = re.match(r'\[(\d+)\]', line)
+        value = re.search(r'percent=(\d+)|\b(\d+)%', line)
+        if value:
+            percent = int(value[1] or value[2])
+            if 0 <= percent <= 100:
+                points.append((int(stamp[1]) / 1000 if stamp else 0, percent))
+    return points
+
+
+def telemetry(args, session, scenario, report):
+    # Shared with the other worker: never import or invoke its serial/flash paths.
+    parser_module = module(args.parser, 'booksync_device_parser')
+    parser = parser_module.Parser(scenario if args.control == 'test' else 'boot',
+                                  args.min_internal, args.min_block, 60)
+    lines = session.log().splitlines()
+    boot_banners = ['0x1', '0x5'] if args.device == 'x4pro' else ['0x1']
+    requested_restart = False
+    allowed = {'startup-reset': 0, 'missing-modeled-imu': 0, 'requested-network-restart': 0}
+    clean = []
+    for line in lines:
+        if '[ERR] authentication-interaction-required' in line:
+            parser.errors.add('authentication-interaction-required')
+            clean.append('[ERR] authentication-interaction-required')
+        else:
+            clean.append(parser_module.redact(line))
+        banner = re.search(r'rst:(0x[0-9a-f]+) ', line, re.I)
+        if banner and boot_banners and banner[1] == boot_banners[0]:
+            boot_banners.pop(0)
+            allowed['startup-reset'] += 1
+            continue
+        if scenario == 'full-refresh' and 'Home: Full refresh asked for from the sync tile' in line:
+            requested_restart = True
+        if banner and requested_restart and banner[1] == '0xc':
+            requested_restart = False
+            allowed['requested-network-restart'] += 1
+            continue
+        if args.device == 'x4pro' and re.search(r'\[ERR\] \[GYR\] SDK IMU not found$', line):
+            allowed['missing-modeled-imu'] += 1
+            continue  # x4pro model lacks the firmware's IMU; retained in redacted evidence
+        parser.feed(line)
+    (report / 'firmware.log').write_text('\n'.join(clean) + '\n')
+    (report / 'progress.json').write_text(json.dumps(
+        [{'firmwareSeconds': t, 'percent': p} for t, p in progress_points(session.log())], indent=2) + '\n')
+    records_path = session.out / 'run.jsonl'
+    records = [json.loads(x) for x in records_path.read_text().splitlines()] if records_path.exists() else []
+    heaps = []
+    for row in records:
+        if row.get('step') != 'heap' or not row.get('ok'):
+            continue
+        # Numeric totals only: no symbols, addresses, guest payloads or paths.
+        path = session.out / 'heaps' / (row.get('name', '') + '.json')
+        if path.exists():
+            snap = json.loads(path.read_text())
+            internal = [h for h in snap.get('heaps', []) if 'INTERNAL' in h.get('caps', [])]
+            if internal:
+                low = sum(h['infoMinFree'] for h in internal)
+                block = max(h['largest'] for h in internal)
+                parser.low = low if parser.low is None else min(parser.low, low)
+                parser.block = block if parser.block is None else min(parser.block, block)
+                heaps.append({'internalMin': low, 'internalLargest': block})
+                if any(h.get('corrupt', 0) for h in internal):
+                    parser.errors.add('heap-corrupt')
+    if not heaps:
+        parser.errors.add('heap-snapshot-missing')
+    if args.control == 'test' and scenario in ('boot', 'full-refresh'):
+        parser.verdict()
+    else:
+        if not re.search(args.success, session.log()):
+            parser.errors.add('terminal-success-missing')
+        if scenario == 'boot':
+            opened = re.findall(r'\[ACT\] Screen (?:open|paint): (\w+)', session.log())
+            if not opened or opened[-1] != 'Home':
+                parser.errors.add('home-not-current')
+        if parser.low is None or parser.low < args.min_internal:
+            parser.errors.add('internal-heap-floor')
+        if parser.block is None or parser.block < args.min_block:
+            parser.errors.add('internal-block-floor')
+        if scenario == 'full-refresh':
+            # Ordinary builds log percentages rather than TEST progress fields.
+            points = progress_points(session.log())
+            if not points or max(p for _, p in points) < 100:
+                parser.errors.add('progress-incomplete')
+            last, percent = (points[0][0], -1) if points else (0, -1)
+            for stamp, value in points:
+                if value > percent:
+                    if stamp - last > 60:
+                        parser.errors.add('progress-stalled')
+                    last, percent = stamp, value
+    result = {'ok': not parser.errors, 'scenario': scenario, 'internalMin': parser.low,
+              'internalLargest': parser.block, 'heaps': heaps, 'allowlisted': allowed,
+              'reasons': sorted(parser.errors)}
+    (report / 'result.json').write_text(json.dumps(result, indent=2) + '\n')
+    return result
+
+
+def wait_refresh(args, session):
+    """Bound progress by guest time, sampling internal heaps throughout the run."""
+    host_deadline = time.monotonic() + args.timeout
+    percent, last_advance, begin, sample = -1, None, None, 0
+    seen = len(session.log())
+    while time.monotonic() < host_deadline:
+        sample += 1
+        output = session.command('do', 'wait:5', f'heap:sample-{sample}')
+        rows = [json.loads(line) for line in output.splitlines() if line.startswith('{')]
+        guest = max((row.get('guest_ms', 0) for row in rows), default=0) / 1000
+        if begin is None:
+            begin = guest - 5
+            last_advance = begin
+        text = session.log()
+        new = text[seen:]
+        seen = len(text)
+        for _stamp, value in progress_points(new):
+            if value > percent:
+                percent, last_advance = value, guest
+        if re.search(args.success, text):
+            session.command('do', 'wait:2', 'heap:terminal', 'shot:terminal')
+            return guest - begin
+        if guest - last_advance > 60:
+            session.command('do', 'shot:stalled', 'heap:stalled')
+            raise RuntimeError('progress-stalled')
+        if '[TEST] RESULT' in new and 'status=FAIL' in new:
+            raise RuntimeError('firmware-test-failed')
+    raise RuntimeError('terminal-timeout')
+
+
+def screen_tour(args, session):
+    if args.device != 'x4pro':
+        raise LoopFailure('supply --steps for the button-only screen tour')
+    if 'sync tile at' not in session.log():
+        raise LoopFailure('default screens tour requires the BookOrbit Home theme')
+    session.command('do', 'swipe:down:250', r'wait-log:Screen (?:paint|open): Settings',
+                    'wait-quiet:2', 'shot:settings', 'press:home', 'wait-quiet:2',
+                    'swipe:left:250', 'wait-quiet:2', 'shot:library')
+    tiles = re.findall(r'catalog tile at (\d+),(\d+) (\d+)x(\d+)', session.log())
+    if not tiles:
+        raise LoopFailure('Home Library snapshot unavailable; sync Home once before the tour')
+    x, y, width, height = map(int, tiles[-1])
+    session.command('do', f'touch:{x+width//2},{y+height//2}',
+                    r'wait-log:Screen (?:paint|open): BookOrbitCatalogBrowser',
+                    'wait-quiet:2', 'shot:catalog')
+    # These builds expose a book action menu, not a dedicated metadata-detail page.
+    # Open the all-books row from the catalog root, then hold the first book.
+    session.command('do', 'touch:200,535', 'wait-quiet:2', 'shot:books',
+                    'touch:200,170:1200', r'wait-log:Screen (?:paint|open): FileBrowserAction',
+                    'wait-quiet:2', 'shot:book-detail')
+
+
+def exercise(args, binary, scenario):
+    compose(args, binary)
+    stamp = time.strftime('%Y%m%d-%H%M%S') + '-' + str(time.time_ns() % 1000000)
+    report = args.reports / (stamp + '-' + args.device + '-' + scenario)
+    report.mkdir(parents=True, mode=0o700)
+    started = time.monotonic()
+    with tempfile.TemporaryDirectory(prefix='booksync-emu-', dir='/tmp') as directory:
+        session = Session(args, Path(directory))
+        errors = []
+        elapsed_guest = None
+        try:
+            session.start()
+            session.command('do', 'mark:scenario-start')
+            if args.control == 'test':
+                if '[TEST] READY' not in session.log():
+                    raise LoopFailure('test switch READY missing; use UI control for release builds')
+                session.send_test(scenario)
+                session.command('do', r'wait-log:\[TEST\] RESULT', 'wait:2', 'heap:terminal', 'shot:terminal')
+            elif scenario == 'full-refresh':
+                session.command('do', r'heap-on-log:memory=\[MEM\]|\[ERR\]')
+                steps = args.steps.read_text().splitlines() if args.steps else []
+                if not steps:
+                    # Home sync tile geometry is emitted by BookSync, avoid fixed coordinates.
+                    tiles = re.findall(r'sync tile at (\d+),(\d+) (\d+)x(\d+)', session.log())
+                    if args.device != 'x4pro' or not tiles:
+                        raise LoopFailure('UI path unavailable; supply --steps for this Home layout')
+                    x, y, w, h = map(int, tiles[-1])
+                    steps = [f'touch:{x+w//2},{y+h//2}:1200', 'wait-screen']
+                session.command('do', *steps)
+                elapsed_guest = wait_refresh(args, session)
+            elif scenario == 'screens':
+                if not session.capture:
+                    raise LoopFailure('screens requires --test-only-captures and a fresh/test-only baseline')
+                if args.steps:
+                    session.command('do', *args.steps.read_text().splitlines())
+                else:
+                    screen_tour(args, session)
+                expected = ('home', 'library', 'settings', 'book-detail')
+                if not all((session.out / 'shots' / (name + '.png')).exists() for name in expected):
+                    raise LoopFailure('screens script must capture home, library, settings and book-detail')
+            elif args.steps:
+                session.command('do', *args.steps.read_text().splitlines())
+        except (RuntimeError, ValueError, subprocess.TimeoutExpired) as error:
+            reason = str(error)
+            errors.append(reason if reason in ('progress-stalled', 'terminal-timeout', 'firmware-test-failed') else 'emulator-step-failed')
+        finally:
+            session.stop()
+        result = telemetry(args, session, scenario, report)
+        result['reasons'] += errors
+        result['ok'] = result['ok'] and not errors
+        timeline = session.out / 'run.jsonl'
+        rows = [json.loads(x) for x in timeline.read_text().splitlines()] if timeline.exists() else []
+        clocks = [r['guest_ms'] for r in rows if 'guest_ms' in r]
+        marks = [r['guest_ms'] for r in rows if r.get('step') == 'mark' and r.get('name') == 'scenario-start']
+        if clocks:
+            elapsed_guest = round((max(clocks) - (marks[0] if marks and scenario != 'boot' else 0)) / 1000, 3)
+        result['elapsedGuestSeconds'] = elapsed_guest
+        result['elapsedHostSeconds'] = round(time.monotonic() - started, 3)
+        if scenario == 'screens' and not args.steps:
+            result['detailTarget'] = 'book-action-menu'
+        result['firmwareSHA256'] = hashlib.sha256(binary.read_bytes()).hexdigest()
+        result['emulatorCommit'] = PIN
+        # Never export automatic frames: they can contain QR URLs/sign-in values.
+        # Explicit captures are permitted only for a fresh or test-only baseline.
+        if args.test_only_captures and capture_safe(args):
+            captures = args.captures / report.name
+            captures.mkdir(parents=True, mode=0o700)
+            for shot in (session.out / 'shots').glob('*.png'):
+                shutil.copyfile(shot, captures / shot.name)
+            result['captures'] = ('~/' + str(captures.relative_to(Path.home()))) if captures.is_relative_to(Path.home()) else '[external-capture-directory]'
+        (report / 'result.json').write_text(json.dumps(result, indent=2) + '\n')
+    return result
+
+
+def capture_safe(args):
+    if (args.state / args.device / 'test-only').is_file():
+        return True
+    card = str(args.state / args.device / 'sd.img') + '@@1048576'
+    probe = subprocess.run(['mtype', '-i', card, '::/.crosspoint/bookorbit.json'],
+                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    if probe.returncode:
+        # A failed read is not proof of absence; require a readable directory.
+        folder = subprocess.run(['mdir', '-b', '-i', card, '::/.crosspoint/'],
+                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        if folder.returncode == 0:
+            return b'bookorbit.json' not in folder.stdout.lower()
+        root = subprocess.run(['mdir', '-b', '-i', card, '::/'],
+                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        return root.returncode == 0 and b'crosspoint' not in root.stdout.lower()
+    try:
+        account = json.loads(probe.stdout)
+        return not any(account.get(k) for k in ('username', 'password_obf', 'serverUrl'))
+    except (ValueError, TypeError):
+        return False
+
+
+def seed_e2e(args):
+    # Synthetic account only, separate state root from the user's interactive baseline.
+    if args.state == BASE / 'emu':
+        raise LoopFailure('seed-e2e requires a separate --state directory')
+    kit = module(ROOT / 'tools/e2e/kit.py', 'emu_kit')
+    card = args.state / args.device / 'sd.img'
+    device = str(card) + '@@1048576'
+    # Do not overwrite an account: provisioning is only for a fresh test card.
+    exists = subprocess.run(['mtype', '-i', device, '::/.crosspoint/bookorbit.json'],
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if exists.returncode == 0:
+        raise LoopFailure('test account already exists; restore its snapshot instead')
+    if args.books:
+        spec = json.loads(kit.SPEC.read_text())
+        series_books = sum(len(series['books']) for series in spec['series'])
+        if args.books < series_books:
+            raise LoopFailure('book count must retain the kit series/role books')
+        spec.update(standalones=args.books - series_books, chapters=1,
+                    paragraphs_per_chapter=1, cover_every_but=1)
+        books = kit.generate(kit.STATE / 'emu-large-library', spec)
+        admin = kit.Admin()
+        admin.wait_healthy()
+        admin.sign_in()
+        libraries = admin.call('GET', '/libraries')
+        if not libraries:
+            raise LoopFailure('start and seed the e2e kit first')
+        known = {book.get('title') for book in admin.books()}
+        def upload(book):
+            admin.upload(int(libraries[0]['id']), kit.STATE / 'emu-large-library' / book['file'])
+        with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+            list(pool.map(upload, (book for book in books if book['title'] not in known)))
+        deadline = time.monotonic() + 300
+        while len(admin.books()) != args.books:
+            if time.monotonic() > deadline:
+                raise LoopFailure('synthetic library count did not reach requested total')
+            time.sleep(1)
+    key = bytes.fromhex('525400123456')  # eink-qemu default synthetic NIC/eFuse
+    password = kit.ENV['E2E_KOSYNC_PASSWORD'].encode()
+    checksum = 2166136261
+    for byte in key + password:
+        checksum = ((checksum ^ byte) * 16777619) & 0xffffffff
+    payload = b'CPV1' + struct.pack('<I', checksum) + password
+    encoded = base64.b64encode(bytes(b ^ key[i % 6] for i, b in enumerate(payload))).decode()
+    files = {
+        'bookorbit.json': {'username': kit.ENV['E2E_KOSYNC_USER'], 'password_obf': encoded,
+                          'serverUrl': 'http://10.0.2.2:' + kit.ENV['BOFAULT_PORT']},
+        'wifi.json': {'lastConnectedSsid': 'PICSimLabWifi',
+                      'credentials': [{'ssid': 'PICSimLabWifi', 'password_obf': ''}]},
+        'crossink-settings.json': {'uiTheme': 8, 'language': 'en'},
+        'state.json': {'releaseNotesSeen': 65535},
+    }
+    # JSON is the firmware's own import format; a subsequent firmware save owns it.
+    subprocess.run(['mmd', '-i', device, '::/.crosspoint'], stdout=subprocess.DEVNULL,
+                   stderr=subprocess.DEVNULL)
+    with tempfile.TemporaryDirectory(prefix='emu-seed-') as tmp:
+        for name, value in files.items():
+            path = Path(tmp) / name
+            path.write_text(json.dumps(value))
+            quiet(['mcopy', '-o', '-i', device, path, '::/.crosspoint/' + name])
+    (args.state / args.device / 'test-only').touch()
+    return 'synthetic e2e account provisioned (no Tailscale)'
+
+
+def interactive(args):
+    (args.state / args.device / 'test-only').unlink(missing_ok=True)
+    compose(args, args.binary)
+    binary = args.emulator / 'build' / ('qemu-system-xtensa' if args.device == 'x4pro' else 'qemu-system-riscv32')
+    # SDL only: discard every console byte; no screenshots/frames/report.
+    command = [binary, '-machine', args.device, '-icount', 'shift=0,sleep=on',
+               '-drive', f'file={args.state / args.device / "flash.bin"},if=mtd,format=raw',
+               '-drive', f'file={args.state / args.device / "sd.img"},if=sd,format=raw',
+               '-nic', 'user,model=esp32_wifi', '-serial', 'null', '-chardev', 'null,id=cdc',
+               '-global', 'driver=misc.esp32s3.usb_serial_jtag,property=chardev,value=cdc',
+               '-display', 'sdl,show-cursor=on']
+    quiet(command)
+    return 'interactive closed; state retained'
+
+
+def main():
+    p = ArgumentParser(description=__doc__)
+    p.add_argument('command', choices=('setup', 'snapshot', 'restore', 'boot', 'run', 'interactive', 'seed-e2e'))
+    p.add_argument('items', nargs='*')
+    p.add_argument('--device', choices=('x4pro', 'x3'), default='x4pro')
+    p.add_argument('--emulator', type=Path, default=BASE / 'toolchains/eink-qemu')
+    p.add_argument('--state', type=Path, default=BASE / 'emu')
+    p.add_argument('--reports', type=Path, default=BASE / 'emu/reports')
+    p.add_argument('--captures', type=Path, default=BASE / 'captures/emu')
+    p.add_argument('--parser', type=Path, default=ROOT / 'tools/device-loop')
+    p.add_argument('--partitions', type=Path)
+    p.add_argument('--steps', type=Path, help='eink-qemu CLI script; test-only input, never credentials')
+    p.add_argument('--control', choices=('ui', 'test'), default='ui')
+    p.add_argument('--success', default=r'\[HOME\].*(?:render|Home|tile)|\[ACT\].*Home', help='terminal log regex; full-refresh defaults to done with zero errors')
+    p.add_argument('--timeout', type=int, default=3600)
+    p.add_argument('--min-internal', type=int, default=32768)
+    p.add_argument('--min-block', type=int, default=16384)
+    p.add_argument('--jobs', type=int, default=8)
+    p.add_argument('--books', type=int, default=0, help='seed-e2e: total synthetic books (0 keeps kit default)')
+    p.add_argument('--test-only-captures', action='store_true', help='export explicit shots ONLY with fresh/test-only credentials')
+    args = p.parse_args()
+    for name in ('state', 'emulator', 'reports', 'captures', 'parser'):
+        setattr(args, name, getattr(args, name).expanduser().resolve())
+    os.umask(0o077)
+    args.state.mkdir(parents=True, exist_ok=True, mode=0o700)
+    with (args.state / (args.device + '.lock')).open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if args.command == 'setup':
+            print('PASS ' + initialize(args)); return 0
+        if args.command == 'seed-e2e':
+            print('PASS ' + seed_e2e(args)); return 0
+        if args.command in ('snapshot', 'restore'):
+            args.name, = args.items
+            print('PASS ' + snapshot(args)); return 0
+        if not args.parser.is_file() and args.command != 'interactive':
+            raise LoopFailure('tools/device-loop parser required; use --parser until that worker lands')
+        scenario = args.items[0] if args.command == 'run' else 'boot'
+        binaries = args.items[1:] if args.command == 'run' else args.items
+        if scenario not in ('boot', 'full-refresh', 'upgrade', 'screens'):
+            raise LoopFailure('unknown scenario')
+        if len(binaries) != (2 if scenario == 'upgrade' else 1):
+            raise LoopFailure('upgrade takes old.bin new.bin; other scenarios take one bin')
+        if scenario == 'full-refresh' and args.success == p.get_default('success'):
+            args.success = r'(?:Full refresh: Done|Full refresh.*done \(0 errors\)|\[TEST\] RESULT.*status=PASS)'
+        results = []
+        for source in binaries:
+            args.binary = Path(source).expanduser().resolve()
+            if args.command == 'interactive':
+                print('PASS ' + interactive(args)); return 0
+            results.append(exercise(args, args.binary, 'boot' if scenario == 'upgrade' else scenario))
+        ok = all(r['ok'] for r in results)
+        if scenario == 'upgrade':
+            group = args.reports / (time.strftime('%Y%m%d-%H%M%S') + '-upgrade.json')
+            group.write_text(json.dumps({'ok': ok, 'old': results[0], 'new': results[1]}, indent=2) + '\n')
+        print(f'{"PASS" if ok else "FAIL"} {scenario} ' + ' '.join(
+            f'internalMin={r["internalMin"]} internalLargest={r["internalLargest"]} elapsed={r["elapsedHostSeconds"]}s reasons={",".join(r["reasons"]) or "ok"}' for r in results))
+        return 0 if ok else 1
+
+
+if __name__ == '__main__':
+    if Path(sys.argv[0]).name.startswith('qemu-system-'):
+        sys.exit(qemu_shim())
+    try:
+        sys.exit(main())
+    except LoopFailure as error:
+        print('FAIL emu-loop ' + str(error), file=sys.stderr)
+        sys.exit(1)
+    except (Exception, KeyboardInterrupt):
+        # Exception messages, subprocess output and supplied paths may be private.
+        print('FAIL emu-loop setup/input/runtime error (private details suppressed)', file=sys.stderr)
+        sys.exit(1)
