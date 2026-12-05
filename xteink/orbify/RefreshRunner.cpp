@@ -539,11 +539,12 @@ bool requestIncremental() {
   // active pointer. The bulk catalog starts a new generation when none exists.
   const bool recovering = Storage.exists(CRASHED);
   if (!recovering && !OrbifyBulk::active()) return false;
-  if (running.load() || requested() || WiFi.status()!=WL_CONNECTED) return true;
+  if (running.load() || requested() || (!recovering && WiFi.status()!=WL_CONNECTED)) return true;
   if (recovering) {
     // Home refresh restarts when its foreground work ends. Persist the repair
     // so it can finish after that restart, retaining the warning until success.
     if (!write(REQUEST, "1\n")) return true;
+    OrbifyRefreshAdmission::newRequest();
     attempt.complete();
     std::lock_guard<std::mutex> lock(stateMutex);
     state = Snapshot{};
@@ -689,7 +690,7 @@ void service() {
       state.active = true; state.result = read("/.crosspoint/orbify/refresh.status");
       state.percent = Storage.exists(FRESH)?0:strtoul(read(CHECKPOINT).c_str(),nullptr,10);
       if(!userAuthorized.load() && state.result!=AUTH_PAUSE){
-        state.result="Paused: refresh interrupted. Press Retry to continue";state.paused=true;state.retryable=true;state.finished=true;
+        state.result="Paused: refresh interrupted. Choose Start over to retry";state.paused=true;state.retryable=true;state.finished=true;
         LOG_INF("ORB","Retained refresh checkpoint: idle until explicit user Retry");
       }
       if (state.result == MEMORY_PAUSE) terminalThisBoot.store(true);

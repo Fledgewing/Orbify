@@ -57,27 +57,27 @@ class Arena final:public ArduinoJson::Allocator {
 };
 // Iterate the already-open child. Reopening every file by its full path makes
 // large FAT directories quadratic, and used to exhaust one absolute deadline.
-bool inventoryFile(HalFile& file,uint64_t& total,unsigned depth=0) {
+bool inventoryFile(HalFile& file,uint64_t& total,unsigned depth=0,bool initial=true) {
   if(OrbifyMirror::cancelCatalogRequest())return false;
-  if(!OrbifyHeap::roomForStorage())return false;
+  if(!OrbifyHeap::roomForStorage(initial))return false;
   if(!file.isDirectory()){total+=file.fileSize64();return true;}
   if(depth>=32)return false;
   for(;;) {
-    if(OrbifyMirror::cancelCatalogRequest()||!OrbifyHeap::roomForStorage())return false;
+    if(OrbifyMirror::cancelCatalogRequest()||!OrbifyHeap::roomForStorage(initial))return false;
     HalFile child=file.openNextFile();
     if(!child)return !file.allocationFailed()&&!file.iterationFailed();
-    if(!inventoryFile(child,total,depth+1))return false;
+    if(!inventoryFile(child,total,depth+1,initial))return false;
     child.close();
     // Only completed IO is progress. A blocked call still trips the watchdog.
-    OrbifyMirror::catalogStorageStep("catalog storage inventory");
+    if(OrbifyMirror::catalogTask())OrbifyMirror::catalogStorageStep("catalog storage inventory");
     delay(1);
   }
 }
-bool treeBytes(const std::string& path,uint64_t& total) {
-  if(OrbifyMirror::cancelCatalogRequest()||!OrbifyHeap::roomForStorage())return false;
+bool treeBytes(const std::string& path,uint64_t& total,bool initial=true) {
+  if(OrbifyMirror::cancelCatalogRequest()||!OrbifyHeap::roomForStorage(initial))return false;
   if(!Storage.exists(path.c_str()))return true;
   HalFile file=Storage.open(path.c_str());
-  return file&&inventoryFile(file,total);
+  return file&&inventoryFile(file,total,0,initial);
 }
 
 std::string owner() {
@@ -234,7 +234,7 @@ class SdFiles final:public orbify::bulk::Files {
     {std::lock_guard<std::mutex> lock(readMutex);readFile.close();readPath.clear();}
     const auto file=path(p);if(!Storage.exists(file.c_str()))return true;
     HalFile f=Storage.open(file.c_str());const bool directory=f.isDirectory();f.close();
-    uint64_t old=0;if(!treeBytes(file,old)||OrbifyMirror::cancelCatalogRequest())return false;
+    uint64_t old=0;if(!treeBytes(file,old,false)||OrbifyMirror::cancelCatalogRequest())return false;
     const bool ok=directory?Storage.removeDir(file.c_str()):Storage.remove(file.c_str());
     if(ok)diskBytes.fetch_sub(std::min<uint64_t>(diskBytes.load(),old));return ok;
   }

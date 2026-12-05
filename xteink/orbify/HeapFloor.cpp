@@ -83,7 +83,10 @@ bool bulkArenaReserved() {
   return false;
 #endif
 }
-bool roomForStorage() {
+bool roomForStorage(bool initial) {
+  // Initial accounting admits fresh work. Later journal cleanup borrows the
+  // already reserved task/body/TLS and PSRAM handles, like the transfer itself.
+  if(!initial && OrbifyRefreshAdmission::ready())return bulkTransferReady();
   const auto free=heap_caps_get_free_size(INTERNAL_CAPS),block=heap_caps_get_largest_free_block(INTERNAL_CAPS);
   const bool ok=free>=12*1024 && block>=2048;
   if(!ok)noteBulkMemoryFailure();
