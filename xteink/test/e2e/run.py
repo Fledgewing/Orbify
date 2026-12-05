@@ -2208,6 +2208,10 @@ def main(argv: list[str]) -> int:
         (artifacts / "requests.jsonl").write_text("".join(json.dumps(e) + "\n" for e in ctx.requests()))
         results.append({"scenario": name, "profile": args.profile, "verdict": verdict, "seconds": round(seconds, 1),
                         "detail": detail})
+        # Preserve completed verdicts even if CI cancels a later scenario.
+        checkpoint = out / f"results-{args.profile}.json.tmp"
+        checkpoint.write_text(json.dumps(results, indent=1))
+        checkpoint.replace(out / f"results-{args.profile}.json")
         print(f"{verdict} {args.profile} {name} ({seconds:.0f} s){': ' + detail if detail else ''}", flush=True)
     proxy.shutdown()
     (out / f"results-{args.profile}.json").write_text(json.dumps(results, indent=1))
