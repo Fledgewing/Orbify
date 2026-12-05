@@ -85,21 +85,80 @@ server recomputes buckets across the entire filtered library for each request
 `c1dd6b4f1947ff50843a155e12e70f1e7d15f0c7`). Later pages never consumed those
 buckets. Removing the unused request avoids that repeated server work.
 
-## Cached topology and qualification state
+## Further persistence regressions
 
-Later fresh original snapshot copies failed transport before catalog work, on
-both candidate 7 and unchanged CI 1057. A disposable diagnostic copy with only
-the persistent peer topology removed authenticated and reached 4,000 of the
-real 10,020 manifest rows. Saved authentication was preserved.
+A source-library, collection or smart-scope list previously rewrote its growing
+membership vector for every book. For 10,020 rows that is 401,641,680 bytes,
+versus 80,160 bytes when the completed list is written once. Compact durable
+pages reconstruct the vector on resume; an incomplete list is not published.
+The interruption fixture fails before at 345 writes / 321,080 bytes and passes
+after at one write / 1,960 bytes for 245 members.
 
-MicroLink imports cached peers before a full map. Persisted records omit the
-node identity (`ml_peer_nvs.c:287-300`); `add_peer` detects rotated node keys by
-node identity (`ml_wg_mgr.c:905-914`). The stale key therefore survives alongside
-the current key at the same address, and address lookup can select the stale
-entry. The S3 build-local source edit skips this preload on its existing
-full-map startup. It does not erase NVS or change authentication. C3 retains
-its cached-start path. An executable startup-body regression reproduces the
-duplicate before the edit and verifies a single current peer afterward.
+Metadata previews were duplicated in both section rows and completed-page
+checkpoints. Checkpoints now retain IDs and a format flag, while the complete
+section rows preserve previews. Resume restores primary-order rows from those
+records; older complete checkpoints remain readable. The regression rejects
+the duplicate checkpoint and verifies preview preservation after resume.
+
+First hydration now uses a bounded 128 KiB PSRAM read-ahead window over the
+manifest. Eight neighboring books require one physical read, versus eight;
+the unchanged offline browser remains separately bounded.
+
+Physical journal segments formerly occupied one growing FAT directory. New
+segments use two bounded numeric directory levels. A third head field records
+the legacy flat prefix, preserving one-field and two-field heads, mixed append,
+restart and consolidation. The 1,500-segment fixture fails the new bound before
+(max directory 1,500, modeled lookup work 1,125,749) and passes after (64 and
+68,056). Atomic head publication and interrupted-write tests remain in place.
+
+Candidate 27, containing these fixes together, still failed signed-in Full
+refresh: internal minimum 48,856 B and largest block 31,732 B pass memory, but
+an observed percentage gap was 62.894 guest seconds and transport later failed.
+The matching synthetic run also failed the progress gate. These are diagnostic
+measurements, not qualification. Further timing diagnostics persist only fixed
+phase labels, numeric errors and timestamps; their extended observation window
+cannot qualify a build, and the verdict still rejects gaps over 60 seconds.
+
+## Heap-query work at allocation boundaries
+
+The catalog called the largest-free-block API for each appended rank row and
+for tiny membership vectors. ESP-IDF implements that query through
+`heap_caps_get_info`, which walks every block in each matching heap; free-size
+queries use the maintained byte counter. Walking a growing PSRAM catalog for
+every row adds another size-dependent cost. Rank, state, series-sort and browse
+vectors now perform their admission check when their capacity must grow.
+Tiny storage admissions retain the 1 MiB reserve without requesting a full heap
+walk; the checked PSRAM allocator still rejects fragmentation without internal
+fallback. Larger allocations retain the largest-block check. Internal storage
+and transfer guards are unchanged.
+
+The actual catalog regression fails before at 6,860 checks across fourteen
+245-row ranks and their resume pass, and passes after at 168. The extracted
+production storage predicate fails before and passes after for 10,020 tiny
+admissions with zero largest-block queries, while testing low-reserve and
+large-fragmented-allocation refusal.
+
+Full-owned book-list parsing now retains the fields used for rank, first
+hydration, read state and contextual series. It does not allocate copies of
+unused descriptions or preview trees on those list replies. Descending
+metadata lists retain IDs; their complete primary rows and previews remain
+durable. The manifest and primary metadata use the complete response. The
+projection fixture fails against the earlier unfiltered selector (17 failures)
+and passes after, checking every consumed field and preservation boundaries.
+
+Candidate 34 contains these changes; its local program is 6,519,641 bytes,
+1,191 bytes inside the flash guard. Qualification remains in progress.
+
+## Qualification state and corrected transport diagnosis
+
+Fresh original snapshot copies intermittently failed transport before catalog
+work, on both local candidates and unchanged CI 1057. A disposable diagnostic
+with cached peer topology removed reached 4,000 manifest rows. That probe was
+later found to be confounded by a concurrently running scratch VM with the same
+saved Tailscale identity (see isolation below). It does not establish a
+persistent cache defect: the pinned full-map code sweeps stale cached peers in
+`ml_wg_mgr.c:1259-1269`. The proposed cache-preload change and its incomplete
+startup model were withdrawn; existing peer-cache behavior is retained.
 
 The copied signed-in X3 state boots and retains readable credentials, but its
 Full refresh remained at Waiting for network without catalog work. Operational
@@ -126,6 +185,68 @@ one of five on the original and passes five of five with the narrow fix, while
 rejecting unrelated marks and unsuccessful touches. Settings tests use a fresh
 synthetic card, intentionally wrong test password, and Tailscale disabled.
 
+## Follow-up progress and index replay
+
+Candidate 8 reached metadata but failed at 18%: internal minimum 47,548 B,
+largest block 31,732 B; report
+`emu/reports/20261205-042051-141000-x4pro-full-refresh`. Catalog work continued;
+its 2,725 author and 1,480 series entries exposed an undersized seven-point
+metadata interval. The latency replay reproduces a 102,750 ms gap with that
+plan and a 37,750 ms maximum with the replacement. Progress follows processed
+rows and completed writes, never a timer.
+
+The replacement reserves 0–10% for discovery, 10–30% for metadata, 30–70% for
+server lists, 70–80% for derived memberships, 80–89% for first indexes, 90–94%
+for contextual series, 94–97% for affected series indexes and 97–99% for actual
+journal copying. Terminal success alone reaches 100%.
+
+Count ranks previously re-read the same section document for each field, then
+repeated the whole job after contextual series. One numeric PSRAM table now
+serves all count ranks; the later rebuild touches only affected series ranks.
+An actual Files-seam regression rejects the repeated author reads on the old
+source and passes one read per author with the change. Ranking calculations
+also report completed row work, so a large series cannot hide an active scan.
+The latest local program size is 6,519,153 bytes, 1,679 bytes inside the flash guard.
+
+## Bounded external reply buffer
+
+Candidate 12 paused on a transport failure at 8,000 manifest rows, with internal
+minimum 44,968 B and largest block 31,732 B. It did not pass. Report:
+`emu/reports/20261205-043824-903000-x4pro-full-refresh`.
+
+Full refresh still wrote every raw HTTP response to a temporary SD file before
+parsing it. The S3 full-owned fetch now uses a 512 KiB PSRAM response buffer only
+when at least another 2 MiB remains free. Oversized responses spill the prefix
+exactly once and stream the remainder to the existing SD path. Allocation failure
+also keeps the existing SD path; there is no internal-heap fallback. C3 and
+ordinary cached replies retain their existing route. The response reader copies
+JSON strings into the document before its temporary storage is released.
+Tests cover zero SD writes for an 84,301-byte reply, exact oversized spills,
+failed writes, empty chunks, EOF and JSON ownership after buffer reuse.
+
+The shared downloader previously used a global retained-client scope installed
+only by downloadToFile. Its streamUrl API ignored the client in DownloadOptions,
+so the first streaming diagnostic opened a new TLS connection for every request.
+The selector now reads the current request's options directly, for both APIs.
+The actual selector regression fails before and passes after, including session
+fallback and protection against another request's global client.
+
+## Emulator identity isolation
+
+Two unrelated scratch VMs were still running during later diagnostics. An
+in-memory comparison established that one had exactly the same saved machine
+and WireGuard public keys as the signed-in snapshot copies. No identity value
+or key was printed or retained. Concurrent instances compete for one remote
+WireGuard peer, so those transport failures cannot qualify firmware networking.
+
+Signed-in qualification temporarily suspends only the matching QEMU process
+whose flash belongs under disposable `emu-runs`, then restores that exact
+process incarnation in a finally block. A separate bounded watchdog restores it
+if the wrapper is terminated. The canonical state and snapshots are neither
+changed nor suspended. The other scratch VM, with a different identity, remains
+running. The test uses a fresh copied state and unchanged gate thresholds.
+This is an environment-isolation correction, not a transport retry policy.
+
 ## Local settings evidence and remaining qualification
 
 Candidate 7 passed the documented synthetic settings stress using the narrow
@@ -134,12 +255,11 @@ heap walks, five recognized Auth exits, completion marker present; elapsed
 2,141.278 host / 727.474 guest seconds. Report:
 `emu/reports/20261205-034652-713000-x4pro-settings-stress`.
 
-Host tests pass, including 102,535 bulk assertions, 833 journal assertions and
-the actual startup-body regression. Fixed literal scope tables and comparisons
+Host tests pass, including 103,120 bulk assertions, 2,355 journal assertions and
+the retained HTTP-client regression. Fixed literal scope tables and comparisons
 avoid temporary owned containers; physical-order consolidation uses the C sort
 entry point to avoid large template instantiations in the tight app slot.
-The local link shrank from 6,522,273 to 6,519,425 program bytes, retaining
-1,407 bytes below the repository's 99.5% flash guard.
+
 
 Pending: complete signed-in local catalog gate; CI and artifact verification;
 all three required gates repeated on the CI image. Diagnostic attempts and
@@ -148,6 +268,8 @@ native throughput estimates are not acceptance evidence.
 ## 0.12 port map
 
 Use `tailnet/tailnet_build.py` and the system stack hooks for system reservations.
+The request-owned HTTP selector maps to `src/network/HttpDownloader.cpp`;
+0.12 server-adapter reply buffering belongs behind `LiveSync*.cpp`.
 Demand graphics/dictionary storage must follow 0.12's upstream patch equivalents.
 The owned catalog equivalents are `src/booksync/server/bookorbit/LiveSync*.cpp`,
 `src/booksync/storage/ProjectionStore.*`, `PageJournal.*`, `SourceFile.*`, `RefreshControl.*` and

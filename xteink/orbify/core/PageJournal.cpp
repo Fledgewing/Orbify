@@ -10,8 +10,7 @@ bool readJsonRange(Files& files,const std::string& path,uint32_t offset,uint32_t
  auto* allocator=out.allocator();auto* bytes=static_cast<char*>(allocator->allocate(length?length:1));
  if(!bytes)return memoryFailure();
  if(!files.readRange(path,bytes,offset,length)){allocator->deallocate(bytes);return false;}
- const auto error=deserializeJson(out,static_cast<const char*>(bytes),length);allocator->deallocate(bytes);
- if(error==DeserializationError::NoMemory||out.overflowed())return memoryFailure();return !error;
+ const bool ok=readJsonBytes(bytes,length,out);allocator->deallocate(bytes);return ok;
 }
 namespace {
 struct Header {
@@ -22,8 +21,16 @@ struct Segment {
 };
 constexpr uint32_t MAGIC = 0x42535031;
 } // namespace
-std::string PageJournal::segment(uint32_t n,uint32_t epoch){char path[48];std::snprintf(path,sizeof(path),"page-journal/%c/%u",epoch?'b':'a',unsigned(n));return path;}
-bool PageJournal::publishHead(uint32_t n,uint32_t epoch){char value[32];std::snprintf(value,sizeof(value),"%u %u",unsigned(n),unsigned(epoch));return disk.write("page-journal/head",value);}
+std::string PageJournal::segment(uint32_t n,uint32_t whichEpoch) const {
+  char path[64];
+  if(whichEpoch==epoch&&n<flatSegments)std::snprintf(path,sizeof(path),"page-journal/%c/%u",whichEpoch?'b':'a',unsigned(n));
+  else std::snprintf(path,sizeof(path),"page-journal/%c/%u/%u/%u",whichEpoch?'b':'a',unsigned(n/4096),unsigned((n/64)%64),unsigned(n));
+  return path;
+}
+bool PageJournal::publishHead(uint32_t n,uint32_t whichEpoch){
+  char value[40];std::snprintf(value,sizeof(value),"%u %u %u",unsigned(n),unsigned(whichEpoch),unsigned(whichEpoch==epoch?flatSegments:0));
+  return disk.write("page-journal/head",value);
+}
 void PageJournal::prune(std::string_view prefix) {
   for (auto it = table.lower_bound(prefix);
        it != table.end() && it->first.compare(0, prefix.size(), prefix) == 0;)
@@ -33,7 +40,7 @@ void PageJournal::reset() {
   std::lock_guard<std::recursive_mutex> guard(mutex);
   abortBatch();
   table.clear();
-  head = epoch = 0;
+  head = epoch = flatSegments = 0;
   loaded = false;bypass=-1;disabled.store(false);
   ++revision;
 }
@@ -79,13 +86,18 @@ bool PageJournal::initialize() {
   if (disk.exists("page-journal/head")) {
     if (!disk.read("page-journal/head", saved))
       return false;
-    char *end = nullptr;
-    head = strtoul(saved.c_str(), &end, 10);
-    if (end == saved.c_str())
-      return false;
-    epoch = *end ? strtoul(end, nullptr, 10) : 0;
-    if (epoch > 1)
-      return false;
+    const char* cursor=saved.c_str();
+    auto space=[&]{while(*cursor==' '||*cursor=='\t'||*cursor=='\r'||*cursor=='\n')++cursor;};
+    auto number=[&](uint32_t& value){
+      space();if(*cursor<'0'||*cursor>'9')return false;
+      char* end=nullptr;const auto parsed=strtoul(cursor,&end,10);
+      if(parsed>UINT32_MAX)return false;cursor=end;value=uint32_t(parsed);return true;
+    };
+    if(!number(head))return false;
+    // Legacy heads had one or two fields and a flat committed prefix.
+    epoch=0;flatSegments=head;space();
+    if(*cursor){if(!number(epoch))return false;space();if(*cursor){if(!number(flatSegments))return false;space();}}
+    if(*cursor||epoch>1||flatSegments>head)return false;
   }
   for (uint32_t n = 0; n < head; ++n) {
     const auto p = segment(n,epoch);
@@ -417,7 +429,7 @@ bool PageJournal::consolidate(const std::function<bool()>& cancel,const std::fun
     ++count;++source;guard.unlock();progress(positions.size(),total);
   }
   if(!flush()||!publishHead(number,newEpoch))return false;
-  for(size_t i=0;i<order.size();++i)order[i]->second=positions[i];head=number;const auto oldEpoch=epoch;epoch=newEpoch;++revision;
+  for(size_t i=0;i<order.size();++i)order[i]->second=positions[i];head=number;const auto oldEpoch=epoch;epoch=newEpoch;flatSegments=0;++revision;
   return disk.erase(oldEpoch?"page-journal/b/":"page-journal/a/");
 }
 bool PageJournal::readJson(const std::string &p, JsonDocument &out) {

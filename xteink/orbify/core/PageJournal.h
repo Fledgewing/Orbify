@@ -21,7 +21,7 @@ class PageJournal final : public Files {
   Table table;
   Buffer pending;
   Table changes;
-  uint32_t head = 0, records = 0, epoch = 0;
+  uint32_t head = 0, records = 0, epoch = 0, flatSegments = 0;
   uint64_t revision = 0;
   bool loaded = false, batching = false;
   int bypass=-1;std::atomic<bool> disabled{false};
@@ -30,7 +30,7 @@ class PageJournal final : public Files {
   uintptr_t writer = 0;
   std::recursive_mutex mutex;
   static constexpr uint32_t DELETED = UINT32_MAX;
-  static std::string segment(uint32_t n,uint32_t epoch);
+  std::string segment(uint32_t n,uint32_t epoch) const;
   bool publishHead(uint32_t n,uint32_t epoch);
   void prune(std::string_view);
   bool initialize();

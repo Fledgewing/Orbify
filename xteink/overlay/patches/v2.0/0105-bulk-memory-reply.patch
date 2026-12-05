@@ -1,0 +1,86 @@
+--- a/src/network/BookOrbitCatalogClient.cpp
++++ b/src/network/BookOrbitCatalogClient.cpp
+@@ -1,3 +1,4 @@
++#include "orbify/core/SpillReply.h"
+ #include "orbify/core/BufferedReader.h"
+ #include "orbify/RefreshAdmission.h"
+ #include "orbify/core/PrivateLog.h"
+@@ -249,6 +250,11 @@
+   // Bulk body storage is external on both S3 boards. The normal fallback
+   // keeps the SDK's stack buffer; no whole HTTP response lives in RAM.
+   std::unique_ptr<uint8_t,void(*)(void*)> bulkBody(nullptr,heap_caps_free);
++#if CROSSINK_TAILNET_ORBIFY_MIRROR && CROSSINK_TAILNET_TLS_PSRAM
++  std::unique_ptr<uint8_t,void(*)(void*)> replyMemory(nullptr,heap_caps_free);
++  orbify::SpillReply reply;
++  FsFile replyFile;
++#endif
+ #if CROSSINK_TAILNET_ORBIFY_MIRROR
+   if(OrbifyMirror::catalogTask() && CROSSINK_TAILNET_TLS_PSRAM && !OrbifyRefreshAdmission::ready()) {
+     bulkBody.reset(static_cast<uint8_t*>(heap_caps_malloc(2048,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT)));
+@@ -331,6 +337,14 @@
+   // A request that made no TCP connect ran on the kept connection.
+   const uint32_t connectsBefore = tailnet_connect_count();
+ #endif
++#if CROSSINK_TAILNET_ORBIFY_MIRROR && CROSSINK_TAILNET_TLS_PSRAM
++  constexpr size_t REPLY_BYTES=512*1024;
++  // Full owns its cache/checkpoints. Avoid an SD round trip for each reply,
++  // while reserving 2 MiB for JSON, TLS and the catalog index. Larger replies
++  // and tighter external heaps retain the bounded streaming SD path.
++  if(OrbifyBulk::networkFetch()&&heap_caps_get_free_size(MALLOC_CAP_SPIRAM)>=REPLY_BYTES+2*1024*1024)
++    replyMemory.reset(static_cast<uint8_t*>(heap_caps_malloc(REPLY_BYTES,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT)));
++#endif
+   for (int attempt = 0; attempt < (OrbifyRefreshNetwork::active()?1:2); attempt++) {
+ #if CROSSINK_TAILNET_ORBIFY_MIRROR
+     // A memory/cancel abort is not a failed connection to retry immediately.
+@@ -339,6 +353,18 @@
+     OrbifyMirror::countCatalogRequest();
+ #endif
+     OrbifyRefreshNetwork::beginRequest();
++#if CROSSINK_TAILNET_ORBIFY_MIRROR && CROSSINK_TAILNET_TLS_PSRAM
++    reply.reset(replyMemory.get(),replyMemory?REPLY_BYTES:0);
++    if(replyMemory&&!OrbifyRefreshNetwork::simulateFailure()) {
++      err=HttpDownloader::streamUrl(url,[&](const uint8_t* bytes,size_t length){
++        return reply.append(bytes,length,[&](const uint8_t* part,size_t n){
++          if(!replyFile&&!Storage.openFileForWrite("BookOrbit",TMP_PATH,replyFile))return false;
++          return replyFile.write(part,n)==n;
++        });
++      },nullptr,"","",options);
++      replyFile.close();
++    } else
++#endif
+     err = OrbifyRefreshNetwork::simulateFailure()?HttpDownloader::HTTP_ERROR:
+         HttpDownloader::downloadToFile(url, TMP_PATH, nullptr, nullptr, "", "", options);
+     OrbifyRefreshNetwork::endRequest();
+@@ -414,7 +440,11 @@
+   options.headers=nullptr;
+   std::vector<HttpDownloader::Header>().swap(headers);
+   FsFile file;
+-  if (!Storage.openFileForRead("BookOrbit", parsePath, file)) {
++  if (
++#if CROSSINK_TAILNET_ORBIFY_MIRROR && CROSSINK_TAILNET_TLS_PSRAM
++      !reply.inMemory() &&
++#endif
++      !Storage.openFileForRead("BookOrbit", parsePath, file)) {
+     LOG_ERR("BookOrbit", "Failed to reopen catalog response");
+     Storage.remove(TMP_PATH);
+     return false;
+@@ -428,8 +458,18 @@
+ #endif
+   char smallReadBuffer[256];
+   orbify::BufferedReader<FsFile> reader(file,
++#if CROSSINK_TAILNET_ORBIFY_MIRROR && CROSSINK_TAILNET_TLS_PSRAM
++      reply.inMemory()?reinterpret_cast<char*>(replyMemory.get()):
++#endif
+       options.bodyBuffer ? reinterpret_cast<char*>(options.bodyBuffer) : smallReadBuffer,
+-      options.bodyBuffer ? options.bodyBufferSize : sizeof(smallReadBuffer));
++#if CROSSINK_TAILNET_ORBIFY_MIRROR && CROSSINK_TAILNET_TLS_PSRAM
++      reply.inMemory()?reply.size():
++#endif
++      options.bodyBuffer ? options.bodyBufferSize : sizeof(smallReadBuffer)
++#if CROSSINK_TAILNET_ORBIFY_MIRROR && CROSSINK_TAILNET_TLS_PSRAM
++      ,reply.inMemory()
++#endif
++      );
+   const DeserializationError error = deserializeJson(outDoc, reader, DeserializationOption::Filter(filter));
+ 
+   // ArduinoJson's lenient mode parses an HTML page as a bare string and returns Ok,
