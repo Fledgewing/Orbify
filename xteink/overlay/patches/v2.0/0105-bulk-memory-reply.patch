@@ -32,14 +32,15 @@
    for (int attempt = 0; attempt < (OrbifyRefreshNetwork::active()?1:2); attempt++) {
  #if CROSSINK_TAILNET_ORBIFY_MIRROR
      // A memory/cancel abort is not a failed connection to retry immediately.
-@@ -339,6 +353,18 @@
+@@ -339,6 +353,19 @@
      OrbifyMirror::countCatalogRequest();
  #endif
      OrbifyRefreshNetwork::beginRequest();
++    const bool transportFailed=OrbifyRefreshNetwork::simulateFailure();
 +#if CROSSINK_TAILNET_ORBIFY_MIRROR && CROSSINK_TAILNET_TLS_PSRAM
 +    reply.reset(replyMemory.get(),replyMemory?REPLY_BYTES:0);
-+    if(replyMemory&&!OrbifyRefreshNetwork::simulateFailure()) {
-+      err=HttpDownloader::streamUrl(url,[&](const uint8_t* bytes,size_t length){
++    if(replyMemory) {
++      err=transportFailed?HttpDownloader::HTTP_ERROR:HttpDownloader::streamUrl(url,[&](const uint8_t* bytes,size_t length){
 +        return reply.append(bytes,length,[&](const uint8_t* part,size_t n){
 +          if(!replyFile&&!Storage.openFileForWrite("BookOrbit",TMP_PATH,replyFile))return false;
 +          return replyFile.write(part,n)==n;
@@ -48,10 +49,11 @@
 +      replyFile.close();
 +    } else
 +#endif
-     err = OrbifyRefreshNetwork::simulateFailure()?HttpDownloader::HTTP_ERROR:
+-    err = OrbifyRefreshNetwork::simulateFailure()?HttpDownloader::HTTP_ERROR:
++    err = transportFailed?HttpDownloader::HTTP_ERROR:
          HttpDownloader::downloadToFile(url, TMP_PATH, nullptr, nullptr, "", "", options);
      OrbifyRefreshNetwork::endRequest();
-@@ -414,7 +440,11 @@
+@@ -414,7 +441,11 @@
    options.headers=nullptr;
    std::vector<HttpDownloader::Header>().swap(headers);
    FsFile file;
@@ -64,7 +66,7 @@
      LOG_ERR("BookOrbit", "Failed to reopen catalog response");
      Storage.remove(TMP_PATH);
      return false;
-@@ -428,8 +458,18 @@
+@@ -428,8 +459,18 @@
  #endif
    char smallReadBuffer[256];
    orbify::BufferedReader<FsFile> reader(file,

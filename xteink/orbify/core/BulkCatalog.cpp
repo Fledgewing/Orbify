@@ -254,7 +254,7 @@ bool Catalog::pages(const std::string& endpoint,const std::string& q,const std::
       metadataWorkDone+=items.size()*(endpoint=="/sections/series"?2:1);
       tick(11+std::min<uint64_t>(18,metadataWorkDone*19/std::max<uint64_t>(1,metadataWorkTotal)));
     } else if(sourcePhase) {
-      sourceWorkDone+=items.size()+7*(hydratedIds.size()-hydratedBefore);
+      sourceWorkDone+=items.size()+1*(hydratedIds.size()-hydratedBefore);
       tick(30+std::min<uint64_t>(39,sourceWorkDone*40/std::max<uint64_t>(1,sourceWorkTotal)));
     }
     if(page*pageSize>=total && body["hasNext"]!=true){++stats.listsDone;tick(shown);return true;}
@@ -434,9 +434,12 @@ bool Catalog::members(const std::string& key,int64_t id) {
 }
 bool Catalog::sources() {
   // Fourteen ranks, three disjoint status partitions (one catalog in total),
-  // memberships, and seven extra units for first hydration's measured SD work.
-  sourceWorkTotal=22*ids.size()+sourceMemberships;
-  sourceWorkDone=7*hydratedIds.size();sourcePhase=true;
+  // memberships, and one extra unit for first hydration. Read-ahead, buffered
+  // JSON and physical journal order removed its former eightfold SD cost.
+  // The recorded 5,013-row first hydration takes about 61 guest seconds;
+  // retaining seven extra units starved later durable pages of progress.
+  sourceWorkTotal=16*ids.size()+sourceMemberships;
+  sourceWorkDone=1*hydratedIds.size();sourcePhase=true;
   struct EndSource {bool& active;~EndSource(){active=false;}} endSource{sourcePhase};
   const std::pair<const char*,const char*> scopes[]={{"libraries","libraryId"},{"collections","collectionId"},{"smart-scopes","smartScopeId"}};
   for(const auto& s:scopes) {
