@@ -1533,6 +1533,7 @@ def catalog_refresh_stamp(ctx: Context, tmp: Path) -> None:
     # request, on screen while they run) and the screenshots, taken well after the refresh and
     # well before the QUIT, check the final stamp's ink.
     shots = {ms: f"x4-pro-catalog-{ms}" for ms in range(26000, 30001, 1000)}
+    before = len(ctx.requests())
     run = ctx.sim.run(card, "refresh", script=f"3000:SWIPE:0.8,0.5,0.2,0.5,250;4500:TAP:{cx},{cy};14000:TAP:{rx},{ry};40000:QUIT",
                       timeout_s=75,
                       screenshots=shots)
@@ -1540,7 +1541,9 @@ def catalog_refresh_stamp(ctx: Context, tmp: Path) -> None:
     stamps = [(int(m.group(1)), m.group(2), *map(int, m.groups()[2:6])) for m in STAMP.finditer(refresh)]
     busy = next((s for s in stamps if s[1].lower().startswith("refreshing")), None)
     assert busy, f"the stamp never read 'Refreshing…' after the tap: {[s[1] for s in stamps]}"
-    first_get = re.search(r"\[(\d+)\] \[DBG\] \[HTTP\] \S+ GET: \S+/plugin/catalog/", refresh)
+    # Firmware intentionally logs a neutral endpoint, never a server URL.
+    first_get = re.search(r"\[(\d+)\] \[DBG\] \[HTTP\] \S+ GET: (?:request|/plugin/catalog/\w+)(?:\s|$)", refresh)
+    assert any(e["path"].endswith("/plugin/catalog/root") for e in ctx.requests()[before:]), "no real root refresh request"
     assert first_get and busy[0] <= int(first_get.group(1)), "'Refreshing…' was not drawn before the first request"
     queued = after(refresh, "foreground returned")
     after(queued, "Refresh phase: kind=")
