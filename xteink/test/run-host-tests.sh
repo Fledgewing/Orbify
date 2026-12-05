@@ -15,7 +15,16 @@ else
   trap 'rm -rf "$out"' EXIT
 fi
 
+# Compile the real credential decoder; use synthetic hardware/base64 shims only.
+"${CXX:-c++}" -std=c++17 -Wall -Wextra -O1 \
+  -I"$here/credentials/stubs" -I"$up/lib/Serialization" \
+  "$here/credentials/CredentialDecodeTest.cpp" "$up/lib/Serialization/ObfuscationUtils.cpp" \
+  -o "$out/credential_decode_test"
+"$out/credential_decode_test"
+
 python3 "$repo/tools/test/test-product-names.py"
+python3 "$here/credentials/wifi_1010_test.py" "$up"
+python3 "$here/credentials/wifi_store_test.py" "$up"
 
 # Exercise the generated simulator clock and its guarded/idempotent package edit.
 python3 - "$repo/xteink/tailnet/sim/sim_package.py" "$out" <<'PY'
@@ -147,6 +156,13 @@ fi
 "${CXX:-c++}" -std=c++20 -DARDUINO_ARCH_ESP32=1 -I"$up/test/memory_policy/stubs" -I"$up/lib/Memory" \
   "$here/image_memory_test.cpp" -o "$out/image_memory_test"
 "$out/image_memory_test"
+"${CXX:-c++}" -std=c++17 -Wall -Wextra -O1 \
+  -I"$here/credentials/stubs" -I"$ajson" -I"$up/include" \
+  -I"$up/lib/Serialization" -I"$up/lib/BookOrbitSync" \
+  "$here/credentials/CredentialStoreTest.cpp" "$up/lib/BookOrbitSync/BookOrbitCredentialStore.cpp" \
+  "$up/lib/Serialization/ObfuscationUtils.cpp" -o "$out/credential_store_test"
+"$out/credential_store_test"
+
 core="$repo/xteink/orbify/core"
 orbify_test() { # name [sources...]: the test reads its tables from shared/fixtures/bookorbit
   local name="$1"
