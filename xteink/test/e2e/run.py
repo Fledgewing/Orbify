@@ -1878,7 +1878,8 @@ def sleep_pick_offline(ctx: Context, tmp: Path) -> None:
     assert re.search(r"Sleep: BookOrbit Pick -> cover \d+", second.output), "no ready cover drawn offline"
     for book in re.findall(r"Sleep: BookOrbit Pick -> cover (\d+)", second.output):
         assert (card.crosspoint / "orbify_sleep" / f"{book}.bmp").exists(), f"cover {book} left the card"
-    left = len(list((card.crosspoint / "orbify_sleep").glob("*.bmp")))
+    # The separately retained last successful display is outside the ready batch.
+    left = sum(p.name != "last.bmp" for p in (card.crosspoint / "orbify_sleep").glob("*.bmp"))
     assert left == count, f"the batch had {count} covers, the card keeps {left}"
 
 
