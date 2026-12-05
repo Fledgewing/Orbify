@@ -109,7 +109,7 @@ class Catalog {
   std::function<void(unsigned)> progress;
   unsigned shown = 0;
   bool manualRun = true,sourcePhase=false;
-  uint64_t metadataWorkDone=0,metadataWorkTotal=0,sourceMemberships=0,seriesCount=0,sectionRowTotal=0;
+  uint64_t metadataWorkDone=0,metadataWorkTotal=0,sourceMemberships=0,seriesCount=0,sectionRowTotal=0,seriesIndexWork=0;
   uint64_t sourceWorkDone=0,sourceWorkTotal=0;
   Ids ids,hydratedIds;
   size_t hydratedChunks=0;

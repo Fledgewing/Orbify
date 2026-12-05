@@ -93,20 +93,34 @@ The pinned server otherwise recomputes the filtered library for every request:
 `c1dd6b4f1947ff50843a155e12e70f1e7d15f0c7`.
 
 Progress follows processed rows and completed writes: discovery 0–10%, metadata
-10–30%, sources 30–70%, memberships 70–80%, first indexes 80–89%, publication 90%,
-contextual series 90–94%, affected indexes 94–97%, actual journal copying 97–99%.
-Only terminal success reaches 100%. Dashboard counts weight metadata, first
-hydration receives one extra unit per row, and the three disjoint state lists
-count one catalog in total. No timer advances a percentage.
+10–25%, sources 25–70%, memberships 70–75%, first indexes 75–84%, publication 85%,
+contextual series 85–94%, affected indexes 94–98%, actual journal copying to 99%.
+Only terminal success reaches 100%. No timer advances a percentage.
 
 CI 1064 exposed an obsolete hydration weight after the IO improvements: its
 5,013-row first hydration took about 61 guest seconds, but the planner still
-credited eight times a rank row. Subsequent completed pages could take 63.768
-seconds to advance one percentage point. One extra unit now conservatively
-counts hydration as twice a rank row; the total changes from 22 to 16 catalog
-units plus actual memberships. A counted-work timing envelope fails at 64.660 s
-with the old production constants and passes at 48.760 s with the new ones.
-This model is supporting evidence; the complete new CI image still must pass.
+credited eight times a rank row. CI 1066 reduced that weight and passed the
+memory floors (41,156 B minimum, 31,732 B largest), but still failed Full refresh:
+a 62.847-second source advancement gap, then a first-index stall at 81%. Its
+upgrade and settings gates passed; it is explicitly rejected as a final image.
+
+The refined source model distinguishes persisted read-state rereads from ranks.
+In half-row units, ordinary rows cost two, first hydration adds one, and state
+rereads add one. Fourteen ranks plus disjoint states, hydration and scoped
+memberships determine the total. Its calibrated replay fails with CI 1066's
+production constants at 63.000 s and passes at 43.460 s with the new constants.
+Metadata retains enough range for its existing latency regression (51.000 s).
+
+Indexing formerly assumed every book had two series memberships, hiding real
+completed work when many books were standalone. The denominator now uses actual
+section rows and membership contributions, including shared-name aliases and
+secondary replacements. Derivation counts those contributions using cached file
+sizes; no extra full metadata read pass or library-sized allocation is added.
+A 10,020-book/1,480-empty-series regression at 80 ms per metadata read fails on
+the prior code at 118.400 s and passes at 13.200 s. The later series phases also
+receive range previously overallocated to the much faster membership derivation.
+These timing models support the tests; only the complete CI emulator gate can
+qualify the final image.
 
 The full native CI suite also found two stale assertions for the former 15%
 manifest endpoint; the actual new endpoint is 10%. Their page advancement,
@@ -166,10 +180,11 @@ including session fallback, without a cross-request global.
 | Retained HTTP client | stream selector assertion | request ownership and fallback pass |
 | Connected receive gap | five-second selector fails | twelve-second gap, one request, bounded cancel |
 | Valid stalled responder session | no recovery handshake | timed recovery, retry cap, RX clear, wrap pass |
-| Source progress timing after buffered IO | extra hydration weight seven; 64.660 s envelope | extra weight one; 48.760 s envelope |
+| Source progress timing, persisted-state boundary | CI 1066 policy: 63.000 s | calibrated hydration/state policy: 43.460 s |
+| Sparse-series index timing | 118.400 s | 13.200 s |
 
 Host suites also cover the 10,020-book external arena cap and interruption,
-2355 journal assertions, and 103121 bulk assertions. Five current native Pro
+2355 journal assertions, and 103124 bulk assertions. Five current native Pro
 scenarios pass: connected refresh, Home percentages, cancel, failure/retry/cancel,
 and checkpoint IO versus crash accounting. These are supporting evidence.
 
