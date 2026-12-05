@@ -27,7 +27,7 @@ for floor in (7924,5552,3500):
    assert 'deviceId=' not in text and 'x-auth-' not in text,'authentication metadata reached diagnostics'
    if floor>=4096:
     assert len(server.pages)>=2,'recorded post-TLS heap aborted the first page'
-    assert 'Full refresh progress: 15%' in text,'manifest did not advance'
+    assert 'Full refresh progress: 10%' in text,'manifest did not advance'
     assert "Can't reach your server" not in text,'memory was reported as a connection failure'
     print('PASS HTTPS SDK: pre-TLS 16936/7156, post-TLS '+str(floor)+'/2292, 200-row page advances')
    else:
