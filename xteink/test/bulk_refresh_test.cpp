@@ -140,7 +140,7 @@ int main(int argc, char** argv) {
     batched.onRead=[&](const std::string& path){if(path.find("bulk/a/sections/authors/")==0)++authorReads;if(path.find("bulk/a/manifest/pages/")==0)++manifestReads;};
     orbify::bulk::Catalog run(batched);
     CHECK(run.refresh("batch-fixture",[&](const std::string& path,JsonDocument& out){
-      if(path.find("/sections/")!=std::string::npos&&metadataPercent>3)sawMetadataAdvance=true;
+      if(path.find("/sections/")!=std::string::npos&&metadataPercent>4)sawMetadataAdvance=true;
       if(!inspected && path.find("/manifest?")==std::string::npos && path.find("size=1&")==std::string::npos){
         inspected=true;CHECK(payloads==1);CHECK(batched.exists("bulk/a/manifest.index"));
         for(const auto& file:batched.files)CHECK(file.first.find("/books/")==std::string::npos);
@@ -406,7 +406,7 @@ int main(int argc, char** argv) {
       if(books&&(q["sort"]=="title"||q["sort"]=="author"))
         CHECK((q["page"]=="1")==bool(q.count("buckets")));
       if(books&&q["page"]=="2"&&!checkedSourceAdvance) {
-        CHECK(sourcePercent>17&&sourcePercent<32); // first durable book page, not twelve metadata-list credits
+        CHECK(sourcePercent>18&&sourcePercent<33); // first durable book page, not twelve metadata-list credits
         checkedSourceAdvance=true;
       }
       if(books&&q["page"]=="2"&&cutHydration)return false;
