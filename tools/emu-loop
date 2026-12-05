@@ -69,6 +69,34 @@ def module(path, name):
     return mod
 
 
+def terminal_label(text):
+    """Return only fixed public failure categories, never server-provided prose."""
+    for phrase, label in (
+            ('catalog storage timed out', 'Catalog storage timed out'),
+            ("its name couldn't be found (DNS)", 'DNS failed'),
+            ("secure connection couldn't be established (TLS)", 'TLS failed'),
+            ("server isn't answering on Tailscale", 'Tailscale unreachable'),
+            ('connection timed out', 'Connection timed out'),
+            ('connection failed', 'Connection failed'),
+            ('not enough working memory', 'Insufficient memory'),
+            ('sign in to BookOrbit', 'BookOrbit sign in required'),
+            ('sign in to Tailscale', 'Tailscale sign in required'),
+            ('connection stopped', 'Connection stopped'),
+            ('Cancelled', 'Cancelled'), ('Done', 'Done'), ('Failed', 'Failed')):
+        if phrase.lower() in text.lower():
+            return label
+    return 'other'
+
+
+def persisted_refresh_result(args):
+    image = str(args.state / args.device / 'sd.img') + '@@1048576'
+    try:
+        text = quiet(['mtype', '-i', image, '::/.crosspoint/orbify/refresh.status'])
+    except LoopFailure:
+        return 'unavailable'
+    return terminal_label(text)
+
+
 def sanitize_console(line, redactor):
     """Audit at ingress: raw firmware text never reaches the CLI's log files."""
     line = line.rstrip('\r\n')
@@ -92,6 +120,10 @@ def sanitize_console(line, redactor):
         return prefix + '[INF] [HOME] BookOrbit Home: %s tile at %s,%s %sx%s' % tile.groups()
     if '[ORB] Home: Full refresh asked for from the sync tile' in line:
         return prefix + '[INF] [ORB] Home: Full refresh asked for from the sync tile'
+    terminal = re.search(r'Full refresh terminal result: (.*)', line)
+    if terminal:
+        label = terminal_label(terminal[1])
+        return prefix + '[ORB] Full refresh terminal result: ' + label
     if '[ORB] Full refresh: Done' in line:
         return prefix + '[INF] [ORB] Full refresh: Done'
     if 'Full refresh' in line and '[ORB]' in line:
@@ -376,6 +408,9 @@ def qemu_shim():
             time.sleep(0.1)
         status = terminate_emulator(proc) if proc.poll() is None else proc.wait()
         reader.join(timeout=2)
+        diagnostics = {'panics': state.panics, 'resets': state.resets,
+                       'emulatorRebootHang': state.reboot_hang, 'rebootDiagnostics': state.hang_diagnostics}
+        watch_path.with_name('diagnostics.json').write_text(json.dumps(diagnostics))
         return 1 if state.reboot_hang else status
     finally:
         if monitor is not None:
@@ -611,7 +646,7 @@ def telemetry(args, session, scenario, report):
             parser.errors.add('authentication-interaction-required')
             clean.append('[ERR] authentication-interaction-required')
         else:
-            clean.append(parser_module.redact(line))
+            clean.append(sanitize_console(line, parser_module))
         banner = re.search(r'rst:(0x[0-9a-f]+) ', line, re.I)
         if banner and boot_banners and banner[1] == boot_banners[0]:
             boot_banners.pop(0)
@@ -706,12 +741,51 @@ def wait_refresh(args, session):
         if re.search(args.success, text):
             session.command('do', 'wait:2', 'heap:terminal', 'shot:terminal')
             return guest - begin
+        if re.search(r'Full refresh terminal result: (?!Done)[A-Za-z]', new):
+            session.command('do', 'heap:terminal-failed')
+            raise RuntimeError('refresh-terminal-failed')
         if guest - last_advance > 60:
             session.command('do', 'shot:stalled', 'heap:stalled')
             raise RuntimeError('progress-stalled')
         if '[TEST] RESULT' in new and 'status=FAIL' in new:
             raise RuntimeError('firmware-test-failed')
     raise RuntimeError('terminal-timeout')
+
+
+def select_bookorbit_home(args):
+    """Opt-in UI adaptation, restricted to a disposable copy outside canonical state."""
+    canonical = (BASE / 'emu').resolve()
+    if args.state == canonical or canonical in args.state.parents:
+        raise LoopFailure('BookOrbit Home adaptation requires a disposable --state outside emu')
+    image = str(args.state / args.device / 'sd.img') + '@@1048576'
+    settings = json.loads(quiet(['mtype', '-i', image, '::/.crosspoint/crossink-settings.json']))
+    before = settings.get('uiTheme')
+    settings['uiTheme'] = 8  # CrossPointSettings::BOOKORBIT, existing firmware import setting.
+    with tempfile.TemporaryDirectory(prefix='home-theme-', dir=args.state) as temporary:
+        path = Path(temporary) / 'settings.json'
+        path.write_text(json.dumps(settings))
+        quiet(['mcopy', '-o', '-i', image, path, '::/.crosspoint/crossink-settings.json'])
+    return {'previousTheme': before if isinstance(before, int) else None, 'selectedTheme': 8}
+
+
+def start_full_refresh(args, session):
+    """Find the sync tile on the currently displayed Home page, then verify intent."""
+    if args.device != 'x4pro':
+        raise LoopFailure('UI path unavailable; supply --steps for this Home layout')
+    # Signed-in Home can start on a page of server shelves. Tile geometry is
+    # logged only for the current page, so never reuse an earlier page's tile.
+    current = session.log()
+    for page in range(12):
+        tiles = re.findall(r'sync tile at (\d+),(\d+) (\d+)x(\d+)', current)
+        if tiles:
+            x, y, width, height = map(int, tiles[-1])
+            session.command('do', f'touch:{x+width//2},{y+height//2}:1200',
+                            r'wait-log:Home: Full refresh asked for from the sync tile')
+            return
+        cursor = len(session.log())
+        session.command('do', 'swipe:left:250', 'wait-quiet:1')
+        current = session.log()[cursor:]
+    raise LoopFailure('sync tile unavailable after Home page search')
 
 
 def screen_tour(args, session):
@@ -737,6 +811,7 @@ def screen_tour(args, session):
 
 
 def exercise(args, binary, scenario):
+    adaptation = select_bookorbit_home(args) if args.bookorbit_home else None
     compose(args, binary)
     stamp = time.strftime('%Y%m%d-%H%M%S') + '-' + str(time.time_ns() % 1000000)
     report = args.reports / (stamp + '-' + args.device + '-' + scenario)
@@ -757,14 +832,10 @@ def exercise(args, binary, scenario):
             elif scenario == 'full-refresh':
                 session.command('do', r'heap-on-log:memory=\[MEM\]|\[ERR\]')
                 steps = args.steps.read_text().splitlines() if args.steps else []
-                if not steps:
-                    # Home sync tile geometry is emitted by BookSync, avoid fixed coordinates.
-                    tiles = re.findall(r'sync tile at (\d+),(\d+) (\d+)x(\d+)', session.log())
-                    if args.device != 'x4pro' or not tiles:
-                        raise LoopFailure('UI path unavailable; supply --steps for this Home layout')
-                    x, y, w, h = map(int, tiles[-1])
-                    steps = [f'touch:{x+w//2},{y+h//2}:1200', 'wait-screen']
-                session.command('do', *steps)
+                if steps:
+                    session.command('do', *steps)
+                else:
+                    start_full_refresh(args, session)
                 elapsed_guest = wait_refresh(args, session)
             elif scenario == 'screens':
                 if not session.capture:
@@ -781,10 +852,25 @@ def exercise(args, binary, scenario):
         except (RuntimeError, ValueError, subprocess.TimeoutExpired) as error:
             session.drain_reboot()
             reason = str(error)
-            errors.append(reason if reason in ('progress-stalled', 'terminal-timeout', 'firmware-test-failed') else 'emulator-step-failed')
+            errors.append(reason if reason in ('progress-stalled', 'terminal-timeout', 'firmware-test-failed', 'refresh-terminal-failed') else 'emulator-step-failed')
         finally:
             session.stop()
         result = telemetry(args, session, scenario, report)
+        diagnostics_path = Path(directory) / 'diagnostics.json'
+        if diagnostics_path.exists():
+            diagnostics = json.loads(diagnostics_path.read_text())
+            state = ConsoleState()
+            state.panics = diagnostics['panics']
+            decode_status, frames = 'decode-unavailable', []
+            with contextlib.suppress(Exception):
+                decode_status, frames = decoded_panics(args, state, Path(directory))
+            result['diagnostics'] = dict(diagnostics, decodeStatus=decode_status, decodedFrames=frames)
+        result['homeAdaptation'] = adaptation
+        result['refreshStarted'] = 'Home: Full refresh asked for from the sync tile' in session.log()
+        if scenario == 'full-refresh' and result['refreshStarted']:
+            result['persistedTerminalResult'] = persisted_refresh_result(args)
+        result['catalogStorageTimedOut'] = bool(re.search(r'catalog.storage.time(?:d.out|out)', session.log(), re.I))
+        result['terminalResults'] = re.findall(r'Full refresh terminal result: ([A-Za-z ]+)', session.log())
         result['reasons'] += errors
         result['ok'] = result['ok'] and not errors
         timeline = session.out / 'run.jsonl'
@@ -1010,6 +1096,7 @@ def main():
     p.add_argument('--partitions', type=Path)
     p.add_argument('--elf', type=Path, help='interactive: matching ELF for private panic decoding')
     p.add_argument('--addr2line', type=Path, help='interactive: existing toolchain addr2line executable')
+    p.add_argument('--bookorbit-home', action='store_true', help='select BookOrbit Home in a disposable --state copy only')
     p.add_argument('--steps', type=Path, help='eink-qemu CLI script; test-only input, never credentials')
     p.add_argument('--control', choices=('ui', 'test'), default='ui')
     p.add_argument('--success', default=r'\[HOME\].*(?:render|Home|tile)|\[ACT\].*Home', help='terminal log regex; full-refresh defaults to done with zero errors')

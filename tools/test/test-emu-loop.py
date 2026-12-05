@@ -105,6 +105,40 @@ class RunnerTests(unittest.TestCase):
         self.assertGreater(loop.wait_refresh(self.args, finished), 0)
         self.assertIn('heap:terminal', finished.steps)
 
+    def test_home_navigation_uses_new_page_geometry_and_waits_for_intent(self):
+        args = SimpleNamespace(device='x4pro')
+        class Pages:
+            def __init__(self):
+                self.text = 'Screen open: Home\n'
+                self.commands = []
+            def log(self):
+                return self.text
+            def command(self, verb, *steps):
+                self.commands.append(steps)
+                if steps[0].startswith('swipe:'):
+                    self.text += 'sync tile at 40,300 200x100\n'
+        session = Pages()
+        loop.start_full_refresh(args, session)
+        self.assertEqual(session.commands[-1], ('touch:140,350:1200',
+            'wait-log:Home: Full refresh asked for from the sync tile'))
+        self.assertEqual(len(session.commands), 2)
+
+    def test_home_adaptation_refuses_canonical_state_and_preserves_settings(self):
+        self.args.state = loop.BASE / 'emu'
+        with self.assertRaisesRegex(ValueError, 'disposable'):
+            loop.select_bookorbit_home(self.args)
+        self.args.state = self.root
+        imported = []
+        def command(argv):
+            if argv[0] == 'mtype':
+                return json.dumps({'uiTheme': 1, 'language': 'EN', 'fontSize': 3})
+            imported.append(json.loads(Path(argv[4]).read_text()))
+            return ''
+        with patch.object(loop, 'quiet', side_effect=command):
+            result = loop.select_bookorbit_home(self.args)
+        self.assertEqual(result, {'previousTheme': 1, 'selectedTheme': 8})
+        self.assertEqual(imported, [{'uiTheme': 8, 'language': 'EN', 'fontSize': 3}])
+
     def test_refresh_progress_ignores_frontlight_and_battery(self):
         text = ('[10] [LIGHT] Frontlight up: 60% warm=50%\n'
                 '[20] Battery 80%\n'
@@ -121,7 +155,28 @@ class RunnerTests(unittest.TestCase):
                          '[100] [INF] [ACT] Screen open: Home elapsedMs=25')
         self.assertIn('Full refresh progress: 42%', loop.sanitize_console(
             '[200] [INF] [ORB] Full refresh paint: partial percent=42 focus=0 terminal=0 ' + secret, fallback))
+        self.assertEqual(loop.sanitize_console('[ORB] Full refresh terminal result: Catalog storage timed out ' + secret, fallback),
+                         '[ORB] Full refresh terminal result: Catalog storage timed out')
         self.assertIn('[ERR] panic', loop.sanitize_console('assert failed: ' + secret, fallback))
+
+    def test_terminal_categories_never_retain_private_payloads(self):
+        secret = 'https://private.example/private user-secret private.ts.net 192.0.2.20'
+        self.assertEqual(loop.terminal_label("Can't reach your server: the connection failed " + secret),
+                         'Connection failed')
+        self.assertEqual(loop.terminal_label('Paused: catalog storage timed out ' + secret),
+                         'Catalog storage timed out')
+        self.assertEqual(loop.terminal_label(secret), 'other')
+        self.args.timeout = 10
+        self.args.success = r'Full refresh: Done'
+        class Terminal:
+            text = ''
+            def log(self): return self.text
+            def command(self, _verb, *steps):
+                if steps[0] == 'wait:5':
+                    self.text += 'Full refresh terminal result: Connection failed\n'
+                return json.dumps({'guest_ms': 5000})
+        with self.assertRaisesRegex(RuntimeError, 'refresh-terminal-failed'):
+            loop.wait_refresh(self.args, Terminal())
 
     def test_capture_export_refuses_a_real_account(self):
         account = json.dumps({'username': 'private-user', 'password_obf': 'private-value'}).encode()

@@ -119,7 +119,11 @@ tools/emu-loop run screens firmware.bin
 
 Ordinary release builds use the UI. Full refresh finds the Home sync tile's
 rectangle in the firmware log and holds its center for 1200 guest ms, then waits
-for the terminal log. Other themes/X3 can supply a verified `--steps` file.
+for the terminal log. The runner searches Home pages using newly emitted tile
+geometry and requires the explicit Full refresh request log after the hold;
+a mere repaint does not prove a refresh started. Other themes/X3 can supply a
+verified `--steps` file. For a signed-in Lyra baseline, use `--bookorbit-home`
+**only on a disposable state copy**, as below.
 The default screen tour targets the X4 Pro BookOrbit Home after one Home sync
 has saved its Library snapshot. It captures Home, Library and Settings, then
 opens the catalog and a book action menu as `book-detail.png`; the report labels
@@ -406,3 +410,77 @@ hang's ROM diagnostics privately if the original failure recurs.
 No Homebrew install or upgrade ran in this follow-up. The earlier llhttp upgrade
 broke the existing Node binary's dylib dependency; this work used Python and the
 existing native toolchains and did not repair or further alter that dependency.
+
+
+## Signed-in real-server run
+
+A signed-in snapshot can retain Lyra (`uiTheme: 1`), which has no BookOrbit
+Home sync tile. Signing in does not select the BookOrbit theme. The old runner
+failed before starting a refresh because it expected the tile at startup.
+`--bookorbit-home` explicitly selects the existing firmware's BookOrbit theme
+(`uiTheme: 8`) in the copied SD settings import, preserving other settings. It
+refuses the canonical `emu/` tree. It does not change firmware or sign-in data.
+Without this option the runner preserves the theme and searches Home pages;
+custom themes still require an appropriate `--steps` script.
+
+Copy both images from `emu/snapshots/x4pro/signed-in/` into a new private
+`emu-runs/<timestamp>/x4pro/` directory before running. Never run a real-server
+experiment on the original state or snapshot. This command reads the library
+through the firmware's ordinary Full refresh flow; do not invoke seeding or
+fault injection against the real server:
+
+```sh
+tools/emu-loop run full-refresh FIRMWARE_1025.bin \
+  --state ~/booksync-review/emu-runs/TIMESTAMP --bookorbit-home \
+  --parser ~/booksync-review/wt/device-loop/tools/device-loop --timeout 3600
+```
+
+Do not enable screenshots for a real account. Console text passes the ingress
+allowlist before the CLI can record it. Reports retain audited navigation and
+terminal markers, numeric heaps, reset codes, panic kinds and decoded frames;
+unknown terminal prose is replaced by `other`. Debug source directories and
+all unknown console payloads are suppressed. No real server URLs, hosts,
+usernames, addresses, device IDs or login URLs belong in reports or chat.
+Headless runs now preserve safe panic/reset diagnostics before removing their
+private temporary sessions, with the same matching-ELF check as interactive.
+`refreshStarted`, `terminalResults`, `catalogStorageTimedOut`, `homeAdaptation`
+and `diagnostics` distinguish navigation failure from an actual firmware test.
+
+
+Signed-in 1025 evidence (2026-12-04):
+
+- Disposable copy: `~/booksync-review/emu-runs/20261204-230505/`; only this
+  copy's theme changed from Lyra to BookOrbit. The two `signed-in` snapshot
+  image SHA-256 values were verified unchanged afterward. No firmware changed.
+- Report: `~/booksync-review/emu/reports/20261204-230807-316000-x4pro-full-refresh/`.
+  `refreshStarted: true`; Full refresh reached 0%, then a terminal failure.
+  The original ingress filter called the terminal `other`; an offline read of
+  **the copied SD's** `/.crosspoint/orbify/refresh.status` matched the firmware's
+  fixed `Can't reach your server: the connection failed` message. The report
+  records `persistedTerminalResult: Connection failed` and that provenance.
+  No retry was run. Future recordings classify that fixed message directly.
+- Elapsed: **64.606 host seconds / 11.536 guest scenario seconds**.
+  Aggregate internal minimum **145612 B**, smallest observed largest block
+  **98292 B**. Firmware `[MEM]` minima: **147280 / 98292 B**; seven independent
+  heap walks: **145612 / 102008 B**. These measure different instants; the
+  aggregate takes the worse value from each source.
+- Neither `Catalog storage timed out` nor the physical device's 4080 B low
+  reproduced. This connection failure occurred before catalog retrieval, so it
+  does **not** validate the Tailscale + TLS + catalog load that failed on device.
+- Resets: `0x1` cold boot, `0x5` USB-sleep wake, `0xc` explicitly requested
+  network restart. **Zero panics, zero decoded frames, no emulator reboot hang**.
+  The only ERR allowlist use was the modeled board's known missing IMU (three
+  boots); no network/storage errors were allowlisted.
+
+Navigation sources: the pinned CrossInk source declares `UI_THEME::BOOKORBIT=8`
+in `src/CrossPointSettings.h:390`; BookSync patch
+`0038e-orbify-home-tile-touch.patch:35` emits current-page tile rectangles and
+`:64` emits the explicit full-refresh request marker. Terminal categories follow
+`xteink/orbify/RefreshNetwork.cpp:43` and `RefreshRunner.cpp:71`; no server response
+prose is recorded. The Rust CLI guide's “Actions and waits” section documents
+that `wait-log` is scoped to the last action, unlike a global stale-log search.
+
+Validation: thirteen runner checks pass, including copied-state-only theme
+adaptation, preservation of other settings, page geometry and request-marker
+navigation, terminal failure detection and credential suppression. No new
+packages or Homebrew changes were needed.
