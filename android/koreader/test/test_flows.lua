@@ -3340,7 +3340,7 @@ test("main-loop diagnostics: slow callbacks log, preserve returns/errors and can
     ok(table.concat(W.logs, "\n"):find("booksync: main-loop stall 125 ms in test callback", 1, true), "persistent stall diagnostic")
     local bad = RE.MainLoop.wrap(function() W.clock = W.clock + 0.125; error("timing regression") end, "test error")
     local good, err = pcall(bad)
-    ok(not good and tostring(err):find("timing regression", 1, true), "errors propagate")
+    ok(not good and type(err)=="string" and err:find("Lua failure", 1, true), "errors propagate without arbitrary message values")
     local slow = setfenv(function() W.clock = W.clock + 0.125 end, RE)
     local nlogs = #W.logs
     UIManager:nextTick(slow)
@@ -3353,7 +3353,22 @@ test("main-loop diagnostics: slow callbacks log, preserve returns/errors and can
     run(0.1)
 end)
 
-test("main-loop fatal: original Lua traceback is logged, persisted and rethrown", function()
+test("main-loop diagnostics never retain arbitrary error values", function()
+    local write,dir=RE.Store.writeFile,RE.Store.dir
+    local marker="private-fixture-value"
+    local saved
+    RE.Store.dir=function() return "/fixture" end
+    RE.Store.writeFile=function(_,text) saved=text;return true end
+    local before=#W.logs
+    W.handle_input=function() error(marker) end
+    local success,err=pcall(UIManager.handleInput,UIManager)
+    eq(success,false);ok(not err:find(marker,1,true),"rethrown diagnostic must not leak an error value")
+    ok(saved and not saved:find(marker,1,true),"persisted diagnostic must not leak an error value")
+    for i=before+1,#W.logs do ok(not W.logs[i]:find(marker,1,true),"logged diagnostic must not leak an error value") end
+    RE.Store.writeFile,RE.Store.dir=write,dir;W.handle_input=nil
+end)
+
+test("main-loop fatal: safe Lua traceback is logged, persisted and rethrown", function()
     local write,dir=RE.Store.writeFile,RE.Store.dir
     local path,saved
     RE.Store.dir=function() return "/fixture" end
@@ -3363,11 +3378,11 @@ test("main-loop fatal: original Lua traceback is logged, persisted and rethrown"
     eq(a,nil);eq(b,false);eq(c,2)
     W.handle_input=function() error("fixture main loop cause") end
     local success,err=pcall(UIManager.handleInput,UIManager)
-    eq(success,false);ok(err:find("fixture main loop cause",1,true));ok(err:find("stack traceback:",1,true))
-    eq(path,"/fixture/koreader-crash.txt");ok(saved:find("fixture main loop cause",1,true));ok(#saved<=4096)
+    eq(success,false);ok(err:find("Lua failure",1,true));ok(err:find("stack traceback:",1,true))
+    eq(path,"/fixture/koreader-crash.txt");ok(saved:find("Lua failure",1,true));ok(#saved<=4096)
     RE.Store.writeFile=function() error("unwritable diagnostics") end
     success,err=pcall(UIManager.handleInput,UIManager)
-    eq(success,false);ok(err:find("fixture main loop cause",1,true),"diagnostic failure preserves cause")
+    eq(success,false);ok(err:find("Lua failure",1,true),"diagnostic failure preserves the failure signal")
     RE.Store.writeFile,RE.Store.dir=write,dir
     W.handle_input=nil
 end)

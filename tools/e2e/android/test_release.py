@@ -94,6 +94,25 @@ class ReleaseTest(unittest.TestCase):
         with patch('time.sleep'): device.wait_services()
         self.assertEqual(6,device.shell.call_count)
 
+    def test_force_stop_accepts_a_replacement_but_requires_the_original_to_die(self):
+        run=object.__new__(Release);run.device=Mock()
+        for after in ('', '4100'):
+            run.device.shell=Mock(side_effect=['2100', '', after])
+            run.stop_companion()
+            self.assertEqual(3,run.device.shell.call_count)
+            self.assertEqual(('am','force-stop',PACKAGE),run.device.shell.call_args_list[1].args)
+        run.device.shell=Mock(side_effect=['2100','', '2100'])
+        with self.assertRaisesRegex(AssertionError,'original companion survived'):
+            run.stop_companion(timeout=0)
+
+    def test_force_stop_waits_for_exit_without_replaying_the_kill(self):
+        run=object.__new__(Release);run.device=Mock()
+        run.device.shell.side_effect=['2100','', '2100', '4100']
+        with patch('time.sleep') as sleep:
+            run.stop_companion()
+        sleep.assert_called_once_with(.1)
+        self.assertEqual(1,sum(call.args==('am','force-stop',PACKAGE) for call in run.device.shell.call_args_list))
+
     def test_departure_waits_for_the_initial_asynchronous_announcement(self):
         run=object.__new__(Release)
         run.app_pids=set()

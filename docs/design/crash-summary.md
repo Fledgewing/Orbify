@@ -94,10 +94,10 @@ the companion’s crash summary. This extends the original Companion-only scope.
 
 The plugin wraps `UIManager:handleInput` (pinned KOReader
 `9192014d8bd82a91dc1012473be0f238dedfdb54`, `frontend/ui/uimanager.lua:1459`)
-with `xpcall`; the error handler retains the traceback before unwinding, logs it
+with `xpcall`; the error handler retains bounded code locations before unwinding, logs them
 with `logger.err` (Android’s KOReader tag), and atomically saves at most 4096 bytes
-to `settings/orbit-cache/koreader-crash.txt`. The original error is rethrown.
-Timed BookSync wrappers retain their inner traceback too. Saving failure cannot
+to `settings/orbit-cache/koreader-crash.txt`. A sanitized failure is rethrown.
+Timed BookSync wrappers retain safe code locations too. Saving failure cannot
 replace the original error, and normal input/paint turns do no diagnostic IO.
 This captures Lua failures escaping the input loop, not native signals, Android
 kills, or a normal exit with code zero.
@@ -105,6 +105,4 @@ kills, or a normal exit with code zero.
 Setup → Details reads exactly that file off the UI thread, bounded to 4097 bytes
 to reject oversized records. It includes the cause under its explicit KOReader
 label in the existing local summary, within the 8 KiB presentation budget. Clear
-removes this file too. This maintainer-requested local traceback can include Lua
-error text and source paths, unlike the allowlisted Companion fingerprints; it
-is never uploaded automatically. No logs or native dumps are scanned.
+removes this file too. The 0.12.1 device-review privacy ruling supersedes raw cause retention: the local diagnostic contains only BookSync/KOReader code locations, bounded to 32 frames; it excludes arbitrary error text, function names and private paths. It is never uploaded automatically. No logs or native dumps are scanned.

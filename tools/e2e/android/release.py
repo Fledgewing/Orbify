@@ -56,6 +56,24 @@ class Release:
             if len(fields) == 2 and any(fields[1] == package or fields[1].startswith(package+':') for package in APP_PACKAGES):
                 self.app_pids.add(int(fields[0]))
 
+    def companion_pids(self):
+        try:
+            return {int(pid) for pid in self.device.shell('pidof', PACKAGE).split()}
+        except subprocess.CalledProcessError:
+            return set()
+
+    def stop_companion(self, timeout=5):
+        original = self.companion_pids()
+        assert original, 'companion was not running at the interruption checkpoint'
+        self.device.shell('am', 'force-stop', PACKAGE)
+        deadline = time.monotonic()+timeout
+        # KOReader's provider polls may immediately launch a new process. Require
+        # the original worker to die; a replacement process is not a survivor.
+        while original & self.companion_pids():
+            if time.monotonic() >= deadline:
+                raise AssertionError('original companion survived force-stop')
+            time.sleep(.1)
+
     def call(self, code):
         return self.device.command(code)
 
@@ -143,15 +161,9 @@ class Release:
                 manifests_before=sum(e['path'].endswith('/manifest') for e in self.proxy.state.entries)
                 resumes_before=self.logs().count('bulk: start op=resume')
                 self.events.write(json.dumps({'event':'kill-companion','checkpoint':checkpoint})+'\n');self.events.flush()
-                self.device.shell('am', 'force-stop', PACKAGE)
                 # Keep KOReader alive: retiring its in-memory admission would mask
                 # the very cross-process recovery path this scenario must exercise.
-                try:
-                    self.device.shell('pidof', PACKAGE)
-                except subprocess.CalledProcessError:
-                    pass
-                else:
-                    raise AssertionError('companion survived force-stop')
+                self.stop_companion()
                 self.device.shell('am', 'start', '-W', '-n', PACKAGE+'/.LauncherActivity')
                 self.track_apps()
                 self.device.shell('am', 'start', '-n', 'org.koreader.launcher/.MainActivity')

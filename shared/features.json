@@ -2857,7 +2857,7 @@
       "platforms": {
         "android": {
           "status": "partial",
-          "note": "Private Companion crash fingerprints plus the last bounded KOReader Lua main-loop traceback; reader-local diagnostics in Setup → Details with explicit Clear and Copy for support; never uploaded automatically.",
+          "note": "Private Companion crash fingerprints plus the last bounded KOReader Lua main-loop code trace (no arbitrary error values, private paths or function names); reader-local diagnostics in Setup → Details with explicit Clear and Copy for support; never uploaded automatically.",
           "reason": "deliberately deferred: Slice X1 implements the Lua fatal handoff; native signals and OS process kills remain outside the Lua boundary. Device validation remains pending.",
           "evidence": [
             {
@@ -2877,8 +2877,8 @@
         },
         "x4_pro": {
           "status": "supported",
-          "note": "Existing S3 core-dump summary logged; no automatic remote upload; Android Companion Details controls do not apply; Slice X1 Lua diagnostics apply only to the Android KOReader process",
-          "reason": null,
+          "note": "Existing S3 core-dump summary logged; no automatic remote upload; Android Companion Details controls do not apply; Slice X1 Lua diagnostics and the safe-code-location privacy repair apply only to the Android KOReader process",
+          "reason": "The Lua diagnostic privacy repair applies only to KOReader; firmware uses its separate core-dump summary.",
           "evidence": [
             {
               "path": "xteink/orbify/CrashRecord.cpp",
@@ -2889,8 +2889,8 @@
         },
         "x4": {
           "status": "supported",
-          "note": "Existing S3 core-dump summary logged; no automatic remote upload; Android Companion Details controls do not apply; Slice X1 Lua diagnostics apply only to the Android KOReader process",
-          "reason": null,
+          "note": "Existing S3 core-dump summary logged; no automatic remote upload; Android Companion Details controls do not apply; Slice X1 Lua diagnostics and the safe-code-location privacy repair apply only to the Android KOReader process",
+          "reason": "The Lua diagnostic privacy repair applies only to KOReader; firmware uses its separate core-dump summary.",
           "evidence": [
             {
               "path": "xteink/orbify/CrashRecord.cpp",
@@ -2901,8 +2901,8 @@
         },
         "x3": {
           "status": "missing",
-          "note": "Crash summary implementation is S3-only; Slice X1 Lua diagnostics apply only to the Android KOReader process",
-          "reason": "hardware: firmware core-dump implementation gated to S3; maintainer-approved Companion-only Android outcome does not add a C3 crash handoff",
+          "note": "Crash summary implementation is S3-only; Slice X1 Lua diagnostics and the safe-code-location privacy repair apply only to the Android KOReader process",
+          "reason": "hardware: firmware core-dump implementation gated to S3; maintainer-approved Companion-only Android outcome does not add a C3 crash handoff; the Lua diagnostic privacy repair applies only to KOReader",
           "evidence": [
             {
               "path": "xteink/orbify/CrashRecord.cpp",
