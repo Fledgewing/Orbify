@@ -28,7 +28,9 @@ python3 "$here/tls_memory_test.py"
 python3 "$here/wifi_driver_budget_test.py"
 python3 "$here/s3_heap_replay_test.py"
 python3 "$here/http_retained_client_test.py" "$up"
+python3 "$here/wireguard_recovery_test.py"
 python3 "$repo/xteink/tailnet/sdk_package.py" "$up"
+python3 "$here/refresh_read_budget_test.py" "$up"
 python3 "$here/test-private-logs.py" "$up"
 
 # Exercise the generated simulator clock and its guarded/idempotent package edit.

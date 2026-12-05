@@ -35,7 +35,8 @@ for column in (1, 2):
     # Font prewarming is used by foreground progress rendering: moving it out
     # of BSS does not remove its live peak. Include that transient plus margin.
     foreground_peak = 3072
-    modeled_minimum = 23708 + savings + lazy_credit - table_cost - foreground_peak
+    recovery_state = 64  # Measured S3 BSS delta of the bounded 16-peer data timers.
+    modeled_minimum = 23708 + savings + lazy_credit - table_cost - foreground_peak - recovery_state
     assert modeled_minimum >= 32768 + 4096, modeled_minimum
     print(f'S3 calibrated accounting: baselineMin=23708 taskSaving={savings} '
-          f'conservativeMin={modeled_minimum}; largest block requires firmware measurement')
+          f'recoveryBss={recovery_state} conservativeMin={modeled_minimum}; largest block requires firmware measurement')
