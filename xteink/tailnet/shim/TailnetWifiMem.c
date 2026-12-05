@@ -27,10 +27,10 @@
 //    for a block ack (~10 KB worst case).
 //  - AMPDU RX stays on (APs expect it, and downloads need it), with the RX BA
 //    window kept <= min(2 x static RX, dynamic RX) as the guide requires: 6.
-// The C3 uses the established tiers below. The S3 SDK selects static TX:
-// cap STATIC_TX as well as STATIC_RX to four, preserving eight DMA buffers
-// total (about 12.8 KiB instead of 25.6 KiB with the reviewed 8/8 defaults).
-// Dynamic RX/TX are capped at 16 if selected. PSRAM cannot hold DMA buffers.
+// The C3 keeps its established tiers. Arduino's active S3 caller overrides
+// the SDK defaults to dynamic TX and four static RX buffers; cap RX at two
+// (saving about 3.2 KiB) and dynamic RX/TX at 16. Also cap static TX at four
+// defensively for a caller selecting that mode. PSRAM cannot hold DMA buffers.
 //
 // Two tiers, chosen per boot (tierForBoot()): the live catalog keeps the framebuffer
 // and runs on the small counts (TAILNET_WIFI_STATIC_RX/...), while the boots that park
@@ -266,8 +266,8 @@ esp_err_t __wrap_esp_wifi_init(const wifi_init_config_t* config) {
   cfg.dynamic_rx_buf_num = lower(cfg.dynamic_rx_buf_num, tier.dynamic_rx);
   if (cfg.dynamic_rx_buf_num < cfg.static_rx_buf_num) cfg.dynamic_rx_buf_num = cfg.static_rx_buf_num;
   if (cfg.tx_buf_type == 1) cfg.dynamic_tx_buf_num = lower(cfg.dynamic_tx_buf_num, tier.dynamic_tx);
-  // S3's reviewed prebuilt SDK selects STATIC TX. A dynamic-TX cap has no
-  // effect there; eight TX plus eight RX DMA buffers consume ~25.6 KiB.
+  // Handle static-TX callers too; Arduino normally selects dynamic TX.
+  // The SDK default alone does not describe the active caller's buffer mode.
   if (cfg.tx_buf_type == 0) cfg.static_tx_buf_num = lower(cfg.static_tx_buf_num, tier.static_tx);
   tailnet_log_emit("I tailnet: WiFi static TX buffers %d->%d\n", config->static_tx_buf_num, cfg.static_tx_buf_num);
   cfg.ampdu_tx_enable = 0;

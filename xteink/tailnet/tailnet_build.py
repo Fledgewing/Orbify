@@ -133,7 +133,7 @@ SWITCHES = {
     #                                     default  x4-pro  x4-classic
     # --- MicroLink fork (small-memory client mode); CONFIG_ML_LITE is the X3's master default.
     "CONFIG_ML_LITE":                     (1,      None,   None),
-    "ML_LITE_TASKS":                      (1,      0,      0),      # DERP + WireGuard in one task
+    "ML_LITE_TASKS":                      (1,      1,      1),      # DERP + WireGuard in one task
     "ML_LITE_CONTEXT":                    (1,      0,      0),      # small microlink_t, few peers
     "ML_LITE_NO_DIRECT":                  (2,      0,      0),      # 2: DERP only with the framebuffer kept; parked boots may go direct
     "ML_LITE_SMALL_FILTER":               (1,      0,      0),
@@ -153,7 +153,7 @@ SWITCHES = {
     "ML_WG_REKEY_AFTER_S":                (0,      0,      0),      # test: WireGuard rekey after N s (0 = 120)
     "ML_DERP_RATE_LOG":                   (1,      1,      1),      # measurement: relay rate/drops/busy every 10 s
     "ML_LITE_MAX_PEERS":                  (1,      None,   None),   # peer table with ML_LITE_CONTEXT
-    "ML_TASK_TUNNEL_STACK":               (5120,   None,   None),   # ~3.2 KB used after DERP TLS (X3 log)
+    "ML_TASK_TUNNEL_STACK":               (5120,   16384,  16384),  # S3: larger than old 14 KiB DERP / 8 KiB WG stacks
     "CONFIG_ML_MAX_PEERS":                (8,      None,   None),
     "CONFIG_ML_H2_BUFFER_SIZE_KB":        (48,     None,   None),   # map buffers in internal RAM
     "CONFIG_ML_JSON_BUFFER_SIZE_KB":      (48,     None,   None),
@@ -175,10 +175,10 @@ SWITCHES = {
     # --- WiFi driver init (shim/TailnetWifiMem.c). Buffer counts: 0 = the framework's
     # count; any count set also turns AMPDU TX off and caps the RX BA window.
     # Small tier: the live catalog (framebuffer kept) and every boot not listed below.
-    "TAILNET_WIFI_STATIC_RX":             (2,      4,      4),
+    "TAILNET_WIFI_STATIC_RX":             (2,      2,      2),
     "TAILNET_WIFI_DYNAMIC_RX":            (4,      16,     16),
     "TAILNET_WIFI_DYNAMIC_TX":            (4,      16,     16),
-    "TAILNET_WIFI_STATIC_TX":             (0,      4,      4),      # S3 prebuilt SDK uses static TX, not dynamic TX
+    "TAILNET_WIFI_STATIC_TX":             (0,      4,      4),      # defensive cap if a caller selects static TX
     "TAILNET_WIFI_RX_MGMT":               (3,      0,      0),      # RX mgmt buffers 5 -> 3 (0 = keep)
     # Parked tier: boots that park the framebuffer or draw nothing while WiFi is up
     # (BookOrbit syncs, download, Home refresh/shelves, login/auth; by name in TailnetNetPhase.cpp), ~80-118 KB free.
