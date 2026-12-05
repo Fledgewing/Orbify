@@ -427,7 +427,7 @@ bool Catalog::members(const std::string& key,int64_t id) {
   // Membership append is idempotent across interrupted page replay.
   auto at=std::lower_bound(values.begin(),values.end(),id);
   if(at==values.end()||*at!=id) {
-    if(!fs.room(2*(values.size()+1)*sizeof(int64_t))){error="memory";return memoryFailure();}
+    if((values.size()==values.capacity()&&!fs.room(2*(values.size()+1)*sizeof(int64_t)))){error="memory";return memoryFailure();}
     values.insert(at,id);
   }
   return writeIds(path,values);
@@ -460,7 +460,7 @@ bool Catalog::sources() {
   for(const char* sort:{"recently_added","recently_read","recently_updated","title","author","series","published"})for(const char* order:{"asc","desc"}) {
     Ids rank{IndexAllocator<int64_t>(arena)};
     if(!pages("/books",std::string("sort=")+sort+"&order="+order+"&buckets=1",std::string(sort)+":"+order,[&](JsonObjectConst row,size_t){
-      if(!fs.room(2*(rank.size()+1)*sizeof(int64_t))){error="memory";return memoryFailure();}
+      if((rank.size()==rank.capacity()&&!fs.room(2*(rank.size()+1)*sizeof(int64_t)))){error="memory";return memoryFailure();}
       rank.push_back(row["id"].as<int64_t>());return rich(row);
     }))return false;
     if(!writeIds(root()+"ranks/"+sort+":"+order,rank))return false;
@@ -469,7 +469,7 @@ bool Catalog::sources() {
   for(const char* state:{"reading","finished","unread"}) {
     Ids values{IndexAllocator<int64_t>(arena)};
     if(!pages("/books",std::string("sort=recently_read&readStatus=")+state,std::string("status:")+state,[&](JsonObjectConst row,size_t){
-      if(!fs.room(2*(values.size()+1)*sizeof(int64_t))){error="memory";return memoryFailure();}
+      if((values.size()==values.capacity()&&!fs.room(2*(values.size()+1)*sizeof(int64_t)))){error="memory";return memoryFailure();}
     values.push_back(row["id"].as<int64_t>());return rich(row,true);
     }))return false;
     std::sort(values.begin(),values.end());
@@ -708,7 +708,7 @@ bool Catalog::indexes(unsigned base,unsigned span,bool seriesOnly) {
           if(cancelled()){error="cancelled";return false;}
           JsonDocument b(arena),ctx(arena);if(!book(id,b))return false;
           if(load(root()+"secondary/"+encode(key)+"/"+leaf(id),ctx))b["seriesIndex"].set(ctx["seriesIndex"]);
-          if(!fs.room(2*(keys.size()+1)*sizeof(SeriesKey))){error="memory";return memoryFailure();}
+          if((keys.size()==keys.capacity()&&!fs.room(2*(keys.size()+1)*sizeof(SeriesKey)))){error="memory";return memoryFailure();}
           keys.push_back(seriesKey(id,b.as<JsonVariantConst>(),titleRank(id)));advance();
         }
         IndexVector<const SeriesKey*> order{IndexAllocator<const SeriesKey*>(arena)};
@@ -840,7 +840,7 @@ bool Catalog::reply(const std::string& requested,JsonDocument& out) {
   for(int64_t id:rank) {
     bool match=true;
     for(const auto& set:filters)if(!std::binary_search(set.begin(),set.end(),id)){match=false;break;}
-    if(match){if(!fs.room(2*(selected.size()+1)*sizeof(int64_t)))return false;selected.push_back(id);}
+    if(match){if((selected.size()==selected.capacity()&&!fs.room(2*(selected.size()+1)*sizeof(int64_t))))return false;selected.push_back(id);}
   }
   out.clear();out["page"]=page;out["size"]=size;out["total"]=selected.size();out["hasNext"]=offset+size<selected.size();
   auto items=out["items"].to<JsonArray>();

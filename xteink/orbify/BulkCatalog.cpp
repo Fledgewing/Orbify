@@ -120,9 +120,11 @@ class SdFiles final:public orbify::bulk::Files {
     return offset<=readFile.fileSize()&&n<=readFile.fileSize()-offset&&readFile.seekSet(offset)&&(!n||readFile.read(out,n)==int(n));
   }
   uint32_t now() const override {const auto t=std::time(nullptr);return t>1700000000?static_cast<uint32_t>(t):0;}
+  // Tiny checked allocations need the reserve, not a walk of every PSRAM
+  // block. The nullable arena reports fragmentation failure without fallback.
   bool room(size_t n) override {
     return heap_caps_get_free_size(MALLOC_CAP_SPIRAM)>n+1024*1024 &&
-      heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM)>n+16*1024;
+      (n<=4096 || heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM)>n+16*1024);
   }
   std::string path(const std::string& p) {
     std::string result=DIR;size_t start=0;

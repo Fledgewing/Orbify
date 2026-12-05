@@ -14,13 +14,14 @@ struct MemoryFiles : orbify::bulk::Files {
   std::map<std::string,std::string> files;
   bool failWrites=false, failRoom=false;
   std::function<void(const std::string&)> onWrite,onRead;
+  std::function<void(size_t)> onRoom;
   bool batching=false;unsigned looseRows=0;
   bool beginBatch()override{if(batching)return false;batching=true;return true;}
   bool endBatch()override{if(!batching)return false;batching=false;return true;}
   void abortBatch()override{batching=false;}
   uint32_t clock=1700000000;
   uint32_t now() const override {return clock;}
-  bool room(size_t) override {return !failRoom;}
+  bool room(size_t n) override {if(onRoom)onRoom(n);return !failRoom;}
   bool read(const std::string& p,std::string& out) override {if(onRead)onRead(p);auto at=files.find(p);if(at==files.end())return false;out=at->second;return true;}
   size_t size(const std::string& p)override{auto at=files.find(p);return at==files.end()?0:at->second.size();}
   bool readRange(const std::string& p,void* out,size_t offset,size_t n)override{
@@ -344,6 +345,8 @@ int main(int argc, char** argv) {
     }
   } arena;
   MemoryFiles large;
+  bool rankList=false;unsigned rankRoomChecks=0;
+  large.onRoom=[&](size_t){if(rankList)++rankRoomChecks;};
   unsigned requests=0,progressEvents=0,sourcePercent=0,indexWrites=0;size_t largestHydrationCheckpoint=0,scopedMembershipBytes=0;unsigned scopedMembershipWrites=0;
   bool checkedSourceAdvance=false,cutHydration=true;
   large.onWrite=[&](const std::string& path){
@@ -356,7 +359,7 @@ int main(int argc, char** argv) {
     orbify::bulk::Catalog refresh(large,&arena);
     refresh.observe=[&](const orbify::bulk::Stats& stats){++progressEvents;CHECK(stats.listsDone<=stats.listsTotal);};
     auto transport=[&](const std::string& path,JsonDocument& out) {
-      ++requests;auto q=params(path);
+      ++requests;auto q=params(path);rankList=path.find("/books?")!=std::string::npos&&!q["sort"].empty()&&q["readStatus"].empty();
       if(path.find("/root")!=std::string::npos){out["sections"].to<JsonArray>();return true;}
       if(path.find("/dashboard")!=std::string::npos){out["discover"].to<JsonArray>();return true;}
       const bool manifest=path.find("/manifest?")!=std::string::npos;
@@ -407,6 +410,8 @@ int main(int argc, char** argv) {
     orbify::bulk::Catalog appendedResume(appended,&arena);
     CHECK(appendedResume.refresh("synthetic",transport,[]{return false;},[](unsigned){}));
     CHECK(checkedSourceAdvance);
+    std::printf("rank allocation admission: checks=%u for fourteen 245-row ranks\n",rankRoomChecks);
+    CHECK(rankRoomChecks<200);
     CHECK(refresh.stats.booksSaved==245);
     CHECK(refresh.stats.listsDone==refresh.stats.listsTotal);
     JsonDocument previews;CHECK(refresh.reply("/plugin/catalog/sections/authors?size=20",previews));

@@ -119,6 +119,36 @@ measurements, not qualification. Further timing diagnostics persist only fixed
 phase labels, numeric errors and timestamps; their extended observation window
 cannot qualify a build, and the verdict still rejects gaps over 60 seconds.
 
+## Heap-query work at allocation boundaries
+
+The catalog called the largest-free-block API for each appended rank row and
+for tiny membership vectors. ESP-IDF implements that query through
+`heap_caps_get_info`, which walks every block in each matching heap; free-size
+queries use the maintained byte counter. Walking a growing PSRAM catalog for
+every row adds another size-dependent cost. Rank, state, series-sort and browse
+vectors now perform their admission check when their capacity must grow.
+Tiny storage admissions retain the 1 MiB reserve without requesting a full heap
+walk; the checked PSRAM allocator still rejects fragmentation without internal
+fallback. Larger allocations retain the largest-block check. Internal storage
+and transfer guards are unchanged.
+
+The actual catalog regression fails before at 6,860 checks across fourteen
+245-row ranks and their resume pass, and passes after at 168. The extracted
+production storage predicate fails before and passes after for 10,020 tiny
+admissions with zero largest-block queries, while testing low-reserve and
+large-fragmented-allocation refusal.
+
+Full-owned book-list parsing now retains the fields used for rank, first
+hydration, read state and contextual series. It does not allocate copies of
+unused descriptions or preview trees on those list replies. Descending
+metadata lists retain IDs; their complete primary rows and previews remain
+durable. The manifest and primary metadata use the complete response. The
+projection fixture fails against the earlier unfiltered selector (17 failures)
+and passes after, checking every consumed field and preservation boundaries.
+
+Candidate 34 contains these changes; its local program is 6,519,641 bytes,
+1,191 bytes inside the flash guard. Qualification remains in progress.
+
 ## Qualification state and corrected transport diagnosis
 
 Fresh original snapshot copies intermittently failed transport before catalog
