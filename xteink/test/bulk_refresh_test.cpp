@@ -328,6 +328,42 @@ int main(int argc, char** argv) {
     CHECK(!ok&&metadataStarted);CHECK(maxGap<=60000);
     std::printf("metadata latency replay: largest advance gap %llu ms\n",(unsigned long long)maxGap);
   }
+  // Sparse series must count actual index work, not two phantom series
+  // memberships for every standalone book. No extra metadata scan is needed.
+  {
+    MemoryFiles sparse;uint64_t elapsed=0,lastAdvance=0,maxGap=0;
+    unsigned percent=0;bool indexing=false;
+    sparse.onRead=[&](const std::string& path){
+      if(indexing&&path.find("/sections/series/")!=std::string::npos)elapsed+=80;
+    };
+    orbify::bulk::Catalog run(sparse);
+    CHECK(run.refresh("sparse-series-latency",[&](const std::string& path,JsonDocument& out){
+      if(path.find("/root")!=std::string::npos){out["sections"].to<JsonArray>();return true;}
+      if(path.find("/dashboard")!=std::string::npos){out["browseCounts"]["libraries"]=1;out["browseCounts"]["series"]=1480;return true;}
+      auto q=params(path);const bool manifest=path.find("/manifest?")!=std::string::npos;
+      const bool series=path.find("/sections/series?")!=std::string::npos;
+      const bool library=path.find("/sections/libraries?")!=std::string::npos;
+      const bool books=path.find("/books?")!=std::string::npos;
+      const size_t count=manifest||(books&&(q["readStatus"].empty()||q["readStatus"]=="unread"))?10020:series?1480:library?1:0;
+      const size_t size=q["size"].empty()?100:std::stoul(q["size"]);
+      const size_t offset=manifest?(q["cursor"].empty()?0:std::stoul(q["cursor"])):(std::stoul(q["page"])-1)*size;
+      const auto end=std::min(offset+size,count);auto items=out["items"].to<JsonArray>();
+      for(size_t i=offset;i<end;++i){auto row=items.add<JsonObject>();row["id"]=i+1;row["title"]="fixture-"+std::to_string(i);
+        if(series){row["seriesId"]=i+1;row["count"]=0;}
+        else if(library)row["count"]=10020;
+        else {row["fileHash"]="fixture";row["authors"].to<JsonArray>();row["formats"].to<JsonArray>();row["readStatus"]="unread";}
+      }
+      out["total"]=count;out["hasNext"]=end<count;
+      if(manifest&&end<count)out["nextCursor"]=std::to_string(end);
+      return true;
+    },[]{return false;},[&](unsigned value){
+      if(value==75&&!indexing){indexing=true;lastAdvance=elapsed;}
+      if(indexing&&value>percent){maxGap=std::max(maxGap,elapsed-lastAdvance);lastAdvance=elapsed;}
+      if(value>=84)indexing=false;percent=value;
+    }));
+    CHECK(percent==100);CHECK(maxGap<=60000);
+    std::printf("sparse series index latency replay: largest advance gap %llu ms\n",(unsigned long long)maxGap);
+  }
   // 20-row windows with the default order omitted. Cross both source boundaries
   // and the short final page, repeatedly, with NO transport in the read object.
   struct Arena final : ArduinoJson::Allocator {
@@ -369,7 +405,7 @@ int main(int argc, char** argv) {
       if(books&&(q["sort"]=="title"||q["sort"]=="author"))
         CHECK((q["page"]=="1")==bool(q.count("buckets")));
       if(books&&q["page"]=="2"&&!checkedSourceAdvance) {
-        CHECK(sourcePercent>30&&sourcePercent<45); // first durable book page, not twelve metadata-list credits
+        CHECK(sourcePercent>25&&sourcePercent<40); // first durable book page, not twelve metadata-list credits
         checkedSourceAdvance=true;
       }
       if(books&&q["page"]=="2"&&cutHydration)return false;
