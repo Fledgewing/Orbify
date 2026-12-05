@@ -88,7 +88,7 @@ bool simulateFailure(){
 }
 }
 extern "C" bool booksync_http_cancelled(){return OrbifyRefreshNetwork::stopped();}
-extern "C" unsigned booksync_http_budget_ms(){return OrbifyRefreshNetwork::active()?5000:0;}
+extern "C" unsigned booksync_http_budget_ms(){return OrbifyRefreshNetwork::active()?OrbifyRefreshNetwork::CONNECT_MS:0;}
 extern "C" void booksync_http_failure(unsigned value){OrbifyRefreshNetwork::fail(static_cast<OrbifyRefreshNetwork::Failure>(value));}
 
 extern "C" void booksync_http_connected(){OrbifyRefreshNetwork::endRequest();}

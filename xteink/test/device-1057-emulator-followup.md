@@ -1,283 +1,233 @@
 # 1057 emulator follow-up
 
-Status: validation in progress; no replacement build is qualified yet.
+This records source changes and local evidence. Final CI artifact qualification
+must be reported alongside the downloaded firmware; native tests and memory
+models alone do not qualify an image.
 
-The unmodified eink-qemu runner rejected CI build 1057 on the copied signed-in
-X4 Pro state: internal minimum 23,708 B, largest block 29,684 B, progress stuck
-at 15%, no terminal success. Its report is
-`emu/reports/20261205-014351-235000-x4pro-full-refresh` outside the repository.
-The earlier isolated-driver counterfactual of 36,396/17,008 B is superseded.
-It did not model all concurrent lifetimes and did not establish acceptance.
+## Root causes and fixes
 
-## Memory
+The supplied 1025 device log and CI 1057 emulator failure are different points
+in the same insufficient memory budget. The original storage inventory reopened
+each directory entry by its full path, making large FAT directories quadratic.
+Its watchdog covered the whole inventory without completed-IO checkpoints;
+allocation/iteration errors could also look like normal directory EOF. It was
+slow IO under low memory, not evidence that malloc permanently deadlocked.
 
-The diagnostic firmware measured the actual S3 system stack reservations and
-first-HTTPS high-water use:
+Inventory now uses the already-open child, reports completed IO, distinguishes
+errors, and runs before Wi-Fi/Tailscale/client construction. Initial S3 admission
+requires 32 KiB internal free and a 16 KiB block; the recorded 23,468/9,716 B
+condition fails before IO. One blocked storage call still times out. Prepaid
+cleanup retains its smaller bounded working set and atomic budget publication.
 
-| Task | Requested B | Used B | New reservation B |
+Arduino's active Wi-Fi initializer uses dynamic TX: its four static RX buffers
+and 32/32 dynamic RX/TX defaults differ from the alternate SDK static defaults.
+The device log measures a 26,336 B internal drop at Wi-Fi initialization.
+S3 now uses two static RX buffers and 16/16 dynamic buffers. DMA storage and task
+stacks stay internal. MicroLink's combined DERP/WireGuard layout reserves
+33,280 B instead of 43,008 B in its tasks; direct UDP remains enabled.
+
+The catalog-session log was client construction, before the first TLS handshake:
+logged wolfSSL PSRAM live/peak were zero. TLS/body buffers, parsed JSON, journal
+and index storage are external. The SDMMC mount's 4 KiB DMA bounce buffer is
+reused; HalFile wrappers and CPU-owned packet/header copies now use PSRAM without
+silent internal fallback. Exact live attribution cannot be recovered from
+periodic heap totals.
+
+The actual S3 system-stack measurements supplied a further correction:
+
+| Task | Requested B | Observed used B | New reservation B |
 |---|---:|---:|---:|
 | ESP timer | 8,704 | 976 | 3,072 |
 | TCP/IP | 4,608 | 1,680 | 3,584 |
 | System events | 4,608 | 1,924 | 3,072 |
 | Timer service | 3,120 | 744 | 1,536 |
 
-These save 9,776 internal bytes. Dictionary task storage, bidi scratch and font
-scan scratch become demand allocations on S3, as already on C3. The dictionary
-task still gets an internal FreeRTOS stack. CPU-owned TLS, JSON, journal, packet
-and HalFile storage retain their existing external allocation policies.
+These save 9,776 internal bytes. Dictionary stack, bidi and font-scan storage
+become demand allocations on S3, as already on C3; dictionary task stacks still
+use internal memory. The model starts from 1057's measured 23,708 B minimum,
+credits changed reservations conservatively, charges foreground font work and
+alignment/table overhead, and deducts the 64 B WireGuard recovery table. It
+estimates 38,028 B and makes no fragmentation prediction. The old isolated-driver
+36,396/17,008 estimate is withdrawn; complete firmware measurements decide.
 
-The internal heap total measured 263,132 B with diagnostics, versus 254,852 B
-in 1057: demand storage and linked instrumentation affect the available total.
-Font prewarming remains a live foreground transient, so its entire BSS saving
-cannot be credited at the minimum. The accounting regression starts from the
-observed 1057 trough and includes that transient, alignment and table overhead;
-it estimates 38,092 B, without predicting fragmentation. Old configuration
-fails that regression at 23,708 B. Full firmware measurements remain decisive.
+## Catalog persistence and progress
 
-New S3 inventory requires 32 KiB free and a 16 KiB block, before directory IO.
-At the recorded low heap it fails immediately rather than waiting for storage
-memory held by the same operation. The existing prepaid cleanup path retains
-its smaller bounded working set. The production guard regression fails on
-1057's source and passes with the new admission policy.
+Several independent size-dependent costs remained after the first memory fix:
 
-## Catalog throughput and progress
+- JSON called HalFile once per byte. A borrowed 2 KiB PSRAM reader reduces an
+  84,301 B fixture from 84,301 SD calls to 42. Full-owned responses use a bounded
+  512 KiB PSRAM buffer only with another 2 MiB free; larger replies spill the
+  prefix exactly once and continue on SD. Allocation failure retains the SD
+  route, with no internal fallback.
+- Incomplete manifest indexes and hydration IDs were rewritten in full after
+  every page. They now append bounded durable records, publishing the legacy
+  offline index once complete. Old and new interrupted states remain readable.
+- A scoped list rewrote its growing member vector for every book. At 10,020
+  rows that copies 401,641,680 B instead of 80,160 B. Completed pages reconstruct
+  the vector on resume; the complete list is written once.
+- Metadata previews were duplicated in section rows and page checkpoints.
+  Checkpoints now retain IDs and a format flag; complete primary rows preserve
+  previews and restore them on resume. Book-list parsing retains the rank,
+  hydration, state and series-order fields it consumes. The complete manifest
+  and primary metadata remain intact; descending metadata only needs IDs.
+- First hydration uses a bounded 128 KiB PSRAM manifest window. Count indexes
+  use one numeric table rather than rereading each section for every sort.
+  The later rebuild touches affected series indexes only.
+- Tiny allocations and already-capacious vectors repeatedly queried the largest
+  PSRAM block. ESP-IDF implements that query by walking heap blocks. Admission
+  now runs at vector growth, and tiny checked allocations keep the free-byte
+  reserve without a full heap walk. Larger allocations retain their block check;
+  the nullable allocator still fails safely on fragmentation.
+- Physical journal files occupied one growing FAT directory. New segments use
+  two bounded numeric levels under a separate `segments/` namespace. The head
+  records the old flat prefix, preserving one/two-field legacy heads, mixed
+  append, restart and consolidation. The separate namespace avoids a legacy
+  numeric file becoming a new directory parent.
+- Consolidation copies values in physical segment/offset order, with prefix
+  tombstones first. It preserves concurrent-write detection and atomic epoch
+  publication rather than reopening source segments in logical-key order.
 
-The catalog JSON adapter called HalFile once per byte, acquiring the SD mutex
-each time. Parsing now reuses Full refresh's existing 2 KiB PSRAM transfer
-reserve. A representative 84,301-byte manifest needs 42 SD reads, versus 84,301
-before; the regression also covers short reads, EOF and unsigned bytes.
+Global rank requests ask for unused jump buckets only on the first page.
+The pinned server otherwise recomputes the filtered library for every request:
+`server/src/modules/koreader/koreader-catalog.service.ts:468-474` at
+`c1dd6b4f1947ff50843a155e12e70f1e7d15f0c7`.
 
-The first buffered diagnostic candidate reached the end of the 10,020-book
-manifest at guest 178.358 s, versus 296.984 s in 1057. Its measured minimum was
-39,052 B and largest block 31,732 B, but it still failed the progress gate at
-15%. That candidate is not qualified.
+Progress follows processed rows and completed writes: discovery 0–10%, metadata
+10–30%, sources 30–70%, memberships 70–80%, first indexes 80–89%, publication 90%,
+contextual series 90–94%, affected indexes 94–97%, actual journal copying 97–99%.
+Only terminal success reaches 100%. Dashboard counts weight metadata, first
+hydration receives its measured extra work, and the three disjoint state lists
+count one catalog in total. No timer advances a percentage.
 
-Metadata previously held 15% until all twelve metadata lists finished. Book
-progress then counted those twelve lists again, jumping to approximately 42%
-before the first large book list had completed. Equal weighting gave a tiny
-percentage interval to a potentially enormous list.
+## Transport recovery
 
-The corrected plan loads the existing dashboard/entry documents first, uses
-their browse counts for metadata progress, and counts committed book rows plus
-the additional work of first hydration. Replayed durable pages contribute to
-the same plan. No synthetic timer advances or deadline extensions are used.
-Host tests reject the old frozen-metadata/jump behavior and pass the new plan.
+After persistence improved, signed-in tests exposed a separate live-path
+failure: a responder rekey succeeded, traffic resumed, then receive age grew
+while keys remained valid and no new handshake was pending. A fresh TCP attempt
+also failed. Internal memory remained above both floors; no TLS credential or
+allocation error was recorded. Longer read time alone did not repair the path.
 
-## Bounded persistence
+The pinned fork lacks WireGuard's unanswered-data recovery timer, documented in
+[the reference timers.c](https://git.zx2c4.com/wireguard-linux/tree/drivers/net/wireguard/timers.c).
+A build-local overlay now arms a bounded per-peer timer for nonempty transport
+data. Repeated sends do not postpone it. Fresh authenticated reception or a
+completed handshake clears it; keepalives do not arm it. Expiry after fifteen
+seconds plus bounded jitter preserves keys and starts recovery through DERP.
+Verified DISCO can restore direct UDP. Recovery retries use the existing
+five-second interval and attempt cap. Removal/reuse clears the slot. S3's
+sixteen slots cost 64 internal bytes; C3 follows its smaller peer limit.
+The normal 120/180-second key lifetimes remain unchanged.
 
-At 10,000 books, replacing the full manifest index after every 200 rows and
-rewriting all hydrated IDs after every 100 rows produces quadratic SD work.
-The second diagnostic reached 31% with 9,000 hydrated rows but failed the
-60-second progress deadline. It is not qualified. Incomplete manifest indexes
-and hydrated IDs now append bounded page records. Completing the manifest
-publishes the legacy offline index once. Resume reads both the older full
-records and the new append records; interruption regressions exercise both.
+Connected read idle time is separated from connection admission: Full refresh
+allows a 30 s connected read gap, while HTTP and HTTPS connects retain their
+5 s budget. Cancellation still polls within the read loops. The actual SDK
+parser fixture handles a twelve-second gap on one request, cancels within
+51 simulated milliseconds, and still fails at the idle deadline. Ordinary
+non-refresh policy and request retry counts are unchanged.
 
-PageJournal consolidation previously read values in logical-key order, reopening
-the same SD segments repeatedly. It now copies in physical segment/offset order,
-with prefix tombstones first so replay preserves surviving children. A host
-fixture reduces 81 source opens to four. Concurrent journal changes still defer
-publication and retain the existing atomic generation switch.
+The memory reply route also exposed a retained-client defect: streamUrl ignored
+the client in DownloadOptions because a global scope was installed only by
+downloadToFile. Both APIs now select the current request's client directly,
+including session fallback, without a cross-request global.
 
-Global rank requests ask for jump buckets on the first page only. The pinned
-server recomputes buckets across the entire filtered library for each request
-(`server/src/modules/koreader/koreader-catalog.service.ts:468-474`, pinned
-`c1dd6b4f1947ff50843a155e12e70f1e7d15f0c7`). Later pages never consumed those
-buckets. Removing the unused request avoids that repeated server work.
+## Regression evidence
 
-## Further persistence regressions
+| Seam | Failing before | Passing after |
+|---|---|---|
+| Storage admission | recorded low budget admitted | 23,468/9,716 B rejected before IO |
+| Slow inventory | repeated opens / premature timeout | modeled 101 s scan; errors/cancel distinguished |
+| TLS allocation | internal fallback at external exhaustion | 2,048 B external at 3,500 B internal; strict failure |
+| JSON filesystem calls | 84,301 | 42; memory reply has zero SD writes |
+| Scoped memberships, interrupted 245 books | 345 writes / 321,080 B | one write / 1,960 B |
+| Neighboring manifest hydration | eight reads for eight books | one read |
+| Metadata checkpoints | duplicate previews / oversized checkpoint | IDs checkpoint; complete previews survive resume |
+| Journal FAT, 1,500 segments | fanout 1,500 / lookup model 1,125,749 | fanout 64 / model 69,555 |
+| Legacy journal append | eight FAT parent-file failures | both legacy heads append/restart/consolidate |
+| Consolidation | 81 source opens | four for 81 values |
+| Rank allocation checks, 245 books plus resume | 6,860 | 168 |
+| Tiny allocation admission | full heap walk per row | zero walks for 10,020 tiny admissions |
+| List projection | 17 fixture failures | 131 checks; every consumed field retained |
+| Retained HTTP client | stream selector assertion | request ownership and fallback pass |
+| Connected receive gap | five-second selector fails | twelve-second gap, one request, bounded cancel |
+| Valid stalled responder session | no recovery handshake | timed recovery, retry cap, RX clear, wrap pass |
 
-A source-library, collection or smart-scope list previously rewrote its growing
-membership vector for every book. For 10,020 rows that is 401,641,680 bytes,
-versus 80,160 bytes when the completed list is written once. Compact durable
-pages reconstruct the vector on resume; an incomplete list is not published.
-The interruption fixture fails before at 345 writes / 321,080 bytes and passes
-after at one write / 1,960 bytes for 245 members.
+Host suites also cover the 10,020-book external arena cap and interruption,
+2355 journal assertions, and 103121 bulk assertions. Five current native Pro
+scenarios pass: connected refresh, Home percentages, cancel, failure/retry/cancel,
+and checkpoint IO versus crash accounting. These are supporting evidence.
 
-Metadata previews were duplicated in both section rows and completed-page
-checkpoints. Checkpoints now retain IDs and a format flag, while the complete
-section rows preserve previews. Resume restores primary-order rows from those
-records; older complete checkpoints remain readable. The regression rejects
-the duplicate checkpoint and verifies preview preservation after resume.
+## Local emulator evidence and harness
 
-First hydration now uses a bounded 128 KiB PSRAM read-ahead window over the
-manifest. Eight neighboring books require one physical read, versus eight;
-the unchanged offline browser remains separately bounded.
+CI 1057 failed the supplied signed-in Pro gate: minimum 23,708 B, largest block
+29,684 B, stalled at 15%, no terminal success. Earlier local attempts are not
+qualified. Candidate 34's signed-in run passed memory/progress until a transport
+failure at 24%: minimum 44,960 B, largest block 31,732 B, maximum advance gap
+27.145 guest seconds.
 
-Physical journal segments formerly occupied one growing FAT directory. New
-segments use two bounded numeric directory levels. A third head field records
-the legacy flat prefix, preserving one-field and two-field heads, mixed append,
-restart and consolidation. New segments use a separate `segments/` namespace,
-so an installed numeric flat file cannot become a directory parent. A FAT
-file-versus-directory regression fails before (eight failures) and passes
-after. The 1,500-segment fixture fails the new bound before
-(max directory 1,500, modeled lookup work 1,125,749) and passes after (64 and
-69,555). Atomic head publication and interrupted-write tests remain in place.
+Candidate 34 passed synthetic Full refresh with 10,020 books, Tailscale disabled:
+minimum 101,280 B, largest block 69,620 B, maximum advance gap 40.669 guest seconds,
+terminal success, 3,547.316 host seconds. Exact image:
+`dl/local-r11-candidate34/firmware.bin`; report
+`emu/reports/20261205-070817-2000-x4pro-full-refresh`. This does not replace the
+required signed-in gate. Candidate 42 reached 37% before another transport
+failure (47,280/31,732 B minimum/largest); it did not contain the bounded
+recovery retry path added next. Candidate 43 contains bounded recovery retries and
+uses 6,519,837 program bytes, 995 B below the flash guard.
 
-Candidate 27, containing these fixes together, still failed signed-in Full
-refresh: internal minimum 48,856 B and largest block 31,732 B pass memory, but
-an observed percentage gap was 62.894 guest seconds and transport later failed.
-The matching synthetic run also failed the progress gate. These are diagnostic
-measurements, not qualification. Further timing diagnostics persist only fixed
-phase labels, numeric errors and timestamps; their extended observation window
-cannot qualify a build, and the verdict still rejects gaps over 60 seconds.
+Full/upgrade acceptance functions and thresholds match the original runner.
+An external copy adds only closed numeric NetworkTrace events; AST comparison
+checks every other function/class unchanged. The runner worktree is untouched.
+Settings stress additionally needs the reported narrow Auth-exit fix: repeated
+marks become `-2` through `-5`, but the original recognized only the first.
+The external settings wrapper accepts exactly that range, retaining Back-touch,
+reset consumption, error/heap checks and all thresholds. Its before/after
+regression rejects one-of-five and accepts five-of-five. See
+`emu-loop-settings-repeat.patch` and `emu_loop_repeat_test.py`.
 
-## Heap-query work at allocation boundaries
+Disposable VMs sharing either saved public identity are temporarily isolated,
+including their specific launcher/shim to prevent respawn. Comparison is in
+memory; no values or hashes are retained. Finally blocks and a separate watchdog
+restore exact process incarnations. This does not establish that all transport
+failures were identity collisions. A speculative cached-peer-preload change was
+withdrawn: the pinned full-map code already sweeps stale cached peers in
+`ml_wg_mgr.c:1259-1269`. Protocol caches retain their original behavior.
 
-The catalog called the largest-free-block API for each appended rank row and
-for tiny membership vectors. ESP-IDF implements that query through
-`heap_caps_get_info`, which walks every block in each matching heap; free-size
-queries use the maintained byte counter. Walking a growing PSRAM catalog for
-every row adds another size-dependent cost. Rank, state, series-sort and browse
-vectors now perform their admission check when their capacity must grow.
-Tiny storage admissions retain the 1 MiB reserve without requesting a full heap
-walk; the checked PSRAM allocator still rejects fragmentation without internal
-fallback. Larger allocations retain the largest-block check. Internal storage
-and transfer guards are unchanged.
+Only fresh copies under `emu-runs` are changed. Canonical state, snapshots,
+physical devices and private server/account values are never modified or logged.
+Settings uses a synthetic wrong-password card. The copied X3 state booted with
+readable credentials but did not establish a usable network session; operational
+transfer remains unqualified. Per the overnight instruction, the required gate
+therefore uses signed-in Pro. No X3 feature was disabled; its streamed small
+catalog path remains separate from S3's PSRAM implementation.
 
-The actual catalog regression fails before at 6,860 checks across fourteen
-245-row ranks and their resume pass, and passes after at 168. The extracted
-production storage predicate fails before and passes after for 10,020 tiny
-admissions with zero largest-block queries, while testing low-reserve and
-large-fragmented-allocation refusal.
+## Credentials, interrupted boot, and 0.12
 
-Full-owned book-list parsing now retains the fields used for rank, first
-hydration, read state and contextual series. It does not allocate copies of
-unused descriptions or preview trees on those list replies. Descending
-metadata lists retain IDs; their complete primary rows and previews remain
-durable. The manifest and primary metadata use the complete response. The
-projection fixture fails against the earlier unfiltered selector (17 failures)
-and passes after, checking every consumed field and preservation boundaries.
+The credential defect and exact 1010-writer regressions are documented in
+`credentials/README.md` on the integration branch. The warning is from saved
+Wi-Fi loading. Builds 1010 and 1025 use the same codec/key derivation; the log
+does not prove flashing changed the format or identify the damaged profile.
+The Wi-Fi reader now accepts valid legacy password octets while account text
+validation stays strict. Unreadable encoded records survive unrelated saves.
+Intact saved credentials and the working Wi-Fi profile do not need re-entry.
 
-Candidate 34 contains these changes; its local program is 6,519,641 bytes,
-1,191 bytes inside the flash guard. Qualification remains in progress.
+The leftover interrupted-refresh screen is the intended idle durable-checkpoint
+state. Boot/status reopening does not authorize network work. Its copy now
+names the actual Start over control. See `device-1025-followup.md`.
 
-## Qualification state and corrected transport diagnosis
+The read-only 0.12 checkout equivalents are:
 
-Fresh original snapshot copies intermittently failed transport before catalog
-work, on both local candidates and unchanged CI 1057. A disposable diagnostic
-with cached peer topology removed reached 4,000 manifest rows. That probe was
-later found to be confounded by a concurrently running scratch VM with the same
-saved Tailscale identity (see isolation below). It does not establish a
-persistent cache defect: the pinned full-map code sweeps stale cached peers in
-`ml_wg_mgr.c:1259-1269`. The proposed cache-preload change and its incomplete
-startup model were withdrawn; existing peer-cache behavior is retained.
+- `tailnet/tailnet_build.py`, `tailnet/shim/TailnetWifiMem.c`, `TailnetTlsMem.c`,
+  `TailnetPacketMemory.*`, `Tailnet.cpp`, and the fetched WireGuard build boundary.
+- `src/network/HttpDownloader.cpp` for request-owned transport and separate
+  connected-read/connect budgets.
+- `src/booksync/system/Memory.*`, `src/booksync/server/bookorbit/LiveSync*.cpp`,
+  `src/booksync/storage/ProjectionStore.*`, `PageJournal.*`, `SourceFile.*`,
+  `RefreshControl.*` for bounded IO, admission, compatibility and actual-work
+  progress behind the owned adapter, rather than the retired 0.11 UI.
+- `lib/Serialization/ObfuscationUtils.*`, `src/WifiCredentialStore.*`, and
+  `src/booksync/import/Credentials.cpp` for credential preservation, retaining
+  0.12's scoped-token/import ownership.
 
-The copied signed-in X3 state boots and retains readable credentials, but its
-Full refresh remained at Waiting for network without catalog work. Operational
-sign-in transfer was not established. Per the overnight instruction, required
-qualification returns to signed-in X4 Pro; a usable real X3 session remains
-unqualified. No feature was disabled. X3 retains its separate streamed small
-catalog implementation; Pro's PSRAM index algorithm is not silently used there.
-The isolated synthetic library contains 10,020 books.
-
-## Harness and privacy
-
-Only disposable state copies are used. The canonical state, signed-in snapshot,
-physical devices and runner worktree are untouched. Diagnostics admit only
-fixed labels and numeric measurements. Full refresh and upgrade qualification
-use the unmodified runner and unchanged thresholds.
-
-The documented settings script emits five `bookorbit-auth-exit` marks, but the
-emulator makes repeated names unique (`-2` through `-5`). The runner recognized
-only the first, then rejected four intended resets. The external settings-only
-wrapper accepts exactly that suffix range, retaining Back-touch validation,
-reset consumption, heap/error checks and every threshold. The accompanying
-report patch is not applied to the runner worktree. Its regression fails at
-one of five on the original and passes five of five with the narrow fix, while
-rejecting unrelated marks and unsuccessful touches. Settings tests use a fresh
-synthetic card, intentionally wrong test password, and Tailscale disabled.
-
-## Follow-up progress and index replay
-
-Candidate 8 reached metadata but failed at 18%: internal minimum 47,548 B,
-largest block 31,732 B; report
-`emu/reports/20261205-042051-141000-x4pro-full-refresh`. Catalog work continued;
-its 2,725 author and 1,480 series entries exposed an undersized seven-point
-metadata interval. The latency replay reproduces a 102,750 ms gap with that
-plan and a 37,750 ms maximum with the replacement. Progress follows processed
-rows and completed writes, never a timer.
-
-The replacement reserves 0–10% for discovery, 10–30% for metadata, 30–70% for
-server lists, 70–80% for derived memberships, 80–89% for first indexes, 90–94%
-for contextual series, 94–97% for affected series indexes and 97–99% for actual
-journal copying. Terminal success alone reaches 100%.
-
-Count ranks previously re-read the same section document for each field, then
-repeated the whole job after contextual series. One numeric PSRAM table now
-serves all count ranks; the later rebuild touches only affected series ranks.
-An actual Files-seam regression rejects the repeated author reads on the old
-source and passes one read per author with the change. Ranking calculations
-also report completed row work, so a large series cannot hide an active scan.
-The latest local program size is 6,519,153 bytes, 1,679 bytes inside the flash guard.
-
-## Bounded external reply buffer
-
-Candidate 12 paused on a transport failure at 8,000 manifest rows, with internal
-minimum 44,968 B and largest block 31,732 B. It did not pass. Report:
-`emu/reports/20261205-043824-903000-x4pro-full-refresh`.
-
-Full refresh still wrote every raw HTTP response to a temporary SD file before
-parsing it. The S3 full-owned fetch now uses a 512 KiB PSRAM response buffer only
-when at least another 2 MiB remains free. Oversized responses spill the prefix
-exactly once and stream the remainder to the existing SD path. Allocation failure
-also keeps the existing SD path; there is no internal-heap fallback. C3 and
-ordinary cached replies retain their existing route. The response reader copies
-JSON strings into the document before its temporary storage is released.
-Tests cover zero SD writes for an 84,301-byte reply, exact oversized spills,
-failed writes, empty chunks, EOF and JSON ownership after buffer reuse.
-
-The shared downloader previously used a global retained-client scope installed
-only by downloadToFile. Its streamUrl API ignored the client in DownloadOptions,
-so the first streaming diagnostic opened a new TLS connection for every request.
-The selector now reads the current request's options directly, for both APIs.
-The actual selector regression fails before and passes after, including session
-fallback and protection against another request's global client.
-
-## Emulator identity isolation
-
-Two unrelated scratch VMs were still running during later diagnostics. An
-in-memory comparison established that one had exactly the same saved machine
-and WireGuard public keys as the signed-in snapshot copies. No identity value
-or key was printed or retained. Concurrent instances compete for one remote
-WireGuard peer, so those transport failures cannot qualify firmware networking.
-
-Signed-in qualification temporarily suspends only the matching QEMU process
-whose flash belongs under disposable `emu-runs`, then restores that exact
-process incarnation in a finally block. A separate bounded watchdog restores it
-if the wrapper is terminated. The canonical state and snapshots are neither
-changed nor suspended. The other scratch VM, with a different identity, remains
-running. The test uses a fresh copied state and unchanged gate thresholds.
-This is an environment-isolation correction, not a transport retry policy.
-
-## Local settings evidence and remaining qualification
-
-Candidate 7 passed the documented synthetic settings stress using the narrow
-external runner fix: internal minimum 94,764 B, largest block 61,428 B, 20 cycle
-heap walks, five recognized Auth exits, completion marker present; elapsed
-2,141.278 host / 727.474 guest seconds. Report:
-`emu/reports/20261205-034652-713000-x4pro-settings-stress`.
-
-Host tests pass, including 103,121 bulk assertions, 2,355 journal assertions and
-the retained HTTP-client regression. Fixed literal scope tables and comparisons
-avoid temporary owned containers; physical-order consolidation uses the C sort
-entry point to avoid large template instantiations in the tight app slot.
-
-
-Pending: complete signed-in local catalog gate; CI and artifact verification;
-all three required gates repeated on the CI image. Diagnostic attempts and
-native throughput estimates are not acceptance evidence.
-
-## 0.12 port map
-
-Use `tailnet/tailnet_build.py` and the system stack hooks for system reservations.
-The request-owned HTTP selector maps to `src/network/HttpDownloader.cpp`;
-0.12 server-adapter reply buffering belongs behind `LiveSync*.cpp`.
-Demand graphics/dictionary storage must follow 0.12's upstream patch equivalents.
-The owned catalog equivalents are `src/booksync/server/bookorbit/LiveSync*.cpp`,
-`src/booksync/storage/ProjectionStore.*`, `PageJournal.*`, `SourceFile.*`, `RefreshControl.*` and
-`src/booksync/system/Memory.*`; port bounded buffered parsing and committed-work
-progress at those boundaries, rather than copying the retired 0.11 catalog UI.
-Credential equivalents remain `lib/Serialization/ObfuscationUtils.*`,
-`src/WifiCredentialStore.*` and `src/booksync/import/Credentials.cpp`; preserve
-0.12's scoped-token and import ownership boundaries. No 0.12 changes made here.
+No 0.12 source changes are made here. Final CI run/build, immutable image SHA-256,
+exact image that passes each required gate, and final heap/progress measurements
+belong in the artifact report after qualification.
