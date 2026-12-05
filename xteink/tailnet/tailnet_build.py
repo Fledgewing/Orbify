@@ -175,9 +175,10 @@ SWITCHES = {
     # --- WiFi driver init (shim/TailnetWifiMem.c). Buffer counts: 0 = the framework's
     # count; any count set also turns AMPDU TX off and caps the RX BA window.
     # Small tier: the live catalog (framebuffer kept) and every boot not listed below.
-    "TAILNET_WIFI_STATIC_RX":             (2,      0,      0),
-    "TAILNET_WIFI_DYNAMIC_RX":            (4,      0,      0),
-    "TAILNET_WIFI_DYNAMIC_TX":            (4,      0,      0),
+    "TAILNET_WIFI_STATIC_RX":             (2,      4,      4),
+    "TAILNET_WIFI_DYNAMIC_RX":            (4,      16,     16),
+    "TAILNET_WIFI_DYNAMIC_TX":            (4,      16,     16),
+    "TAILNET_WIFI_STATIC_TX":             (0,      4,      4),      # S3 prebuilt SDK uses static TX, not dynamic TX
     "TAILNET_WIFI_RX_MGMT":               (3,      0,      0),      # RX mgmt buffers 5 -> 3 (0 = keep)
     # Parked tier: boots that park the framebuffer or draw nothing while WiFi is up
     # (BookOrbit syncs, download, Home refresh/shelves, login/auth; by name in TailnetNetPhase.cpp), ~80-118 KB free.

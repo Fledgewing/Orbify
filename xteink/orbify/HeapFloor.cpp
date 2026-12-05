@@ -83,6 +83,12 @@ bool bulkArenaReserved() {
   return false;
 #endif
 }
+bool roomForStorage() {
+  const auto free=heap_caps_get_free_size(INTERNAL_CAPS),block=heap_caps_get_largest_free_block(INTERNAL_CAPS);
+  const bool ok=free>=12*1024 && block>=2048;
+  if(!ok)noteBulkMemoryFailure();
+  return ok;
+}
 bool roomForBulk() {
   if(OrbifyRefreshAdmission::ready())return bulkTransferReady();
   const bool psram = CROSSINK_TAILNET_TLS_PSRAM;
