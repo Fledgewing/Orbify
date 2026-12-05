@@ -183,3 +183,10 @@ the original checkpoint/resume/no-new-manifest checks remain mandatory. The
 fake-shell regression rejects the unchanged original process, accepts absence
 and accepts a different replacement; the old inline assertion fails the latter.
 No ADB transport or device is used by these host regressions.
+
+The remaining Pro catalog-stamp oracle also required a private URL in HTTP
+diagnostics. It failed on the completed native refresh because the privacy hook
+emits the neutral `request` endpoint. The corrected oracle pairs that safe log
+with the fault proxy's actual catalog-root request, still requires the busy
+paint before HTTP, and checks the final stamp's rendered ink. The original
+scenario fails; the corrected isolated-server scenario passes (92.8 seconds).
