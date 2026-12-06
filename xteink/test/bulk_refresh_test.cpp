@@ -15,9 +15,10 @@ struct MemoryFiles : orbify::bulk::Files {
   bool failWrites=false, failRoom=false;
   std::function<void(const std::string&)> onWrite,onRead;
   std::function<void(size_t)> onRoom;
+  std::function<void()> onCommit;
   bool batching=false;unsigned looseRows=0;
   bool beginBatch()override{if(batching)return false;batching=true;return true;}
-  bool endBatch()override{if(!batching)return false;batching=false;return true;}
+  bool endBatch()override{if(!batching)return false;if(onCommit)onCommit();batching=false;return true;}
   void abortBatch()override{batching=false;}
   uint32_t clock=1700000000;
   uint32_t now() const override {return clock;}
@@ -332,10 +333,20 @@ int main(int argc, char** argv) {
   // memberships for every standalone book. No extra metadata scan is needed.
   {
     MemoryFiles sparse;uint64_t elapsed=0,lastAdvance=0,maxGap=0;
-    unsigned percent=0,unchangedRankRewrites=0;bool indexing=false;
-    sparse.onWrite=[&](const std::string& path){if(percent>=94&&path.find("/series-ranks/")!=std::string::npos)++unchangedRankRewrites;};
+    unsigned percent=0,unchangedRankRewrites=0,looseRanks=0,rankCommits=0;bool indexing=false,postIndex=false,pendingRanks=false,pendingPost=false;
+    sparse.onWrite=[&](const std::string& path){
+      if(percent>=94&&path.find("/series-ranks/")!=std::string::npos)++unchangedRankRewrites;
+      if(postIndex&&(path.find("/named/")!=std::string::npos||path.find("/members/")!=std::string::npos||path.find("/reindex/")!=std::string::npos)){
+        if(sparse.batching)pendingPost=true;else elapsed+=200;
+      }
+      if(indexing&&path.find("/series-ranks/")!=std::string::npos){
+        if(sparse.batching)pendingRanks=true;
+        else {++looseRanks;elapsed+=200;} // physical segment + durable head
+      }
+    };
+    sparse.onCommit=[&]{if(pendingRanks)++rankCommits;if(pendingRanks||pendingPost)elapsed+=200;pendingRanks=pendingPost=false;};
     sparse.onRead=[&](const std::string& path){
-      if(indexing&&path.find("/sections/series/")!=std::string::npos)elapsed+=80;
+      if(postIndex&&path.find("/sections/series/")!=std::string::npos)elapsed+=80;
     };
     orbify::bulk::Catalog run(sparse);
     CHECK(run.refresh("sparse-series-latency",[&](const std::string& path,JsonDocument& out){
@@ -358,12 +369,12 @@ int main(int argc, char** argv) {
       if(manifest&&end<count)out["nextCursor"]=std::to_string(end);
       return true;
     },[]{return false;},[&](unsigned value){
-      if(value==75&&!indexing){indexing=true;lastAdvance=elapsed;}
-      if(indexing&&value>percent){maxGap=std::max(maxGap,elapsed-lastAdvance);lastAdvance=elapsed;}
+      if(value==75&&!indexing){indexing=postIndex=true;lastAdvance=elapsed;}
+      if(postIndex&&value>percent){maxGap=std::max(maxGap,elapsed-lastAdvance);lastAdvance=elapsed;}
       if(value>=85)indexing=false;percent=value;
     }));
-    CHECK(percent==100);CHECK(maxGap<=60000);CHECK(unchangedRankRewrites==0);
-    std::printf("sparse series index latency replay: largest advance gap %llu ms\n",(unsigned long long)maxGap);
+    CHECK(percent==100);CHECK(maxGap<=60000);CHECK(unchangedRankRewrites==0);CHECK(looseRanks==0);CHECK(rankCommits<120);
+    std::printf("sparse series index latency replay: largest advance gap %llu ms; loose ranks=%u durable rank batches=%u\n",(unsigned long long)maxGap,looseRanks,rankCommits);
   }
   // 20-row windows with the default order omitted. Cross both source boundaries
   // and the short final page, repeatedly, with NO transport in the read object.
