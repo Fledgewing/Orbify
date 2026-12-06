@@ -573,11 +573,22 @@ bool Catalog::flushMembers(){
 bool Catalog::derive() {
  if(!fs.erase(root()+"named/")||!fs.erase(root()+"reindex/"))return false;
  seriesIndexWork=0;collecting=true;collected.clear();std::string savedPass;fs.read(root()+"derive.pass",savedPass);const auto pass=strtoull(savedPass.c_str(),nullptr,10);memberPass=pass>=uint64_t(INT64_MAX)?1:int64_t(pass+1);if(!fs.write(root()+"derive.pass",std::to_string(memberPass)))return false;stats.phase=Stats::Index;stats.stepDone=0;stats.stepTotal=ids.size();tick(72);
+  // ID order scatters reads through server-ordered journal pages. Membership
+  // arrays are sorted on publication, so visit records in physical order.
+  struct Work {uint64_t position;int64_t id;};
+  IndexVector<Work> order{IndexAllocator<Work>(arena)};
+  if(ids.size()>SIZE_MAX/(2*sizeof(Work))||!fs.room(ids.size()*2*sizeof(Work)))return memoryFailure();
+  if(!order.reserve(ids.size()))return false;
+  for(int64_t id:ids){if(cancelled())return false;if(!order.push_back({fs.readOrder(record(id)),id}))return false;}
+  std::qsort(order.data(),order.size(),sizeof(Work),[](const void* lhs,const void* rhs){
+    const auto& a=*static_cast<const Work*>(lhs);const auto& b=*static_cast<const Work*>(rhs);
+    return a.position<b.position?-1:a.position>b.position?1:a.id<b.id?-1:a.id>b.id?1:0;
+  });
   // Rebuild only deterministic local memberships. Scoped server sets stay intact.
-  for(int64_t id:ids) {
+  for(const auto& work:order) {
+    const auto id=work.id;
     if(stats.stepDone&&stats.stepDone%100==0&&!flushMembers())return false;
     if(cancelled())return false;
-    ++stats.stepDone;tick(72+stats.stepDone*3/std::max<uint64_t>(1,stats.stepTotal));
     JsonDocument row(arena);if(!book(id,row))return false;
     for(JsonVariantConst a:row["authors"].as<JsonArrayConst>())if(!members("author:"+text(a),id))return false;
     for(JsonVariantConst f:row["formats"].as<JsonArrayConst>())if(!members("format:"+text(f),id))return false;
@@ -592,6 +603,7 @@ bool Catalog::derive() {
       // actual alias indexes, including shared names, without rereading JSON.
       seriesIndexWork+=fs.size(keyPath("members","series-name-ids:"+name))/sizeof(int64_t);
     }
+    ++stats.stepDone;tick(72+stats.stepDone*3/std::max<uint64_t>(1,stats.stepTotal));
   }
   if(!flushMembers())return false;collecting=false;return true;
 }

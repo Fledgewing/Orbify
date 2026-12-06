@@ -33,6 +33,8 @@ struct Files {
   virtual bool repairQuarantine(){return true;}
   virtual bool deferStageRetirement()const{return false;}
   virtual bool room(size_t) { return true; }
+  // Advisory physical position; callers may visit independent records in this order.
+  virtual uint64_t readOrder(const std::string&) { return UINT64_MAX; }
   virtual uint32_t now() const { return 0; }
   virtual uintptr_t thread() const {return 0;}
   virtual bool parentExists(const std::string&) {return true;}

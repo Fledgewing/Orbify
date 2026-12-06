@@ -43,6 +43,42 @@ struct Disk : orbify::bulk::Files {
 };
 int main() {
   {
+    struct ReadDisk : Disk {
+      unsigned calls=0;bool refuse=false;
+      bool readRange(const std::string& p,void* out,size_t at,size_t n)override{
+        ++calls;return !refuse&&Disk::readRange(p,out,at,n);
+      }
+    } disk;
+    orbify::bulk::PageJournal journal(disk,nullptr);std::string value;
+    CHECK(journal.beginBatch());
+    for(const char* key:{"a","b","c"})CHECK(journal.write(key,std::string(30000,*key)));
+    CHECK(journal.endBatch());disk.calls=0;
+    for(const char* key:{"a","b","c"})CHECK(journal.read(key,value)&&value==std::string(30000,*key));
+    CHECK(disk.calls==2); // adjacent values share a read; the third crosses the window
+    {
+      orbify::bulk::PageJournal reopened(disk,nullptr);disk.calls=0;
+      CHECK(reopened.read("b",value)&&value==std::string(30000,'b'));
+      CHECK(disk.calls==1); // reconstruct headers/keys and read the value from one window
+    }
+    CHECK(journal.readOrder("a")<journal.readOrder("c"));
+    CHECK(journal.readOrder("absent")==UINT64_MAX);
+    CHECK(journal.write("a","updated"));
+    CHECK(journal.readOrder("c")<journal.readOrder("a"));
+    disk.refuse=true;CHECK(!journal.read("a",value));disk.refuse=false;
+    CHECK(journal.read("a",value)&&value=="updated");
+    CHECK(journal.read("b",value)&&value==std::string(30000,'b'));
+    CHECK(journal.beginBatch());CHECK(journal.write("b","uncommitted"));journal.abortBatch();
+    CHECK(journal.read("b",value)&&value==std::string(30000,'b'));
+    CHECK(journal.consolidate([]{return false;},[](size_t,size_t){}));
+    CHECK(journal.read("a",value)&&value=="updated");
+    CHECK(journal.read("c",value)&&value==std::string(30000,'c'));
+    journal.reset();CHECK(journal.read("a",value)&&value=="updated");
+    CHECK(journal.quarantine(true));CHECK(journal.repairQuarantine());
+    CHECK(journal.write("replacement","fresh"));
+    CHECK(journal.read("replacement",value)&&value=="fresh");
+    CHECK(!journal.read("a",value));
+  }
+  {
     struct BudgetDisk : Disk {
       std::vector<size_t> checks;bool allow=true;
       bool room(size_t n)override{checks.push_back(n);return allow;}
