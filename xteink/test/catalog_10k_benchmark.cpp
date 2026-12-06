@@ -395,7 +395,8 @@ int main(int argc, char **argv) {
   if(!distinct&&total==10020){
     // Deterministic work/latency gate: the old engine uses 3,495 writes,
     // 56,057 reads and 217.7 modeled SD seconds on this identical replay.
-    assert(disk.writes<1000);
+    std::fflush(stdout);
+    assert(disk.writes<800);
     assert(disk.reads<2000);
     assert(disk.bytes<28*1024*1024);
     assert(cpu+disk.ms/1000<200);

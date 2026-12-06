@@ -114,7 +114,7 @@ struct IndexBatch {
   }
   bool add(size_t n){
     constexpr size_t limit=256*1024;
-    if(active&&(records>=64||bytes>=limit||n>limit-bytes)&&!flush())return false;
+    if(active&&(records>=256||bytes>=limit||n>limit-bytes)&&!flush())return false;
     if(!active){if(!fs.beginBatch())return false;active=true;}
     bytes+=n;++records;return true;
   }
@@ -232,11 +232,12 @@ bool Catalog::pages(const std::string& endpoint,const std::string& q,const std::
   // 29 fixed lists: seven facets, five dashboard/root entries, fourteen ranks, three states.
   if(q.find("libraryId=")==0||q.find("collectionId=")==0||q.find("smartScopeId=")==0||
      q.find("seriesId=")==0||q.find("series=")==0) ++stats.listsTotal;
-  // Fully hydrated source ranks only add ID checkpoints. Publish up to eight
+  // Fully hydrated source ranks only add ID checkpoints. Publish up to 64
   // together instead of opening and syncing a journal head for every 100 IDs.
   // Hydration, metadata, contextual series and fresh read-state retain their
   // existing page transaction; no progress is credited before a durable head.
   const bool grouped=sourcePhase&&endpoint=="/books"&&key.compare(0,7,"status:")!=0&&hydratedIds.size()==ids.size();
+  const size_t groupPages=q.find("sort=")==0?64:8;
   IndexBatch checkpoints(fs);size_t pendingRows=0,pendingPos=0,pendingTotal=0;
   auto advanceSource=[&](size_t rows,size_t fresh){
     sourceWorkDone+=(2+(key.compare(0,7,"status:")==0))*rows+fresh;
@@ -295,7 +296,7 @@ bool Catalog::pages(const std::string& endpoint,const std::string& q,const std::
     if(body.overflowed())return memoryFailure();
     if(grouped){
       const size_t bytes=64+marker.size()+measureJson(body),limit=256*1024;
-      if(checkpoints.active&&(checkpoints.records>=8||checkpoints.bytes>=limit||bytes>limit-checkpoints.bytes)&&!flushPages())return false;
+      if(checkpoints.active&&(checkpoints.records>=groupPages||checkpoints.bytes>=limit||bytes>limit-checkpoints.bytes)&&!flushPages())return false;
       if(!checkpoints.add(bytes))return false;
     }
     if(!save(marker,body.as<JsonVariantConst>()))return false;
@@ -304,7 +305,7 @@ bool Catalog::pages(const std::string& endpoint,const std::string& q,const std::
     const bool complete=page*pageSize>=total&&body["hasNext"]!=true;
     if(grouped){
       pendingRows+=items.size();pendingPos=pos;pendingTotal=total;
-      if((checkpoints.records>=8||complete)&&!flushPages())return false;
+      if((checkpoints.records>=groupPages||complete)&&!flushPages())return false;
     }else{
       stats.stepDone=pos;stats.stepTotal=total;tick(shown);
       if(endpoint!="/books") {

@@ -110,7 +110,7 @@ interface. At BookOrbit `c1dd6b4f1947ff50843a155e12e70f1e7d15f0c7`:
 Hydrated global ranks project only IDs and jump buckets; canonical rows,
 read states, contextual series and required metadata keep their reader fields.
 Primary section projection retains counts including reading/finished counts,
-while omitting unused previews. Up to eight pages share one durable journal
+while omitting unused previews. Up to 64 hydrated ID-rank pages share one durable journal
 transaction within the existing 256 KiB cap; failed groups replay safely.
 
 Membership work batches 100 distinct keys or 32,768 collected IDs, with the
@@ -127,8 +127,14 @@ growth reuses an existing handle. A cached immutable segment supplies its size
 without another FAT lookup. Replacement invalidates the matching handle before
 publication; cleanup, network admission and refresh reset close all handles and
 release their path buffers. No record contents or library-sized path dictionary
-are retained. The 10,020-row / 32-stream replay reduces 320,640 opens to 32 and
-checks eviction, failed opens, replacement, reset and denied growth.
+are retained. Cached 32-bit path hashes reject mismatches before full string
+comparison; collisions still require exact paths. The 10,020-row / 32-stream
+replay reduces 320,640 opens to 32 and full-path comparisons from 5,291,056 to
+320,608, while checking eviction, failed opens, replacement, reset, denied
+growth and real hash collisions. Small local index transactions hold up to 256
+records; all retain the existing 256 KiB byte cap. A full engine replay reduces
+physical writes from 987 to 705; its <800-write bound fails before the wider
+bounded groups. Source fetch/head cuts and capped-memory/resume checks pass.
 
 An evaluated per-segment sequential heuristic was rejected: four sparse streams
 made it read 16,515,584 bytes to return 32,768 bytes, and the emulator's partial
@@ -201,7 +207,7 @@ libraries, preserving ABI). FAT16/FAT32 tests compare allocation/deletion/
 truncation/reboot with independently scanned oracles: 1,500 queries go from
 95,622 sector reads to zero.
 
-The normal corrected images are 6,508,432 B (X3) and 6,492,416 B (Pro), below
+The normal corrected images are 6,508,432 B (X3) and 6,492,528 B (Pro), below
 the unchanged 6,520,832 B flash gate. Size/LTO policy covers owned catalog
 units and existing catalog activities; TLS, MicroLink and partition layouts
 are unchanged. CI builds all three reader targets.
