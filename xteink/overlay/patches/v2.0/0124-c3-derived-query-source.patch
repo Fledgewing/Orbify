@@ -1,0 +1,49 @@
+--- a/src/network/BookOrbitCatalogClient.cpp
++++ b/src/network/BookOrbitCatalogClient.cpp
+@@ -769,7 +769,7 @@
+ // records that include an EPUB.
+ // withLetters asks for the listing's letter buckets, which the server ranks over the whole
+ // listing: only worth it on a title or author sort's first page.
+-std::string booksUrl(const BookOrbitBookQuery& query, const int page, const int size, const bool withLetters = false) {
++std::string booksUrl(const BookOrbitBookQuery& query, const int page, const int size, const bool withLetters = false,const bool allFormats=false) {
+ #if CROSSINK_TAILNET_ORBIFY_MIRROR
+   // Patch 0037: built by orbify/core/Mirror (host-tested with every request the mirror plans).
+   orbify::mirror::FacetQuery q;
+@@ -784,7 +784,7 @@
+   q.collectionId = query.collectionId;
+   q.smartScopeId = query.smartScopeId;
+   q.libraryId = query.libraryId;
+-  return BOOKORBIT_STORE.getBaseUrl() + orbify::mirror::booksPath(q, page, size, withLetters);
++  return BOOKORBIT_STORE.getBaseUrl() + orbify::mirror::booksPath(q, page, size, withLetters,allFormats);
+ #endif
+   if (!query.shelf.empty()) {
+     return BOOKORBIT_STORE.getBaseUrl() + "/plugin/catalog/dashboard/sections/" + urlEncode(query.shelf);
+@@ -1065,7 +1065,7 @@
+   return result;
+ }
+ 
+-bool BookOrbitCatalogClient::fetchBooks(const BookOrbitBookQuery& query, const int page, BookOrbitBookPage& outPage, const bool allowNetwork) {
++bool BookOrbitCatalogClient::fetchBooks(const BookOrbitBookQuery& query, const int page, BookOrbitBookPage& outPage, const bool allowNetwork,const bool allFormats) {
+   outPage = BookOrbitBookPage{};
+   if (!BOOKORBIT_STORE.hasCredentials()) return false;
+ 
+@@ -1092,7 +1092,7 @@
+   const bool withLetters = page == 1 && (sort == "title" || sort == "author");
+   const bool compactRefresh=!CROSSINK_TAILNET_TLS_PSRAM&&OrbifyMirror::catalogTask();
+   const int fetchSize=compactRefresh?int(orbify::catalog::FETCH_SIZE):PAGE_SIZE;
+-  const std::string url = booksUrl(query, page, fetchSize, withLetters);
++  const std::string url = booksUrl(query, page, fetchSize, withLetters,allFormats);
+ 
+   const auto buildFilter = [&](JsonDocument& filter) {
+     if(compactRefresh){bookOrbitSetFilter(filter,R"({"page":true,"total":true,"size":true,"items":[{"id":true}]})");return;}
+--- a/src/network/BookOrbitCatalogClient.h
++++ b/src/network/BookOrbitCatalogClient.h
+@@ -234,7 +234,7 @@
+    * @param query Sort and filter fields; empty fields are omitted
+    * @param page 1-based page number
+    */
+-  static bool fetchBooks(const BookOrbitBookQuery& query, int page, BookOrbitBookPage& outPage, bool allowNetwork = true);
++  static bool fetchBooks(const BookOrbitBookQuery& query, int page, BookOrbitBookPage& outPage, bool allowNetwork = true,bool allFormats=false);
+ 
+   /** The total of a books listing, read from a single-item page. -1 on failure. */
+   static int fetchBookTotal(const BookOrbitBookQuery& query);

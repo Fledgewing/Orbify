@@ -6,6 +6,8 @@
 #include <esp_heap_caps.h>
 #include "CacheStore.h"
 #include "HeapFloor.h"
+#include "SmallCatalogStore.h"
+#include "core/SmallCatalogPlan.h"
 #include "RefreshJournal.h"
 #include "Mirror.h"
 #include "network/BookOrbitCatalogClient.h"
@@ -13,6 +15,7 @@ namespace OrbifyBulk {
 namespace {
 using namespace orbify::mirror;
 bool (*cancelWork)()=nullptr;
+bool derived=false;
 bool stop(){return cancelWork && cancelWork();}
 FacetQuery facet(const BookOrbitBookQuery& q) {
   return {q.sort,     q.order,  q.readStatus,   q.shelf,        q.query,    q.author,
@@ -34,7 +37,8 @@ BookOrbitBookQuery query(const FacetQuery& f) {
   return q;
 }
 void addList(RefreshPlan& plan, const FacetQuery& query) {
-  browseQueries(query, [&](const FacetQuery& option) { plan.add(Kind::Books, encodeQuery(option)); });
+  if(derived)orbify::small::scopeSources(query,[&](const FacetQuery& option,bool all){plan.add(Kind::Books,orbify::small::source(option,all));});
+  else browseQueries(query, [&](const FacetQuery& option) { plan.add(Kind::Books, encodeQuery(option)); });
 }
 bool step(const Step& current, int pageNumber, RefreshPlan& plan) {
   switch (current.kind) {
@@ -46,13 +50,16 @@ bool step(const Step& current, int pageNumber, RefreshPlan& plan) {
         BookOrbitCatalogClient::fetchCatalogCounts(counts);
       if(counts.authors>=0&&counts.series>=0&&counts.libraries>=0&&counts.collections>=0&&counts.smartScopes>=0){
         const uint64_t facets=uint64_t(counts.authors)+counts.series+counts.libraries+counts.collections+counts.smartScopes;
-        plan.expectDiscovery(7+48*(1+facets)+(facets+9)/10);
+        plan.expectDiscovery(derived?orbify::small::discovery(counts.authors,counts.series,counts.libraries,counts.collections,counts.smartScopes):7+48*(1+facets)+(facets+9)/10);
       }
+      if(derived)orbify::small::globalSources([&](const FacetQuery& option,bool all){plan.add(Kind::Books,orbify::small::source(option,all));});
       for (const auto& section : sections) {
         if (isFacetSection(section.id))
           plan.add(Kind::Section, section.id);
-        else
-          addList(plan, facet(BookOrbitCatalogClient::sectionBookQuery(section.id)));
+        else {
+          const auto option=facet(BookOrbitCatalogClient::sectionBookQuery(section.id));
+          if(!derived)addList(plan,option);else if(!option.shelf.empty())plan.add(Kind::Books,orbify::small::source(option,false));
+        }
       }
       plan.add(Kind::Books, encodeQuery(facet(BookOrbitCatalogClient::sectionBookQuery(
                                 BookOrbitCatalogClient::WANT_TO_READ_SHELF))));
@@ -75,13 +82,14 @@ bool step(const Step& current, int pageNumber, RefreshPlan& plan) {
     }
     case Kind::Books: {
       FacetQuery f;
-      if (!decodeQuery(current.arg, f)) return false;
+      bool all=false;
+      if (!(derived?orbify::small::decodeSource(current.arg,f,all):decodeQuery(current.arg,f))) return false;
       BookOrbitBookPage page;
-      if (!BookOrbitCatalogClient::fetchBooks(query(f), pageNumber, page)) return false;
+      if (!BookOrbitCatalogClient::fetchBooks(query(f), pageNumber, page,true,all)) return false;
       if (pageNumber == 1) {
         // Canonical all-books includes every downloadable catalog book. Its total
         // fixes the number of distinct detail jobs before the data pass starts.
-        if (f.query.empty() && f.author.empty() && f.series.empty() && f.seriesId.empty() &&
+        if (!all && f.query.empty() && f.author.empty() && f.series.empty() && f.seriesId.empty() &&
             f.collectionId.empty() && f.smartScopeId.empty() && f.libraryId.empty() && f.readStatus.empty() &&
             f.shelf.empty())
           plan.expectDetails(std::max(0, page.total));
@@ -92,7 +100,7 @@ bool step(const Step& current, int pageNumber, RefreshPlan& plan) {
       // One complete global sequence supplies every detail ID. Rechecking the
       // per-book FAT marker from every author/status/sort page is quadratic
       // work in the number of saved views, and adds no catalog coverage.
-      if(canonicalDetails(f)){
+      if(!all&&canonicalDetails(f)){
         constexpr unsigned caps=MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT;
 #ifdef SIMULATOR
         constexpr bool fragmented=true;
@@ -120,7 +128,13 @@ bool refresh(bool fresh,bool (*cancelled)(),const std::function<void(unsigned)>&
 #endif
   cancelWork=cancelled;
   constexpr const char* checkpoint="/.crosspoint/orbify/small.state";
-  OrbifyMirror::RefreshJournal journal(fresh || !Storage.exists(checkpoint),cancelled);
+  constexpr const char* layout="/.crosspoint/orbify/small-v3";
+  derived=fresh||!Storage.exists(checkpoint)||Storage.exists(layout);
+  if(derived){
+    if(!OrbifySmallStore::begin(fresh||!Storage.exists(checkpoint),cancelled))return false;
+    HalFile marker=Storage.open(layout,O_WRONLY|O_CREAT);if(!marker||!marker.sync()){OrbifyCache::setStorageStop(Stop::Io);return false;}
+  }
+  OrbifyMirror::RefreshJournal journal(fresh || !Storage.exists(checkpoint),cancelled,derived);
   RefreshPlan plan(journal);
   if(fresh)Storage.remove(checkpoint);
   char text[512]{};Storage.readFileToBuffer(checkpoint,text,sizeof(text));
@@ -136,7 +150,10 @@ bool refresh(bool fresh,bool (*cancelled)(),const std::function<void(unsigned)>&
     RefreshProfile::select(phase);
 #endif
     if(!OrbifyHeap::roomForBulk()){OrbifyHeap::noteBulkMemoryFailure();return false;}
-    if(!step(current,page,plan))return false; // retain the failed item for retry
+    journal.beginBatch();
+    const bool completed=step(current,page,plan);
+    const bool durableQueue=journal.finishBatch();
+    if(!completed||!durableQueue)return false; // retain the failed item for retry
     if(OrbifyCache::storageStop()!=Stop::None || !journal.good())return false;
     if(current.kind==Kind::Detail)++books;
     plan.advance();
@@ -153,30 +170,40 @@ bool refresh(bool fresh,bool (*cancelled)(),const std::function<void(unsigned)>&
     OrbifyMirror::catalogProgress(plan.listsSaved(),plan.listCount(),books);
     // Discovery grows the queue. Publish a bounded first-fifth estimate as
     // replies land; the runner retains its high-water mark across discoveries.
-    const unsigned percent=plan.enumerated()?20+plan.scaledPercent(70):static_cast<unsigned>(
+    const unsigned percent=plan.enumerated()?20+plan.scaledPercent(derived?55:70):static_cast<unsigned>(
         std::min<size_t>(19,plan.discoveryDone()*20/std::max<size_t>(1,plan.discoveryCount())));
-    if(durable)progress(percent);delay(10);
+    if(durable)progress(percent);delay(JournalCheckpointCadence::pauseMs);
   }
   LOG_INF("ORB","Small catalog: complete=%d saved=%u requests=%u",plan.finished(),unsigned(plan.savedCount()),unsigned(plan.doneCount()));
   if(plan.finished()&&plan.errors()==0){
 #ifdef BOOKSYNC_REFRESH_PROFILE
     RefreshProfile::select(6);
 #endif
-    if(!OrbifyCache::finishReferences(cancelled,progress))return false;
+    if(derived){
+#ifdef BOOKSYNC_REFRESH_PROFILE
+      RefreshProfile::select(5);
+#endif
+      if(!OrbifySmallStore::build(journal,plan.listsSaved(),cancelled,progress))return false;
+#ifdef BOOKSYNC_REFRESH_PROFILE
+      RefreshProfile::select(6);
+#endif
+      if(!OrbifyCache::finishReferences(cancelled,[&](unsigned percent){progress(97+(percent>90?(percent-90)*2/9:0));}))return false;
+      if(!OrbifySmallStore::publish())return false;
+    }else if(!OrbifyCache::finishReferences(cancelled,progress))return false;
     Storage.remove(checkpoint);progress(100);return true;
   }
   return false;
 }
-bool active(){return false;}
-std::string generation(){return {};}
-uint32_t savedAt(){return 0;}
-bool wasObserved(const std::string&,const std::string&){return false;}
+bool active(){return OrbifySmallStore::active();}
+std::string generation(){return OrbifySmallStore::generation();}
+uint32_t savedAt(){return OrbifySmallStore::savedAt();}
+bool wasObserved(const std::string& url,const std::string& gen){return OrbifySmallStore::observed(url,gen);}
 void noteObserved(const std::string&,const std::string&){}
 bool networkFetch(){return false;}
-bool available(const std::string&,bool){return false;}
-bool read(const std::string&,JsonVariantConst,JsonDocument&){return false;}
+bool available(const std::string& url,bool){return OrbifySmallStore::available(url);}
+bool read(const std::string& url,JsonVariantConst filter,JsonDocument& out){return OrbifySmallStore::read(url,filter,out);}
 bool detailCurrent(const std::string&,const std::string&){return true;}
-void patch(int64_t,JsonObjectConst){}
-void dropAll(){Storage.remove("/.crosspoint/orbify/small.state");}
-uint64_t bytes(){return 0;}
+void patch(int64_t id,JsonObjectConst fields){OrbifySmallStore::patch(id,fields);}
+void dropAll(){OrbifySmallStore::dropAll();Storage.remove("/.crosspoint/orbify/small.state");Storage.remove("/.crosspoint/orbify/small-v3");}
+uint64_t bytes(){return OrbifySmallStore::bytes();}
 } // namespace OrbifyBulk

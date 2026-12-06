@@ -58,12 +58,24 @@ template<class Input> class JsonArrayStream {
       if(delimiter=='}')return true;if(delimiter!=',')return false;whitespace();
     }
   }
-  bool items(){
+  bool items(){return items([](const char*,size_t,size_t){return true;});}
+  template<class Visit> bool items(const Visit& visit){
     whitespace();if(read()!='{')return false;whitespace();if(peek()=='}')return false;
-    for(;;){char key[16]{};if(!string(key,sizeof(key)))return false;whitespace();if(read()!=':')return false;whitespace();
+    for(;;){const size_t begin=position();char key[32]{};if(!string(key,sizeof(key)))return false;whitespace();if(read()!=':')return false;whitespace();
       if(std::strcmp(key,"items")==0)return read()=='[';
-      if(!skip())return false;whitespace();if(read()!=',')return false;whitespace();
+      if(!skip()||!visit(key,begin,position()))return false;whitespace();if(read()!=',')return false;whitespace();
     }
+  }
+  // Finish the containing root after each() consumed the items array. The
+  // callback sees metadata after items, without rescanning any book row.
+  template<class Visit> bool afterItems(const Visit& visit){
+    whitespace();int delimiter=read();
+    while(delimiter==','){
+      whitespace();const size_t begin=position();char key[32]{};
+      if(!string(key,sizeof(key)))return false;whitespace();if(read()!=':'||!skip())return false;
+      if(!visit(key,begin,position()))return false;whitespace();delimiter=read();
+    }
+    if(delimiter!='}')return false;whitespace();return peek()<0;
   }
   template<class Visit> bool each(const Visit& visit){
     size_t index=0;whitespace();if(peek()==']'){read();return true;}

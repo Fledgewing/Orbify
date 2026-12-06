@@ -210,6 +210,9 @@ class RefreshPlan {
 // replay a short prefix instead of rewriting its cursor after every request.
 inline bool detailQueueFits(size_t free,size_t block,bool fragmented=false){return free>=(fragmented?8192u:32768u)+4096&&block>=(fragmented?1024u:16384u)+(fragmented?0u:4096u);}
 struct JournalCheckpointCadence {
+  // One RTOS tick yields to the UI/idle tasks. A fixed 10 ms pause per reply
+  // adds almost three idle minutes to a 17,011-request Full refresh.
+  static constexpr unsigned pauseMs=1;
   size_t saved=0;uint32_t at=0;
   bool due(size_t done,bool finished,uint32_t now)const {
     return done==1||finished||done-saved>=16||uint32_t(now-at)>=5000;

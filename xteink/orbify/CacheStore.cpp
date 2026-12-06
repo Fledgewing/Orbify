@@ -15,6 +15,8 @@
 #include "core/UsageLedger.h"
 #include "core/ReplaceFile.h"
 #include "core/RevisionSnapshot.h"
+#include "core/ReplyRecord.h"
+#include "core/ReplyBody.h"
 #include "RefreshProfile.h"
 
 #if CROSSINK_TAILNET_ORBIFY_CACHE
@@ -112,6 +114,7 @@ std::string entryPath(const uint32_t hash) {
 
 #if !CROSSINK_TAILNET_TLS_PSRAM
 orbify::cache::DirectorySet entryDirectories;
+bool legacyPossible=true;
 bool ensureEntryDirectory(uint32_t hash){return entryDirectories.ensure(uint8_t(hash>>24),[&]{
   const auto path=entryPath(hash);const auto directory=path.substr(0,path.find_last_of('/'));
   return Storage.mkdir(directory.c_str())||Storage.exists(directory.c_str());
@@ -184,10 +187,13 @@ void save() {
 
 void wipe() {
 #if !CROSSINK_TAILNET_TLS_PSRAM
-  ++referenceRevision;usageLedger={};entryDirectories.reset();
+  ++referenceRevision;usageLedger={};entryDirectories.reset();legacyPossible=false;
 #endif
   Storage.removeDir(DIR);
   Storage.mkdir(DIR);
+#if !CROSSINK_TAILNET_TLS_PSRAM
+  writeFile("/.crosspoint/bookorbit-cache/record-format","1");
+#endif
   for(auto& stamp:windowStamps)stamp={};
   s_index = Index{};
   s_index.owner = currentOwner();
@@ -197,7 +203,7 @@ void wipe() {
 // never sits in internal RAM. The legacy index is migrated once; its covers
 // remain bounded.
 std::string metaPath(uint32_t hash) { return entryPath(hash) + ".idx"; }
-bool loadEntry(uint32_t hash, IndexEntry& out) {
+bool loadLegacyEntry(uint32_t hash, IndexEntry& out) {
   std::string bytes;
   Index one;
   if (!readFile(metaPath(hash), bytes, 2048) ||
@@ -210,11 +216,73 @@ bool loadEntry(uint32_t hash, IndexEntry& out) {
     Storage.rename((path + ".bak").c_str(), path.c_str());
   return out.hash == hash && Storage.exists(entryPath(hash).c_str());
 }
+#if !CROSSINK_TAILNET_TLS_PSRAM
+struct ReplyLocation {std::string path;uint32_t offset=0,length=0;bool record=false;};
+struct ReplyFile {
+  HalFile handle;uint32_t base=0,length=0,at=0;
+  size_t fileSize()const{return length;}size_t position()const{return at;}
+  bool seekSet(size_t n){if(n>length||!handle.seekSet(uint64_t(base)+n))return false;at=uint32_t(n);return true;}
+  int read(void* out,size_t n){if(OrbifyMirror::cancelCatalogRequest())return -1;n=std::min<size_t>(n,length-at);if(!n)return 0;
+    if(handle.position()!=uint64_t(base)+at&&!handle.seekSet(uint64_t(base)+at))return -1;
+    const int got=handle.read(out,n);if(got>0)at+=uint32_t(got);return got;}
+  int read(){uint8_t byte;return read(&byte,1)==1?byte:-1;}
+  void close(){handle.close();}
+};
+std::string recordPath(uint32_t hash){return entryPath(hash)+".rec";}
+std::string entryMetadata(const IndexEntry& entry){Index one;one.owner=currentOwner();one.clock=s_index.clock;one.entries.push_back(entry);return serializeIndex(one);}
+bool decodeMetadata(const orbify::cache::record::Header& header,IndexEntry& out){
+  Index one;
+  if(!deserializeIndex(header.metadata(),header.metadataSize(),one)||one.owner!=currentOwner()||one.entries.size()!=1)return false;
+  out=std::move(one.entries[0]);
+  if(out.hash!=orbify::cache::record::get32(header.bytes.data()+12)||out.bytes!=header.length())return false;
+  s_index.clock=std::max(s_index.clock,one.clock);return true;
+}
+bool loadEntry(uint32_t hash,IndexEntry& out,ReplyLocation* where=nullptr,ReplyFile* source=nullptr){
+  const auto path=recordPath(hash);HalFile file;
+  if(Storage.openFileForRead(TAG,path,file)){
+    orbify::cache::record::Header header;
+    if(orbify::cache::record::load(file,currentOwner(),hash,header,true)&&decodeMetadata(header,out)){
+      if(where)*where={path,header.offset(),header.length(),true};
+      if(source){source->handle=std::move(file);source->base=header.offset();source->length=header.length();source->at=0;}
+      return true;
+    }
+    file.close();
+  }
+  if(!loadLegacyEntry(hash,out))return false;legacyPossible=true;
+  if(where)*where={entryPath(hash),0,0,false};
+  if(source){
+    if(!Storage.openFileForRead(TAG,entryPath(hash),source->handle))return false;
+    source->base=0;source->length=source->handle.fileSize();source->at=0;
+  }
+  return true;
+}
+// -1: legacy metadata; 0: failed update; 1: durable modern metadata.
+int saveRecordMetadata(const IndexEntry& entry){
+  HalFile file=Storage.open(recordPath(entry.hash).c_str(),O_RDWR);
+  if(!file)return -1;orbify::cache::record::Header header;
+  if(!orbify::cache::record::load(file,currentOwner(),entry.hash,header,true))return -1;
+  if(entry.bytes!=header.length())return 0;
+  const bool ok=orbify::cache::record::metadata(file,header,currentOwner(),entry.hash,[&](uint32_t hash,uint8_t* out,size_t capacity,size_t& size){
+    auto value=entry;value.replyHash=hash;const auto bytes=entryMetadata(value);size=bytes.size();
+    if(size>capacity)return false;std::memcpy(out,bytes.data(),size);return true;
+  });
+  const bool closed=file.close();return ok&&closed?1:0;
+}
+bool readReply(uint32_t hash,JsonDocument& out){
+  IndexEntry entry;ReplyFile file;if(!loadEntry(hash,entry,nullptr,&file))return false;
+  char buffer[256];orbify::BufferedReader<ReplyFile> reader(file,buffer,sizeof(buffer));return !deserializeJson(out,reader);
+}
+#else
+bool loadEntry(uint32_t hash,IndexEntry& out){return loadLegacyEntry(hash,out);}
+#endif
 uint64_t fileBytes(const std::string& path) {
   HalFile file = Storage.open(path.c_str());
   return file ? file.fileSize64() : 0;
 }
 bool saveEntry(const IndexEntry& entry) {
+#if !CROSSINK_TAILNET_TLS_PSRAM
+  const auto modern=saveRecordMetadata(entry);if(modern>=0)return modern!=0;
+#endif
   Index one;
   one.entries.push_back(entry);
   const auto bytes = serializeIndex(one);
@@ -244,10 +312,16 @@ void entriesIn(const char* directory, Visit& visit, bool root = false) {
       continue;
     }
     unsigned long hash;
-    if (strlen(name) != 17 || std::string(name + 8) != ".json.idx" || sscanf(name, "%8lx", &hash) != 1)
-      continue;
-    IndexEntry entry;
-    if (loadEntry(static_cast<uint32_t>(hash), entry)) visit(entry);
+    if(strlen(name)!=17||sscanf(name,"%8lx",&hash)!=1)continue;
+#if !CROSSINK_TAILNET_TLS_PSRAM
+    const bool modern=std::string(name+8)==".json.rec";
+    if(!modern&&std::string(name+8)!=".json.idx")continue;
+    IndexEntry entry;ReplyLocation where;
+    if(loadEntry(uint32_t(hash),entry,&where)&&where.record==modern)visit(entry);
+#else
+    if(std::string(name+8)!=".json.idx")continue;
+    IndexEntry entry;if(loadEntry(uint32_t(hash),entry))visit(entry);
+#endif
   }
 }
 template <class Visit>
@@ -315,6 +389,9 @@ uint64_t extraBytes() {
   return planBytes+OrbifyBulk::bytes()+fixed;
 }
 uint64_t freeBytes() {
+#ifdef BOOKSYNC_REFRESH_PROFILE
+  RefreshProfile::FreeSpace profileFreeSpace;
+#endif
 #ifdef SIMULATOR
   if (const char* count = std::getenv("ORBIFY_SIM_SD_FULL_AFTER"))
     if (repliesSinceClear >= strtoul(count, nullptr, 10)) return orbify::mirror::SD_MARGIN - 1;
@@ -327,6 +404,9 @@ uint32_t hashReply(const std::string& path, uint32_t hash);
 Index& index() {
   if (!s_loaded) {
     s_loaded = true;
+#if !CROSSINK_TAILNET_TLS_PSRAM
+    const bool newDirectory=!Storage.exists(DIR);
+#endif
     Storage.mkdir(DIR);
     std::string bytes;
     if (!readFile(INDEX_PATH, bytes, MAX_INDEX_BYTES) ||
@@ -354,6 +434,10 @@ Index& index() {
     usageKnown=usageKnown&&!Storage.exists(USAGE_PENDING);
 #endif
     sdBytes = usageKnown ? value : 0;
+#if !CROSSINK_TAILNET_TLS_PSRAM
+    if(newDirectory)writeFile("/.crosspoint/bookorbit-cache/record-format","1");
+    legacyPossible=!Storage.exists("/.crosspoint/bookorbit-cache/record-format");
+#endif
   }
   if (s_index.owner != currentOwner()) {
     wipe();
@@ -507,21 +591,88 @@ uint32_t hashReply(const std::string& path, uint32_t hash) {
 
 
 #if !CROSSINK_TAILNET_TLS_PSRAM
+// A payload and its metadata share one open file and one commit sync.
+// Readers hold s_lock and verify the body before choosing the newest header.
+struct Payload {
+  void* context;size_t length;bool good;
+  bool (*copy)(void*,orbify::cache::record::Sink<HalFile>&);
+  void (*close)(void*);
+};
+template<class Body> Payload payload(Body& body){return {&body,body.length,body.valid(),
+  [](void* source,orbify::cache::record::Sink<HalFile>& sink){return static_cast<Body*>(source)->copy(sink);},
+  [](void* source){static_cast<Body*>(source)->close();}};}
+bool storeRecord(IndexEntry& entry,const Payload& body,ReferencePage* references,uint8_t* buffer,size_t capacity){
+  if(!body.good||!buffer||!capacity)return false;
+  index();measureUsage();
+  if(!usageLedger.before(true,[]{return writeFile(USAGE_PENDING,"1");})){
+    stopReason=orbify::mirror::Stop::Io;return false;
+  }
+  struct Failure {bool complete=false;~Failure(){if(!complete)usageKnown=false;}} failure;
+  if(!ensureEntryDirectory(entry.hash)){stopReason=orbify::mirror::Stop::Io;return false;}
+  const auto path=recordPath(entry.hash);
+  HalFile output=Storage.open(path.c_str(),O_RDWR|O_CREAT);
+  if(!output){stopReason=orbify::mirror::Stop::Io;return false;}
+  orbify::cache::record::Header header;
+  orbify::cache::record::load(output,currentOwner(),entry.hash,header,true,buffer,capacity);
+  if(header.ioError){stopReason=orbify::mirror::Stop::Io;return false;}
+  // Old-format replies remain readable until the modern header is durable.
+  // Their physical bytes are retired only after publication, never beforehand.
+  uint64_t legacyBody=0,legacyMeta=0;
+  const auto oldPath=entryPath(entry.hash),oldMeta=metaPath(entry.hash);
+  if(!header.valid&&legacyPossible&&Storage.exists(oldMeta.c_str())){
+    legacyBody=fileBytes(oldPath);legacyMeta=fileBytes(oldMeta);
+  }
+  const uint64_t physicalBefore=output.fileSize();
+  const bool ok=orbify::cache::record::write(output,header,currentOwner(),entry.hash,uint32_t(body.length),
+    [&](auto& sink){const bool copied=body.copy(body.context,sink);body.close(body.context);return copied&&!OrbifyMirror::cancelCatalogRequest();},
+    [&](uint32_t hash,uint8_t* out,size_t cap,size_t& length){
+      entry.bytes=uint32_t(body.length);entry.replyHash=hash;const auto bytes=entryMetadata(entry);length=bytes.size();
+      if(length>cap)return false;std::memcpy(out,bytes.data(),length);return true;
+    },[&](uint64_t before,uint64_t after){
+      // The old payload is still on disk throughout this transaction. Both
+      // configured usage and physical free-space admission include that peak.
+      stopReason=orbify::mirror::budget(sdBytes+extraBytes(),before,after+4096ULL,OrbifySettings::storageBytes(),freeBytes());
+      return stopReason==orbify::mirror::Stop::None;
+    },[&]{return !OrbifyMirror::cancelCatalogRequest()&&(!references||appendReferencePage(*references));});
+  const auto physicalAfter=output.fileSize();const bool closed=output.close();body.close(body.context);
+  if(!ok||!closed){if(!OrbifyMirror::cancelCatalogRequest()&&stopReason==orbify::mirror::Stop::None)stopReason=orbify::mirror::Stop::Io;return false;}
+  sdBytes+=physicalAfter-physicalBefore;
+  if(legacyBody&&Storage.remove(oldPath.c_str()))sdBytes-=std::min<uint64_t>(sdBytes,legacyBody);
+  if(legacyMeta&&Storage.remove(oldMeta.c_str()))sdBytes-=std::min<uint64_t>(sdBytes,legacyMeta);
+  saveUsage();failure.complete=stopReason==orbify::mirror::Stop::None;
+#ifdef SIMULATOR
+  ++repliesSinceClear;
+#endif
+  return failure.complete;
+}
+template<class Body>
+bool storeFetched(const Lookup& lookup,const std::string& url,const JsonDocument& parsed,Body& body,uint8_t* buffer,size_t capacity){
+  IndexEntry entry;entry.hash=lookup.hash;entry.fetchedAt=entry.validatedAt=nowSeconds();entry.usedAt=++index().clock;
+  entry.url=url.size()<=255?url:std::string();
+  ReferencePage page;page.hash=entry.hash;
+  if(pathOf(url).find("/catalog/books")!=std::string::npos)
+    for(JsonObjectConst row:parsed["items"].as<JsonArrayConst>()){const auto id=row["id"].as<int64_t>();if(id>0)page.add(id);}
+  const bool ok=storeRecord(entry,payload(body),page.empty()?nullptr:&page,buffer,capacity);
+  if(ok&&modeForTask()!=Mode::Full)OrbifyBulk::noteObserved(url,lookup.bulkGeneration);
+  return ok;
+}
+template<class Mutate> struct MutationBody {
+  ReplyFile& input;const Mutate& mutate;size_t length;
+  bool valid()const{return length>0;}void close(){input.close();}
+  template<class Out> bool copy(Out& out){const auto result=orbify::rewriteItems(input,out,&psram,mutate);return result.ok&&result.changed&&result.bytes==length;}
+};
 template<class Mutate>
-bool streamReply(const std::string& path,const Mutate& mutate,bool& handled,size_t& bytes,uint32_t& hash){
-  HalFile source;if(!Storage.openFileForRead(TAG,path,source)){handled=true;return false;}
+bool streamReply(IndexEntry& entry,const Mutate& mutate,bool& handled){
+  ReplyFile source;IndexEntry loaded;if(!loadEntry(entry.hash,loaded,nullptr,&source)){handled=true;return false;}
   struct CountOnly {size_t write(const uint8_t*,size_t n){return n;}} count;
   const auto plan=orbify::rewriteItems(source,count,&psram,mutate);handled=plan.located;
   if(!handled||!plan.ok||!plan.changed)return false;
-  const auto budget=orbify::mirror::budget(sdBytes+extraBytes(),source.fileSize(),plan.bytes+4096ULL,OrbifySettings::storageBytes(),freeBytes());
-  if(budget!=orbify::mirror::Stop::None){stopReason=budget;return false;}
-  const auto temporary=path+".stream";HalFile output;
-  if(!Storage.openFileForWrite(TAG,temporary,output))return false;
-  const auto result=orbify::rewriteItems(source,output,&psram,mutate);source.close();handled=result.located;
-  const bool synced=result.ok&&result.changed&&output.sync();output.close();
-  if(!synced){Storage.remove(temporary.c_str());if(handled&&!result.ok)stopReason=orbify::mirror::Stop::Io;return false;}
-  if(!replaceFile(temporary,path)){stopReason=orbify::mirror::Stop::Io;return false;}
-  bytes=result.bytes;hash=result.hash;return true;
+  uint8_t buffer[512];MutationBody<Mutate> body{source,mutate,plan.bytes};
+  return storeRecord(entry,payload(body),nullptr,buffer,sizeof(buffer));
+}
+bool storeDocument(IndexEntry& entry,JsonDocument& doc){
+  uint8_t buffer[512];orbify::cache::body::Json body(doc.as<JsonVariantConst>(),buffer,sizeof(buffer));
+  return storeRecord(entry,payload(body),nullptr,buffer,sizeof(buffer));
 }
 #endif
 
@@ -543,6 +694,45 @@ ScopedMode::~ScopedMode() {
   else
     modes[xTaskGetCurrentTaskHandle()] = previous;
 }
+#if !CROSSINK_TAILNET_TLS_PSRAM
+std::unique_lock<std::recursive_mutex> lockForRead(){return std::unique_lock<std::recursive_mutex>(s_lock);}
+uint32_t savedKey(const std::string& path){
+  std::lock_guard<std::recursive_mutex> guard(s_lock);
+  return keyHash(keyForUrl(BOOKORBIT_STORE.getUsername(),"GET",BOOKORBIT_STORE.getBaseUrl()+path));
+}
+uint32_t ownerKey(){return currentOwner();}
+uint32_t clock(){std::lock_guard<std::recursive_mutex> guard(s_lock);return index().clock;}
+bool newerThan(const std::string& url,uint32_t stamp){
+  std::lock_guard<std::recursive_mutex> guard(s_lock);index();IndexEntry entry;
+  return loadEntry(keyHash(keyForUrl(BOOKORBIT_STORE.getUsername(),"GET",url)),entry)&&entry.usedAt>stamp;
+}
+bool admitWrite(uint64_t replacing,uint64_t incoming){
+  std::lock_guard<std::recursive_mutex> guard(s_lock);index();measureUsage();
+  stopReason=orbify::mirror::budget(sdBytes+extraBytes(),replacing,incoming+4096ULL,OrbifySettings::storageBytes(),freeBytes());
+  return stopReason==orbify::mirror::Stop::None;
+}
+bool readSavedPage(uint32_t hash,JsonVariantConst filter,JsonDocument& out){
+  std::lock_guard<std::recursive_mutex> guard(s_lock);index();IndexEntry entry;ReplyFile file;
+  if(!loadEntry(hash,entry,nullptr,&file))return false;
+  char buffer[256];orbify::BufferedReader<ReplyFile> reader(file,buffer,sizeof(buffer));
+  const auto error=deserializeJson(out,reader,DeserializationOption::Filter(filter));
+  if(error==DeserializationError::NoMemory)OrbifyHeap::noteBulkMemoryFailure();
+  return !error&&out.is<JsonObject>()&&!out.overflowed();
+}
+bool visitSavedRows(uint32_t hash,const std::function<bool(JsonObjectConst)>& visit){
+  std::lock_guard<std::recursive_mutex> guard(s_lock);index();IndexEntry entry;ReplyFile file;
+  if(!loadEntry(hash,entry,nullptr,&file))return false;
+  char buffer[256];orbify::BufferedReader<ReplyFile> input(file,buffer,sizeof(buffer));
+  orbify::JsonArrayStream<decltype(input)> rows(input);if(!rows.items())return false;
+  JsonDocument row(&psram);
+  return rows.each([&](auto& source,size_t){
+    row.clear();const auto error=deserializeJson(row,source);
+    if(error==DeserializationError::NoMemory)OrbifyHeap::noteBulkMemoryFailure();
+    return !error&&row.is<JsonObject>()&&!row.overflowed()&&!OrbifyMirror::cancelCatalogRequest()&&visit(row.as<JsonObjectConst>());
+  });
+}
+
+#endif
 Mode currentMode() {
   std::lock_guard<std::recursive_mutex> guard(s_lock);
   return modeForTask();
@@ -564,14 +754,17 @@ Lookup lookup(const std::string& url) {
   index();
 #if !CROSSINK_TAILNET_TLS_PSRAM
   if(modeForTask()==Mode::Full){
-    l.hasEntry=Storage.exists(l.path.c_str());
-    if(!l.hasEntry&&Storage.exists((l.path+".bak").c_str()))l.hasEntry=Storage.rename((l.path+".bak").c_str(),l.path.c_str());
     l.fetch=true;return l;
   }
 #endif
   IndexEntry entry;
-  const IndexEntry* e = loadEntry(l.hash, entry) ? &entry : nullptr;
-  l.hasEntry = e != nullptr && Storage.exists(l.path.c_str());
+#if !CROSSINK_TAILNET_TLS_PSRAM
+  ReplyLocation where;const IndexEntry* e=loadEntry(l.hash,entry,&where)?&entry:nullptr;
+  l.hasEntry=e!=nullptr;if(e){l.path=where.path;l.offset=where.offset;l.length=where.length;}
+#else
+  const IndexEntry* e=loadEntry(l.hash,entry)?&entry:nullptr;
+  l.hasEntry=e!=nullptr&&Storage.exists(l.path.c_str());
+#endif
   if (l.hasEntry && !OrbifyBulk::detailCurrent(url,l.path)) l.hasEntry = false;
   if (modeForTask() == Mode::Open && !(l.hasEntry&&OrbifyBulk::wasObserved(url,l.bulkGeneration)) && OrbifyBulk::available(url,l.hasEntry)) {
     l.bulk = true; l.hasEntry = true; l.serve = true; l.fetch = false; l.cacheable = false;
@@ -596,9 +789,8 @@ bool readWindow(const std::string& url, JsonVariantConst filter, JsonDocument& o
   const bool hadExact=loadEntry(keyHash(keyForUrl(account,"GET",url)),exact);
   IndexEntry selected;
   const bool ok=orbify::catalog::readCachedSlice(url,[&](const std::string& source,size_t offset,size_t size,JsonDocument& doc){
-    IndexEntry entry;if(!loadEntry(keyHash(keyForUrl(account,"GET",source)),entry))return false;
+    IndexEntry entry;ReplyFile file;if(!loadEntry(keyHash(keyForUrl(account,"GET",source)),entry,nullptr,&file))return false;
     if(hadExact&&std::make_pair(exact.fetchedAt,exact.usedAt)>=std::make_pair(entry.fetchedAt,entry.usedAt))return false;
-    HalFile file;if(!Storage.openFileForRead(TAG,entryPath(entry.hash),file))return false;
     char buffer[256];if(!orbify::readJsonWindow(file,filter,offset,size,doc,buffer,sizeof(buffer)))return false;
     selected=entry;return true;
   },out);
@@ -642,6 +834,32 @@ bool finishReferences(bool (*cancelled)(),const std::function<void(unsigned)>& p
   return true;
 #endif
 }
+
+#if !CROSSINK_TAILNET_TLS_PSRAM
+bool storeMemory(const Lookup& lookup,const std::string& url,const uint8_t* bytes,size_t length,const JsonDocument& parsed,uint8_t* buffer,size_t capacity){
+  std::lock_guard<std::recursive_mutex> guard(s_lock);if(!lookup.cacheable)return false;
+  orbify::cache::body::Memory input{bytes,length};
+  if(pathOf(url).find("/catalog/books/")!=std::string::npos){
+    orbify::cache::body::Detail<decltype(input)> body(input,parsed.as<JsonVariantConst>(),buffer,capacity);
+    return storeFetched(lookup,url,parsed,body,buffer,capacity);
+  }
+  orbify::cache::body::Raw<decltype(input)> body{input,buffer,capacity,length};
+  return storeFetched(lookup,url,parsed,body,buffer,capacity);
+}
+bool storeStream(const Lookup& lookup,const std::string& url,HalFile& input,size_t length,const JsonDocument& parsed,uint8_t* buffer,size_t capacity){
+  std::lock_guard<std::recursive_mutex> guard(s_lock);if(!lookup.cacheable)return false;
+  if(pathOf(url).find("/catalog/books/")!=std::string::npos){
+    orbify::cache::body::Detail<HalFile> body(input,parsed.as<JsonVariantConst>(),buffer,capacity);
+    return storeFetched(lookup,url,parsed,body,buffer,capacity);
+  }
+  if(pathOf(url).find("/catalog/books")!=std::string::npos){
+    orbify::cache::body::List<HalFile> body(input,buffer,capacity,orbify::compactRankReply(url));
+    return storeFetched(lookup,url,parsed,body,buffer,capacity);
+  }
+  orbify::cache::body::Raw<HalFile> body{input,buffer,capacity,length};
+  return storeFetched(lookup,url,parsed,body,buffer,capacity);
+}
+#endif
 
 bool storeReply(const Lookup& l, const std::string& url, const char* tmpPath,const JsonDocument* parsed,uint32_t rawHash) {
   const std::lock_guard<std::recursive_mutex> guard(s_lock);
@@ -770,14 +988,22 @@ void afterWrite(const char* method, const std::string& url, const char* body, co
     std::lock_guard<std::recursive_mutex> guard(s_lock);
     const auto path = entryPath(e.hash);
 #if !CROSSINK_TAILNET_TLS_PSRAM
-    bool handled=false;size_t streamedBytes=0;uint32_t streamedHash=0;
-    const bool changed=streamReply(path,[&](JsonVariant row){return patchBook(row,effect.bookId,effect.fields.as<JsonObjectConst>());},handled,streamedBytes,streamedHash);
-    if(handled){if(changed){sdBytes=sdBytes-std::min<uint64_t>(sdBytes,e.bytes)+streamedBytes;e.bytes=uint32_t(streamedBytes);e.replyHash=streamedHash;saveEntry(e);++patched;}return;}
+    bool handled=false;
+    const bool changed=streamReply(e,[&](JsonVariant row){return patchBook(row,effect.bookId,effect.fields.as<JsonObjectConst>());},handled);
+    if(handled){if(changed)++patched;return;}
 #endif
     JsonDocument doc(&psram);
-    if (!readDocument(path, doc) ||
+    if (
+#if !CROSSINK_TAILNET_TLS_PSRAM
+        !readReply(e.hash,doc) ||
+#else
+        !readDocument(path, doc) ||
+#endif
         !patchBook(doc.as<JsonVariant>(), effect.bookId, effect.fields.as<JsonObjectConst>()))
       return;
+#if !CROSSINK_TAILNET_TLS_PSRAM
+    if(storeDocument(e,doc))++patched;
+#else
     if (writeDocument(path, doc)) {
       const auto bytes = measureJson(doc);
       sdBytes = sdBytes - std::min<uint64_t>(sdBytes, e.bytes) + bytes;
@@ -786,6 +1012,7 @@ void afterWrite(const char* method, const std::string& url, const char* body, co
       saveEntry(e);
       ++patched;
     }
+#endif
   };
   if (effect.bookId > 0) {
 #if !CROSSINK_TAILNET_TLS_PSRAM
@@ -863,7 +1090,11 @@ std::vector<int64_t> mergeRecent() {
   q.sort = "recently_updated";
   const auto url = BOOKORBIT_STORE.getBaseUrl() + orbify::mirror::booksPath(q, 1, 20, false);
   const uint32_t hash = keyHash(keyForUrl(BOOKORBIT_STORE.getUsername(), "GET", url));
+#if !CROSSINK_TAILNET_TLS_PSRAM
+  readReply(hash,recent);
+#else
   readDocument(entryPath(hash), recent);
+#endif
   const auto items = recent["items"].as<JsonArrayConst>();
   std::vector<int64_t> details;
   unsigned changed = 0;
@@ -873,16 +1104,23 @@ std::vector<int64_t> mergeRecent() {
   for (JsonObjectConst book : items) {
     const int64_t id = book["id"] | 0LL;
     if (id <= 0) continue;
+#if !CROSSINK_TAILNET_TLS_PSRAM
+    OrbifyBulk::patch(id,book);
+#endif
     const auto applyHash=[&](uint32_t entryHash){
       IndexEntry e;if(!loadEntry(entryHash,e)||e.hash==hash)return;
       const auto path = entryPath(e.hash);
 #if !CROSSINK_TAILNET_TLS_PSRAM
-      bool handled=false;size_t streamedBytes=0;uint32_t streamedHash=0;
-      const bool updated=streamReply(path,[&](JsonVariant row){return mergeRecentBooks(row,items);},handled,streamedBytes,streamedHash);
-      if(handled){if(updated){sdBytes=sdBytes-std::min<uint64_t>(sdBytes,e.bytes)+streamedBytes;e.bytes=uint32_t(streamedBytes);e.replyHash=streamedHash;saveEntry(e);++changed;}return;}
+      bool handled=false;
+      const bool updated=streamReply(e,[&](JsonVariant row){return mergeRecentBooks(row,items);},handled);
+      if(handled){if(updated)++changed;return;}
 #endif
       JsonDocument doc(&psram);
+#if !CROSSINK_TAILNET_TLS_PSRAM
+      if(!readReply(e.hash,doc))return;
+#else
       if (!readDocument(path, doc)) return;
+#endif
       if (doc["id"].as<int64_t>() == id && doc["files"].is<JsonArray>()) {
         if (doc["updatedAt"] != book["updatedAt"] &&
             std::find(details.begin(), details.end(), id) == details.end())
@@ -894,12 +1132,16 @@ std::vector<int64_t> mergeRecent() {
       if (orbify::mirror::budget(sdBytes + extraBytes(), e.bytes, bytes + 4096ULL,
                                  OrbifySettings::storageBytes(), freeBytes()) != orbify::mirror::Stop::None)
         return;
+#if !CROSSINK_TAILNET_TLS_PSRAM
+      if(storeDocument(e,doc))++changed;return;
+#else
       if (!writeDocument(path, doc)) return;
       sdBytes = sdBytes - std::min<uint64_t>(sdBytes, e.bytes) + bytes;
       e.bytes = static_cast<uint32_t>(bytes);
       e.replyHash = canonicalHash(doc.as<JsonVariantConst>());
       saveEntry(e);
       ++changed;
+#endif
     };
 #if !CROSSINK_TAILNET_TLS_PSRAM
     applyHash(keyHash(keyForUrl(BOOKORBIT_STORE.getUsername(),"GET",BOOKORBIT_STORE.getBaseUrl()+BookOrbitCatalogClient::bookDetailPath(id))));

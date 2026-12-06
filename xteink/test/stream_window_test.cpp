@@ -4,6 +4,7 @@
 #include "CatalogWindow.h"
 #include "StreamRewrite.h"
 #include "CatalogProjection.h"
+#include "ReplyBody.h"
 #include "CatalogCache.h"
 #include "TestSupport.h"
 #include <map>
@@ -14,6 +15,7 @@ struct Card {
   bool seekSet(size_t n){if(n>bytes.size())return false;at=n;return true;}
   size_t fileSize()const{return bytes.size();}
   size_t position()const{return at;}
+  void close(){}
   bool failWrite=false;
   size_t write(const uint8_t* p,size_t n){if(failWrite)return 0;if(at+n>bytes.size())bytes.resize(at+n);std::memcpy(bytes.data()+at,p,n);at+=n;return n;}
 };
@@ -35,8 +37,45 @@ int main(){
     raw["buckets"][0]["key"]="A";raw["buckets"][0]["index"]=0;
     for(unsigned n=(page-1)*100;n<std::min(page*100,235u);++n){auto row=raw["items"].add<JsonObject>();row["id"]=n+1;
       row["title"]="Synthetic "+std::to_string(n)+std::string(100,'x');row["authors"][0]="Author";
-      row["seriesName"]="Series "+std::to_string(n%3);row["addedAt"]="2026-01-01";row["description"]=std::string(1200,'z');}
+      row["seriesName"]="Series "+std::to_string(n%3);row["addedAt"]="2026-01-01";row["updatedAt"]="2026-12-06";row["description"]=std::string(1200,'z');}
     serializeJson(raw,pages[page]);CHECK(!deserializeJson(expected[page],pages[page],DeserializationOption::Filter(filter)));
+  }
+  {
+    uint8_t buffer[256];
+    for(const auto& item:pages){Card input{item.second},output;
+      orbify::cache::body::List<Card> body(input,buffer,sizeof(buffer));CHECK(body.valid());CHECK(body.copy(output));CHECK(body.length==output.bytes.size());
+      std::string projected=item.second;size_t length=projected.size();CHECK(orbify::projectListInPlace(reinterpret_cast<uint8_t*>(&projected[0]),length));projected.resize(length);
+      JsonDocument a,b;CHECK(!deserializeJson(a,projected));CHECK(!deserializeJson(b,output.bytes));CHECK(a.as<JsonVariantConst>()==b.as<JsonVariantConst>());CHECK(b["items"][0]["updatedAt"]=="2026-12-06");
+    }
+    for(const char* json:{R"({"id":42,"updatedAt":"escaped\\date","files":[{"id":7}],"ignored":"private"})",R"({"id":42,"files":[]})",R"({"updatedAt":null})"}){
+      Card input{json},output;JsonDocument raw,filtered;CHECK(!deserializeJson(raw,json));filtered["id"]=raw["id"];filtered["files"]=raw["files"];
+      std::string original;serializeJson(filtered,original);
+      orbify::cache::body::Detail<Card> body(input,filtered.as<JsonVariantConst>(),buffer,sizeof(buffer));CHECK(body.valid());CHECK(body.copy(output));CHECK(body.length==output.bytes.size());
+      JsonDocument actual;CHECK(!deserializeJson(actual,output.bytes));CHECK(actual["id"]==filtered["id"]);CHECK(actual["files"]==filtered["files"]);
+      CHECK(actual["updatedAt"]==raw["updatedAt"]);CHECK(actual["ignored"].isNull());std::string unchanged;serializeJson(filtered,unchanged);CHECK(unchanged==original);
+    }
+    Card broken{"{broken"};orbify::cache::body::List<Card> bad(broken,buffer,sizeof(buffer));CHECK(!bad.valid());
+  }
+  {
+    JsonDocument idFilter;deserializeJson(idFilter,R"({"page":true,"size":true,"total":true,"items":[{"id":true}]})");
+    for(const auto& item:pages){std::string compact=item.second;size_t length=compact.size();JsonDocument selected,expectedIds;
+      CHECK(!deserializeJson(expectedIds,item.second,DeserializationOption::Filter(idFilter)));
+      CHECK(orbify::projectListInPlace(reinterpret_cast<uint8_t*>(&compact[0]),length,&selected));
+      CHECK(selected.as<JsonVariantConst>()==expectedIds.as<JsonVariantConst>());
+    }
+    for(const char* raw:{R"({"page":2,"items":[{"id":9223372036854775807,"title":"a"},{"id":-9223372036854775808}],"total":2,"size":100})",R"({"items":[],"page":1,"size":100,"total":0})"}){
+      std::string compact=raw;size_t length=compact.size();JsonDocument selected,expectedIds;
+      CHECK(!deserializeJson(expectedIds,raw,DeserializationOption::Filter(idFilter)));
+      CHECK(orbify::projectListInPlace(reinterpret_cast<uint8_t*>(&compact[0]),length,&selected));
+      CHECK(selected.as<JsonVariantConst>()==expectedIds.as<JsonVariantConst>());
+    }
+    for(const char* raw:{R"({"items":[{"id":"42","title":"numeric string"}],"total":1})",R"({"items":[{"id":42.5}],"total":1})",R"({"items":[{"id":42}],"total":"1"})"}){
+      std::string compact=raw;size_t length=compact.size();JsonDocument selected,ordinary;
+      CHECK(orbify::projectListInPlace(reinterpret_cast<uint8_t*>(&compact[0]),length,&selected));CHECK(selected.isNull());
+      compact.resize(length);CHECK(!deserializeJson(ordinary,compact,DeserializationOption::Filter(idFilter)));
+    }
+    // This is the transfer's exact ID/metadata document, collected while the
+    // retained browser fields are projected; no second row parse is needed.
   }
   Cap heap;uint64_t calls=0;
   {
@@ -104,6 +143,20 @@ int main(){
       CHECK(!deserializeJson(wanted,raw,DeserializationOption::Filter(keep)));CHECK(!deserializeJson(actual,copy));
       CHECK(actual.as<JsonVariantConst>()==wanted.as<JsonVariantConst>());
     }
+  }
+  {
+    CHECK(!orbify::compactRankReply("/plugin/catalog/books?page=1&size=100&sort=recently_added"));
+    CHECK(!orbify::compactRankReply("/plugin/catalog/books?page=1&size=100&format=epub&sort=title"));
+    CHECK(orbify::compactRankReply("/plugin/catalog/books?page=1&size=100&sort=recently_added&order=asc"));
+    CHECK(orbify::compactRankReply("/plugin/catalog/books?page=1&size=100&sort=series&seriesId=7"));
+    const std::string original=R"({"page":1,"size":100,"total":1,"items":[{"id":7,"title":"Visible in canonical rows","authors":["Name"],"formats":["epub"],"seriesName":"Context","huge":"discard"}],"buckets":[{"key":"C","index":0}]})";
+    auto memory=original;size_t length=memory.size();JsonDocument ids,projected;
+    CHECK(orbify::projectListInPlace(reinterpret_cast<uint8_t*>(memory.data()),length,&ids,true));memory.resize(length);
+    CHECK(!deserializeJson(projected,memory));CHECK(projected["items"][0].size()==2);
+    CHECK(projected["items"][0]["id"]==7&&projected["items"][0]["seriesName"]=="Context");
+    CHECK(projected["buckets"][0]["key"]=="C"&&ids["items"][0]["id"]==7);
+    Card card{original};Card output;uint8_t buffer[256];orbify::cache::body::List<Card> body(card,buffer,sizeof(buffer),true);
+    CHECK(body.valid()&&body.copy(output)&&body.length==memory.size()&&output.bytes==memory);
   }
   CHECK(heap.live==0&&heap.peak<=11*1024);CHECK(calls<30000);
   std::printf("C3 streamed windows: 235 books, 24 exact windows, allocator peak=%zu SD calls=%llu\n",heap.peak,(unsigned long long)calls);

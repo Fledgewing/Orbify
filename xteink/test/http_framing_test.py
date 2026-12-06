@@ -39,7 +39,7 @@ void check(const std::string& response,const std::string& expected,bool bound){
   assert(http.begin("http://fixture.invalid/catalog"));std::string body;
   assert(http.GET([&](const uint8_t* p,size_t n){body.append(reinterpret_cast<const char*>(p),n);return true;})==200);
   assert(http.responseComplete()&&body==expected&&FakeNet::requests().size()==1);
-  if(bound)assert(FakeNet::calls()<100);
+  if(bound)assert(FakeNet::calls()<45);
 }
 int main(){
   const std::string headers="HTTP/1.1 200 OK\r\nContent-Security-Policy: "+std::string(6000,'x')+"\r\n";
@@ -48,6 +48,10 @@ int main(){
   check(headers+"Connection: close\r\n\r\n"+body,body,true);
   const std::string chunks="7\r\nabcdefg\r\n1\r\nh\r\n9\r\nijklmnopq\r\n0\r\nX-Trace: ignored\r\n\r\n";
   check(headers+"Transfer-Encoding: chunked\r\n\r\n"+chunks,"abcdefghijklmnopq",true);
+  check("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"+chunks,"abcdefghijklmnopq",true);
+  // Header, binary body and later chunk delimiters can occupy the same prepaid
+  // buffer. Prefix compaction must preserve bytes the parser has not read.
+  check("HTTP/1.1 200 OK\r\nContent-Length: "+std::to_string(body.size())+"\r\n\r\n"+body,body,true);
   FakeNet::maxRead()=3;
   check("HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello","hello",false);
   check("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"+chunks,"abcdefghijklmnopq",false);

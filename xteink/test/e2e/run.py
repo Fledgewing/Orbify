@@ -104,6 +104,8 @@ def refresh_early_reserve(ctx: Context, tmp: Path) -> None:
     """No PSRAM required: real pages at 2–7 KiB fragmentation, bounded fallback."""
     import subprocess
     subprocess.run([sys.executable,str(HERE.parent/"refresh_reservation_test.py"),str(ctx.sim.program),"--profile","x3" if ctx.profile=="x3" else "x4-pro"],check=True)
+    if ctx.profile=="x3":
+        subprocess.run([sys.executable,str(HERE.parent/"small_catalog_store_test.py"),str(ctx.sim.program)],check=True)
 
 
 @scenario("x4-pro")

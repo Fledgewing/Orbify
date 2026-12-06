@@ -5,8 +5,8 @@ namespace orbify::cache {
 // The temporary is synced by its writer. Preserve the current file or its
 // recovery backup until the new name is published; avoid redundant directory
 // walks and removals when creating a new cache entry.
-template<class Storage>
-bool replaceFile(Storage& storage,const std::string& temporary,const std::string& path){
+template<class StorageType>
+bool replaceFile(StorageType& storage,const std::string& temporary,const std::string& path){
   const auto backup=path+".bak";
   bool current=storage.exists(path.c_str()),saved=storage.exists(backup.c_str());
   if(!current&&!saved)return storage.rename(temporary.c_str(),path.c_str());

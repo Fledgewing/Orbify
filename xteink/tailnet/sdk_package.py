@@ -240,17 +240,7 @@ def patch_reuse_and_pressure(root):
 def patch_header_read_ahead(root):
     p=Path(root)/"freeink-sdk/libs/network/SecureNet/include/SecureHttpClient.h"
     s=p.read_text()
-    if "BookSync buffered framing" in s:return
-    anchor="  void resetResponse() {"
-    marker="  // Reads one CRLF-terminated line (CR stripped). Returns false on timeout, a"
-    start=s.find("  bool readLine(Client& c,")
-    if s.count(anchor)!=1 or s.count(marker)!=1 or start<0:
-        raise RuntimeError("SDK framing read-ahead anchors changed")
-    # All framing/body readers share the prefix, so a header read crossing
-    # CRLF/CRLF never loses the first body or chunk bytes.
-    s=s[:start]+s[start:].replace("c.available()","bufferedAvailable(c)").replace("c.read()","bufferedByte(c)").replace("c.read(buf, want)","bufferedRead(c,buf,want)").replace("c.read(buf, capacity)","bufferedRead(c,buf,capacity)")
-    s=s.replace(anchor,anchor+"\n    _framingAt=_framingSize=0;",1)
-    helper="""  // BookSync buffered framing: fixed caller-owned client storage, no per-byte
+    previous="""  // BookSync buffered framing: fixed caller-owned client storage, no per-byte
   // lwIP/wolfSSL calls for large response headers or chunk framing.
   uint8_t _framing[256];size_t _framingAt=0,_framingSize=0;
   int bufferedAvailable(Client& c){return _framingAt<_framingSize?int(_framingSize-_framingAt):c.available();}
@@ -268,6 +258,40 @@ def patch_header_read_ahead(root):
   }
 
 """
+    helper="""  // BookSync buffered framing: fixed caller-owned client storage, no per-byte
+  // lwIP/wolfSSL calls for large response headers or chunk framing.
+  // BookSync borrowed framing: reuse the prepaid body buffer, no extra heap.
+  uint8_t _framing[256];size_t _framingAt=0,_framingSize=0;
+  uint8_t* framingData(){return _bodyData&&_bodySize>=sizeof(_framing)?_bodyData:_framing;}
+  size_t framingCapacity(){return _bodyData&&_bodySize>=sizeof(_framing)?std::min<size_t>(_bodySize,2048):sizeof(_framing);}
+  int bufferedAvailable(Client& c){return _framingAt<_framingSize?int(_framingSize-_framingAt):c.available();}
+  int bufferedByte(Client& c){
+    if(_framingAt==_framingSize){
+      const int available=c.available();if(available<=0)return -1;
+      const int n=c.read(framingData(),std::min<size_t>(framingCapacity(),available));
+      if(n<=0)return -1;_framingAt=0;_framingSize=size_t(n);
+    }
+    return framingData()[_framingAt++];
+  }
+  int bufferedRead(Client& c,uint8_t* buf,size_t capacity){
+    if(_framingAt<_framingSize){const auto n=std::min(capacity,_framingSize-_framingAt);memmove(buf,framingData()+_framingAt,n);_framingAt+=n;return int(n);}
+    return c.read(buf, capacity);
+  }
+
+"""
+    if "BookSync borrowed framing" in s:return
+    if "BookSync buffered framing" in s:
+        if s.count(previous)!=1:raise RuntimeError("SDK framing upgrade anchor changed")
+        p.write_text(s.replace(previous,helper,1));return
+    anchor="  void resetResponse() {"
+    marker="  // Reads one CRLF-terminated line (CR stripped). Returns false on timeout, a"
+    start=s.find("  bool readLine(Client& c,")
+    if s.count(anchor)!=1 or s.count(marker)!=1 or start<0:
+        raise RuntimeError("SDK framing read-ahead anchors changed")
+    # Headers, chunks and bodies share every prefetched byte. memmove handles
+    # a body destination aliasing the prepaid buffer that held its header.
+    s=s[:start]+s[start:].replace("c.available()","bufferedAvailable(c)").replace("c.read()","bufferedByte(c)").replace("c.read(buf, want)","bufferedRead(c,buf,want)").replace("c.read(buf, capacity)","bufferedRead(c,buf,capacity)")
+    s=s.replace(anchor,anchor+"\n    _framingAt=_framingSize=0;",1)
     s=s.replace(marker,helper+marker,1);p.write_text(s)
 
 

@@ -5,6 +5,10 @@
 #include <vector>
 int main(){
   using namespace orbify::mirror;
+  // Deterministic idle-time budget for the 10k host replay: work may block or
+  // yield, but fixed per-request pacing must add less than eighteen seconds.
+  static_assert(JournalCheckpointCadence::pauseMs>0);
+  static_assert(uint64_t(17011)*JournalCheckpointCadence::pauseMs<=18000);
   std::vector<Step> jobs;
   for(unsigned n=0;n<120;++n)jobs.push_back({Kind::Books,"sort=title&author="+std::string(n%17==0?900:20,'x')+std::to_string(n)});
   {
@@ -39,6 +43,14 @@ int main(){
   {
     Storage={};OrbifyMirror::RefreshJournal journal(false);
     const std::string query="sort=title";
+    {
+      OrbifyMirror::RefreshJournal range(false);assert(range.appendRange(1,{Kind::Books,"sort=author"},1,1000));
+      HalFile::opens=HalFile::reads=0;
+      for(int n=0;n<1000;++n){Step current;int page,last;size_t next;assert(range.readRange(1,0,current,page,last,next));
+        assert(current.arg=="sort=author"&&page==1&&last==1000);current.arg="caller mutation";}
+      assert(HalFile::opens==1&&HalFile::reads==1);
+    }
+    Storage={};
     // A partially queued installed list must not lose its missing suffix.
     for(int page=2;page<=5;++page)assert(journal.append(1,{Kind::Books,query},page));
     auto plan=std::make_unique<RefreshPlan>(journal);
@@ -69,12 +81,40 @@ int main(){
     const auto opens=HalFile::opens;
     for(unsigned n=0;n<10020;++n)assert(journal.bytes()==expectedBytes());
     assert(HalFile::opens==opens); // old accounting reopens all three lanes per job
+    HalFile::opens=HalFile::reads=0;size_t offset=0;
+    for(int64_t expected=1;expected<=10020;++expected){Step current;int page,last;size_t next;
+      assert(journal.readRange(2,offset,current,page,last,next));assert(current.kind==Kind::Detail&&current.arg==std::to_string(expected)&&page==1&&last==1);offset=next;
+    }
+    assert(HalFile::opens==1&&HalFile::reads<500); // old adapter opens 10,020 files
+    assert(journal.appendDetails({10021}));Step appended;int page,last;size_t next;
+    assert(journal.readRange(2,offset,appended,page,last,next)&&appended.arg=="10021");
+    // Restore the original row count for the independent resume fixture.
+    Storage.files["/.crosspoint/orbify/walk/2.q"]->resize(offset);
     // Derived hints may be lost after the queue publication; rebuild exact IDs.
     for(unsigned bucket=0;bucket<16;++bucket)Storage.remove(("/.crosspoint/orbify/walk/details-"+std::to_string(bucket)).c_str());
     OrbifyMirror::RefreshJournal resumed(false);assert(resumed.good()&&resumed.count(2)==10020);
     assert(resumed.contains(2,{Kind::Detail,"1"},1)&&resumed.contains(2,{Kind::Detail,"10020"},1));
     assert(!resumed.contains(2,{Kind::Detail,"10021"},1));
     assert(resumed.appendDetails({10020,10021,10021}));assert(resumed.count(2)==10021);assert(resumed.bytes()==expectedBytes());
+  }
+  {
+    Storage={};OrbifyMirror::RefreshJournal compact(false,nullptr,true);assert(compact.good());
+    HalFile::opens=HalFile::syncs=HalFile::writes=0;
+    for(unsigned group=0;group<150;++group){compact.beginBatch();
+      for(unsigned n=0;n<20;++n){const Step job{Kind::Books,"scope="+std::to_string(group*20+n)};assert(!compact.contains(0,job,1));assert(compact.append(0,job,1));assert(compact.contains(0,job,1));}
+      assert(compact.finishBatch());
+    }
+    assert(compact.count(0)==3000&&HalFile::opens<=150&&HalFile::syncs<=300);
+    for(const auto& entry:Storage.files)assert(entry.first.find(".seen")==std::string::npos);
+    compact.beginBatch();assert(compact.appendRange(1,{Kind::Books,"range"},2,100));
+    std::vector<int64_t> ids;for(int64_t n=1;n<=100;++n)ids.push_back(n*32768+5);
+    assert(compact.appendDetails(ids)&&compact.appendDetails(ids)&&compact.count(2)==100&&compact.finishBatch());
+    HalFile::syncs=0;OrbifyMirror::RefreshJournal resumed(false,nullptr,true);
+    assert(resumed.good()&&resumed.count(0)==3000&&resumed.count(1)==99&&resumed.count(2)==100);
+    assert(HalFile::syncs<10); // derived seen-table rebuild, never one sync per job
+    assert(resumed.contains(0,{Kind::Books,"scope=2999"},1)&&!resumed.contains(0,{Kind::Books,"missing"},1));
+    assert(resumed.contains(2,{Kind::Detail,std::to_string(ids.back())},1));
+    resumed.beginBatch();assert(resumed.appendRange(1,{Kind::Books,"range"},2,101));assert(resumed.count(1)==100&&resumed.finishBatch());
   }
   #endif
   std::puts("PASS real SD refresh journal: buffered IO, exact consumed cursors across read-ahead and long rows, resume and dedup");

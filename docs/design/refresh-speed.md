@@ -9,14 +9,20 @@ No server change, device access, release or tag is part of this work.
 ## Measurement boundaries
 
 The reference is `c3717caa`. Numeric-only `BOOKSYNC_REFRESH_PROFILE` telemetry
-records phase elapsed time, HTTP elapsed time, received response bodies, and
-catalog-backend file IO calls/bytes/open attempts. HTTP time includes transport
-and HTTP parsing, not just blocked socket time. The remainder after HTTP and
-storage is **CPU plus scheduling/uninstrumented work**, not a task CPU counter.
-File IO counters are API operations, not SD sectors or FAT metadata writes.
-The first count request and manifest page precede the initial phase observer;
-aggregate setup and manifest when comparing the reference with a candidate.
+records phase guest time, HTTP elapsed time and received response bodies.
+`RCPU` uses the pinned FreeRTOS task runtime counter (ESP timer microseconds),
+yielding before each sample to flush the current slice. It also records the
+HTTP worker's CPU time. HTTP elapsed includes transport/HTTP handling and time
+scheduled in other tasks; elapsed minus HTTP CPU is not packet-level latency.
 
+`RHAL` counts HAL read/write calls and their requested/transferred bytes, open
+attempts (including failures), metadata calls and explicit syncs. Its elapsed
+time is inclusive, can overlap UI activity and worker CPU, and does not measure
+SD sectors, close/seek costs or implicit SdFat syncs. Do not add CPU, HTTP and
+HAL elapsed as exclusive costs. Earlier `RPROF` IO counters were logical adapter
+operations, including some existence checks; they are not physical file opens.
+The initial count and manifest page precede the first phase observer, so setup
+and manifest are aggregated below.
 The real pinned e2e server is seeded with exactly 10,020 generated books,
 retaining the kit's series and role books. These are synthetic credentials and
 content. This fixture establishes cardinality; it does not establish equality
@@ -142,29 +148,41 @@ No physical-device access is authorized for this task.
 
 ## Pro phase comparison
 
-Final measured Pro candidate (before subsequent C3-only work): **458.511 guest
-seconds**, 1,306.816 host seconds; minimum free internal **109,108 B**, minimum
-largest block **68,884 B**. Reference: **1,123.049 guest seconds**, 3,495.526 host
-seconds; 109,176 B and 65,524 B. This is a 2.45-fold improvement on the synthetic
-catalog. The private build-1077 failure is a different workload, not a valid
-before/after pair.
+Latest matched Pro comparison: **1,101.883 → 442.049 guest seconds** (2.49×),
+with the same 10,020-book fixture and full numeric telemetry on both builds.
+The baseline replay adds measurement hooks to `c3717caa`, not performance fixes.
+It passes the unchanged gate. Candidate `b5de1985` also passes, with free internal
+minimum **108,304 B** and largest block **65,524 B**; baseline minima are
+108,284 B / 65,524 B. Both include the optional sequential SD probe. The private
+build-1077 failure remains a different workload, not a valid before/after pair.
 
-| Phase | Before guest s | After guest s | Requests before/after | Received bytes before/after | Read calls before/after | Write calls before/after | Bytes written before/after | Opens before/after |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| Setup + manifest | 77.236 | 63.446 | 52 / 52 | 4,969,933 / 473,475 | 0 / 0 | 112 / 112 | 5,540,945 / 5,540,945 | 685 / 685 |
-| Transition | 0.010 | 0.010 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 |
-| Sources | 869.711 | 311.521 | 1,630 / 1,630 | 59,884,895 / 3,316,066 | 10,161 / 440 | 3,314 / 846 | 11,440,359 / 11,420,954 | 20,178 / 6,427 |
-| Local indexes | 101.781 | 24.063 | 0 / 0 | 0 / 0 | 11,905 / 337 | 244 / 6 | 8,286,298 / 165,791 | 1,819 / 1,181 |
-| Publish | 0.289 | 0.140 | 0 / 0 | 0 / 0 | 0 / 0 | 4 / 2 | 83 / 177 | 24 / 12 |
-| Consolidate/reopen | 60.653 | 44.891 | 0 / 0 | 0 / 0 | 11,973 / 731 | 36 / 36 | 16,786,341 / 16,786,271 | 1,931 / 2,681 |
+All paired columns are **before / after**. CPU and HAL times overlap other
+columns as described above.
 
-| Phase | HTTP s before/after | Storage s before/after | Residual s before/after | Read bytes before/after |
-|---|---:|---:|---:|---:|
-| Setup + manifest | 19.135 / 4.633 | 13.409 / 13.605 | 44.692 / 45.208 | 0 / 0 |
-| Sources | 330.905 / 66.844 | 252.771 / 74.686 | 286.035 / 169.991 | 13,597,337 / 15,183,120 |
-| Local indexes | 0 / 0 | 44.633 / 10.154 | 57.148 / 13.909 | 16,125,696 / 8,013,453 |
-| Publish | 0 / 0 | 0.271 / 0.131 | 0.018 / 0.009 | 0 / 0 |
-| Consolidate/reopen | 0 / 0 | 58.501 / 38.879 | 2.153 / 6.012 | 16,368,784 / 18,826,825 |
+| Phase | Guest s | HTTP s | Worker CPU s | HTTP CPU s | Inclusive HAL s |
+|---|---:|---:|---:|---:|---:|
+| Setup + manifest | 74.919 / 61.123 | 19.099 / 2.669 | 43.819 / 41.765 | 4.209 / 1.079 | 15.890 / 16.397 |
+| Transition | 0.019 / 0.018 | 0.000 / 0.000 | 0.017 / 0.017 | 0.000 / 0.000 | 0.000 / 0.000 |
+| Sources | 853.571 / 297.022 | 329.591 / 69.581 | 333.799 / 141.942 | 83.955 / 29.273 | 290.693 / 116.408 |
+| Local indexes | 95.390 / 23.167 | 0.000 / 0.000 | 55.889 / 11.545 | 0.000 / 0.000 | 38.550 / 11.394 |
+| Publish | 0.268 / 0.121 | 0.000 / 0.000 | 0.047 / 0.015 | 0.000 / 0.000 | 0.248 / 0.119 |
+| Consolidate/reopen | 60.142 / 43.365 | 0.000 / 0.000 | 8.387 / 5.875 | 0.000 / 0.000 | 69.411 / 47.126 |
+
+| Phase | Requests | Received body B | HAL reads / B | HAL writes / B | Open attempts | Metadata calls | Explicit syncs |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Setup + manifest | 52 / 52 | 4,969,933 / 473,475 | 0 / 0; 0 / 0 | 117 / 117; 5,540,950 / 5,540,950 | 172 / 172 | 2,044 / 2,036 | 117 / 117 |
+| Transition | 0 / 0 | 0 / 0 | 0 / 0; 0 / 0 | 0 / 0; 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 |
+| Sources | 1,630 / 1,630 | 59,884,931 / 3,316,011 | 10,161 / 440; 13,597,337 / 15,183,120 | 3,384 / 916; 11,440,533 / 11,420,964 | 5,335 / 1,918 | 58,094 / 20,773 | 3,384 / 916 |
+| Local indexes | 0 / 0 | 0 / 0 | 11,905 / 337; 16,125,696 / 8,013,453 | 258 / 20; 8,286,326 / 165,819 | 735 / 496 | 3,874 / 850 | 258 / 20 |
+| Publish | 0 / 0 | 0 / 0 | 0 / 0; 0 / 0 | 4 / 2; 83 / 177 | 6 / 3 | 60 / 30 | 4 / 2 |
+| Consolidate/reopen | 0 / 0 | 0 / 0 | 11,973 / 731; 16,368,820 / 18,826,697 | 40 / 38; 16,786,392 / 16,786,147 | 1,789 / 1,192 | 2,500 / 2,444 | 40 / 38 |
+
+The three largest baseline phases are sources **853.571 s**, local indexes
+**95.390 s**, and setup/manifest **74.919 s**. Sources alone include 329.591 s
+of HTTP, 333.799 s of worker CPU and 290.693 inclusive HAL seconds. The fix
+reduces those source measurements to 69.581 / 141.942 / 116.408 s respectively.
+Request count stays identical: compression and reduced per-record IO explain
+the improvement, rather than omitting catalog views.
 
 The host replay supplies actual process CPU counters (not guest CPU):
 
@@ -178,7 +196,7 @@ The host replay supplies actual process CPU counters (not guest CPU):
 | Publish | 0.000148 / 0.000081 |
 | Consolidate/reopen | 0.027241 / 0.024295 |
 
-The final host replay performs 963 writes, 965 reads and 26,175,391 written
+An earlier host candidate replay performs 963 writes, 965 reads and 26,175,391 written
 bytes, with 3,133,013 bytes peak admitted arena, 152.083 modeled SD seconds
 and 0.419 process CPU seconds. The host uses recorded/uncompressed synthetic
 responses; its CPU and byte counts do not include firmware HTTP/gzip.
@@ -226,24 +244,30 @@ Firmware timing and memory proof for this candidate are pending.
 
 ### Transfer and write lower-bound model
 
-The baseline manifest delivered 4.87 MB in 18.70 seconds of HTTP time,
-approximately 260 kB/s. Final response bodies total 3,789,541 bytes; roughly
-1.92 MB of response headers remain at 1,140 bytes per request. At that measured
-rate, response transmission alone costs about **22 seconds**. The final journal
-consolidation writes 16.79 MB in 38.88 storage seconds, about 432 kB/s. That
-unavoidable final output adds approximately **39 seconds**. Their sum is a
-**61-second optimistic lower-bound model**; 458.5 seconds is about **7.5 times**
-that model. It is not a measured link saturation or SD sector benchmark: request
-bytes, RTT, TCP/TLS work, FAT metadata and staging writes raise the attainable
-floor. The model excludes those terms explicitly rather than inventing a
-physical throughput measurement. The current baseline has no guest task-CPU
-split. The next instrumented candidate adds the pinned FreeRTOS task runtime
-counter (microseconds from ESP timer), with no stack walk, plus separate HTTP
-CPU time. HTTP elapsed minus worker HTTP CPU also includes time scheduled in
-other tasks; it is not a packet-level network latency measurement. A dedicated
-4 MiB sequential read/write probe runs only when a disposable emulator SD copy
-contains `/.crosspoint/profile-sd.request`; normal refreshes do not write probe
-data. Its numeric-only `RCAL` output will calibrate the SD part of the model.
+The matched baseline manifest delivered 4,871,488 body bytes in 18.675 HTTP
+seconds: approximately **260,863 B/s**. Candidate response bodies total
+3,789,486 B. At that observed API transfer rate their body transmission takes
+14.5 seconds. A separate 4 MiB guest SD probe measured Pro sequential writes
+in **2.411368 s** (1,739,388 B/s), reads in **1.365617 s**; X3 writes in
+**3.196367 s** (1,312,209 B/s), reads in **1.748420 s**, using 64 KiB / 2 KiB
+chunks respectively. The final Pro catalog contains **16,786,156 bytes**;
+writing that once at the probe rate takes **9.65 s**.
+
+Thus the measured-rate **body + final-output model is about 24.2 s**. Adding
+the earlier approximate response-header allowance (1.92 MB, not captured wire
+bytes) makes it about **31.6 s**. The 442.049 s result is **18.3× / 14.0×**
+these two models. This is a model for the existing request plan, not a calibrated
+physical limit: the API measurement includes HTTP CPU/latency and is not raw
+link saturation. Serialized round trips, request/TLS bytes, FAT metadata,
+staging and exact server ordering/membership are excluded. Some requested rank
+bytes could be avoided only by proving identical local ordering and membership;
+no such equivalence is claimed. These limits prevent an unsupported claim that
+all 3.79 MB are intrinsically necessary or that the observed rate is the
+hardware's maximum. Real-catalog bytes/shape and the final X3 result remain
+pending.
+
+The probe runs only when a disposable SD copy contains
+`/.crosspoint/profile-sd.request`; ordinary refreshes never write probe data.
 
 A subsequent C3 candidate reached the same 36% at **296.131 seconds**, versus
 790.822 seconds before grouped queue/cursor/usage writes. It failed the unchanged
@@ -328,3 +352,204 @@ The cache's 256 owned hash directories use a 32-byte successful-creation set,
 reset on account/cache wipe; failed creation is retried. The regression bounds
 10,020 directory visits to 256 creates and exercises failure/reset. This avoids
 repeated directory creation probes for both payloads and metadata.
+
+### C3: one atomic reply record instead of payload and metadata files
+
+The latest 10,020-book C3 attempt fails at 1,985.177 guest seconds. Its list
+phase alone takes 1,842.248 seconds: 6,985 HTTP requests / 14,418,043 received
+bytes, 1,081.247 inclusive HAL seconds, 73,023 open calls, 75,280 metadata
+calls and 23,363 explicit sync calls. Its first 395 details take 86.954 seconds,
+including 58.598 HAL seconds, 2,791 opens and 4,165 metadata calls. Network
+elapsed is only 13.543 seconds for those details. Smaller body buffers and
+fewer bytes cannot remove these directory and publication operations.
+
+The next C3 representation stores one reply and its existing IndexEntry metadata
+in a single file. Two 512-byte CRC-protected headers point to separate current
+and next payload regions. The worker writes the inactive body and alternate header, then commits them
+with one sync. Every reader verifies the body checksum: a header persisted
+ahead of an incomplete body falls back to the untouched active pair. A partial
+body, header or sync leaves that older verified header/body available. Payload checksums, owner/key checks,
+bounded offsets and logical-length readers keep headers and unused capacity out
+of every JSON consumer. A read lease protects a selected cached snapshot while
+the adapter parses it; a writer cannot reuse that region during a read.
+
+There is no library-sized RAM index. Regions grow geometrically and reuse their
+capacity on later refreshes; the storage budget counts physical file sizes.
+This trades additional retained SD capacity for fewer opens, directory walks,
+new-file allocations and renames. Legacy JSON/sidecar replies remain readable
+until a replacement is durable. Pro/X4 keep their existing catalog/rank format.
+No API, setting or reader field changes. Detail snapshots also retain the raw
+updatedAt field used by incremental refresh, without adding another JSON tree.
+
+The standalone record test currently passes 5,499 interrupted write/sync cuts,
+verified fallback, owner isolation, metadata-only updates, region reuse and
+logical bounds. Its 10,020-record replay performs 50,100 writes / 10,020 explicit
+syncs / 20,520,960 bytes in 0.093 host CPU seconds. Firmware integration passes the native fragmented-reserve scenarios, including
+legacy migration and warm region reuse. Full guest timing and cached/write-through
+path verification remain pending.
+The per-reply record format is not a proposed 0.12 port: ProjectionStore already
+owns its projection and commit pointer. Only the bounded IO, transport and
+validation techniques apply there.
+
+### Follow-up C3 subphase measurements
+
+A partial, intentionally stopped diagnostic resumed 217 detail requests from a
+copy of the earlier failed synthetic state. It is not a fresh acceptance run.
+It measured 25.365 guest seconds: HTTP 7.401 s, inclusive HAL 9.181 s, inflate
+0.375 s, filter construction 0.120 s, JSON parse 1.722 s, cache store 10.146 s,
+and post-fetch detail handling 0.033 s. All 217 replies were gzip, none identity.
+Per-reply storage (46.8 ms), HTTP (34.1 ms) and parsing (7.9 ms) dominate; caching
+the filter or changing TLS close behavior would address much smaller terms.
+
+The small identity-copy optimization therefore covers a separate measured-code
+path, not the main detail workload. It retains at most 1,900 bytes only when
+32 KiB free / 16 KiB contiguous plus a 4 KiB overhead reserve remain; otherwise
+the original SD materialization remains. The native firmware test forces both
+the fragmented fallback and an admitted 201-book identity-copy run.
+
+A separate 221-source diagnostic measured 442 physical-free-space checks in
+0.179 guest seconds, ruling these scans out as a primary cost on this image.
+The pinned SdFat maintained-count option still removes repeated full FAT reads:
+1,500 host queries read 95,622 sectors before, zero after. FAT16 and FAT32 counts
+match independently mounted full-scan oracles after allocation, deletion,
+truncation, preallocation and reboot. It changes the volume object by four bytes
+and is defined for every compilation unit/library to preserve ABI consistency.
+
+The queue reader now retains one handle and a 256-byte buffer, plus a bounded
+257-byte row memo for repeated range pages. Appends invalidate the read lease
+before publication. Its real-adapter replay reads 10,020 jobs with one open,
+and 1,000 requests for the same range with one read/open; exact cursor, long-row,
+append and resume checks remain. Fixed pacing drops from 10 ms to one RTOS tick
+per completed request: 17,011 jobs add at most 17.011 s of explicit idle time,
+instead of 170.110 s, while yielding after every reply.
+
+The record codec now needs one explicit commit sync per reply rather than two.
+Its tests cover 5,499 write/sync cuts, including arbitrary persisted sector
+subsets with either header current. The untouched active body/header and payload
+verification are required parts of this protocol; unchecked header-only reads
+must not publish a cached body. The native test converts all generated records
+back to installed legacy JSON/sidecars, opens lists/details with zero HTTP,
+migrates them, refreshes repeatedly without growing reused regions, and again
+opens list/detail cards through the real cached UI path with zero HTTP.
+
+## Real-shape correction and C3 request growth
+
+A read-only extraction from the closed CI1077 emulator image, copied beneath the
+owned run directory, recovered only anonymized structural data. Its 51 stored
+manifest pages total 5,337,480 bytes and contain 10,020 books, 2,725 author names,
+1,482 primary series, and 5,094 books with EPUBs (5,135 EPUB files). EPUB books
+have 5,840 author links and 3,228 primary-series links, spanning 2,660 authors and
+1,422 primary series. No real titles, names, paths, account fields or identifiers
+are included in this report or committed fixtures. The older count-only seed
+(10 authors / 3 series, almost all EPUB) is not a shape-matched acceptance case.
+
+C3's existing `browseQueries` emits 48 order/status variants for a facet with an
+implicit default sort (`core/Mirror.h:49`). At the recovered cardinality, authors
+and primary series alone imply over 200,000 requests even before extra pages,
+other scopes or details. At the diagnostic's 34.1 ms mean detail HTTP time that
+would be over 6,800 seconds of serialized HTTP; this is a workload model, not a
+measured minimum empty-response RTT. File optimizations cannot meet the target
+while preserving that enumeration.
+
+The C3 repair must therefore derive existing views from server ranks, as the
+S3 implementation already does. This changes the backend of shipped controls,
+not their UI or available settings. The source contract is pinned BookOrbit
+`c1dd6b4f1947ff50843a155e12e70f1e7d15f0c7`:
+
+- `server/src/modules/opds/opds-book.service.ts:325-338,344-413` applies ordinary
+  membership predicates before the same ordering; author membership is exact
+  author-name equality. Smart scopes bypass ordinary filters, including format
+  and read status (`:366-369`), so a global EPUB-only dataset is insufficient.
+- The sort tuples, including tie and NULL behavior, are explicit at `:88-113`.
+  Keep server sequences for both directions; never reverse or re-sort locally.
+- Series context can replace primary series fields (`:1561-1575`), and scoped
+  series sorting needs its own server order. Retain both scoped directions.
+- Jump buckets are ranked with the same server tuple (`:1087-1102`), so filtering
+  those rank positions preserves hidden primary-author sort keys and collation.
+
+### Bounded C3 derived store
+
+Use all-format global ranks for seven sorts in both directions, plus the three
+read-state membership queries. Fetch one membership sequence per library,
+collection and SmartScope; fetch both series-context directions per series.
+Author membership comes from the canonical all-format rows, not per-author
+requests. Keep the existing EPUB per-book detail snapshots and dashboard shelves. The
+separate EPUB canonical sequence fixes the detail queue; all-format ranks exist
+for exact SmartScope behavior, not to fetch unsupported-format detail cards.
+This bounds requests by books/pages and series/scopes, rather than multiplying
+every author/series by 48.
+
+A staging generation contains a disk hash table from book ID to a canonical
+ordinal, a fixed locator array, server-order ordinal files, and compact scope
+bitmaps. A sequential immutable snapshot keeps only displayed row fields, with fixed
+locators and per-row checksums. It belongs to the generation, so replaying or
+overwriting a cached network page cannot invalidate the previous catalog. Small
+checksummed overlays retain incremental changes to displayed fields. This is
+not a duplicate rich-book store, and no library-sized RAM vector is required.
+
+Append CRC-protected `(scope hash, ordinal)` edges in bounded page batches.
+Build bitmaps by partitioned streaming with an admitted fixed scratch set;
+overflow spills/merges partial bitmaps rather than dropping memberships. A
+partition checkpoint follows durable outputs. Rank building similarly commits
+one source query at a time. Retry repeats only uncommitted local work; duplicate
+edges are idempotent. The current active generation stays usable throughout.
+Publish the new owner/version/clock/generation pointer only after all ranks,
+locators, bitmaps and checksums are complete. Prefer a later explicit cached
+view refresh over the generation using the cache's monotone use clock.
+
+Offline queries intersect bounded bitmaps while streaming a server rank; only
+the requested rows are decoded. Preserve SmartScope filter semantics, scoped
+series display context, all counts and server jump buckets. Existing installed
+legacy unfinished journals remain resumable through their old walk; an explicit
+new Full refresh selects the new layout. Keep the reading, cancellation,
+progress and memory gates, and budget both active and staging generations.
+
+Acceptance still requires a shape-matched synthetic server run on Pro and X3,
+the real Pro run, and exact-head CI. This section is a design and current work
+record, not evidence that the new C3 backend has passed those gates.
+
+## C3 derived backend implementation checks
+
+The implementation now uses shared all-format server ranks, a separate EPUB
+canonical detail sequence, scoped series ranks in both directions, and checked
+membership masks. Immutable basic rows and locators belong to one of two
+complete generations; only a checked head record publishes the new generation.
+Cached network pages may be replaced without invalidating the previous basic-row
+snapshot. The native firmware passes 383 independent rank/filter/bucket oracles,
+including hidden tie keys, secondary-series membership, named series, later
+windows, and SmartScope ignoring ordinary filters. This replay takes 294 HTTP
+requests and 3.119 host seconds (22-second work/time limit).
+
+A staging interruption after canonical construction leaves the active pointer
+byte-identical and offline list/card reads usable. Resuming the local index
+makes no additional detail requests. All seven existing fragmented-memory,
+one-restart and cancellation scenarios pass, including 2 KiB fragments.
+
+The first shape-matched C3 attempt failed the unchanged progress gate at
+177.287 guest seconds (internal minimum 35,392 B, largest observed block minimum
+62,364 B). Discovery's early sample spent 132.706 of 138.660 guest seconds in
+inclusive HAL work: 6,284 opens, 6,061 writes, and 3,297 syncs. Cache storage
+accounted for 19.485 s and HTTP for 14.548 s; queue bookkeeping dominated.
+The repaired queue batches append publication and replaces per-job marker files
+with a checked disk seen table rebuilt from durable queues on resume. Its real
+adapter regression saves 3,000 discovery jobs with 150 queue opens / 300 syncs,
+and rebuilds the derived seen table with fewer than ten syncs. Detail dedup also
+uses that table, including adversarial IDs sharing the same low bits.
+
+All-format rank cache pages retain only IDs and contextual series names; the
+canonical page retains the complete reader list projection. Memory and SD
+projection paths produce identical compact bytes, and retain root metadata and
+server jump buckets. Ordinary browser/legacy cache keys retain their existing
+row fields. This removes repeated row materialization without changing API
+parameters or server behavior.
+
+The opt-in profile C3 binary is 6,542,064 bytes in its existing 6,553,600-byte
+app partition. The owned catalog units and catalog adapter share the existing
+size/LTO policy; TLS, MicroLink and partition layouts are unchanged. The Pro
+profile build also fits. Subsequent shape-matched timing runs remain in flight;
+these checks do not establish either end-to-end timing target.
+
+The supplied redacted device-1025 log contains no completed matching inventory,
+source or index phases: only three failure/pause markers. An emulator/device
+compute-speed factor cannot be inferred from it. Fixed timeout durations are
+not a substitute for completed matched work.

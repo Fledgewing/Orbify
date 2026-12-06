@@ -82,7 +82,7 @@ bool decodeQuery(const std::string& text, FacetQuery& out);
 // The request a book list makes, after the server's base URL: BookOrbitCatalogClient's
 // booksUrl() builds its URL with this on the X4s, so the host test checks the requests the mirror
 // and the browser really send.
-std::string booksPath(const FacetQuery& query, int page, int size, bool withLetters);
+std::string booksPath(const FacetQuery& query, int page, int size, bool withLetters,bool allFormats=false);
 
 // --- the plan ----------------------------------------------------------------------------------------
 

@@ -5,6 +5,12 @@
 #include <vector>
 #include <cstdio>
 int main(){
+  assert(orbify::identityCopyFits(1000,32768+4096+1000,16384+4096+1000));
+  assert(!orbify::identityCopyFits(1000,32768+4096+999,65536));
+  assert(!orbify::identityCopyFits(1000,65536,16384+4096+999));
+  assert(!orbify::identityCopyFits(1901,65536,65536));
+  assert(!orbify::identityCopyFits(0,65536,65536));
+
  std::vector<uint8_t> memory(512*1024);orbify::SpillReply reply;
  std::string payload(84301,'x'),disk;unsigned calls=0;
  auto write=[&](const uint8_t* p,size_t n){++calls;disk.append(reinterpret_cast<const char*>(p),n);return true;};

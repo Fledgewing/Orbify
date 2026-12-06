@@ -7,8 +7,14 @@ assert "classifyBody" not in source and "char preview[" not in source and "previ
 assert '"Invalid catalog JSON: %s (http=%d, bytes=%u)"' in source
 assert "jsonAllocate(1900)" in source and "wireReply.append" in source
 release=source.index("  wireMemory.reset();")
-filter_build=source.index("  buildFilter(filter);",release)
+filter_build=source.index("buildFilter(filter)",release)
 parse=source.index("deserializeJson(outDoc, reader",filter_build)
 assert release<filter_build<parse
-assert "Identity replies use SD before the loan returns" in source
+copy=source.index("std::memcpy(decodedMemory.get(),responseMemory,responseSize)")
+project=source.index("OrbifyCompression::project",release)
+assert copy<release<project<filter_build<parse
+assert "orbify::identityCopyFits(responseSize" in source
+assert "heap_caps_malloc(responseSize,caps)" in source
+assert 'Storage.openFileForWrite("BookOrbit",TMP_PATH,plain)' in source
+assert "if(!cached.serve||cached.fetch)cacheRead.unlock();" in source
 print("PASS catalog transport: prepaid C3 loan released before JSON, no error payload logging")
