@@ -3,9 +3,11 @@
 #include "CacheReply.h"
 #include "CatalogWindow.h"
 #include "StreamRewrite.h"
+#include "CatalogProjection.h"
 #include "CatalogCache.h"
 #include "TestSupport.h"
 #include <map>
+#include <ctime>
 struct Card {
   std::string bytes;size_t at=0,calls=0;
   int read(void* p,size_t n){++calls;n=std::min(n,bytes.size()-at);std::memcpy(p,bytes.data()+at,n);at+=n;return int(n);}
@@ -69,6 +71,39 @@ int main(){
     Card failed;failed.failWrite=true;source.at=0;
     const auto fault=orbify::rewriteItems(source,failed,&heap,[&](JsonVariant row){return orbify::cache::patchBook(row,42,fields.as<JsonObjectConst>());});
     CHECK(fault.located&&!fault.ok&&source.bytes==before);
+  }
+  {
+    // Full's retained list has the union of all browser fields. Every 10-row
+    // view must equal the original rich response under the same reader filter.
+    std::string compact=pages[1];size_t length=compact.size();
+    CHECK(orbify::projectListInPlace(reinterpret_cast<uint8_t*>(compact.data()),length));compact.resize(length);
+    Card projected{compact};CHECK(compact.size()<pages[1].size()/3);
+    for(unsigned offset=0;offset<100;offset+=10){JsonDocument out(&heap);char scratch[256];
+      CHECK(orbify::readJsonWindow(projected,filter.as<JsonVariantConst>(),offset,10,out,scratch,sizeof(scratch)));
+      for(unsigned n=0;n<10;++n)CHECK(out["items"][n].as<JsonVariantConst>()==expected[1]["items"][offset+n].as<JsonVariantConst>());
+      CHECK(out["buckets"][0]["key"]=="A"&&out["total"]==235&&out["size"]==100);
+    }
+    JsonDocument actual;CHECK(!deserializeJson(actual,projected.bytes));CHECK(actual["nested"]["items"][0]=="also ignored");
+    CHECK(actual["items"][0]["description"].isNull());
+    const auto began=std::clock();size_t replayBytes=0;
+    // 10,100 rich source rows replayed through the real projection, with a
+    // fresh bounded row arena on each visit. This catches raw-body retention
+    // and accidental whole-page DOM work without SD or network variability.
+    for(unsigned page=0;page<101;++page){auto replay=pages[1];size_t size=replay.size();
+      CHECK(orbify::projectListInPlace(reinterpret_cast<uint8_t*>(replay.data()),size));replayBytes+=size;
+    }
+    const double cpu=double(std::clock()-began)/CLOCKS_PER_SEC;
+    CHECK(replayBytes<3*1024*1024&&cpu<10.0);
+    std::printf("C3 projection replay: rows=10100 written=%zu CPU=%.3fs limit=10s\n",replayBytes,cpu);
+    for(const std::string broken:{"{}","{\"items\":[{\"id\":1,}]}","{\"items\":[1]}","{\"items\":[{\"id\":1}"}){
+      auto copy=broken;size_t n=copy.size();CHECK(!orbify::projectListInPlace(reinterpret_cast<uint8_t*>(copy.data()),n));
+    }
+    for(const std::string raw:{R"({"items":[]})",R"({"items":[{}]})",R"( { "items" : [ { "title" : "\"a\\b\u0043", "unused" : {"items":[true,null,1.25e-4]} , "id": 5 } ], "total": 1 } )"}){
+      auto copy=raw;size_t n=copy.size();CHECK(orbify::projectListInPlace(reinterpret_cast<uint8_t*>(copy.data()),n));copy.resize(n);
+      JsonDocument wanted,actual,keep;keep["items"][0]["id"]=true;keep["items"][0]["title"]=true;keep["total"]=true;
+      CHECK(!deserializeJson(wanted,raw,DeserializationOption::Filter(keep)));CHECK(!deserializeJson(actual,copy));
+      CHECK(actual.as<JsonVariantConst>()==wanted.as<JsonVariantConst>());
+    }
   }
   CHECK(heap.live==0&&heap.peak<=11*1024);CHECK(calls<30000);
   std::printf("C3 streamed windows: 235 books, 24 exact windows, allocator peak=%zu SD calls=%llu\n",heap.peak,(unsigned long long)calls);

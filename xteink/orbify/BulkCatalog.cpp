@@ -269,7 +269,7 @@ void noteObserved(const std::string& url,const std::string& g){
 }
 bool inventory(){
 #ifdef BOOKSYNC_REFRESH_PROFILE
-  RefreshProfile::reset();
+  RefreshProfile::calibrate();RefreshProfile::reset();
 #endif
   if(inventoryPrepared.load())return true;
   StorageStep step("catalog storage inventory");uint64_t total=0;

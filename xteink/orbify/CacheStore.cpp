@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "core/DirectorySet.h"
 #include "core/PrivateLog.h"
 #include "CacheStore.h"
 #include "BulkCatalog.h"
@@ -109,6 +110,13 @@ std::string entryPath(const uint32_t hash) {
   return path;
 }
 
+#if !CROSSINK_TAILNET_TLS_PSRAM
+orbify::cache::DirectorySet entryDirectories;
+bool ensureEntryDirectory(uint32_t hash){return entryDirectories.ensure(uint8_t(hash>>24),[&]{
+  const auto path=entryPath(hash);const auto directory=path.substr(0,path.find_last_of('/'));
+  return Storage.mkdir(directory.c_str())||Storage.exists(directory.c_str());
+});}
+#endif
 std::string pathOf(const std::string& url) {
   const size_t scheme = url.find("://");
   const size_t start = url.find('/', scheme == std::string::npos ? 0 : scheme + 3);
@@ -176,7 +184,7 @@ void save() {
 
 void wipe() {
 #if !CROSSINK_TAILNET_TLS_PSRAM
-  ++referenceRevision;usageLedger={};
+  ++referenceRevision;usageLedger={};entryDirectories.reset();
 #endif
   Storage.removeDir(DIR);
   Storage.mkdir(DIR);
@@ -211,7 +219,11 @@ bool saveEntry(const IndexEntry& entry) {
   one.entries.push_back(entry);
   const auto bytes = serializeIndex(one);
   const auto path = metaPath(entry.hash), tmp = path + ".tmp";
+#if !CROSSINK_TAILNET_TLS_PSRAM
+  if(!ensureEntryDirectory(entry.hash))return false;
+#else
   Storage.mkdir(path.substr(0, path.find_last_of('/')).c_str());
+#endif
   if (!writeFile(tmp.c_str(), bytes)) return false;
   const uint64_t before = fileBytes(path);
   const bool ok = replaceFile(tmp, path);
@@ -681,7 +693,11 @@ bool storeReply(const Lookup& l, const std::string& url, const char* tmpPath,con
   }
   const uint32_t oldBytes = e ? e->bytes : 0;
   const Revalidated r = revalidate(200, e != nullptr, e ? e->replyHash : 0, replyHash);
+#if !CROSSINK_TAILNET_TLS_PSRAM
+  if(!ensureEntryDirectory(l.hash)){stopReason=orbify::mirror::Stop::Io;return false;}
+#else
   Storage.mkdir(l.path.substr(0, l.path.find_last_of('/')).c_str());
+#endif
   if (!replaceFile(tmpPath, l.path)) {
     LOG_ERR(TAG, "Couldn't keep the reply for %s", orbify::logging::endpoint(url));
     stopReason = orbify::mirror::Stop::Io;

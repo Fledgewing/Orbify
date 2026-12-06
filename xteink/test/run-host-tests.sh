@@ -229,6 +229,10 @@ orbify_test cache_reply
 "${CXX:-c++}" -std=c++17 -O1 -DCROSSINK_TAILNET_TLS_PSRAM=1 -I"$here/refresh_journal_stubs" -I"$repo/xteink/orbify" \
   "$here/refresh_journal_test.cpp" -o "$out/refresh_journal_s3_test"
 "$out/refresh_journal_s3_test"
+"${CXX:-c++}" -std=c++17 -O2 -DBOOKSYNC_REFRESH_PROFILE -I"$here/refresh_profile_stubs" -I"$repo/xteink/orbify" "$here/refresh_profile_test.cpp" -o "$out/refresh_profile_test"
+"$out/refresh_profile_test"
+python3 "$here/catalog_transport_guard.py" "$up"
+orbify_test directory_set
 orbify_test spill_reply
 orbify_test bulk_projection
 orbify_test page_journal "$core/PageJournal.cpp"

@@ -50,6 +50,14 @@ template<class Input> class JsonArrayStream {
     if(peek()=='e'||peek()=='E'){read();if(peek()=='+'||peek()=='-')read();if(!digit())return false;while(digit())read();}
     return !digit();
   }
+  template<class Visit> bool fields(const Visit& visit){
+    whitespace();if(read()!='{')return false;whitespace();if(peek()=='}'){read();return true;}
+    for(;;){const size_t begin=position();char key[32]{};
+      if(!string(key,sizeof(key)))return false;whitespace();if(read()!=':'||!skip())return false;
+      if(!visit(key,begin,position()))return false;whitespace();const int delimiter=read();
+      if(delimiter=='}')return true;if(delimiter!=',')return false;whitespace();
+    }
+  }
   bool items(){
     whitespace();if(read()!='{')return false;whitespace();if(peek()=='}')return false;
     for(;;){char key[16]{};if(!string(key,sizeof(key)))return false;whitespace();if(read()!=':')return false;whitespace();

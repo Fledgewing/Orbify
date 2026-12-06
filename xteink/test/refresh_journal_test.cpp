@@ -64,12 +64,17 @@ int main(){
     }
     assert(journal.count(2)==10020);assert(Storage.files.size()<20);assert(HalFile::opens<4000);
     assert(journal.appendDetails({1,1,10020}));assert(journal.count(2)==10020);
+    const auto expectedBytes=[] {uint64_t size=0;for(const auto& pair:Storage.files)
+      if(pair.first.find(".q")!=std::string::npos||pair.first.find("/details-")!=std::string::npos)size+=pair.second->size();return size;};
+    const auto opens=HalFile::opens;
+    for(unsigned n=0;n<10020;++n)assert(journal.bytes()==expectedBytes());
+    assert(HalFile::opens==opens); // old accounting reopens all three lanes per job
     // Derived hints may be lost after the queue publication; rebuild exact IDs.
     for(unsigned bucket=0;bucket<16;++bucket)Storage.remove(("/.crosspoint/orbify/walk/details-"+std::to_string(bucket)).c_str());
     OrbifyMirror::RefreshJournal resumed(false);assert(resumed.good()&&resumed.count(2)==10020);
     assert(resumed.contains(2,{Kind::Detail,"1"},1)&&resumed.contains(2,{Kind::Detail,"10020"},1));
     assert(!resumed.contains(2,{Kind::Detail,"10021"},1));
-    assert(resumed.appendDetails({10020,10021,10021}));assert(resumed.count(2)==10021);
+    assert(resumed.appendDetails({10020,10021,10021}));assert(resumed.count(2)==10021);assert(resumed.bytes()==expectedBytes());
   }
   #endif
   std::puts("PASS real SD refresh journal: buffered IO, exact consumed cursors across read-ahead and long rows, resume and dedup");

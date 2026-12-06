@@ -5,9 +5,12 @@
 #include <esp_timer.h>
 #include <Logging.h>
 #include <atomic>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
 namespace RefreshProfile {
 struct Counts {
   uint64_t elapsed=0, network=0, storage=0, requests=0, received=0;
+  uint64_t cpu=0,networkCpu=0;
   uint64_t reads=0, readBytes=0, writes=0, writeBytes=0, opens=0;
 };
 inline Counts counts[7];
@@ -16,9 +19,12 @@ inline HalCounts hal[7];
 struct HalIO {int64_t began=esp_timer_get_time();unsigned p;explicit HalIO(unsigned phase):p(phase){}~HalIO(){hal[p].us+=esp_timer_get_time()-began;}};
 inline std::atomic<unsigned> phase{0};
 inline int64_t at=0;
+inline uint32_t cpuAt=0;
+inline uint32_t cpuNow(){taskYIELD();TaskStatus_t status{};vTaskGetInfo(nullptr,&status,pdFALSE,eInvalid);return uint32_t(status.ulRunTimeCounter);}
+void calibrate();
 inline unsigned ioDepth=0;
-inline void reset(){for(auto& c:counts)c={};for(auto& h:hal){h.us=0;h.reads=0;h.readBytes=0;h.writes=0;h.writeBytes=0;h.opens=0;h.metadata=0;h.syncs=0;}phase=0;at=esp_timer_get_time();}
-inline void select(unsigned next){const auto now=esp_timer_get_time();counts[phase].elapsed+=now-at;at=now;phase=next;}
+inline void reset(){for(auto& c:counts)c={};for(auto& h:hal){h.us=0;h.reads=0;h.readBytes=0;h.writes=0;h.writeBytes=0;h.opens=0;h.metadata=0;h.syncs=0;}phase=0;at=esp_timer_get_time();cpuAt=cpuNow();}
+inline void select(unsigned next){const auto now=esp_timer_get_time();const auto cpu=cpuNow();counts[phase].elapsed+=now-at;counts[phase].cpu+=uint32_t(cpu-cpuAt);cpuAt=cpu;at=now;phase=next;}
 struct IO {
   int64_t began=esp_timer_get_time();unsigned p=phase;bool outer=(ioDepth++==0);
   ~IO(){--ioDepth;if(outer)counts[p].storage+=esp_timer_get_time()-began;}
@@ -28,6 +34,7 @@ inline void report(){
   for(unsigned i=0;i<7;++i){const auto& c=counts[i];
     LOG_INF("ORB","RPROF phase=%u us=%llu netUs=%llu sdUs=%llu requests=%llu received=%llu reads=%llu readBytes=%llu writes=%llu writeBytes=%llu opens=%llu",i,
       c.elapsed,c.network,c.storage,c.requests,c.received,c.reads,c.readBytes,c.writes,c.writeBytes,c.opens);
+    LOG_INF("ORB","RCPU phase=%u us=%llu netCpuUs=%llu",i,c.cpu,c.networkCpu);
     const auto& h=hal[i];
     LOG_INF("ORB","RHAL phase=%u us=%llu reads=%llu readBytes=%llu writes=%llu writeBytes=%llu opens=%llu metadata=%llu syncs=%llu",i,
       h.us.load(),h.reads.load(),h.readBytes.load(),h.writes.load(),h.writeBytes.load(),h.opens.load(),h.metadata.load(),h.syncs.load());

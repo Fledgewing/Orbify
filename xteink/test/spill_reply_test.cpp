@@ -21,5 +21,16 @@ int main(){
  assert(!reply.append(reinterpret_cast<const uint8_t*>("c"),1,[](const uint8_t*,size_t){return false;}));
  reply.reset(memory.data(),memory.size());assert(reply.inMemory()&&reply.size()==0);
  assert(reply.append(nullptr,0,write));
+ // The C3 loan uses one prepaid chunk, including exact-boundary and
+ // overflowing transfers fragmented differently by the HTTP transport.
+ for(size_t size:{size_t(0),size_t(1),size_t(1899),size_t(1900),size_t(1901),size_t(6201)}){
+  payload.assign(size,'c');for(size_t chunk:{size_t(1),size_t(256),size_t(2048)}){
+   disk.clear();calls=0;reply.reset(memory.data(),1900);
+   for(size_t at=0;at<size;at+=chunk)assert(reply.append(reinterpret_cast<const uint8_t*>(payload.data()+at),std::min(chunk,size-at),write));
+   assert(reply.inMemory()==(size<=1900));
+   if(size<=1900){assert(calls==0&&disk.empty()&&reply.size()==size);assert(!size||!std::memcmp(memory.data(),payload.data(),size));}
+   else assert(disk==payload);
+  }
+ }
  puts("bounded reply: 84301-byte response, zero SD writes; oversized spill exact; failed spill aborts; reset and empty chunks pass");
 }

@@ -39,6 +39,9 @@ class RefreshJournal final : public orbify::mirror::Journal {
       int page,last;
       HalFile probe = Storage.open(path(lane).c_str());
       const size_t length = probe ? probe.fileSize() : 0;
+#if !CROSSINK_TAILNET_TLS_PSRAM
+      laneBytes[lane]=length;
+#endif
       probe.close();
       while (offset < length && readRow(lane, offset, step, page,last,next)) {
         if (cancelled && cancelled()) {
@@ -78,6 +81,9 @@ class RefreshJournal final : public orbify::mirror::Journal {
     if (!file || file.write(row.data(), row.size()) != row.size() || !file.sync()) return ok = false;
     file.close();
     ++counts[lane];
+#if !CROSSINK_TAILNET_TLS_PSRAM
+    laneBytes[lane]+=row.size();
+#endif
     mark(lane, step, page);
     return ok;
   }
@@ -106,11 +112,13 @@ class RefreshJournal final : public orbify::mirror::Journal {
     if(fresh.empty())return true;
     HalFile file=Storage.open(path(2).c_str(),O_WRONLY|O_CREAT|O_APPEND);if(!file)return ok=false;
     uint8_t buffer[512];orbify::bulk::BufferedSink<HalFile> output(file,buffer,sizeof(buffer));
+    size_t addedBytes=0;
     for(auto id:fresh){char row[32];const int size=snprintf(row,sizeof(row),"3\t1\t%lld\n",static_cast<long long>(id));
       if(size<=0||size>=int(sizeof(row))||output.write(reinterpret_cast<const uint8_t*>(row),size)!=size_t(size))return ok=false;
+      addedBytes+=size_t(size);
     }
     if(!output.flush()||!file.sync())return ok=false;
-    file.close();counts[2]+=fresh.size();
+    file.close();counts[2]+=fresh.size();laneBytes[2]+=addedBytes;
     if(!indexDetails(fresh))return ok=false;return true;
   }
   bool appendRange(unsigned lane,const orbify::mirror::Step& step,int first,int last)override{
@@ -127,7 +135,7 @@ class RefreshJournal final : public orbify::mirror::Journal {
     const auto row=std::to_string(unsigned(step.kind))+"\t"+std::to_string(first)+"\t"+step.arg+"\t"+std::to_string(last)+"\n";
     HalFile file=Storage.open(path(lane).c_str(),O_WRONLY|O_CREAT|O_APPEND);
     if(!file||file.write(row.data(),row.size())!=row.size()||!file.sync())return ok=false;
-    file.close();counts[lane]+=size_t(last-first)+1;markRange(lane,step,first,last);return ok;
+    file.close();laneBytes[lane]+=row.size();counts[lane]+=size_t(last-first)+1;markRange(lane,step,first,last);return ok;
   }
   bool readRange(unsigned lane,size_t offset,orbify::mirror::Step& step,int& page,int& last,size_t& next)override{
     return readRow(lane,offset,step,page,last,next);
@@ -181,13 +189,11 @@ class RefreshJournal final : public orbify::mirror::Journal {
   bool good() const override { return ok; }
   bool wasInterrupted() const { return interrupted; }
   uint64_t bytes() const {
-    uint64_t bytes = 0;
-    for (unsigned lane = 0; lane < 3; ++lane) {
-      HalFile file = Storage.open(path(lane).c_str());
-      if (file) bytes += file.fileSize64();
-    }
 #if !CROSSINK_TAILNET_TLS_PSRAM
-    bytes+=detailBytes;
+    const uint64_t bytes=laneBytes[0]+laneBytes[1]+laneBytes[2]+detailBytes;
+#else
+    uint64_t bytes=0;
+    for(unsigned lane=0;lane<3;++lane){HalFile file=Storage.open(path(lane).c_str());if(file)bytes+=file.fileSize64();}
 #endif
     return bytes;
   }
@@ -259,7 +265,7 @@ class RefreshJournal final : public orbify::mirror::Journal {
   bool ok = true, interrupted = false;
   size_t counts[3]{};
 #if !CROSSINK_TAILNET_TLS_PSRAM
-  uint64_t detailBytes=0;
+  uint64_t detailBytes=0,laneBytes[3]{};
 #endif
   std::string path(unsigned lane) const { return std::string(DIR) + "/" + std::to_string(lane) + ".q"; }
   std::string marker(unsigned lane, const orbify::mirror::Step& step, int page) const {

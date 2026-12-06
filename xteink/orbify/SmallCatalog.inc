@@ -114,7 +114,7 @@ bool step(const Step& current, int pageNumber, RefreshPlan& plan) {
 }
 bool refresh(bool fresh,bool (*cancelled)(),const std::function<void(unsigned)>& progress,bool) {
 #ifdef BOOKSYNC_REFRESH_PROFILE
-  RefreshProfile::reset();RefreshProfile::select(1);
+  RefreshProfile::calibrate();RefreshProfile::reset();RefreshProfile::select(1);
   struct ReportOnExit {~ReportOnExit(){RefreshProfile::report();}} reportOnExit;
   uint32_t profileAt=millis();
 #endif

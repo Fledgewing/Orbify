@@ -195,6 +195,35 @@ batched cursors address that remaining local work; a fresh run is pending. Its
 earlier telemetry covered transfer/inflate IO only, so C3 zeros must not be
 interpreted as no cache/queue SD work.
 
+The rebased C3 run (direct progress scaling and external-inventory revision
+cache) reached 42% at 999.502 guest seconds. Its source phase had made 3,276
+requests, received 6,110,048 bytes and written 105,305,082 bytes through the
+transfer/inflate instrumentation. This is a new measured bottleneck: saving
+expanded response bodies dominates their compressed wire size. This candidate
+continues running; it is not a passing 30-minute result.
+
+The next candidate admits a contiguous, verified gzip output only when the
+32,768-byte free reserve and 16,384-byte free block can coexist with both the
+output and inflater state. The output replaces the circular dictionary; it
+is not allocated beside another 32 KiB dictionary. Allocation denial and replies
+over 48 KiB keep the existing bounded SD path. TLS is already closed, and JSON
+pools are prepaid. This avoids writing expanded temporary bodies and reading
+them again just to parse them.
+
+For this admitted C3 path, cached book lists retain the union of the list
+reader's fields (ID, title, authors, series name and added date), with top-level
+pagination and letter buckets preserved verbatim. Rows are stripped in place by the bounded JSON scanner, preserving the
+retained raw tokens, before the first filtered parse. No second DOM is built. Detail replies retain exactly the existing detail reader filter,
+including card and file/download context. Other catalog endpoints retain their
+complete response. Cached files remain plain JSON and use the same synced
+replacement protocol. The regression compares every 10-row view with the rich
+source and preserves the original source on output failure. A host replay of
+10,100 rich rows writes 2,044,240 bytes in 0.025 CPU seconds; its byte and CPU
+ceilings guard against retaining the rich source or rebuilding whole-page DOMs.
+The gzip suite now runs the same valid/corrupt/truncated/cancelled fixtures
+through both circular and contiguous output, including an undersized output.
+Firmware timing and memory proof for this candidate are pending.
+
 ### Transfer and write lower-bound model
 
 The baseline manifest delivered 4.87 MB in 18.70 seconds of HTTP time,
@@ -207,8 +236,14 @@ unavoidable final output adds approximately **39 seconds**. Their sum is a
 that model. It is not a measured link saturation or SD sector benchmark: request
 bytes, RTT, TCP/TLS work, FAT metadata and staging writes raise the attainable
 floor. The model excludes those terms explicitly rather than inventing a
-physical throughput measurement. A pure network-wait/task-CPU split and a
-hardware-calibrated physical floor remain unmeasured.
+physical throughput measurement. The current baseline has no guest task-CPU
+split. The next instrumented candidate adds the pinned FreeRTOS task runtime
+counter (microseconds from ESP timer), with no stack walk, plus separate HTTP
+CPU time. HTTP elapsed minus worker HTTP CPU also includes time scheduled in
+other tasks; it is not a packet-level network latency measurement. A dedicated
+4 MiB sequential read/write probe runs only when a disposable emulator SD copy
+contains `/.crosspoint/profile-sd.request`; normal refreshes do not write probe
+data. Its numeric-only `RCAL` output will calibrate the SD part of the model.
 
 A subsequent C3 candidate reached the same 36% at **296.131 seconds**, versus
 790.822 seconds before grouped queue/cursor/usage writes. It failed the unchanged
@@ -268,3 +303,28 @@ are changed here.
    malformed/truncated gzip and cancellation must retain the previous valid
    projection. Repeat Pro/X3 guest-time, IO and memory measurements with 0.12's
    actual record sizes and matched server responses before setting its budget.
+
+The first retained-output C3 candidate failed the unchanged 60-second progress
+gate at 478.973 guest seconds (902.608 host), with internal minima
+36,236 B free and 41,968 B largest block. Reduced byte volume alone did not
+suffice. The next candidate loans one prepaid 1,900-byte JSON arena during
+HTTP, spills overflow exactly once to SD, and releases the loan before building
+the JSON filter. Identity responses materialize before release; gzip output
+owns a separate admitted buffer. Cached output uses the existing prepaid 2 KiB
+transfer buffer for sequential writes. The bounded spill regression now covers
+1/1,899/1,900/1,901/6,201-byte replies across three transport fragment sizes;
+fragmented native C3 normal/restart/cancel tests pass. Guest timing is pending.
+
+Catalog error diagnostics now report parser error, HTTP status and byte count,
+without response previews. The source guard rejects payload-preview logging and
+checks loan release before filter construction. Task telemetry regression checks
+CPU versus elapsed time, nested SD scopes, reset and counter rollover.
+
+The C3 accounting loop also reopened all three authoritative queue files after
+every completed job. Their committed byte lengths are now read once at startup
+and updated only after a successful append/sync. The 10,020-visit regression
+checks exact physical queue/bucket sizes, zero accounting opens, and resume.
+The cache's 256 owned hash directories use a 32-byte successful-creation set,
+reset on account/cache wipe; failed creation is retried. The regression bounds
+10,020 directory visits to 256 creates and exercises failure/reset. This avoids
+repeated directory creation probes for both payloads and metadata.

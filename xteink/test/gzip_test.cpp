@@ -18,6 +18,12 @@ int main(int argc,char** argv){
   auto write=[&](const uint8_t* p,size_t n){++writes;output.append(reinterpret_cast<const char*>(p),n);return true;};
   const bool ok=orbify::gzip::decode(input.size(),*scratch,read,write,[&]{return cancel;});
   assert(ok==valid);if(valid){assert(output==expected);assert(reads<=8+input.size()/2048);assert(writes<=2+expected.size()/32768);}
+  auto state=std::make_unique<orbify::gzip::State>();
+  auto memory=std::make_unique<uint8_t[]>(std::max<size_t>(1,expected.size()));
+  const bool inMemory=orbify::gzip::decodeMemory(input.size(),*state,memory.get(),expected.size(),read,[]{return false;});
+  assert(inMemory==valid);if(valid)assert(std::memcmp(memory.get(),expected.data(),expected.size())==0);
+  if(valid&&expected.size()>1)assert(!orbify::gzip::decodeMemory(input.size(),*state,memory.get(),expected.size()-1,read,[]{return false;}));
+  assert(!orbify::gzip::decodeMemory(input.size(),*state,memory.get(),expected.size(),read,[]{return true;}));
   cancel=true;assert(!orbify::gzip::decode(input.size(),*scratch,read,write,[&]{return cancel;}));
   assert(!orbify::gzip::decode(input.size(),*scratch,[](size_t,void*,size_t){return false;},write,[]{return false;}));
   assert(!orbify::gzip::decode(input.size(),*scratch,read,[](const uint8_t*,size_t){return false;},[]{return false;}));
