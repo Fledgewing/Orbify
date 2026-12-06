@@ -39,7 +39,7 @@ void PageJournal::prune(std::string_view prefix) {
 void PageJournal::reset() {
   std::lock_guard<std::recursive_mutex> guard(mutex);
   abortBatch();
-  table.clear();readSegment=UINT32_MAX;
+  table.clear();readSegment=readCandidate=UINT32_MAX;
   head = epoch = flatSegments = 0;
   loaded = false;bypass=-1;disabled.store(false);
   ++revision;
@@ -60,7 +60,7 @@ bool PageJournal::finishStage(){
 bool PageJournal::repairQuarantine(){
  std::lock_guard<std::recursive_mutex> guard(mutex);const auto level=quarantineLevel();if(!level)return true;
  if(level==2){
-  readSegment=UINT32_MAX;
+  readSegment=readCandidate=UINT32_MAX;
   // Remove the suspect head before epochs, keeping the bypass durable until
   // a new logical tombstone also hides any legacy physical catalog.
   for(const char* p:{"page-journal/head","page-journal/head.bak","page-journal/head.tmp","page-journal/a/","page-journal/b/"})if(!disk.erase(p))return false;
@@ -208,10 +208,14 @@ bool PageJournal::range(const Entry &e, void *out, size_t offset, size_t n) {
   // Committed segments are immutable. One external 64 KiB window amortizes
   // SD seek/driver calls for adjacent values, including JSON records.
   if(n<=32*1024) {
+    const bool sequential=readCandidate==e.segment&&at>=readEnd&&at-readEnd<=4096;
+    readCandidate=e.segment;readEnd=at+n;
     if(readSegment==e.segment&&readEpoch==epoch&&at>=readOffset&&
        at+n<=size_t(readOffset)+readAhead.size()) {
       memcpy(out,readAhead.data()+at-readOffset,n);return true;
     }
+    // Random book/state lookups must not amplify a small read into 64 KiB.
+    if(!sequential)return disk.readRange(segment(e.segment,epoch),out,at,n);
     if(readAhead.capacity()>=64*1024||disk.room(128*1024)) {
       if(!readAhead.tryReserve(64*1024))return disk.readRange(segment(e.segment,epoch),out,at,n);
       const auto path=segment(e.segment,epoch);const auto base=(at/(32*1024))*(32*1024);
@@ -461,7 +465,7 @@ bool PageJournal::consolidate(const std::function<bool()>& cancel,const std::fun
     ++count;++source;guard.unlock();progress(positions.size(),total);
   }
   if(!flush()||!publishHead(number,newEpoch))return false;
-  for(size_t i=0;i<order.size();++i)order[i]->second=positions[i];head=number;const auto oldEpoch=epoch;epoch=newEpoch;flatSegments=0;readSegment=UINT32_MAX;++revision;
+  for(size_t i=0;i<order.size();++i)order[i]->second=positions[i];head=number;const auto oldEpoch=epoch;epoch=newEpoch;flatSegments=0;readSegment=readCandidate=UINT32_MAX;++revision;
   return disk.erase(oldEpoch?"page-journal/b/":"page-journal/a/");
 }
 bool PageJournal::readJson(const std::string &p, JsonDocument &out) {

@@ -8,8 +8,9 @@ struct Disk : orbify::bulk::Files {
   std::map<std::string, std::string> data;
   bool fail = false, refuseBatch = false;
   uintptr_t owner = 1;
-  size_t writes = 0, opens=0;std::string opened;
+  size_t writes = 0, opens=0,readBytes=0;std::string opened;
   bool readRange(const std::string& p,void* out,size_t offset,size_t n)override {
+    readBytes+=n;
     if(opened!=p){opened=p;++opens;}
     return Files::readRange(p,out,offset,n);
   }
@@ -43,6 +44,16 @@ struct Disk : orbify::bulk::Files {
 };
 int main() {
   {
+    Disk disk;orbify::bulk::PageJournal journal(disk,nullptr);std::string value;
+    CHECK(journal.beginBatch());CHECK(journal.write("random/a",std::string(512,'a')));
+    CHECK(journal.write("random/padding",std::string(100*1024,'p')));
+    CHECK(journal.write("random/b",std::string(512,'b')));CHECK(journal.endBatch());
+    disk.readBytes=0;
+    for(unsigned n=0;n<256;++n){const char c=n%2?'b':'a';CHECK(journal.read(std::string("random/")+c,value)&&value==std::string(512,c));}
+    std::printf("journal scattered reads: physical=%zu returned=%u\n",disk.readBytes,256*512);
+    CHECK(disk.readBytes<=4*256*512); // Small scattered reads must not fetch a window each time.
+  }
+  {
     struct ReadDisk : Disk {
       unsigned calls=0;bool refuse=false;
       bool readRange(const std::string& p,void* out,size_t at,size_t n)override{
@@ -54,11 +65,11 @@ int main() {
     for(const char* key:{"a","b","c"})CHECK(journal.write(key,std::string(30000,*key)));
     CHECK(journal.endBatch());disk.calls=0;
     for(const char* key:{"a","b","c"})CHECK(journal.read(key,value)&&value==std::string(30000,*key));
-    CHECK(disk.calls==2); // adjacent values share a read; the third crosses the window
+    CHECK(disk.calls<=3); // first small read, then adjacent windows across the boundary
     {
       orbify::bulk::PageJournal reopened(disk,nullptr);disk.calls=0;
       CHECK(reopened.read("b",value)&&value==std::string(30000,'b'));
-      CHECK(disk.calls==1); // reconstruct headers/keys and read the value from one window
+      CHECK(disk.calls<=2); // first header plus one window reconstructs keys and returns the value
     }
     CHECK(journal.readOrder("a")<journal.readOrder("c"));
     CHECK(journal.readOrder("absent")==UINT64_MAX);
