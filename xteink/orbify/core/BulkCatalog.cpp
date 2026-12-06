@@ -99,6 +99,27 @@ SeriesKey seriesKey(int64_t id,JsonVariantConst row,size_t title) {
 }
 }
 namespace {struct Batch {Files& fs;bool ready,done=false;Batch(Files& f):fs(f),ready(f.beginBatch()){}~Batch(){if(!done)fs.abortBatch();}bool commit(){done=fs.endBatch();return done;}};}
+namespace {
+// Index arrays and name markers are small logical records. Publishing each separately made
+// thousands of physical FAT transactions, even with bounded directories.
+struct IndexBatch {
+  Files& fs;bool active=false;size_t bytes=0,records=0;
+  explicit IndexBatch(Files& f):fs(f){}
+  ~IndexBatch(){if(active)fs.abortBatch();}
+  bool flush(){
+    if(!active)return true;
+    const bool ok=fs.endBatch();if(!ok)fs.abortBatch();
+    active=false;bytes=records=0;return ok;
+  }
+  bool add(size_t n){
+    constexpr size_t limit=256*1024;
+    if(active&&(records>=64||bytes>=limit||n>limit-bytes)&&!flush())return false;
+    if(!active){if(!fs.beginBatch())return false;active=true;}
+    bytes+=n;++records;return true;
+  }
+};
+}
+
 Catalog::Catalog(Files& files, ArduinoJson::Allocator* a):fs(files),arena(a?a:&defaultArena),ids(IndexAllocator<int64_t>(a?a:&defaultArena)),
  manifestIndex(IndexAllocator<ManifestEntry>(a?a:&defaultArena)),previousIndex(IndexAllocator<ManifestEntry>(a?a:&defaultArena)),hydratedIds(IndexAllocator<int64_t>(a?a:&defaultArena)),hydrated(IndexAllocator<uint8_t>(a?a:&defaultArena)),manifestReadCache(IndexAllocator<uint8_t>(a?a:&defaultArena)),collected(IndexLess(),IndexAllocator<std::pair<const MemberKey,Ids>>(a?a:&defaultArena)) {}
 std::string Catalog::root(const std::string& gen) const {return "bulk/"+(gen.empty()?generation:gen)+"/";}
@@ -608,6 +629,7 @@ bool Catalog::secondary() {
   return true;
 }
 bool Catalog::seriesNames() {
+  IndexBatch writes(fs);
   for(size_t n=0;;++n) {
     tick(89+std::min<uint64_t>(4,n*5/std::max<uint64_t>(1,seriesCount)));
     const auto entryPath=sectionRowPath("series",n);
@@ -626,6 +648,8 @@ bool Catalog::seriesNames() {
     std::sort(expected.begin(),expected.end());expected.erase(std::unique(expected.begin(),expected.end()),expected.end());
     Ids selected=expected;bool contextual=series.size()!=1;
     if(series.size()!=1) {
+      // Network pages and context copying own their own batches.
+      if(!writes.flush())return false;
       Ids oldSeries{IndexAllocator<int64_t>(arena)},oldNames{IndexAllocator<int64_t>(arena)};
       bool reuse=!previous.empty()&&fs.exists(keyPath("named",name,previous))&&
         readIds(keyPath("members","series-name-ids:"+name,previous),oldSeries)&&oldSeries==series&&
@@ -656,19 +680,23 @@ bool Catalog::seriesNames() {
         JsonDocument context(arena);
         if(!load(keyPath("secondary",idKey)+"/"+leaf(id),context))continue;
         contextual=true;
-        if(!save(keyPath("secondary",key)+"/"+leaf(id),context.as<JsonVariantConst>()))return false;
+        const auto path=keyPath("secondary",key)+"/"+leaf(id);
+        if(!writes.add(64+path.size()+measureJson(context))||!save(path,context.as<JsonVariantConst>()))return false;
       }
     }
     Ids primary{IndexAllocator<int64_t>(arena)};
     const auto membership=keyPath("members",key);
-    if(fs.exists(membership)&&!readIds(membership,primary))return false;
+    const bool known=fs.exists(membership);
+    if(known&&!readIds(membership,primary))return false;
     if(contextual||primary!=selected) {
-      if(!fs.write(keyPath("reindex",key),"1"))return false;
+      const auto path=keyPath("reindex",key);
+      if(!writes.add(65+path.size())||!fs.write(path,"1"))return false;
       seriesIndexWork+=selected.size()*series.size();
     }
-    if(!writeIds(membership,selected)||!fs.write(marker,"1"))return false;
+    if((!known||primary!=selected)&&(!writes.add(64+membership.size()+selected.size()*8)||!writeIds(membership,selected)))return false;
+    if(!writes.add(65+marker.size())||!fs.write(marker,"1"))return false;
   }
-  return true;
+  return writes.flush();
 }
 bool Catalog::refresh(const std::string& owner,const Fetch& transport,const std::function<bool()>& cancel,
                       const std::function<void(unsigned)>& notify,bool fresh,bool manual) {
@@ -709,6 +737,12 @@ bool Catalog::refresh(const std::string& owner,const Fetch& transport,const std:
   return ok;
 }
 bool Catalog::indexes(unsigned base,unsigned span,bool seriesOnly) {
+  IndexBatch writes(fs);
+  auto rank=[&](const std::string& path,const Ids& values){
+    if(cancelled()){error="cancelled";return false;}
+    // Header/key allowance bounds the journal payload below its 512 KiB cap.
+    return writes.add(64+path.size()+values.size()*sizeof(int64_t))&&writeIds(path,values);
+  };
   uint64_t work=0,total=std::max<uint64_t>(1,(seriesOnly?seriesCount:sectionRowTotal)+seriesIndexWork);
   stats.phase=Stats::Index;stats.stepDone=0;stats.stepTotal=total;
   auto advance=[&]{stats.stepDone=++work;tick(base+std::min<uint64_t>(span-1,work*span/total));};
@@ -764,14 +798,14 @@ bool Catalog::indexes(unsigned base,unsigned span,bool seriesOnly) {
           // Sort pointers, never the nontrivial strings held by SeriesKey.
           std::qsort(order.data(),order.size(),sizeof(const SeriesKey*),std::strcmp(dir,"desc")==0?+desc:+asc);
           set.clear();for(const auto* item:order)set.push_back(item->id);
-          if(!writeIds(root()+"series-ranks/"+encode(key)+":"+dir,set))return false;
+          if(!rank(root()+"series-ranks/"+encode(key)+":"+dir,set))return false;
         }
       }
     }
     if(seriesOnly)continue;
-    if(!writeIds(root()+"section-ranks/"+section+":name_asc",positions))return false;
+    if(!rank(root()+"section-ranks/"+section+":name_asc",positions))return false;
     if(std::strcmp(section,"authors")!=0&&std::strcmp(section,"series")!=0) {
-      std::reverse(positions.begin(),positions.end());if(!writeIds(root()+"section-ranks/"+section+":name_desc",positions))return false;
+      std::reverse(positions.begin(),positions.end());if(!rank(root()+"section-ranks/"+section+":name_desc",positions))return false;
     }
     for(const char* field:{"count","readingCount","finishedCount","unreadCount"}) {
       struct Key {int64_t pos,count;};IndexVector<Key> keys{IndexAllocator<Key>(arena)};
@@ -793,11 +827,11 @@ bool Catalog::indexes(unsigned base,unsigned span,bool seriesOnly) {
         std::qsort(keys.data(),keys.size(),sizeof(Key),std::strcmp(dir,"desc")==0?+desc:+asc);
         Ids order{IndexAllocator<int64_t>(arena)};for(const auto& k:keys)order.push_back(k.pos);
         std::string name=std::strcmp(field,"count")==0?"count":std::strcmp(field,"readingCount")==0?"reading":std::strcmp(field,"finishedCount")==0?"finished":"unread";
-        if(!writeIds(root()+"section-ranks/"+section+":"+name+"_"+dir,order))return false;
+        if(!rank(root()+"section-ranks/"+section+":"+name+"_"+dir,order))return false;
       }
     }
   }
-  return true;
+  return writes.flush();
 }
 bool Catalog::recognizes(const std::string& requested) {
   const auto start=requested.find(BASE);if(start==std::string::npos)return false;
