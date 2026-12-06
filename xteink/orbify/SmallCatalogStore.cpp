@@ -226,12 +226,15 @@ bool ranks(OrbifyMirror::RefreshJournal& journal,const std::function<void(unsign
   // Keep another 8 KiB for query masks, wrappers and metadata. Denial of this
   // optional cache must not turn a correct disk lookup into a memory failure.
   if(denseBytes&&dense.reserve(denseBytes,false,8192)&&!index.loadDense(reinterpret_cast<uint16_t*>(dense.data.get()),denseBytes,firstDense))return false;
-  const size_t count=journal.length(0);
+  const size_t count=journal.length(0);Scratch totalsMemory;RankTotals totals;
+  progress(80); // Disk index/cache planning has completed.
   if(!stage.rankTotal){
     // Older staging checkpoints had no work counter. Replay local ranks from
     // cached sources; network checkpoints and the active generation stay put.
     stage.cursor=0;stage.rankDone=0;
-    size_t at=0;orbify::mirror::Step source;int page,last;size_t next;
+    const auto records=journal.count(0);
+    if(records&&records<=4096&&totalsMemory.reserve(records*sizeof(uint32_t),false,8192))totals.reset(reinterpret_cast<uint32_t*>(totalsMemory.data.get()),records);
+    size_t at=0,scanned=0;orbify::mirror::Step source;int page,last;size_t next;
     while(at<count){
       if(stop()||!journal.readRange(0,at,source,page,last,next))return false;
       if(source.kind==orbify::mirror::Kind::Books&&page==1){
@@ -239,21 +242,22 @@ bool ranks(OrbifyMirror::RefreshJournal& journal,const std::function<void(unsign
         if(all&&query.shelf.empty()){
           JsonDocument meta;if(!metadata(query,true,1,meta))return false;const int total=meta["total"]|-1;
           if(total<0||total>int(stage.rows))return false;stage.rankTotal+=rankUnits(uint64_t(total));
+          totals.remember(scanned,uint32_t(total),!meta["buckets"].isNull());
         }
       }
-      at=next;delay(1);
+      ++scanned;at=next;progress(rankPreflightPercent(scanned,records));delay(1);
     }
     if(!journal.good()||!checkpoint())return false;
   }
   if(stage.rankDone>stage.rankTotal)return false;
-  progress(80);
+  progress(83);
   auto advanced=[&](uint64_t units){stage.rankDone+=units;
     if(stage.rankDone>stage.rankTotal)return false;
     progress(rankPercent(stage.rankDone,stage.rankTotal));return true;};
-  size_t visited=0,offset=stage.cursor;
+  size_t visited=0,offset=stage.cursor,queryIndex=0;uint64_t checkpointWork=stage.rankDone;
   orbify::mirror::Step item;int page,last;size_t next;
   while(offset<count){
-    if(!journal.readRange(0,offset,item,page,last,next))return false;
+    if(!journal.readRange(0,offset,item,page,last,next))return false;const auto cacheIndex=queryIndex++;
     if(item.kind!=orbify::mirror::Kind::Books){offset=next;continue;}
     if(stop())return false;orbify::mirror::FacetQuery query;bool all;
     if(!decodeSource(item.arg,query,all))return false;
@@ -261,7 +265,9 @@ bool ranks(OrbifyMirror::RefreshJournal& journal,const std::function<void(unsign
       const auto scope=scopeKey(query);const bool series=!query.seriesId.empty()||!query.series.empty();
       const bool ranked=(!scoped(query)&&query.readStatus.empty())||series;
       const uint64_t rankId=series?seriesRankKey(scope,order(query)):rankKey(query.sort.empty()?"recently_added":query.sort,order(query));
-      JsonDocument meta;if(!metadata(query,true,1,meta))return false;
+      JsonDocument meta;uint32_t cachedTotal=0;
+      if(totals.get(cacheIndex,cachedTotal))meta["total"]=cachedTotal;
+      else if(!metadata(query,true,1,meta))return false;
       const int total=meta["total"]|-1;if(total<0||total>int(stage.rows))return false;const int pages=std::max(1,(total+99)/100);
       const size_t bitmapBytes=(stage.rows+7)/8;Scratch bits;if(scope&&!bits.reserve(std::max<size_t>(1,bitmapBytes)))return false;
       if(scope)std::memset(bits.data.get(),0,bitmapBytes);
@@ -299,9 +305,10 @@ bool ranks(OrbifyMirror::RefreshJournal& journal,const std::function<void(unsign
       }
     }
     if(page==1&&all&&query.shelf.empty()&&!advanced(rankUnits(0)))return false;
-    offset=next;stage.cursor=offset;if(++visited%16==0&&!checkpoint())return false;delay(1);
+    offset=next;stage.cursor=offset;
+    if(++visited%16==0||stage.rankDone-checkpointWork>=rankUnits(1000)){if(!checkpoint())return false;checkpointWork=stage.rankDone;}delay(1);
   }
-  if(!journal.good()||stage.rankDone!=stage.rankTotal)return false;stage.phase=3;stage.part=0;if(!checkpoint())return false;progress(90);return true;
+  if(!journal.good()||stage.rankDone!=stage.rankTotal)return false;stage.phase=3;stage.part=0;if(!checkpoint())return false;progress(93);return true;
 }
 bool members(const std::function<void(unsigned)>& progress){
   const size_t bytes=std::max<size_t>(1,(stage.rows+7)/8);Scratch memory;
@@ -319,7 +326,7 @@ bool members(const std::function<void(unsigned)>& progress){
           for(size_t n=0;n<length;++n)previous[n]|=bits[n];return blob(name,scope,previous,bytes);
         },[]{return stop();});if(!ok)return false;
     }
-    stage.part=part+1;if(!checkpoint())return false;progress(90+stage.part*7/stage.parts);delay(1);
+    stage.part=part+1;if(!checkpoint())return false;progress(93+stage.part*4/stage.parts);delay(1);
   }
   stage.phase=4;return checkpoint();
 }

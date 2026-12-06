@@ -183,7 +183,7 @@ libraries, preserving ABI). FAT16/FAT32 tests compare allocation/deletion/
 truncation/reboot with independently scanned oracles: 1,500 queries go from
 95,622 sector reads to zero.
 
-The normal corrected images are 6,508,064 B (X3) and 6,491,968 B (Pro), below
+The normal corrected images are 6,508,432 B (X3) and 6,491,968 B (Pro), below
 the unchanged 6,520,832 B flash gate. Size/LTO policy covers owned catalog
 units and existing catalog activities; TLS, MicroLink and partition layouts
 are unchanged. CI builds all three reader targets.
@@ -198,9 +198,14 @@ for the large global ranks at the beginning of that phase.
 
 Local rank progress now counts actual mapped rows and completed query commits,
 with persisted counters at the existing query checkpoints. A metadata preflight
-counts the complete work; canonical construction gets 75–79%, metadata completion
-80%, ranks 80–90%, then membership/reference work retains its remaining range.
-An older unpublished staging checkpoint replays local ranks from cached sources;
+counts the complete work; canonical construction gets 75–79%, disk-index preparation 80%, completed
+metadata records 80–83%, ranks 83–93%, memberships 93–97%, then references
+97–99%.
+A separately admitted 16 KiB cache reuses metadata totals from preflight,
+reloading any page with jump buckets so their values remain exact. Large-query
+work checkpoints bound replay after interruption. Paused-80% startup and a
+sixty-second metadata pass now report completed records within 42 modeled
+seconds. An older unpublished staging checkpoint replays local ranks from cached sources;
 network checkpoints and the active catalog remain intact. This does not add a
 clock heartbeat or relax the 60-second gate. The conservative host timing replay
 has a 58.612-second maximum gap, versus 290.944 seconds for queue-byte weighting.
@@ -291,6 +296,9 @@ No files in that worktree were edited. Paths below are relative to its
    per-row file opens. If costly, retain worker-scoped read handles and bounded
    sector windows, with exact alias/hash/provenance checks. The 0.11 physical
    read-order technique applies; its numeric ordinals are not 0.12 identities.
+   An admitted alias/reference cache can use the same bounded technique; scope
+   it to one index generation, invalidate it on commit/remap, retain sparse
+   fallback and verify the full alias/hash/provenance before using a reference.
 6. Build native search/query keys during the existing row stream and batch
    checkpoint bookkeeping as measurements justify. Keep C3 buffers admitted
    against its internal floor, with larger scratch only on PSRAM hardware.

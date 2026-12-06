@@ -68,7 +68,7 @@ int main(){
     queries.push_back({count,false});queries.push_back({0,false});queries.push_back({0,false});
     for(unsigned n=0;n<1482;++n)for(unsigned dir=0;dir<2;++dir)queries.push_back({n<731?6u:5u,true});
     uint64_t total=0,bytes=0;for(auto q:queries){total+=small::rankUnits(q.rows);bytes+=q.series?90:60;}
-    double now=0,lastOld=30,lastNew=0,maxOld=0,maxNew=0;unsigned old=80,next=80;uint64_t done=0,offset=0;
+    double now=0,lastOld=30,lastNew=0,maxOld=0,maxNew=0;unsigned old=80,next=83;uint64_t done=0,offset=0;
     // Metadata preflight is a separate completed step, not a heartbeat.
     now=30;maxNew=30;lastNew=now;
     auto sample=[&]{const auto value=small::rankPercent(done,total);if(value>next){maxNew=std::max(maxNew,now-lastNew);lastNew=now;next=value;}};
@@ -76,10 +76,23 @@ int main(){
       now+=q.series?.1:.01;done+=small::rankUnits(0);sample();offset+=q.series?90:60;
       const auto value=80+unsigned(offset*9/bytes);if(value>old){maxOld=std::max(maxOld,now-lastOld);lastOld=now;old=value;}
     }
-    maxNew=std::max(maxNew,now-lastNew); // durable rank completion advances to 90
-    assert(done==total&&next==89&&maxOld>60&&maxNew<60);
-    assert(small::rankPercent(0,total)==80&&small::rankPercent(total,total)==89);
+    maxNew=std::max(maxNew,now-lastNew); // durable rank completion advances to 93
+    assert(done==total&&next==92&&maxOld>60&&maxNew<60);
+    assert(small::rankPercent(0,total)==83&&small::rankPercent(total,total)==92);
     std::printf("rank progress replay: oldMaxGap=%.3fs rowWorkMaxGap=%.3fs\n",maxOld,maxNew);
+  }
+  {
+    // A paused 80% can be painted at boot, before the reader resumes. Even a
+    // sixty-second metadata pass reports completed first-page records promptly.
+    double at=22,last=0,gap=0;unsigned shown=80;
+    for(unsigned n=1;n<=3000;++n){at+=.02;const auto p=small::rankPreflightPercent(n,3000);if(p>shown){gap=std::max(gap,at-last);last=at;shown=p;}}
+    assert(shown==83&&gap<60);
+    uint32_t memory[4];small::RankTotals totals;uint32_t result=0;assert(!totals.get(0,result));
+    totals.reset(memory,4);totals.remember(0,10020,false);totals.remember(1,0,false);totals.remember(2,27,true);
+    assert(totals.get(0,result)&&result==10020&&totals.get(1,result)&&result==0);
+    assert(!totals.get(2,result)&&!totals.get(3,result)&&!totals.get(4,result)); // preserve/reload buckets and uncached pages
+    size_t diskLoads=0;for(size_t n=0;n<4;++n)if(!totals.get(n,result))++diskLoads;
+    assert(diskLoads==2);std::printf("rank metadata replay: cached totals halve source loads; paused preflight max gap=%.3fs\n",gap);
   }
   uint32_t ordinal;assert(table.find(6,ordinal)==small::Found::No);
   small::Table<File> wrongOwner(tableFile,buffer,8,count);assert(!wrongOwner.good());
