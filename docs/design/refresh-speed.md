@@ -8,7 +8,7 @@ releases or tags in this work.
 
 The completed timing verdicts, before/after phase ledgers, floor calculation,
 memory samples and exact-head CI status are maintained in
-[PR #315](https://github.com/Fledgewing/Orbify/pull/315). This document records
+[PR #315](https://github.com/Fledgewing/BookSync/pull/315). This document records
 the implementation and reproducible method. Private emulator images and logs
 remain outside git; only numeric measurements belong in the public report.
 
@@ -269,4 +269,3 @@ No files in that worktree were edited. Paths below are relative to its
    Repeat cold/warm 10k Pro/X3 guest timing, progress, IO and memory tests;
    include interrupted payload/reference publication, malformed gzip and
    cancellation. Preserve the previous committed projection throughout.
-
