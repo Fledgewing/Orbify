@@ -13,11 +13,24 @@
 struct MemoryFiles : orbify::bulk::Files {
   std::map<std::string,std::string> files;
   bool failWrites=false, failRoom=false;
+  std::function<void(const std::string&)> onWrite,onRead;
+  std::function<void(size_t)> onRoom;
+  std::function<void()> onCommit;
+  bool batching=false;unsigned looseRows=0;
+  bool beginBatch()override{if(batching)return false;batching=true;return true;}
+  bool endBatch()override{if(!batching)return false;if(onCommit)onCommit();batching=false;return true;}
+  void abortBatch()override{batching=false;}
   uint32_t clock=1700000000;
   uint32_t now() const override {return clock;}
-  bool room(size_t) override {return !failRoom;}
-  bool read(const std::string& p,std::string& out) override {auto at=files.find(p);if(at==files.end())return false;out=at->second;return true;}
-  bool write(const std::string& p,const std::string& s) override {if(failWrites)return false;files[p]=s;return true;}
+  bool room(size_t n) override {if(onRoom)onRoom(n);return !failRoom;}
+  bool read(const std::string& p,std::string& out) override {if(onRead)onRead(p);auto at=files.find(p);if(at==files.end())return false;out=at->second;return true;}
+  size_t size(const std::string& p)override{auto at=files.find(p);return at==files.end()?0:at->second.size();}
+  bool readRange(const std::string& p,void* out,size_t offset,size_t n)override{
+    if(onRead)onRead(p);auto at=files.find(p);
+    if(at==files.end()||offset>at->second.size()||n>at->second.size()-offset)return false;
+    if(n)std::memcpy(out,at->second.data()+offset,n);return true;
+  }
+  bool write(const std::string& p,const std::string& s) override {if(failWrites)return false;if(!batching&&(p.find("/books/")!=std::string::npos||(p.find("/secondary/")!=std::string::npos&&p.substr(p.size()-4)!="/ids")))++looseRows;files[p]=s;if(onWrite)onWrite(p);return true;}
   bool exists(const std::string& p) override {return files.count(p);}
   bool erase(const std::string& p) override {for(auto at=files.begin();at!=files.end();)if(at->first==p||at->first.find(p)==0)at=files.erase(at);else ++at;return true;}
 };
@@ -27,6 +40,10 @@ static std::map<std::string,std::string> params(const std::string& p) {
 }
 int main(int argc, char** argv) {
   if (argc < 2) return 2;
+  CHECK(orbify::bulk::compatibleOwner("fixture|bulk-v1","fixture|bulk-v2"));
+  CHECK(orbify::bulk::compatibleOwner("fixture|bulk-v2","fixture|bulk-v2"));
+  CHECK(!orbify::bulk::compatibleOwner("other|bulk-v1","fixture|bulk-v2"));
+  CHECK(!orbify::bulk::compatibleOwner("fixture|bulk-v3","fixture|bulk-v2"));
   JsonDocument source, filter, projected;
   deserializeJson(source,R"({"sections":[{"section":"series","title":"Series","unused":7}],"total":1})");
   filter["sections"][0]["section"]=true; filter["sections"][0]["title"]=true; filter["total"]=true;
@@ -113,9 +130,54 @@ int main(int argc, char** argv) {
   };
   const auto started=disk.clock;
   std::vector<unsigned> shown;
-  CHECK(catalog.refresh("account-device-variant",fetch,[]{return false;},[&](unsigned p){shown.push_back(p);disk.clock=started+300;if(p>=90){baseReady=true;orbify::bulk::Catalog offline(disk);JsonDocument base;CHECK(offline.reply("/plugin/catalog/books?sort=title&size=100",base));CHECK(base["items"].size()==8);}}));
+  CHECK(catalog.refresh("account-device-variant",fetch,[]{return false;},[&](unsigned p){shown.push_back(p);disk.clock=started+300;if(p>=85){baseReady=true;orbify::bulk::Catalog offline(disk);JsonDocument base;CHECK(offline.reply("/plugin/catalog/books?sort=title&size=100",base));CHECK(base["items"].size()==8);}}));
   if(!catalog.error.empty())std::printf("engine error: %s\n",catalog.error.c_str());
   CHECK(catalog.stats.seriesRequests==2);
+  CHECK(disk.looseRows==0);
+  // Manifest rows are one durable page, not two synced files per row.
+  {
+    MemoryFiles batched;unsigned payloads=0,metadataPercent=0,authorReads=0,manifestReads=0;bool inspected=false,sawMetadataAdvance=false;
+    batched.onWrite=[&](const std::string& path){if(path.find("/manifest/pages/")!=std::string::npos)++payloads;};
+    batched.onRead=[&](const std::string& path){if(path.find("bulk/a/sections/authors/")==0)++authorReads;if(path.find("bulk/a/manifest/pages/")==0)++manifestReads;};
+    orbify::bulk::Catalog run(batched);
+    CHECK(run.refresh("batch-fixture",[&](const std::string& path,JsonDocument& out){
+      if(path.find("/sections/")!=std::string::npos&&metadataPercent>4)sawMetadataAdvance=true;
+      if(!inspected && path.find("/manifest?")==std::string::npos && path.find("size=1&")==std::string::npos){
+        inspected=true;CHECK(payloads==1);CHECK(batched.exists("bulk/a/manifest.index"));
+        for(const auto& file:batched.files)CHECK(file.first.find("/books/")==std::string::npos);
+      }
+      return fetch(path,out);
+    },[]{return false;},[&](unsigned value){metadataPercent=value;if(value>=85)baseReady=true;}));
+    CHECK(inspected);
+    std::printf("manifest hydration: reads=%u books=%zu\n",manifestReads,books.size());
+    CHECK(manifestReads<=2); // One bounded read-ahead, rather than per-book SD reads.
+    CHECK(authorReads==fx["sections"]["authors"].size()); // Count ranks reuse one scan; final contextual rebuild touches only series.
+    CHECK(sawMetadataAdvance); // Metadata saving must advance past the manifest endpoint before all lists finish.
+    // Power loss at each durable page boundary must replay safely. The active
+    // generation never points at an incomplete new page/index/checkpoint.
+    for(const char* boundary:{"manifest/pages/0","manifest.index","ids","manifest.state"}){
+      MemoryFiles interrupted;bool stopped=false,armed=true;
+      interrupted.onWrite=[&](const std::string& path){if(armed&&path==std::string("bulk/a/")+boundary){stopped=true;armed=false;}};
+      orbify::bulk::Catalog crash(interrupted);
+      CHECK(!crash.refresh("batch-crash",fetch,[&]{return stopped;},[](unsigned){}));
+      CHECK(!interrupted.exists("bulk/active"));stopped=false;interrupted.onWrite={};
+      orbify::bulk::Catalog resumed(interrupted);
+      const bool resumedOk=resumed.refresh("batch-crash",fetch,[]{return false;},[&](unsigned value){if(value>=85)baseReady=true;});
+      CHECK_NAMED((std::string(boundary)+": "+resumed.error).c_str(),resumedOk);
+      JsonDocument detail;CHECK(resumed.reply("/plugin/catalog/books/1",detail));CHECK(detail["id"]==1);
+    }
+  }
+  {
+    MemoryFiles legacy=disk;
+    legacy.erase("bulk/a/manifest/pages/");legacy.erase("bulk/a/manifest.index");
+    for(JsonObjectConst row:books){
+      const auto id=row["id"].as<int64_t>();const auto leaf=std::to_string(uint64_t(id)&255)+"/"+std::to_string(id);
+      CHECK(legacy.writeJson("bulk/a/manifest/"+leaf,row));
+      if(!legacy.exists("bulk/a/books/"+leaf+".json"))CHECK(legacy.writeJson("bulk/a/books/"+leaf+".json",row));
+    }
+    orbify::bulk::Catalog installed(legacy);JsonDocument item;
+    CHECK(installed.reply("/plugin/catalog/books/1",item));CHECK(item["id"]==1);
+  }
   std::string finished;CHECK(disk.read("bulk/a/at",finished));CHECK(finished==std::to_string(started+300));
   CHECK(catalog.stats.listsDone==catalog.stats.listsTotal);
   CHECK(std::is_sorted(shown.begin(),shown.end()) && shown.back()==100);
@@ -173,6 +235,7 @@ int main(int argc, char** argv) {
   std::printf("native offline inventory: %zu identities and later windows\n",identities);
   CHECK(catalog.refresh("account-device-variant",fetch,[]{return false;},[](unsigned){}));
   CHECK(catalog.stats.seriesRequests==0);
+  CHECK(disk.looseRows==0);
   JsonDocument named;
   CHECK(catalog.reply("/plugin/catalog/books?series=Shared%20name&sort=series&size=100",named));
   CHECK(named["items"][7]["id"]==2 && named["items"][7]["seriesIndex"]=="99");
@@ -185,8 +248,26 @@ int main(int argc, char** argv) {
   std::string still;CHECK(disk.read("bulk/active",still)&&still==published);
   unsigned manifestRequests=0;
   CHECK(catalog.refresh("account-device-variant",[&](const std::string& path,JsonDocument& out){manifestRequests+=path.find("/manifest?")!=std::string::npos;return fetch(path,out);},[]{return false;},[](unsigned){}));
-  CHECK(manifestRequests==0);  // durable manifest checkpoint, then resume
+  CHECK(manifestRequests==1);  // cancelled before checkpoint: replay the incomplete page
   CHECK(disk.read("bulk/active",published));
+  // A cancellation during a row save cannot run silently to the end of the
+  // page or publish its cursor. Resume must replay the durable partial rows.
+  {
+    MemoryFiles partial;
+    bool cancelled=false;
+    unsigned recordWrites=0,phase=0;
+    partial.onWrite=[&](const std::string& path) {
+      if(path.find("/manifest/")!=std::string::npos)cancelled=true;
+      if(path.find("/books/")!=std::string::npos)++recordWrites;
+    };
+    orbify::bulk::Catalog interrupted(partial);
+    CHECK(!interrupted.refresh("partial-fixture",fetch,[&]{return cancelled;},[&](unsigned p){phase=p;}));
+    CHECK(recordWrites==0);
+    CHECK(phase<=1);
+    CHECK(!partial.exists("bulk/a/manifest.state"));
+    CHECK(!partial.exists("bulk/active"));
+    CHECK(interrupted.error=="cancelled while saving manifest");
+  }
   disk.failWrites=true;
   CHECK(!catalog.refresh("account-device-variant",fetch,[]{return false;},[](unsigned){}));
   disk.failWrites=false;CHECK(disk.read("bulk/active",still)&&still==published);
@@ -218,12 +299,90 @@ int main(int argc, char** argv) {
   CHECK(catalog.reply("/plugin/catalog/dashboard",pick));CHECK(pick["discover"][0]["id"]==3);
 
   // Reproduce .407: refresh uses 100-row source pages; the browser asks for
+  // Replay the observed metadata cardinality with page/SD latency. This
+  // isolates the catalog engine, without fake timer-driven percentage updates.
+  {
+    MemoryFiles timed;uint64_t elapsed=0,lastAdvance=0,maxGap=0;unsigned percent=0;
+    bool metadataStarted=false;
+    timed.onWrite=[&](const std::string& path){
+      if(path.find("/sections/authors/")!=std::string::npos)elapsed+=30;
+      if(path.find("/sections/series/")!=std::string::npos)elapsed+=80;
+    };
+    timed.onRead=[&](const std::string& path){if(path.find("/section-pos/")!=std::string::npos)elapsed+=10;};
+    orbify::bulk::Catalog run(timed);
+    const bool ok=run.refresh("metadata-latency",[&](const std::string& path,JsonDocument& out){
+      if(path.find("/dashboard")!=std::string::npos){out["browseCounts"]["authors"]=2725;out["browseCounts"]["series"]=1480;return true;}
+      const auto sectionAt=path.find("/sections/");
+      if(sectionAt!=std::string::npos) {
+        if(!metadataStarted){metadataStarted=true;lastAdvance=elapsed;}
+        elapsed+=2000;auto q=params(path);
+        const auto section=path.substr(sectionAt+10,path.find('?',sectionAt)-sectionAt-10);
+        const size_t count=section=="authors"?2725:section=="series"?1480:0;
+        const size_t page=std::stoul(q["page"]),size=std::stoul(q["size"]);
+        out["total"]=count;auto items=out["items"].to<JsonArray>();
+        for(size_t i=(page-1)*size;i<std::min(page*size,count);++i){auto row=items.add<JsonObject>();row["id"]=i+1;row["title"]="fixture-"+std::to_string(i);if(section=="series")row["seriesId"]=i+1;}
+        return true;
+      }
+      if(metadataStarted&&path.find("/books?")!=std::string::npos)return false;
+      return fetch(path,out);
+    },[]{return false;},[&](unsigned value){if(metadataStarted&&value>percent){maxGap=std::max(maxGap,elapsed-lastAdvance);lastAdvance=elapsed;}percent=value;});
+    CHECK(!ok&&metadataStarted);CHECK(maxGap<=60000);
+    std::printf("metadata latency replay: largest advance gap %llu ms\n",(unsigned long long)maxGap);
+  }
+  // Sparse series must count actual index work, not two phantom series
+  // memberships for every standalone book. No extra metadata scan is needed.
+  {
+    MemoryFiles sparse;uint64_t elapsed=0,lastAdvance=0,maxGap=0;
+    unsigned percent=0,unchangedRankRewrites=0,looseRanks=0,rankCommits=0;bool indexing=false,postIndex=false,pendingRanks=false,pendingPost=false;
+    sparse.onWrite=[&](const std::string& path){
+      if(percent>=94&&path.find("/series-ranks/")!=std::string::npos)++unchangedRankRewrites;
+      if(postIndex&&(path.find("/named/")!=std::string::npos||path.find("/members/")!=std::string::npos||path.find("/reindex/")!=std::string::npos)){
+        if(sparse.batching)pendingPost=true;else elapsed+=200;
+      }
+      if(indexing&&path.find("/series-ranks/")!=std::string::npos){
+        if(sparse.batching)pendingRanks=true;
+        else {++looseRanks;elapsed+=200;} // physical segment + durable head
+      }
+    };
+    sparse.onCommit=[&]{if(pendingRanks)++rankCommits;if(pendingRanks||pendingPost)elapsed+=200;pendingRanks=pendingPost=false;};
+    sparse.onRead=[&](const std::string& path){
+      if(postIndex&&path.find("/sections/series/")!=std::string::npos)elapsed+=80;
+    };
+    orbify::bulk::Catalog run(sparse);
+    CHECK(run.refresh("sparse-series-latency",[&](const std::string& path,JsonDocument& out){
+      if(path.find("/root")!=std::string::npos){out["sections"].to<JsonArray>();return true;}
+      if(path.find("/dashboard")!=std::string::npos){out["browseCounts"]["libraries"]=1;out["browseCounts"]["series"]=1480;return true;}
+      auto q=params(path);const bool manifest=path.find("/manifest?")!=std::string::npos;
+      const bool series=path.find("/sections/series?")!=std::string::npos;
+      const bool library=path.find("/sections/libraries?")!=std::string::npos;
+      const bool books=path.find("/books?")!=std::string::npos;
+      const size_t count=manifest||(books&&(q["readStatus"].empty()||q["readStatus"]=="unread"))?10020:series?1480:library?1:0;
+      const size_t size=q["size"].empty()?100:std::stoul(q["size"]);
+      const size_t offset=manifest?(q["cursor"].empty()?0:std::stoul(q["cursor"])):(std::stoul(q["page"])-1)*size;
+      const auto end=std::min(offset+size,count);auto items=out["items"].to<JsonArray>();
+      for(size_t i=offset;i<end;++i){auto row=items.add<JsonObject>();row["id"]=i+1;row["title"]="fixture-"+std::to_string(i);
+        if(series){row["seriesId"]=i+1;row["count"]=0;}
+        else if(library)row["count"]=10020;
+        else {row["fileHash"]="fixture";row["authors"].to<JsonArray>();row["formats"].to<JsonArray>();row["readStatus"]="unread";}
+      }
+      out["total"]=count;out["hasNext"]=end<count;
+      if(manifest&&end<count)out["nextCursor"]=std::to_string(end);
+      return true;
+    },[]{return false;},[&](unsigned value){
+      if(value==75&&!indexing){indexing=postIndex=true;lastAdvance=elapsed;}
+      if(postIndex&&value>percent){maxGap=std::max(maxGap,elapsed-lastAdvance);lastAdvance=elapsed;}
+      if(value>=85)indexing=false;percent=value;
+    }));
+    CHECK(percent==100);CHECK(maxGap<=60000);CHECK(unchangedRankRewrites==0);CHECK(looseRanks==0);CHECK(rankCommits<120);
+    std::printf("sparse series index latency replay: largest advance gap %llu ms; loose ranks=%u durable rank batches=%u\n",(unsigned long long)maxGap,looseRanks,rankCommits);
+  }
   // 20-row windows with the default order omitted. Cross both source boundaries
   // and the short final page, repeatedly, with NO transport in the read object.
   struct Arena final : ArduinoJson::Allocator {
     struct alignas(std::max_align_t) Header {size_t bytes;};
-    size_t live=0,peak=0;
+    size_t live=0,peak=0,allocations=0;
     void* allocate(size_t n) override {
+      ++allocations;
       auto* h=static_cast<Header*>(std::malloc(sizeof(Header)+n));
       if(!h)return nullptr;h->bytes=n;live+=n;peak=std::max(peak,live);return h+1;
     }
@@ -235,18 +394,39 @@ int main(int argc, char** argv) {
     }
   } arena;
   MemoryFiles large;
-  unsigned requests=0,progressEvents=0;
+  bool rankList=false;unsigned rankRoomChecks=0;
+  large.onRoom=[&](size_t){if(rankList)++rankRoomChecks;};
+  size_t rankAllocationBaseline=0,maxCheckpointAllocations=0;bool rankSampleActive=false;
+  unsigned listEvents=0,rankPageWrites=0,rankPageCommits=0;bool pendingRankPages=false;
+  unsigned requests=0,progressEvents=0,sourcePercent=0,indexWrites=0;size_t largestHydrationCheckpoint=0,scopedMembershipBytes=0;unsigned scopedMembershipWrites=0;
+  bool checkedSourceAdvance=false,cutHydration=true;
+  large.onWrite=[&](const std::string& path){
+    if(rankSampleActive&&path.find("/pages/")!=std::string::npos){maxCheckpointAllocations=std::max(maxCheckpointAllocations,arena.allocations-rankAllocationBaseline);rankSampleActive=false;++rankPageWrites;pendingRankPages=true;}
+    if(path=="bulk/a/manifest.index")++indexWrites;
+    if(path=="bulk/a/members/"+orbify::bulk::encode("libraryId:1")){++scopedMembershipWrites;scopedMembershipBytes+=large.files[path].size();}
+    if(path=="bulk/a/rich.ids"||path.find("bulk/a/rich.pages/")==0)
+      largestHydrationCheckpoint=std::max(largestHydrationCheckpoint,large.files[path].size());
+  };
+  large.onCommit=[&]{if(pendingRankPages){++rankPageCommits;pendingRankPages=false;}};
   {
     orbify::bulk::Catalog refresh(large,&arena);
-    refresh.observe=[&](const orbify::bulk::Stats& stats){++progressEvents;CHECK(stats.listsDone<=stats.listsTotal);};
+    refresh.observe=[&](const orbify::bulk::Stats& stats){++progressEvents;if(stats.phase==orbify::bulk::Stats::Lists)++listEvents;CHECK(stats.listsDone<=stats.listsTotal);};
     auto transport=[&](const std::string& path,JsonDocument& out) {
-      ++requests;auto q=params(path);
+      rankSampleActive=false;++requests;auto q=params(path);rankList=path.find("/books?")!=std::string::npos&&!q["sort"].empty()&&q["readStatus"].empty();
       if(path.find("/root")!=std::string::npos){out["sections"].to<JsonArray>();return true;}
       if(path.find("/dashboard")!=std::string::npos){out["discover"].to<JsonArray>();return true;}
       const bool manifest=path.find("/manifest?")!=std::string::npos;
       const bool authors=path.find("/sections/authors?")!=std::string::npos;
+      const bool libraries=path.find("/sections/libraries?")!=std::string::npos;
       const bool books=path.find("/books?")!=std::string::npos;
-      const size_t count=(manifest||authors||books)?245:0;
+      if(books&&(q["sort"]=="title"||q["sort"]=="author"))
+        CHECK((q["page"]=="1")==bool(q.count("buckets")));
+      if(books&&q["page"]=="2"&&!checkedSourceAdvance) {
+        CHECK(sourcePercent>18&&sourcePercent<33); // first durable book page, not twelve metadata-list credits
+        checkedSourceAdvance=true;
+      }
+      if(books&&q["page"]=="2"&&cutHydration)return false;
+      const size_t count=(manifest||authors||books)?245:libraries?1:0;
       const size_t size=q["size"].empty()?100:std::stoul(q["size"]);
       const size_t offset=manifest?(q["cursor"].empty()?0:std::stoul(q["cursor"])):
         orbify::catalog::Window::page(q["page"].empty()?1:std::stoul(q["page"]),size).offset;
@@ -255,18 +435,47 @@ int main(int argc, char** argv) {
       for(size_t i=offset;i<end;++i) {
         const int64_t id=(q["order"]=="desc" || q["sort"]=="name_desc")?count-i:i+1;
         auto row=items.add<JsonObject>();row["id"]=id;row["title"]="Synthetic "+std::to_string(id);
-        if(authors){row["count"]=1;continue;}
+        if(libraries){row["count"]=245;continue;}
+        if(authors){row["count"]=1;row["previewBooks"][0]["title"]=std::string(1000,'x');continue;}
         row["authors"][0]="Synthetic author";row["formats"][0]="epub";row["readStatus"]="unread";
       }
       out["page"]=offset/size+1;out["size"]=size;out["total"]=count;out["hasNext"]=end<count;
       if(manifest&&end<count)out["nextCursor"]=std::to_string(end);
+      rankAllocationBaseline=arena.allocations;rankSampleActive=rankList;
       large.clock+=1;return true;
     };
-    CHECK(refresh.refresh("synthetic",transport,[]{return false;},[](unsigned){}));
+    CHECK(!refresh.refresh("synthetic",transport,[]{return false;},[&](unsigned value){sourcePercent=value;}));
+    CHECK(indexWrites==1);CHECK(largestHydrationCheckpoint<=100*sizeof(int64_t));
+    CHECK(large.exists("bulk/a/rich.pages/0"));CHECK(scopedMembershipWrites==0);
+    const auto metadataPage="bulk/a/pages/"+orbify::bulk::encode("section:authors")+"/1";
+    JsonDocument checkpoint;CHECK(!deserializeJson(checkpoint,large.files[metadataPage]));
+    CHECK(checkpoint["rowsStored"]==true&&checkpoint["items"][0].size()==1);
+    CHECK(large.files[metadataPage].size()<4096);
+    // The installed legacy checkpoint and new append checkpoints both resume
+    // a compacted page without clearing its already hydrated record fields.
+    const auto chunkedPartial=large;
+    large.files["bulk/a/rich.ids"]=large.files["bulk/a/rich.pages/0"];
+    large.erase("bulk/a/rich.pages/");large.erase("bulk/a/rich.count");cutHydration=false;
+    CHECK(refresh.refresh("synthetic",transport,[]{return false;},[&](unsigned value){sourcePercent=value;}));
+    CHECK(indexWrites==1);CHECK(largestHydrationCheckpoint<=100*sizeof(int64_t));
+    std::printf("scoped membership: writes=%u bytes=%zu books=245\n",scopedMembershipWrites,scopedMembershipBytes);
+    CHECK(scopedMembershipWrites==1&&scopedMembershipBytes==245*sizeof(int64_t));
+    MemoryFiles appended=chunkedPartial;appended.onWrite={};
+    orbify::bulk::Catalog appendedResume(appended,&arena);
+    CHECK(appendedResume.refresh("synthetic",transport,[]{return false;},[](unsigned){}));
+    CHECK(checkedSourceAdvance);
+    std::printf("rank allocation admission: checks=%u for fourteen 245-row ranks\n",rankRoomChecks);
+    CHECK(rankRoomChecks<30);
     CHECK(refresh.stats.booksSaved==245);
     CHECK(refresh.stats.listsDone==refresh.stats.listsTotal);
+    JsonDocument previews;CHECK(refresh.reply("/plugin/catalog/sections/authors?size=20",previews));
+    CHECK(previews["items"][0]["previewBooks"][0]["title"].as<std::string>()==std::string(1000,'x'));
   }
   CHECK(arena.live==0);CHECK(progressEvents>245);
+  std::printf("page checkpoint work: temporary JSON allocations=%zu; list notifications=%u requests=%u\n",maxCheckpointAllocations,listEvents,requests);
+  CHECK(maxCheckpointAllocations<=8);CHECK(listEvents<requests*12);
+  std::printf("hydrated rank checkpoints: pages=%u durable publications=%u\n",rankPageWrites,rankPageCommits);
+  CHECK(rankPageWrites>0&&rankPageCommits*2<=rankPageWrites);
   const auto requestCount=requests;
   for(int repeat=0;repeat<3;++repeat)for(const char* sort:{"recently_added","recently_read","recently_updated","title","author","series","published"}) {
     for(size_t page=1;page<=14;++page) {

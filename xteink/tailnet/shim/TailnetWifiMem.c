@@ -1,4 +1,4 @@
-// WiFi init: fewer driver buffers on the ESP32-C3 (no PSRAM), and the other
+// WiFi init: bounded DMA buffers on every reader, and the other
 // esp_wifi_init cuts (TailnetSysSwitches.h; per-env values in tailnet_build.py).
 //
 // Arduino's WiFiGeneric.cpp (compiled from source) fills wifi_init_config_t
@@ -27,7 +27,11 @@
 //    for a block ack (~10 KB worst case).
 //  - AMPDU RX stays on (APs expect it, and downloads need it), with the RX BA
 //    window kept <= min(2 x static RX, dynamic RX) as the guide requires: 6.
-// The buffer cuts above are TAILNET_WIFI_STATIC_RX/DYNAMIC_RX/DYNAMIC_TX (the C3).
+// The C3 keeps its established tiers. Arduino's active S3 caller overrides
+// the SDK defaults to dynamic TX and four static RX buffers; cap RX at two
+// (saving about 3.2 KiB) and keeps sixteen software RX slots. PSRAM boards use
+// four static TX DMA buffers, with software copies following the external
+// default-allocation policy. Hardware DMA storage remains internal.
 //
 // Two tiers, chosen per boot (tierForBoot()): the live catalog keeps the framebuffer
 // and runs on the small counts (TAILNET_WIFI_STATIC_RX/...), while the boots that park
@@ -87,6 +91,9 @@ __attribute__((weak)) bool tailnet_wifi_parked_boot(uint32_t target);
 #ifndef TAILNET_WIFI_DYNAMIC_RX
 #define TAILNET_WIFI_DYNAMIC_RX TAILNET_WIFI_COUNT_DEFAULT(8)
 #endif
+#ifndef TAILNET_WIFI_STATIC_TX
+#define TAILNET_WIFI_STATIC_TX 0
+#endif
 #ifndef TAILNET_WIFI_DYNAMIC_TX
 #define TAILNET_WIFI_DYNAMIC_TX TAILNET_WIFI_COUNT_DEFAULT(8)
 #endif
@@ -109,12 +116,12 @@ __attribute__((weak)) bool tailnet_wifi_parked_boot(uint32_t target);
   (TAILNET_WIFI_PARKED_STATIC_RX > 0 && TAILNET_WIFI_PARKED_DYNAMIC_RX > 0 && TAILNET_WIFI_PARKED_DYNAMIC_TX > 0)
 // The buffer cut (with AMPDU TX off and the RX BA window cap) runs when any count is set.
 #define TAILNET_WIFI_SMALL_BUFFERS                                                                 \
-  (TAILNET_WIFI_STATIC_RX > 0 || TAILNET_WIFI_DYNAMIC_RX > 0 || TAILNET_WIFI_DYNAMIC_TX > 0 || TAILNET_WIFI_PARKED_TIER)
+  (TAILNET_WIFI_STATIC_RX > 0 || TAILNET_WIFI_DYNAMIC_RX > 0 || TAILNET_WIFI_DYNAMIC_TX > 0 || TAILNET_WIFI_STATIC_TX > 0 || TAILNET_WIFI_PARKED_TIER)
 
 // One tier of counts; 0 keeps the framework's.
 typedef struct {
   const char* name;
-  int static_rx, dynamic_rx, dynamic_tx, rx_mgmt;
+  int static_rx, dynamic_rx, dynamic_tx, rx_mgmt, static_tx;
 } wifi_tier_t;
 
 // The tier for this boot, from its network boot target (TailnetNetPhase.cpp records it
@@ -125,11 +132,11 @@ typedef struct {
 // keeps the small counts: its framebuffer stays allocated.
 static wifi_tier_t tierForBoot(uint32_t target) {
   wifi_tier_t tier = {"small", TAILNET_WIFI_STATIC_RX, TAILNET_WIFI_DYNAMIC_RX, TAILNET_WIFI_DYNAMIC_TX,
-                      TAILNET_WIFI_RX_MGMT};
+                      TAILNET_WIFI_RX_MGMT, TAILNET_WIFI_STATIC_TX};
 #if TAILNET_WIFI_PARKED_TIER
   if (target && tailnet_wifi_parked_boot && tailnet_wifi_parked_boot(target)) {
     const wifi_tier_t parked = {"parked", TAILNET_WIFI_PARKED_STATIC_RX, TAILNET_WIFI_PARKED_DYNAMIC_RX,
-                                TAILNET_WIFI_PARKED_DYNAMIC_TX, TAILNET_WIFI_PARKED_RX_MGMT};
+                                TAILNET_WIFI_PARKED_DYNAMIC_TX, TAILNET_WIFI_PARKED_RX_MGMT, TAILNET_WIFI_STATIC_TX};
     tier = parked;
   }
 #else
@@ -250,6 +257,13 @@ esp_err_t __wrap_esp_wifi_init(const wifi_init_config_t* config) {
   }
 #endif
   wifi_init_config_t cfg = *config;
+#if defined(BOARD_HAS_PSRAM)
+  // ESP-IDF requires static TX when Wi-Fi software copies prefer PSRAM.
+  // Keep hardware DMA internal and bounded; dynamic RX copies are CPU-owned.
+  cfg.tx_buf_type = 0;
+  cfg.static_tx_buf_num = 4;
+  cfg.dynamic_tx_buf_num = 0;
+#endif
   const uint32_t target = tailnet_network_boot_target ? tailnet_network_boot_target() : 0;
   const wifi_tier_t tier = tierForBoot(target);
 #if TAILNET_WIFI_SMALL_BUFFERS
@@ -260,6 +274,10 @@ esp_err_t __wrap_esp_wifi_init(const wifi_init_config_t* config) {
   cfg.dynamic_rx_buf_num = lower(cfg.dynamic_rx_buf_num, tier.dynamic_rx);
   if (cfg.dynamic_rx_buf_num < cfg.static_rx_buf_num) cfg.dynamic_rx_buf_num = cfg.static_rx_buf_num;
   if (cfg.tx_buf_type == 1) cfg.dynamic_tx_buf_num = lower(cfg.dynamic_tx_buf_num, tier.dynamic_tx);
+  // Handle static-TX callers too; Arduino normally selects dynamic TX.
+  // The SDK default alone does not describe the active caller's buffer mode.
+  if (cfg.tx_buf_type == 0) cfg.static_tx_buf_num = lower(cfg.static_tx_buf_num, tier.static_tx);
+  tailnet_log_emit("I tailnet: WiFi static TX buffers %d->%d\n", config->static_tx_buf_num, cfg.static_tx_buf_num);
   cfg.ampdu_tx_enable = 0;
   if (cfg.ampdu_rx_enable) {
     int win = 2 * cfg.static_rx_buf_num;

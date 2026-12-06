@@ -5,7 +5,12 @@
 namespace orbify::catalog {
 // Refreshed source pages and browser windows address the same sequence by
 // absolute offset, including the bulk catalog's numeric ranks.
-constexpr size_t FETCH_SIZE = 100, BROWSE_SIZE = 20;
+constexpr size_t FETCH_SIZE = 100;
+#if defined(CROSSINK_TAILNET_TLS_PSRAM) && !CROSSINK_TAILNET_TLS_PSRAM
+constexpr size_t BROWSE_SIZE=10;
+#else
+constexpr size_t BROWSE_SIZE=20;
+#endif
 struct Window {
   size_t offset, size;
   static Window page(size_t number, size_t size) {
