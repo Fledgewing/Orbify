@@ -240,11 +240,15 @@ bool PageJournal::read(const std::string &p, std::string &out) {
   out.resize(size(p));
   return readRange(p, out.data(), 0, out.size());
 }
-bool PageJournal::beginBatch() {
+[[gnu::noinline]] bool PageJournal::beginBatch() {
   std::lock_guard<std::recursive_mutex> guard(mutex);
   if (!initialize() || batching || !disk.beginBatch())
     return false;
-  if(!disk.room(512*1024)){disk.abortBatch();return memoryFailure();}
+  // Retained capacity needs the spare-memory reserve, not another large
+  // allocation admission. Rewalking the entire PSRAM heap per small page
+  // made source saving grow with the number of allocated catalog blocks.
+  const size_t needed=pending.capacity()<512*1024?512*1024:0;
+  if(!disk.room(needed)){disk.abortBatch();return memoryFailure();}
   batching = true;
   writer = thread();
   if(!pending.reserve(512*1024)||!pending.resize(sizeof(Segment))){abortBatch();return false;}
@@ -312,7 +316,7 @@ bool PageJournal::commit() {
   batching = false;
   return disk.endBatch();
 }
-bool PageJournal::endBatch() {
+[[gnu::noinline]] bool PageJournal::endBatch() {
   std::lock_guard<std::recursive_mutex> guard(mutex);
   if (!batching || writer != thread())
     return false;
