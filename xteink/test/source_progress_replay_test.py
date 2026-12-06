@@ -6,6 +6,10 @@ median was 592 ms, p90 1202 ms and maximum 5556 ms; durable SD page completion
 adds work beyond HTTP. Replay 1.45 s/100 rows and a 5.5 s first-page setup cost,
 with hydration/state classes retained. These measured classes replace the old
 1.06 s/rank assumption. No server contents or identifiers are retained.
+
+CI1080 later recorded 60.950 s: this nominal component replay was not a
+complete-run upper bound. Retained-buffer admission has a separate regression;
+the unchanged progress weights still require the actual CI-image emulator gate.
 """
 from pathlib import Path
 import re,sys

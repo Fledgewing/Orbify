@@ -43,6 +43,23 @@ struct Disk : orbify::bulk::Files {
 };
 int main() {
   {
+    struct BudgetDisk : Disk {
+      std::vector<size_t> checks;bool allow=true;
+      bool room(size_t n)override{checks.push_back(n);return allow;}
+    } disk;
+    orbify::bulk::PageJournal journal(disk,nullptr);
+    for(unsigned n=0;n<32;++n)CHECK(journal.write("small/"+std::to_string(n),"retained"));
+    const auto large=std::count_if(disk.checks.begin(),disk.checks.end(),[](size_t n){return n>4096;});
+    CHECK(large==1);CHECK(disk.checks.back()==0);
+    const auto head=disk.data["page-journal/head"];const auto writes=disk.writes;
+    disk.allow=false;CHECK(!journal.beginBatch());
+    CHECK(disk.writes==writes&&disk.data["page-journal/head"]==head);
+    CHECK(disk.checks.back()==0); // Keep the spare-memory floor even when the buffer is owned.
+    orbify::bulk::indexMemoryFailed=false;disk.allow=true;
+    CHECK(journal.write("after-reserve","retained"));
+    std::printf("journal buffer admission: large checks=%zu for 32 publications; retained reserve refusal precedes IO\n",size_t(large));
+  }
+  {
     struct FatDisk : Disk {
       std::map<std::string,std::set<std::string>> directories;
       size_t maxFanout=0;uint64_t lookupWork=0;
