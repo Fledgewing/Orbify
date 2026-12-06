@@ -30,7 +30,7 @@ void ml_coord_task(void*){} void ml_wg_mgr_task(void*){}
 with tempfile.TemporaryDirectory() as directory:
  d=Path(directory)
  for column in (0,1,2):
-  defines='\n'.join('#define '+k+' '+str(v[column]) for k,v in switches.items() if v[column] is not None)
+  defines=('#define BOARD_HAS_PSRAM 1\n' if column else '')+'\n'.join('#define '+k+' '+str(v[column]) for k,v in switches.items() if v[column] is not None)
   flags='''
 #include <cstdint>
 #include <cstddef>
@@ -38,7 +38,6 @@ with tempfile.TemporaryDirectory() as directory:
 #include <cassert>
 #include <algorithm>
 #include "HeapBudget.h"
-#define BOARD_HAS_PSRAM 1
 #define MALLOC_CAP_INTERNAL 1
 #define MALLOC_CAP_8BIT 2
 #define WIFI_INIT_CONFIG_MAGIC 123
@@ -62,26 +61,20 @@ int main(){wifi_init_config_t cfg;
  cfg.static_rx_buf_num=4;cfg.static_tx_buf_num=0;cfg.tx_buf_type=1;
  assert(__wrap_esp_wifi_init(&cfg)==0);
  EXPECT
+#if defined(BOARD_HAS_PSRAM)
  freeBytes=3500;assert(__wrap_esp_wifi_init(&cfg)==ESP_ERR_NO_MEM);
+#endif
 }
 '''
   if column:
-   main=main.replace('EXPECT','''assert(observed.static_rx_buf_num==2&&observed.dynamic_rx_buf_num>=2&&observed.dynamic_tx_buf_num>=1);
- // The prior idle/stack-only model omitted the driver's variable-size DMA
- // copies. Exercise the actual initialized limits against the measured live
- // baseline, including bounded crypto DMA and two small C++ work buffers.
- const long baseline=64200,frame=2304,crypto=2*1600,software=8192;
- const long burst=(observed.dynamic_rx_buf_num+observed.dynamic_tx_buf_num)*frame;
- long remaining=baseline-crypto-software,low=remaining;
- bool allocationFailed=false;
- // Runtime SDK-copy seam: permit every configured frame to be retained at
- // once. Admission must bound the lowest free value, not the idle average.
- for(int i=0;i<observed.dynamic_rx_buf_num+observed.dynamic_tx_buf_num;++i){
-   if(remaining<frame){allocationFailed=true;break;}
-   remaining-=frame;low=std::min(low,remaining);
- }
- assert(!allocationFailed&&low>=32768);
- printf("PASS bounded S3 driver burst: DMA-copy capacity=%ld budget remainder=%ld B\\n",burst,remaining);
+   main=main.replace('EXPECT','''assert(observed.static_rx_buf_num==2&&observed.dynamic_rx_buf_num>=2);
+ // PSRAM default allocations require the SDK's static-TX arrangement.
+ // Hardware DMA is bounded; software receive copies retain their queue depth.
+ assert(observed.tx_buf_type==0&&observed.static_tx_buf_num==4&&observed.dynamic_tx_buf_num==0);
+ assert(observed.dynamic_rx_buf_num==16);
+ const long dmaCapacity=observed.static_tx_buf_num*1600;
+ assert(dmaCapacity==6400);
+ printf("PASS S3 Wi-Fi internal TX DMA capacity=%ld B; dynamic RX software copies prefer PSRAM\\n",dmaCapacity);
  unsigned stacks=0;for(const auto& task:tasks)stacks+=task.stack;
  assert(sizeof(tasks)/sizeof(tasks[0])==3&&stacks==33280);
  const unsigned saving=43008-stacks+(4-observed.static_rx_buf_num)*1600;

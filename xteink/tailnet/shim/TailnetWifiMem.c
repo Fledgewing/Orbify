@@ -29,8 +29,9 @@
 //    window kept <= min(2 x static RX, dynamic RX) as the guide requires: 6.
 // The C3 keeps its established tiers. Arduino's active S3 caller overrides
 // the SDK defaults to dynamic TX and four static RX buffers; cap RX at two
-// (saving about 3.2 KiB) and dynamic RX/TX at 16. Also cap static TX at four
-// defensively for a caller selecting that mode. PSRAM cannot hold DMA buffers.
+// (saving about 3.2 KiB) and keeps sixteen software RX slots. PSRAM boards use
+// four static TX DMA buffers, with software copies following the external
+// default-allocation policy. Hardware DMA storage remains internal.
 //
 // Two tiers, chosen per boot (tierForBoot()): the live catalog keeps the framebuffer
 // and runs on the small counts (TAILNET_WIFI_STATIC_RX/...), while the boots that park
@@ -256,6 +257,13 @@ esp_err_t __wrap_esp_wifi_init(const wifi_init_config_t* config) {
   }
 #endif
   wifi_init_config_t cfg = *config;
+#if defined(BOARD_HAS_PSRAM)
+  // ESP-IDF requires static TX when Wi-Fi software copies prefer PSRAM.
+  // Keep hardware DMA internal and bounded; dynamic RX copies are CPU-owned.
+  cfg.tx_buf_type = 0;
+  cfg.static_tx_buf_num = 4;
+  cfg.dynamic_tx_buf_num = 0;
+#endif
   const uint32_t target = tailnet_network_boot_target ? tailnet_network_boot_target() : 0;
   const wifi_tier_t tier = tierForBoot(target);
 #if TAILNET_WIFI_SMALL_BUFFERS

@@ -1,3 +1,4 @@
+#include "TailnetDefaultMemory.h"
 #include <algorithm>
 #include "../../orbify/core/TunnelWindow.h"
 #include "../../orbify/RefreshNetwork.h"
@@ -685,6 +686,7 @@ void onWifiEvent(arduino_event_id_t event) {
 // neither CrossInk, the FreeInk SDK nor the S3/C3 variants define one, so this
 // strong definition is the hook. A future clash would fail the link loudly.
 extern "C" void initVariant() {
+  tailnet_default_memory_init();
   tailnet_log_install();
   s_queue = xQueueCreate(8, sizeof(Request));
   // MicroLink's own tasks do the network work; this one only sequences
