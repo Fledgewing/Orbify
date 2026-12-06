@@ -36,6 +36,7 @@ with tempfile.TemporaryDirectory() as directory:
 #include <cstddef>
 #include <cstdio>
 #include <cassert>
+#include <algorithm>
 #include "HeapBudget.h"
 #define BOARD_HAS_PSRAM 1
 #define MALLOC_CAP_INTERNAL 1
@@ -65,7 +66,22 @@ int main(){wifi_init_config_t cfg;
 }
 '''
   if column:
-   main=main.replace('EXPECT','''assert(observed.static_rx_buf_num==2&&observed.dynamic_tx_buf_num==16);
+   main=main.replace('EXPECT','''assert(observed.static_rx_buf_num==2&&observed.dynamic_rx_buf_num>=2&&observed.dynamic_tx_buf_num>=1);
+ // The prior idle/stack-only model omitted the driver's variable-size DMA
+ // copies. Exercise the actual initialized limits against the measured live
+ // baseline, including bounded crypto DMA and two small C++ work buffers.
+ const long baseline=64200,frame=2304,crypto=2*1600,software=8192;
+ const long burst=(observed.dynamic_rx_buf_num+observed.dynamic_tx_buf_num)*frame;
+ long remaining=baseline-crypto-software,low=remaining;
+ bool allocationFailed=false;
+ // Runtime SDK-copy seam: permit every configured frame to be retained at
+ // once. Admission must bound the lowest free value, not the idle average.
+ for(int i=0;i<observed.dynamic_rx_buf_num+observed.dynamic_tx_buf_num;++i){
+   if(remaining<frame){allocationFailed=true;break;}
+   remaining-=frame;low=std::min(low,remaining);
+ }
+ assert(!allocationFailed&&low>=32768);
+ printf("PASS bounded S3 driver burst: DMA-copy capacity=%ld budget remainder=%ld B\\n",burst,remaining);
  unsigned stacks=0;for(const auto& task:tasks)stacks+=task.stack;
  assert(sizeof(tasks)/sizeof(tasks[0])==3&&stacks==33280);
  const unsigned saving=43008-stacks+(4-observed.static_rx_buf_num)*1600;

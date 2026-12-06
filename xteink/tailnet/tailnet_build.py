@@ -178,8 +178,8 @@ SWITCHES = {
     # count; any count set also turns AMPDU TX off and caps the RX BA window.
     # Small tier: the live catalog (framebuffer kept) and every boot not listed below.
     "TAILNET_WIFI_STATIC_RX":             (2,      2,      2),
-    "TAILNET_WIFI_DYNAMIC_RX":            (4,      16,     16),
-    "TAILNET_WIFI_DYNAMIC_TX":            (4,      16,     16),
+    "TAILNET_WIFI_DYNAMIC_RX":            (4,      4,      4),
+    "TAILNET_WIFI_DYNAMIC_TX":            (4,      4,      4),
     "TAILNET_WIFI_STATIC_TX":             (0,      4,      4),      # defensive cap if a caller selects static TX
     "TAILNET_WIFI_RX_MGMT":               (3,      0,      0),      # RX mgmt buffers 5 -> 3 (0 = keep)
     # Parked tier: boots that park the framebuffer or draw nothing while WiFi is up
