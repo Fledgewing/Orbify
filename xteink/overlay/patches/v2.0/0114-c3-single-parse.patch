@@ -1,0 +1,27 @@
+--- a/src/network/BookOrbitCatalogClient.cpp
++++ b/src/network/BookOrbitCatalogClient.cpp
+@@ -487,7 +487,12 @@
+     responseMemory=decodedMemory.get();responseSize=jsonSize;
+   }
+   char smallReadBuffer[256];
++#if !CROSSINK_TAILNET_TLS_PSRAM
++  orbify::HashingFile<FsFile> hashed(file);
++  orbify::BufferedReader<orbify::HashingFile<FsFile>> reader(hashed,
++#else
+   orbify::BufferedReader<FsFile> reader(file,
++#endif
+       responseMemory?reinterpret_cast<char*>(const_cast<uint8_t*>(responseMemory)):
+           options.bodyBuffer?reinterpret_cast<char*>(options.bodyBuffer):smallReadBuffer,
+       responseMemory?responseSize:options.bodyBuffer?options.bodyBufferSize:sizeof(smallReadBuffer),responseMemory!=nullptr);
+@@ -532,7 +537,11 @@
+     return parsed;
+   }
+   if (parsed && cached.cacheable) {
++#if !CROSSINK_TAILNET_TLS_PSRAM
++    OrbifyCache::storeReply(cached,url,TMP_PATH,&outDoc,hashed.hash);
++#else
+     OrbifyCache::storeReply(cached, url, TMP_PATH);
++#endif
+     return OrbifyCache::storageStop() == orbify::mirror::Stop::None;
+   }
+ #endif

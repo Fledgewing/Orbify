@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "BulkCatalog.h"
+#include "RefreshProfile.h"
 #if CROSSINK_TAILNET_ORBIFY_MIRROR
 #if !CROSSINK_TAILNET_TLS_PSRAM
 #include "SmallCatalog.inc"
@@ -94,17 +95,18 @@ class SdFiles final:public orbify::bulk::Files {
   uint64_t freeSnapshot=0,diskSnapshot=0,cacheSnapshot=0,fixedBytes=0;uint32_t budgetAt=0;bool haveBudget=false;
   HalFile readFile;std::string readPath;std::mutex readMutex;
  public:
+  bool checkedExists(const char* p){REFRESH_IO();REFRESH_COUNT(opens,1);return Storage.exists(p);}
   bool writeRecovery(const std::string& p,const std::string& value)override{
     // Boot recovery must not initialize the journal or scan the cache budget.
     const auto file=path(p),tmp=file+".tmp",bak=file+".bak";const auto parent=file.substr(0,file.find_last_of('/'));
-    if(!Storage.exists(DIR)&&!Storage.mkdir(DIR))return false;
-    if(!Storage.exists(parent.c_str())&&!Storage.mkdir(parent.c_str()))return false;
+    if(!checkedExists(DIR)&&!Storage.mkdir(DIR))return false;
+    if(!checkedExists(parent.c_str())&&!Storage.mkdir(parent.c_str()))return false;
     HalFile f;if(!Storage.openFileForWrite("ORBB",tmp,f))return false;
     const bool ok=f.write(value.data(),value.size())==value.size()&&f.sync();f.close();if(!ok)return false;
-    Storage.remove(bak.c_str());if(Storage.exists(file.c_str())&&!Storage.rename(file.c_str(),bak.c_str()))return false;
+    Storage.remove(bak.c_str());if(checkedExists(file.c_str())&&!Storage.rename(file.c_str(),bak.c_str()))return false;
     if(!Storage.rename(tmp.c_str(),file.c_str()))return false;Storage.remove(bak.c_str());return true;
   }
-  bool parentExists(const std::string& p)override{return Storage.exists(path(p).c_str());}
+  bool parentExists(const std::string& p)override{return checkedExists(path(p).c_str());}
   uintptr_t thread()const override{return reinterpret_cast<uintptr_t>(xTaskGetCurrentTaskHandle());}
   void closeRead(){std::lock_guard<std::mutex> lock(readMutex);readFile.close();std::string{}.swap(readPath);}
   void resetBudget(){haveBudget=false;closeRead();}
@@ -116,7 +118,8 @@ class SdFiles final:public orbify::bulk::Files {
     budgetAt=millis();haveBudget=true;return true;
   }
   bool readRange(const std::string& p,void* out,size_t offset,size_t n)override{
-    StorageStep step("catalog page read");std::lock_guard<std::mutex> lock(readMutex);const auto file=path(p);if(readPath!=file||!readFile){readFile.close();if(!Storage.openFileForRead("ORBB",file,readFile))return false;readPath=file;}
+    REFRESH_IO();REFRESH_COUNT(reads,1);REFRESH_COUNT(readBytes,n);
+    StorageStep step("catalog page read");std::lock_guard<std::mutex> lock(readMutex);const auto file=path(p);if(readPath!=file||!readFile){readFile.close();REFRESH_COUNT(opens,1);if(!Storage.openFileForRead("ORBB",file,readFile))return false;readPath=file;}
     return offset<=readFile.fileSize()&&n<=readFile.fileSize()-offset&&readFile.seekSet(offset)&&(!n||readFile.read(out,n)==int(n));
   }
   uint32_t now() const override {const auto t=std::time(nullptr);return t>1700000000?static_cast<uint32_t>(t):0;}
@@ -146,23 +149,25 @@ class SdFiles final:public orbify::bulk::Files {
   }
   bool exists(const std::string& p) override {
     StorageStep step("catalog file lookup");
-    const auto file=path(p);if(!Storage.exists(file.c_str())&&Storage.exists((file+".bak").c_str()))Storage.rename((file+".bak").c_str(),file.c_str());
-    return Storage.exists(file.c_str());
+    const auto file=path(p);if(!checkedExists(file.c_str())&&checkedExists((file+".bak").c_str()))Storage.rename((file+".bak").c_str(),file.c_str());
+    return checkedExists(file.c_str());
   }
   size_t size(const std::string& p) override {
-    StorageStep step("catalog file size");if(!exists(p))return 0;HalFile file=Storage.open(path(p).c_str());return file?file.fileSize():0;}
+    StorageStep step("catalog file size");if(!exists(p))return 0;REFRESH_COUNT(opens,1);HalFile file=Storage.open(path(p).c_str());return file?file.fileSize():0;}
   bool read(const std::string& p,std::string& out) override {
+    REFRESH_IO();
     StorageStep step("catalog marker read");
     if(!exists(p))return false;
     // Only small records/markers use strings. Pages stream through readJson;
     // numeric indexes read directly into PSRAM.
     if(size(p)>16*1024)return false;
-    return Storage.readFileToString("ORBB",path(p),16*1024,out);
+    REFRESH_COUNT(opens,1);const bool ok=Storage.readFileToString("ORBB",path(p),16*1024,out);if(ok){REFRESH_COUNT(reads,1);REFRESH_COUNT(readBytes,out.size());}return ok;
   }
   // Journal reads use readRange/readRow; only small physical markers use read().
   bool readJson(const std::string&,JsonDocument&) override {return false;}
   bool readIds(const std::string&,void*,size_t) override {return false;}
   bool put(const std::string& p,const void* data,size_t length) {
+    REFRESH_IO();REFRESH_COUNT(writes,1);REFRESH_COUNT(writeBytes,length);REFRESH_COUNT(opens,1);
     StorageStep step("catalog write budget");
     step.stage("catalog write budget");
     if(OrbifyMirror::cancelCatalogRequest())return false;
@@ -183,7 +188,7 @@ class SdFiles final:public orbify::bulk::Files {
     if(budget!=orbify::mirror::Stop::None){OrbifyCache::setStorageStop(budget);return false;}
     step.stage("catalog file open");
     const auto file=path(p),tmp=file+".tmp",bak=file+".bak";const auto parent=file.substr(0,file.find_last_of('/'));
-    if(!Storage.exists(parent.c_str())&&!Storage.mkdir(parent.c_str()))return false;
+    if(!checkedExists(parent.c_str())&&!Storage.mkdir(parent.c_str()))return false;
     const size_t old=size(p);HalFile f;if(!Storage.openFileForWrite("ORBB",tmp,f))return false;
     step.stage("catalog serialization");
 #ifdef SIMULATOR
@@ -205,8 +210,8 @@ class SdFiles final:public orbify::bulk::Files {
     const bool ok=written&&f.sync();f.close();if(!ok){Storage.remove(tmp.c_str());return false;}
     step.stage("catalog file publication");
     Storage.remove(bak.c_str());
-    if(Storage.exists(file.c_str())&&!Storage.rename(file.c_str(),bak.c_str()))return false;
-    if(!Storage.rename(tmp.c_str(),file.c_str())){if(Storage.exists(bak.c_str()))Storage.rename(bak.c_str(),file.c_str());return false;}
+    if(checkedExists(file.c_str())&&!Storage.rename(file.c_str(),bak.c_str()))return false;
+    if(!Storage.rename(tmp.c_str(),file.c_str())){if(checkedExists(bak.c_str()))Storage.rename(bak.c_str(),file.c_str());return false;}
     Storage.remove(bak.c_str());
 #ifdef SIMULATOR
     ++writesSinceClear;
@@ -235,9 +240,10 @@ class SdFiles final:public orbify::bulk::Files {
   }
 
   bool erase(const std::string& p) override {
+    REFRESH_IO();
     StorageStep step("catalog cleanup");
     {std::lock_guard<std::mutex> lock(readMutex);readFile.close();readPath.clear();}
-    const auto file=path(p);if(!Storage.exists(file.c_str()))return true;
+    const auto file=path(p);if(!checkedExists(file.c_str()))return true;
     HalFile f=Storage.open(file.c_str());const bool directory=f.isDirectory();f.close();
     uint64_t old=0;if(!treeBytes(file,old,false)||OrbifyMirror::cancelCatalogRequest())return false;
     const bool ok=directory?Storage.removeDir(file.c_str()):Storage.remove(file.c_str());
@@ -262,6 +268,9 @@ void noteObserved(const std::string& url,const std::string& g){
   if(!g.empty()&&g==generation())files.write("bulk/"+g+"/observed/"+std::to_string(orbify::cache::keyHash(url)),"1");
 }
 bool inventory(){
+#ifdef BOOKSYNC_REFRESH_PROFILE
+  RefreshProfile::calibrate();RefreshProfile::reset();
+#endif
   if(inventoryPrepared.load())return true;
   StorageStep step("catalog storage inventory");uint64_t total=0;
   rawFiles.resetBudget();
@@ -288,6 +297,11 @@ bool refresh(bool fresh,bool (*cancelled)(),const std::function<void(unsigned)>&
     unsigned long rowLogAt=millis();
     uint64_t loggedRows=0;unsigned loggedPhase=~0u;unsigned long stepLogAt=0;
     catalog.observe=[&](const orbify::bulk::Stats& s){
+#ifdef BOOKSYNC_REFRESH_PROFILE
+      static uint32_t profileAt=0;
+      if(RefreshProfile::phase!=1+unsigned(s.phase)||millis()-profileAt>=5000){RefreshProfile::report();profileAt=millis();}
+      RefreshProfile::select(1+unsigned(s.phase));
+#endif
       OrbifyMirror::catalogProgress(s.listsDone,s.listsTotal,s.booksSaved);
       OrbifyMirror::catalogStep(s.phase,s.stepDone,s.stepTotal);
       if(loggedPhase!=unsigned(s.phase)||millis()-stepLogAt>=5000){LOG_INF("ORB","Catalog phase=%u done=%llu total=%llu lists=%u",unsigned(s.phase),static_cast<unsigned long long>(s.stepDone),static_cast<unsigned long long>(s.stepTotal),unsigned(s.listsDone));loggedPhase=s.phase;stepLogAt=millis();}
@@ -307,12 +321,16 @@ bool refresh(bool fresh,bool (*cancelled)(),const std::function<void(unsigned)>&
   #endif
       OrbifyHeap::logHeap("before bulk HTTP");
       fetching.store(xTaskGetCurrentTaskHandle());
-      const bool result=BookOrbitCatalogClient::fetchBulk(path+(path.find("/manifest?")!=std::string::npos?"&deviceId="+orbify::bulk::encode(BookOrbitSyncClient::deviceId()):""),out);
+      const bool result=BookOrbitCatalogClient::fetchBulk(path+(path.find("/manifest?")!=std::string::npos?"&deviceId="+orbify::bulk::encode(BookOrbitSyncClient::deviceId()):""),out,catalog.ranksOnlyRequest);
       fetching.store(nullptr);OrbifyHeap::logHeap("after bulk HTTP and JSON");return result;
     },[&]{if(heap_caps_get_free_size(MALLOC_CAP_SPIRAM)<1024*1024)OrbifyHeap::noteBulkMemoryFailure();return cancelled()||OrbifyHeap::bulkMemoryBlocked();},[&](unsigned p){progress(std::min(97u,p));},fresh,manual);
     savedStats=catalog.stats;savedError=std::move(catalog.error);releasedScratch=arena.live;
   } // Release completed catalog indexes and scratch before consolidation.
   if(ok){
+
+#ifdef BOOKSYNC_REFRESH_PROFILE
+    RefreshProfile::select(6);
+#endif
     StorageStep step("catalog page consolidation");
     OrbifyHeap::logHeap("before catalog consolidation");
     LOG_INF("ORB","Catalog consolidation started: releasedScratchBytes=%u",unsigned(releasedScratch));const auto began=millis();
@@ -324,6 +342,9 @@ bool refresh(bool fresh,bool (*cancelled)(),const std::function<void(unsigned)>&
     static_cast<unsigned long long>(savedStats.requests),static_cast<unsigned long long>(savedStats.seriesRequests),
     static_cast<unsigned long long>(savedStats.bytes),millis()-start,static_cast<unsigned long long>(savedStats.rows),
     static_cast<unsigned>(arena.peak),static_cast<unsigned long long>(bytes()),savedError.c_str());
+#ifdef BOOKSYNC_REFRESH_PROFILE
+  RefreshProfile::report();
+#endif
   if(savedError=="memory"||orbify::bulk::indexMemoryFailed)OrbifyHeap::noteBulkMemoryFailure();
   // Keep the concrete card/budget cause recorded by the storage adapter.
   if(!ok&&!cancelled()&&!OrbifyHeap::bulkMemoryBlocked()&&savedError!="network"&&OrbifyCache::storageStop()==orbify::mirror::Stop::None)OrbifyCache::setStorageStop(orbify::mirror::Stop::Io);

@@ -218,9 +218,10 @@ bool Catalog::book(int64_t id,JsonDocument& out,const std::string& gen) {
 }
 bool Catalog::active() const {return fs.exists("bulk/active");}
 void Catalog::tick(unsigned n) {shown=std::max(shown,std::min(99u,n));progress(shown);if(observe)observe(stats);}
-bool Catalog::ask(const std::string& path,JsonDocument& out) {
+bool Catalog::ask(const std::string& path,JsonDocument& out,bool ranksOnly) {
   if(cancelled()) {error="cancelled";return false;}
   out.clear();++stats.requests;
+  ranksOnlyRequest=ranksOnly;
   if(!fetch(path,out)) {error="network";return false;}
   const size_t bytes=measureJson(out);stats.bytes+=bytes;stats.peakPageBytes=std::max(stats.peakPageBytes,bytes);
   stats.peakJsonBytes=std::max(stats.peakJsonBytes,out.size()*sizeof(JsonVariant));
@@ -231,8 +232,8 @@ bool Catalog::pages(const std::string& endpoint,const std::string& q,const std::
   // 29 fixed lists: seven facets, five dashboard/root entries, fourteen ranks, three states.
   if(q.find("libraryId=")==0||q.find("collectionId=")==0||q.find("smartScopeId=")==0||
      q.find("seriesId=")==0||q.find("series=")==0) ++stats.listsTotal;
-  // Fully hydrated source ranks only add ID checkpoints. Publish up to four
-  // together instead of opening and syncing a journal head for every100 IDs.
+  // Fully hydrated source ranks only add ID checkpoints. Publish up to eight
+  // together instead of opening and syncing a journal head for every 100 IDs.
   // Hydration, metadata, contextual series and fresh read-state retain their
   // existing page transaction; no progress is credited before a durable head.
   const bool grouped=sourcePhase&&endpoint=="/books"&&key.compare(0,7,"status:")!=0&&hydratedIds.size()==ids.size();
@@ -249,13 +250,15 @@ bool Catalog::pages(const std::string& endpoint,const std::string& q,const std::
   };
   for(size_t page=1;;++page) {
     const auto marker=keyPath("pages",key)+"/"+std::to_string(page);
+    const bool ranksOnly=endpoint=="/books"&&q.find("sort=")==0&&q.find("readStatus=")==std::string::npos&&
+        !ids.empty()&&hydratedIds.size()==ids.size();
     JsonDocument body(arena);
     if(!load(marker,body)) {
       auto requestQuery=q;
       // Only the saved first page supplies jump buckets. Computing the whole
       // filtered book set again on every later page wastes server and reader IO.
       if(page>1) {const auto at=requestQuery.find("&buckets=1");if(at!=std::string::npos)requestQuery.erase(at,10);}
-      if(!ask(BASE+endpoint+"?"+requestQuery+(requestQuery.empty()?"":"&")+"size="+std::to_string(catalog::FETCH_SIZE)+"&page="+std::to_string(page),body))return false;
+      if(!ask(BASE+endpoint+"?"+requestQuery+(requestQuery.empty()?"":"&")+"size="+std::to_string(catalog::FETCH_SIZE)+"&page="+std::to_string(page),body,ranksOnly))return false;
     }
     auto items=body["items"].as<JsonArrayConst>();
     if(items.isNull()) {error="items missing";return false;}
@@ -292,7 +295,7 @@ bool Catalog::pages(const std::string& endpoint,const std::string& q,const std::
     if(body.overflowed())return memoryFailure();
     if(grouped){
       const size_t bytes=64+marker.size()+measureJson(body),limit=256*1024;
-      if(checkpoints.active&&(checkpoints.records>=4||checkpoints.bytes>=limit||bytes>limit-checkpoints.bytes)&&!flushPages())return false;
+      if(checkpoints.active&&(checkpoints.records>=8||checkpoints.bytes>=limit||bytes>limit-checkpoints.bytes)&&!flushPages())return false;
       if(!checkpoints.add(bytes))return false;
     }
     if(!save(marker,body.as<JsonVariantConst>()))return false;
@@ -301,7 +304,7 @@ bool Catalog::pages(const std::string& endpoint,const std::string& q,const std::
     const bool complete=page*pageSize>=total&&body["hasNext"]!=true;
     if(grouped){
       pendingRows+=items.size();pendingPos=pos;pendingTotal=total;
-      if((checkpoints.records>=4||complete)&&!flushPages())return false;
+      if((checkpoints.records>=8||complete)&&!flushPages())return false;
     }else{
       stats.stepDone=pos;stats.stepTotal=total;tick(shown);
       if(endpoint!="/books") {
@@ -771,11 +774,14 @@ bool Catalog::refresh(const std::string& owner,const Fetch& transport,const std:
     if(!metadata())return false;tick(18);
     if(!sources())return false;manifestReadCache=IndexVector<uint8_t>(IndexAllocator<uint8_t>(arena));manifestCachePath.clear();stats.rows=ids.size();tick(72);
     if(!derive()||!indexes(75,10,false))return false;tick(84);stats.phase=Stats::Lists;stats.stepDone=stats.stepTotal=0;tick(84);
-    // Publish all base lists first. No completion stamp until later series succeeds.
-    if(!fs.write("bulk/active",generation)||!fs.write("bulk/owner",owner))return false;tick(85);
+    // Keep the prior catalog published while secondary memberships and their
+    // ranks are still fallible. Publication is one journal transaction below.
+    tick(85);
     seriesIndexWork=0;
     if(!secondary())return false;tick(89);if(!seriesNames())return false;tick(94);if(!indexes(94,4,true))return false;stats.phase=Stats::Publish;stats.stepDone=stats.stepTotal=0;tick(99);
-    if(cancelled()||!fs.write(root()+"at",std::to_string(fs.now()))||!fs.write(root()+"complete","1"))return false;
+    if(cancelled())return false;
+    {Batch publication(fs);if(!publication.ready||!fs.write(root()+"at",std::to_string(fs.now()))||
+        !fs.write(root()+"complete","1")||!fs.write("bulk/owner",owner)||!fs.write("bulk/active",generation)||!publication.commit())return false;}
     if(!previous.empty()&&previous!=generation&&!fs.erase(root(previous)))return false;
     if(!fs.deferStageRetirement()&&(!fs.erase("bulk/stage")||!fs.erase("bulk/stage-owner")||!fs.erase("bulk/stage-previous")))return false;
     progress(100);return true;

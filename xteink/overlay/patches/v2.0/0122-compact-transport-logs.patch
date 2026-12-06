@@ -1,0 +1,79 @@
+--- a/src/network/BookOrbitCatalogClient.cpp
++++ b/src/network/BookOrbitCatalogClient.cpp
+@@ -227,7 +227,7 @@
+   // a list's next page). The caller connects (connectForMiss) or shows its error.
+   const orbify::cache::ReadStep step = orbify::cache::readStep({cached.serve, cached.fetch});
+   if (step == orbify::cache::ReadStep::Miss) {
+-    LOG_INF("BookOrbit", "Catalog: not saved, and the network is off: %s", orbify::logging::endpoint(url));
++    LOG_INF("BookOrbit", "Catalog offline miss: %s", orbify::logging::endpoint(url));
+     return false;
+   }
+   OrbifyWifi::Hold requestRadio(OrbifyWifi::Owner::Catalog, step == orbify::cache::ReadStep::Request);
+@@ -419,10 +419,7 @@
+       s_bootSessionRequests++;
+       LOG_INF("BookOrbit", "Catalog connection reused (%u requests)", static_cast<unsigned>(s_bootSessionRequests));
+     } else {
+-      LOG_INF("BookOrbit", "Catalog connection reconnected (%s; %u connects)",
+-              s_bootSessionRequests == 0 ? "first request of the boot"
+-                                         : "the kept one was closed: server idle timeout or a failed request",
+-              static_cast<unsigned>(connects));
++      LOG_INF("BookOrbit", "Catalog connection reconnected (%u connects)",static_cast<unsigned>(connects));
+       s_bootSessionRequests = 1;
+     }
+   }
+@@ -592,12 +589,12 @@
+   ) return;
+   s_catalogConnection = makeCatalogConnection();
+   if (!s_catalogConnection) {
+-    LOG_ERR("BookOrbit", "Catalog session allocation failed; requests will open their own connections");
++    LOG_ERR("BookOrbit", "Catalog session allocation failed");
+     return;
+   }
+   owner_ = true;
+   s_catalogConnection->setReuse(true);
+-  LOG_INF("BookOrbit", "Catalog session open: requests share one TLS connection");
++  LOG_INF("BookOrbit", "Catalog session open");
+ }
+
+ BookOrbitCatalogClient::Session::~Session() {
+@@ -622,7 +619,7 @@
+ #if CROSSINK_TAILNET_ORBIFY_MIRROR
+   if (connection) s_lendingTask.store(xTaskGetCurrentTaskHandle());
+ #endif
+-  if (connection) LOG_INF("BookOrbit", "Catalog requests ride the sync's connection");
++  if (connection) LOG_INF("BookOrbit", "Catalog uses sync TLS");
+ }
+ BookOrbitCatalogClient::LentConnection::~LentConnection() {
+   CatalogGuard lock(catalogNetworkMutex);s_lentConnection=nullptr;
+@@ -654,27 +651,27 @@
+   if (!s_catalogConnection) {
+     s_catalogConnection = makeCatalogConnection();
+     if (!s_catalogConnection) {
+-      LOG_ERR("BookOrbit", "Catalog boot connection allocation failed; requests open their own");
++      LOG_ERR("BookOrbit", "Catalog boot connection allocation failed");
+       return;
+     }
+     s_catalogConnection->setReuse(true);
+   }
+   s_bootSession = true;
+   s_bootSessionRequests = 0;
+-  LOG_INF("BookOrbit", "Catalog boot session open: every request of this boot shares one TLS connection");
++  LOG_INF("BookOrbit", "Catalog boot session open");
+ }
+
+ void BookOrbitCatalogClient::closeBootSession(const char* why) {
+   if (!s_bootSession.exchange(false)) return;
+   if (s_catalogUsers.load()) {
+-    LOG_INF("BookOrbit", "Catalog boot session released to background owner (%s)", why);
++    LOG_INF("BookOrbit", "Catalog boot session released (%s)", why);
+     return; // its last Session releases the connection, without blocking navigation
+   }
+   CatalogGuard lock(catalogNetworkMutex);
+   if (!s_catalogUsers.load() && s_catalogConnection) {
+     s_catalogConnection->end(); s_catalogConnection.reset();
+   }
+-  LOG_INF("BookOrbit", "Catalog boot session closed (%s) after %u requests on its last connection", why,
++  LOG_INF("BookOrbit", "Catalog boot session closed (%s), requests=%u", why,
+           static_cast<unsigned>(s_bootSessionRequests));
+ }
+

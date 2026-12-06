@@ -23,6 +23,7 @@ fi
 "$out/credential_decode_test"
 
 python3 "$repo/tools/test/test-product-names.py"
+python3 "$repo/tools/test/test-refresh-shape.py"
 python3 "$here/tailnet_unreachable_test.py"
 python3 "$here/refresh_admission_test.py" "$up"
 python3 "$here/transfer_reserve_test.py"
@@ -40,6 +41,8 @@ python3 "$here/http_retained_client_test.py" "$up"
 python3 "$here/wireguard_recovery_test.py"
 python3 "$repo/xteink/tailnet/sdk_package.py" "$up"
 python3 "$here/refresh_read_budget_test.py" "$up"
+python3 "$here/fat_free_count_test.py" "$up"
+python3 "$here/http_framing_test.py" "$up"
 python3 "$here/test-private-logs.py" "$up"
 python3 "$here/credentials/wifi_1010_test.py" "$up"
 python3 "$here/credentials/wifi_store_test.py" "$up"
@@ -210,6 +213,39 @@ signing="$repo/shared/fixtures/release-signing"
 # shared/fixtures/REGISTRY.json: these tests read every rule table that names "cpp" (registry_test.cpp).
 orbify_test registry
 orbify_test buffered_reader
+orbify_test cache_reply
+"${CXX:-c++}" -std=c++17 -O1 -I"$ajson" -I"$core" "$here/json_input_test.cpp" -o "$out/json_input_test"
+"$out/json_input_test"
+"${CXX:-c++}" -std=c++17 -O2 -I"$core" "$here/reply_record_test.cpp" -o "$out/reply_record_test"
+"${CXX:-c++}" -std=c++17 -O2 -I"$core" "$here/small_catalog_index_test.cpp" -o "$out/small_catalog_index_test"
+"$out/small_catalog_index_test"
+"$out/reply_record_test"
+"${CXX:-c++}" -std=c++17 -O2 -I"$core" "$here/small_catalog_plan_test.cpp" "$core/Mirror.cpp" -o "$out/small_catalog_plan_test"
+"${CXX:-c++}" -std=c++17 -O2 -I"$core" "$here/edge_buckets_test.cpp" -o "$out/edge_buckets_test"
+"$out/edge_buckets_test"
+"$out/small_catalog_plan_test"
+"${CXX:-c++}" -std=c++17 -O2 -I"$core" "$here/reference_log_test.cpp" -o "$out/reference_log_test"
+"${CXX:-c++}" -std=c++17 -O2 -I"$core" "$here/usage_ledger_test.cpp" -o "$out/usage_ledger_test"
+"${CXX:-c++}" -std=c++17 -O2 -I"$core" "$here/replace_file_test.cpp" -o "$out/replace_file_test"
+"${CXX:-c++}" -std=c++17 -O2 -I"$core" "$here/revision_snapshot_test.cpp" -o "$out/revision_snapshot_test"
+"$out/revision_snapshot_test"
+"$out/replace_file_test"
+"$out/usage_ledger_test"
+"$out/reference_log_test"
+"${CXX:-c++}" -std=c++17 -O1 -DARDUINOJSON_POOL_CAPACITY=32 -I"$ajson" -I"$core" -I"$here" \
+  "$here/stream_window_test.cpp" "$core/CatalogWindow.cpp" "$core/CatalogCache.cpp" -o "$out/stream_window_test"
+"$out/stream_window_test"
+"${CXX:-c++}" -std=c++17 -O1 -I"$here/refresh_journal_stubs" -I"$repo/xteink/orbify" \
+  "$here/refresh_journal_test.cpp" -o "$out/refresh_journal_test"
+"$out/refresh_journal_test"
+"${CXX:-c++}" -std=c++17 -O1 -DCROSSINK_TAILNET_TLS_PSRAM=1 -I"$here/refresh_journal_stubs" -I"$repo/xteink/orbify" \
+  "$here/refresh_journal_test.cpp" -o "$out/refresh_journal_s3_test"
+"$out/refresh_journal_s3_test"
+"${CXX:-c++}" -std=c++17 -O2 -DBOOKSYNC_REFRESH_PROFILE -I"$here/refresh_profile_stubs" -I"$repo/xteink/orbify" "$here/refresh_profile_test.cpp" -o "$out/refresh_profile_test"
+"$out/refresh_profile_test"
+python3 "$here/catalog_transport_guard.py" "$up"
+python3 "$here/bulk_projection_contract.py" "$up"
+orbify_test directory_set
 orbify_test spill_reply
 orbify_test bulk_projection
 orbify_test page_journal "$core/PageJournal.cpp"
@@ -226,6 +262,9 @@ orbify_test index_memory "$core/PageJournal.cpp"
 "$out/catalog_10k_benchmark" 10020 memory 5
 "$out/catalog_10k_benchmark" 10020 distinct
 orbify_test buffered_sink
+"${CXX:-c++}" -std=c++17 -O2 -I"$core" -I"$up/lib/miniz/src" \
+  "$here/gzip_test.cpp" "$up/lib/miniz/src/miniz_impl.c" -o "$out/gzip_test"
+python3 "$here/gzip_test.py" "$out/gzip_test"
 orbify_test tunnel_window
 orbify_test refresh_presentation
 orbify_test status_format

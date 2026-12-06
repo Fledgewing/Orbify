@@ -101,6 +101,8 @@ class Catalog {
   // Called between row/page work units, including when the percentage has not changed.
   std::function<void(const Stats&)> observe;
   Stats stats;
+  // Valid only during Fetch: complete hydration permits ID-only global ranks.
+  bool ranksOnlyRequest=false;
   std::string error;
  private:
   Files& fs;
@@ -128,7 +130,7 @@ class Catalog {
   std::string indexedGeneration,previousIndexedGeneration;
   bool manifestBook(int64_t id,JsonDocument& out,const std::string& gen="");
   bool sameManifest(int64_t id);
-  bool ask(const std::string& path, JsonDocument& out);
+  bool ask(const std::string& path, JsonDocument& out, bool ranksOnly=false);
   bool save(const std::string& path, JsonVariantConst value);
   bool load(const std::string& path, JsonDocument& out);
   bool readIds(const std::string& path, Ids& out);

@@ -4,6 +4,11 @@
 #include <cstdint>
 #include <cstring>
 namespace orbify {
+// The borrowed response buffer must return to JSON before parsing. A tiny
+// ordinary allocation can retain identity replies without an SD round trip.
+inline bool identityCopyFits(size_t bytes,size_t free,size_t block){
+  return bytes&&bytes<=1900&&free>=32768+4096+bytes&&block>=16384+4096+bytes;
+}
 // Caller-owned external storage; overflow streams the prefix exactly once,
 // then remaining bytes to the existing SD path. Never grows internal RAM.
 class SpillReply {

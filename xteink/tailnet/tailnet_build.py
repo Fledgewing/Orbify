@@ -88,18 +88,23 @@ SIM_ENVS = {"x4-pro-simulator": "x4-pro", "x4-classic-simulator": "x4-classic", 
 SIMULATOR = pioenv in SIM_ENVS
 # Size optimization and LTO for hardware reader activities. This already keeps
 # the X3 within budget; the final 2.0 base needs it on the X4 Pro as well.
-# Network, OTA, TLS, MicroLink and simulator sources keep their existing flags.
+# The catalog adapter shares this policy; OTA, TLS, MicroLink and simulator
+# sources keep their existing flags.
 SMALL_READER_ENVS = ("default", "x4-pro", "x4-classic")
 if pioenv in SMALL_READER_ENVS:
     def small_reader(node_env, node):
         build_env = node_env.Clone()
         build_env.Append(CCFLAGS=["-Oz", "-flto"])
         return build_env.Object(node)
-    env.AddBuildMiddleware(small_reader, "*src/activities/reader/*")  # noqa: F821
+    env.AddBuildMiddleware(small_reader, "*src/activities/reader/*")
+    # Catalog controls share templates with the owned cache/client. Keep the
+    # same fixed-slot policy at these callers without changing any UI feature.
+    env.AddBuildMiddleware(small_reader, "*src/activities/browser/bookorbit/*")
+    env.AddBuildMiddleware(small_reader, "*src/activities/network/BookOrbitHomeRefreshActivity.cpp")  # noqa: F821
+    env.AddBuildMiddleware(small_reader, "*src/network/BookOrbitCatalogClient.cpp")
     # Checked storage grows without exceptions; keep the owned storage/runner
     # units in the same fixed-slot size policy as reader activities.
-    for source in ("BulkCatalog.cpp", "core/BulkCatalog.cpp", "core/PageJournal.cpp", "RefreshRunner.cpp"):
-        env.AddBuildMiddleware(small_reader, "*src/orbify/" + source)
+    env.AddBuildMiddleware(small_reader, "*src/orbify/*")
 
 sim_dir = os.path.join(here, "sim")
 
@@ -373,7 +378,10 @@ for _name, _value in SWITCH_VALUES.items():
     print(f"  {_name:<42} {'header default' if _value is None else _value}{_src}")
 
 ML_DEFINES = []       # MicroLink + shim only (appended in _process_project_deps_with_tailnet)
-_global_defines = []  # the whole build
+# SdFat maintains the count on every allocation/free. Without this its
+# freeClusterCount() walks the entire FAT after SDK usage-cache invalidation.
+# Apply to every TU/library: the option also changes FatPartition's layout.
+_global_defines = [("MAINTAIN_FREE_CLUSTER_COUNT", 1)]  # the whole build
 for _name, _value in SWITCH_VALUES.items():
     if _value is None:
         continue
