@@ -13,7 +13,14 @@ namespace orbify::mirror {
 struct Journal {
   virtual ~Journal() = default;
   virtual bool append(unsigned lane, const Step& step, int page) = 0;
+  virtual bool appendRange(unsigned lane,const Step& step,int first,int last){
+    for(int page=first;page<=last;++page)if(!contains(lane,step,page)&&!append(lane,step,page))return false;
+    return true;
+  }
   virtual bool read(unsigned lane, size_t offset, Step& step, int& page, size_t& next) = 0;
+  virtual bool readRange(unsigned lane,size_t offset,Step& step,int& page,int& last,size_t& next){
+    const bool ok=read(lane,offset,step,page,next);last=page;return ok;
+  }
   virtual size_t count(unsigned lane) = 0;
   virtual bool contains(unsigned lane, const Step& step, int page) = 0;
   virtual bool good() const = 0;
@@ -34,12 +41,22 @@ class RefreshPlan {
   }
   bool next(Step& step, int& page) {
     for (lane = 0; lane < 3; ++lane) {
-      if (done[lane] < journal.count(lane)) return journal.read(lane, offsets[lane], step, page, nextOffset);
+      if (done[lane] < journal.count(lane)) {
+        if(!journal.readRange(lane,offsets[lane],step,page,lastPage,nextOffset))return false;
+        if(lane==1&&rangePage){if(rangePage<page||rangePage>lastPage)return false;page=rangePage;}
+        currentPage=page;return true;
+      }
     }
     return false;
   }
+  bool addPages(const std::string& arg,int first,int last){
+    const Step step{Kind::Books,arg};
+    if(fixedTotal||first<1||last<first)return false;
+    return journal.appendRange(1,step,first,last);
+  }
   void advance(bool failed = false) {
-    offsets[lane] = nextOffset;
+    if(lane==1&&currentPage<lastPage)rangePage=currentPage+1;
+    else {offsets[lane]=nextOffset;if(lane==1)rangePage=0;}
     ++done[lane];
     failures += failed;
     if (!fixedTotal && done[0] == journal.count(0))
@@ -47,6 +64,7 @@ class RefreshPlan {
     shown = std::max(shown, percent());
   }
   void expectDetails(size_t count) { expectedDetails = std::max(expectedDetails, count); }
+  void expectDiscovery(size_t count){discoveryExpected=std::max(discoveryExpected,count);}
   size_t total() const {
     if (fixedTotal) return fixedTotal;
     return journal.count(0) + journal.count(1) + std::max(expectedDetails, journal.count(2));
@@ -64,6 +82,8 @@ class RefreshPlan {
   size_t listsSaved() const { return done[0]+done[1]; }
   size_t listCount() { return journal.count(0)+journal.count(1); }
   bool enumerated() const { return done[0] == journal.count(0); }
+  size_t discoveryDone()const{return done[0];}
+  size_t discoveryCount(){return std::max(discoveryExpected,journal.count(0));}
   bool finished() const {
     return done[0] == journal.count(0) && done[1] == journal.count(1) && done[2] == journal.count(2);
   }
@@ -72,23 +92,27 @@ class RefreshPlan {
     // Retain the displayed high-water mark across reset, including a library
     // changing during a run.
     if (done[0] < journal.count(0)) return shown;
-    if (finished() && journal.good()) return 100;
+    if (finished() && journal.good() && errors()==0) return 100;
     return std::max(shown,
-                    static_cast<unsigned>(std::min<size_t>(99, total() ? doneCount() * 100 / total() : 0)));
+                    static_cast<unsigned>(std::min<uint64_t>(99, total() ?
+                      (uint64_t(doneCount())*5+uint64_t(journal.count(2))*2)*100/(uint64_t(total())*5+uint64_t(expectedDetails)*2):0)));
   }
   std::string checkpoint() const {
     char text[256];
-    std::snprintf(text, sizeof(text), "W9 1\n%zu %zu %zu %zu %zu %zu %zu %zu %u %zu\n", offsets[0],
+    std::snprintf(text, sizeof(text), "W9 2\n%zu %zu %zu %zu %zu %zu %zu %zu %u %zu %d %zu\n", offsets[0],
                   offsets[1], offsets[2], done[0], done[1], done[2], expectedDetails, failures, percent(),
-                  fixedTotal);
+                  fixedTotal,rangePage,discoveryExpected);
     return text;
   }
   bool restore(const std::string& text) {
-    if (std::sscanf(text.c_str(), "W9 1\n%zu %zu %zu %zu %zu %zu %zu %zu %u %zu", &offsets[0], &offsets[1],
+    if(text.compare(0,5,"W9 1\n")!=0&&text.compare(0,5,"W9 2\n")!=0)return false;
+    rangePage=0;discoveryExpected=0;
+    const int fields=std::sscanf(text.c_str()+5, "%zu %zu %zu %zu %zu %zu %zu %zu %u %zu %d %zu", &offsets[0], &offsets[1],
                     &offsets[2], &done[0], &done[1], &done[2], &expectedDetails, &failures, &shown,
-                    &fixedTotal) < 9)
+                    &fixedTotal,&rangePage,&discoveryExpected);
+    if(fields < (text[3]=='2'?12:9))
       return false;
-    return shown <= 100 && done[0] <= journal.count(0) && done[1] <= journal.count(1) &&
+    return shown <= 100 && rangePage>=0 && done[0] <= journal.count(0) && done[1] <= journal.count(1) &&
            done[2] <= journal.count(2);
   }
 
@@ -96,7 +120,9 @@ class RefreshPlan {
   Journal& journal;
   std::array<size_t, 3> offsets{}, done{};
   size_t expectedDetails = 0, failures = 0, nextOffset = 0, fixedTotal = 0;
+  size_t discoveryExpected=0;
   unsigned lane = 0, shown = 0;
+  int rangePage=0,currentPage=0,lastPage=0;
 };
 // uint64_t is required: the shared schema includes 10 GB and unlimited (0).
 constexpr uint64_t SD_MARGIN = 16ULL * 1024 * 1024;

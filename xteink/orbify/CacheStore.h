@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
+#include <functional>
 // BookSync write-through cache, the firmware side
 // (docs/design/write-through-cache.md, "Xteink"): the entries on the SD card
 // and the hooks CrossInk calls (overlay patch 0029). The rules are
@@ -58,7 +59,8 @@ bool readWindow(const std::string& url, JsonVariantConst filter, JsonDocument& o
 // The reply at tmpPath answered `url` with a 2xx: keep it (renamed, not
 // copied). Returns true when the view's content changed (always false for a
 // first fetch).
-bool storeReply(const Lookup& lookup, const std::string& url, const char* tmpPath);
+bool finishReferences(bool (*cancelled)(),const std::function<void(unsigned)>& progress);
+bool storeReply(const Lookup& lookup, const std::string& url, const char* tmpPath,const JsonDocument* parsed=nullptr,uint32_t rawHash=0);
 // The server did not answer: the saved reply is served and its stamp says "Not
 // updated".
 void markNotUpdated(const Lookup& lookup);

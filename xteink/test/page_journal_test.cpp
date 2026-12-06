@@ -8,9 +8,9 @@ struct Disk : orbify::bulk::Files {
   std::map<std::string, std::string> data;
   bool fail = false, refuseBatch = false;
   uintptr_t owner = 1;
-  size_t writes = 0, opens=0,readBytes=0;std::string opened;
+  size_t writes = 0, opens=0,reads=0,readBytes=0;std::string opened;
   bool readRange(const std::string& p,void* out,size_t offset,size_t n)override {
-    readBytes+=n;
+    ++reads;readBytes+=n;
     if(opened!=p){opened=p;++opens;}
     return Files::readRange(p,out,offset,n);
   }
@@ -105,6 +105,21 @@ int main() {
     orbify::bulk::indexMemoryFailed=false;disk.allow=true;
     CHECK(journal.write("after-reserve","retained"));
     std::printf("journal buffer admission: large checks=%zu for 32 publications; retained reserve refusal precedes IO\n",size_t(large));
+  }
+  {
+    Disk disk;
+    {orbify::bulk::PageJournal journal(disk,nullptr);CHECK(journal.beginBatch());
+      for(unsigned n=0;n<1000;++n)CHECK(journal.write("rows/"+std::to_string(n),"retained"));
+      CHECK(journal.endBatch());}
+    disk.reads=0;orbify::bulk::PageJournal reopened(disk,nullptr);std::string value;
+    for(unsigned n=0;n<1000;++n)CHECK(reopened.read("rows/"+std::to_string(n),value)&&value=="retained");
+    CHECK(disk.reads<=4); // boot headers/keys and row reads share a bounded block
+    CHECK(reopened.consolidate([]{return false;},[](size_t,size_t){}));
+    CHECK(reopened.read("rows/999",value)&&value=="retained");
+    reopened.reset();CHECK(reopened.read("rows/999",value)&&value=="retained");
+    CHECK(reopened.quarantine(true));CHECK(reopened.repairQuarantine());
+    CHECK(reopened.write("rows/999","replacement"));
+    CHECK(reopened.read("rows/999",value)&&value=="replacement");
   }
   {
     struct FatDisk : Disk {

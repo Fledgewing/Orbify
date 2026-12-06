@@ -25,6 +25,8 @@ struct Window {
 #include <string>
 namespace orbify::catalog {
 using PageReader = std::function<bool(const std::string&, JsonDocument&)>;
+using SliceReader = std::function<bool(const std::string&,size_t,size_t,JsonDocument&)>;
+bool readCachedSlice(const std::string& url,const SliceReader& read,JsonDocument& out);
 bool readCachedWindow(const std::string& url, const PageReader& read, JsonDocument& out,
                       ArduinoJson::Allocator* allocator = nullptr);
 }

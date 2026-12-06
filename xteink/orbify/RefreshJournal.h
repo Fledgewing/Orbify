@@ -4,6 +4,7 @@
 #include <HalStorage.h>
 
 #include "core/RefreshPlan.h"
+#include "core/BufferedReader.h"
 
 namespace OrbifyMirror {
 // Append-only queues on SD. Startup streams the journals to rebuild dedup
@@ -29,17 +30,17 @@ class RefreshJournal final : public orbify::mirror::Journal {
     for (unsigned lane = 0; lane < 3 && ok; ++lane) {
       size_t offset = 0, next;
       orbify::mirror::Step step;
-      int page;
+      int page,last;
       HalFile probe = Storage.open(path(lane).c_str());
       const size_t length = probe ? probe.fileSize() : 0;
       probe.close();
-      while (offset < length && read(lane, offset, step, page, next)) {
+      while (offset < length && readRange(lane, offset, step, page,last,next)) {
         if (cancelled && cancelled()) {
           interrupted = true;
           return;
         }
-        ++counts[lane];
-        mark(lane, step, page);
+        counts[lane]+=size_t(last-page)+1;
+        if(last>page)markRange(lane,step,page,last);else mark(lane, step, page);
         offset = next;
       }
       if (offset != length) ok = false;
@@ -60,19 +61,47 @@ class RefreshJournal final : public orbify::mirror::Journal {
     return ok;
   }
   bool read(unsigned lane, size_t offset, orbify::mirror::Step& step, int& page, size_t& next) override {
+    int last;return readRange(lane,offset,step,page,last,next);
+  }
+  bool appendRange(unsigned lane,const orbify::mirror::Step& step,int first,int last)override{
+    if(!ok||lane!=1||step.kind!=orbify::mirror::Kind::Books||first<1||last<first||
+        step.arg.find_first_of("\r\n\t")!=std::string::npos||step.arg.size()>4096)return ok=false;
+    // Installed single-page queues may end partway through a list. Retain
+    // their complete prefix, and resume a compact range at the first gap.
+    while(first<=last){
+      const int saved=rangeEnd(lane,step,first);
+      if(saved>=first){if(saved>=last)return true;first=saved+1;}
+      else if(contains(lane,step,first))++first;else break;
+    }
+    if(first>last)return true;
+    const auto row=std::to_string(unsigned(step.kind))+"\t"+std::to_string(first)+"\t"+step.arg+"\t"+std::to_string(last)+"\n";
+    HalFile file=Storage.open(path(lane).c_str(),O_WRONLY|O_CREAT|O_APPEND);
+    if(!file||file.write(row.data(),row.size())!=row.size()||!file.sync())return ok=false;
+    file.close();counts[lane]+=size_t(last-first)+1;markRange(lane,step,first,last);return ok;
+  }
+  bool readRange(unsigned lane,size_t offset,orbify::mirror::Step& step,int& page,int& last,size_t& next)override{
     HalFile file = Storage.open(path(lane).c_str());
     if (!file || !file.seek(offset)) return ok = false;
     std::string row;
-    int ch;
-    while ((ch = file.read()) >= 0 && ch != '\n' && row.size() < 4160) row += static_cast<char>(ch);
-    next = file.position();
+    int ch;size_t consumed=0;char buffer[256];orbify::BufferedReader<HalFile> reader(file,buffer,sizeof(buffer));
+    while ((ch = reader.read()) >= 0 && ch != '\n' && row.size() < 4160){row+=static_cast<char>(ch);++consumed;}
+    // The file handle can have read ahead into later jobs; the durable cursor
+    // counts consumed bytes only, including this row's newline.
+    next = offset+consumed+(ch>=0);
     file.close();
     const size_t first = row.find('\t'), second = row.find('\t', first + 1);
     if (ch != '\n' || first == std::string::npos || second == std::string::npos) return ok = false;
     const int kind = atoi(row.c_str());
     page = atoi(row.c_str() + first + 1);
     if (kind < 0 || kind > 3 || page < 1) return ok = false;
-    step = {static_cast<orbify::mirror::Kind>(kind), row.substr(second + 1)};
+    const auto third=row.find('\t',second+1);last=page;
+    if(third!=std::string::npos){
+      if(lane!=1||kind!=int(orbify::mirror::Kind::Books))return ok=false;
+      char* end=nullptr;const auto value=strtol(row.c_str()+third+1,&end,10);
+      if(end==row.c_str()+third+1||*end||value<page||value>INT32_MAX)return ok=false;
+      last=int(value);
+    }
+    step = {static_cast<orbify::mirror::Kind>(kind), row.substr(second + 1,third==std::string::npos?std::string::npos:third-second-1)};
     return true;
   }
   size_t count(unsigned lane) override { return counts[lane]; }
@@ -106,6 +135,19 @@ class RefreshJournal final : public orbify::mirror::Journal {
   }
 
  private:
+  int rangeEnd(unsigned lane,const orbify::mirror::Step& step,int first){
+    HalFile file=Storage.open((marker(lane,step,first)+".range").c_str());if(!file)return 0;
+    char text[16]{};const int n=file.read(text,sizeof(text)-1);if(n<=0)return 0;
+    char* end=nullptr;const auto value=strtol(text,&end,10);
+    return end!=text&&!*end&&value>=first&&value<=INT32_MAX?int(value):0;
+  }
+  void markRange(unsigned lane,const orbify::mirror::Step& step,int first,int last){
+    if(rangeEnd(lane,step,first)==last)return;
+    const auto name=marker(lane,step,first)+".range";
+    Storage.mkdir(name.substr(0,name.find_last_of('/')).c_str());
+    HalFile file=Storage.open(name.c_str(),O_WRONLY|O_CREAT|O_TRUNC);const auto text=std::to_string(last);
+    if(!file||file.write(text.data(),text.size())!=text.size()||!file.sync())ok=false;
+  }
   static bool removeTree(const char* path, bool (*cancelled)()) {
     HalFile dir = Storage.open(path);
     while (HalFile file = dir.openNextFile()) {

@@ -35,6 +35,20 @@ struct MemoryJournal final : Journal {
   bool good() const override { return healthy; }
 };
 int main() {
+  { MemoryJournal journal; RefreshPlan plan(journal); CHECK(!plan.restore("W9 2\n0 0 0 0 0 0 0 0 0\n")); }
+  for(const char* sort:{"","title","recently_added"}){
+    FacetQuery global;global.sort=sort;unsigned canonical=0;
+    browseQueries(global,[&](const FacetQuery& q){canonical+=canonicalDetails(q);});CHECK(canonical==1);
+    for(const char* field:{"author","seriesId","collectionId","libraryId","smartScopeId"}){
+      FacetQuery scoped=global;
+      if(std::string(field)=="author")scoped.author="Synthetic";
+      else if(std::string(field)=="seriesId")scoped.seriesId="1";
+      else if(std::string(field)=="collectionId")scoped.collectionId="1";
+      else if(std::string(field)=="libraryId")scoped.libraryId="1";
+      else scoped.smartScopeId="1";
+      browseQueries(scoped,[&](const FacetQuery& q){CHECK(!canonicalDetails(q));});
+    }
+  }
   MemoryJournal journal;
   RefreshPlan plan(journal);
   plan.add(Kind::Root, "");
@@ -80,6 +94,18 @@ int main() {
   CHECK(plan.savedCount() == plan.total());
   CHECK(journal.count(0) == 166 && journal.count(1) == 1050);
   CHECK(ran == plan.doneCount());
+  {
+    MemoryJournal queued;RefreshPlan weighted(queued);weighted.add(Kind::Root,"");weighted.expectDetails(10000);
+    CHECK(weighted.next(step,page));CHECK(weighted.addPages("canonical",1,100));weighted.advance();
+    double seconds=0,last=0,largest=0;unsigned percent=0;size_t id=0;
+    while(weighted.next(step,page)){
+      if(step.kind==Kind::Books){for(unsigned n=0;n<100;++n)CHECK(weighted.add(Kind::Detail,std::to_string(++id)));seconds+=4;}
+      else seconds+=0.125;
+      weighted.advance();const auto now=weighted.percent();if(now>percent){largest=std::max(largest,seconds-last);last=seconds;percent=now;}
+    }
+    CHECK(weighted.finished()&&weighted.errors()==0&&percent==100);CHECK(largest<=60);
+    std::printf("C3 weighted queue replay: largest percent gap %.1f seconds\n",largest);
+  }
   MemoryJournal missing;
   RefreshPlan incomplete(missing);
   incomplete.expectDetails(20);
@@ -87,6 +113,7 @@ int main() {
   CHECK(incomplete.next(step, page));
   incomplete.advance(true);
   CHECK(incomplete.finished() && incomplete.errors() == 21 && incomplete.savedCount() == 0);
+  CHECK(incomplete.percent()<100);
   const uint64_t MB = 1024 * 1024;
   CHECK(budget(249 * MB, 0, 2 * MB, 250 * MB, 1000 * MB) == Stop::StorageLimit);
   CHECK(budget(250 * MB, 2 * MB, MB, 250 * MB, 1000 * MB) == Stop::None);  // replacement, not growth

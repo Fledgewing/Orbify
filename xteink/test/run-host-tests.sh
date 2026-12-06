@@ -40,6 +40,7 @@ python3 "$here/http_retained_client_test.py" "$up"
 python3 "$here/wireguard_recovery_test.py"
 python3 "$repo/xteink/tailnet/sdk_package.py" "$up"
 python3 "$here/refresh_read_budget_test.py" "$up"
+python3 "$here/http_framing_test.py" "$up"
 python3 "$here/test-private-logs.py" "$up"
 python3 "$here/credentials/wifi_1010_test.py" "$up"
 python3 "$here/credentials/wifi_store_test.py" "$up"
@@ -210,6 +211,15 @@ signing="$repo/shared/fixtures/release-signing"
 # shared/fixtures/REGISTRY.json: these tests read every rule table that names "cpp" (registry_test.cpp).
 orbify_test registry
 orbify_test buffered_reader
+orbify_test cache_reply
+"${CXX:-c++}" -std=c++17 -O2 -I"$core" "$here/reference_log_test.cpp" -o "$out/reference_log_test"
+"$out/reference_log_test"
+"${CXX:-c++}" -std=c++17 -O1 -DARDUINOJSON_POOL_CAPACITY=32 -I"$ajson" -I"$core" -I"$here" \
+  "$here/stream_window_test.cpp" "$core/CatalogWindow.cpp" "$core/CatalogCache.cpp" -o "$out/stream_window_test"
+"$out/stream_window_test"
+"${CXX:-c++}" -std=c++17 -O1 -I"$here/refresh_journal_stubs" -I"$repo/xteink/orbify" \
+  "$here/refresh_journal_test.cpp" -o "$out/refresh_journal_test"
+"$out/refresh_journal_test"
 orbify_test spill_reply
 orbify_test bulk_projection
 orbify_test page_journal "$core/PageJournal.cpp"
@@ -226,6 +236,9 @@ orbify_test index_memory "$core/PageJournal.cpp"
 "$out/catalog_10k_benchmark" 10020 memory 5
 "$out/catalog_10k_benchmark" 10020 distinct
 orbify_test buffered_sink
+"${CXX:-c++}" -std=c++17 -O2 -I"$core" -I"$up/lib/miniz/src" \
+  "$here/gzip_test.cpp" "$up/lib/miniz/src/miniz_impl.c" -o "$out/gzip_test"
+python3 "$here/gzip_test.py" "$out/gzip_test"
 orbify_test tunnel_window
 orbify_test refresh_presentation
 orbify_test status_format

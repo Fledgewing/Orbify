@@ -3,8 +3,15 @@
 #include "CacheStore.h"
 #include "BulkCatalog.h"
 #include "HeapFloor.h"
+#include "Mirror.h"
 #include "core/BulkCatalog.h"
 #include "core/CatalogWindow.h"
+#include "core/BufferedReader.h"
+#include "core/CacheReply.h"
+#include "core/JsonArrayStream.h"
+#include "core/StreamRewrite.h"
+#include "core/ReferenceLog.h"
+#include "RefreshProfile.h"
 
 #if CROSSINK_TAILNET_ORBIFY_CACHE
 #include <Arduino.h>
@@ -16,6 +23,7 @@
 #include <freertos/task.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
@@ -24,6 +32,7 @@
 #include <mutex>
 
 #include "BookOrbitCredentialStore.h"
+#include "network/BookOrbitCatalogClient.h"
 #include "Settings.h"
 #include "core/LocalFirst.h"
 
@@ -69,6 +78,10 @@ unsigned repliesSinceClear = 0;
 orbify::mirror::Stop stopReason = orbify::mirror::Stop::None;
 bool s_loaded = false;
 Index s_index;
+#if !CROSSINK_TAILNET_TLS_PSRAM
+constexpr const char* REFERENCE_LOG="/.crosspoint/bookorbit-cache/refs-v2.log";
+std::atomic<uint64_t> referenceRevision{0};std::atomic<unsigned> referenceReaders{0};
+#endif
 // Only the three loaded browser windows need virtual-source stamps in RAM.
 struct WindowStamp {uint32_t hash=0;Freshness value;};
 WindowStamp windowStamps[3];size_t nextWindowStamp=0;
@@ -140,14 +153,7 @@ bool replaceFile(const std::string& tmp, const std::string& path) {
 bool readDocument(const std::string& path, JsonDocument& doc) {
   HalFile file = Storage.open(path.c_str());
   if (!file) return false;
-  struct Reader {
-    HalFile& file;
-    int read() { return file.read(); }
-    size_t readBytes(char* out, size_t count) {
-      const int n = file.read(out, count);
-      return n > 0 ? n : 0;
-    }
-  } reader{file};
+  char buffer[256];orbify::BufferedReader<HalFile> reader(file,buffer,sizeof(buffer));
   return !deserializeJson(doc, reader);
 }
 bool writeDocument(const std::string& path, JsonDocument& doc) {
@@ -173,6 +179,9 @@ void save() {
 }
 
 void wipe() {
+#if !CROSSINK_TAILNET_TLS_PSRAM
+  ++referenceRevision;
+#endif
   Storage.removeDir(DIR);
   Storage.mkdir(DIR);
   for(auto& stamp:windowStamps)stamp={};
@@ -342,8 +351,8 @@ void rememberBooks(JsonVariantConst value, uint32_t hash) {
       snprintf(row, sizeof(row), "%08lx\n", static_cast<unsigned long>(hash));
       bool present = false;
       HalFile existing = Storage.open(path.c_str());
-      char line[10]{};
-      while (existing && existing.read(line, 9) == 9)
+      char line[10]{},buffer[256];orbify::BufferedReader<HalFile> refsReader(existing,buffer,sizeof(buffer));
+      while (existing && refsReader.readBytes(line, 9) == 9)
         if (strncmp(line, row, 9) == 0) {
           present = true;
           break;
@@ -364,6 +373,61 @@ void rememberBooks(JsonVariantConst value, uint32_t hash) {
 }
 
 // canonicalHash of the reply in `path` (0 when it does not parse).
+#if !CROSSINK_TAILNET_TLS_PSRAM
+bool repairReferenceTail(){
+  using Page=orbify::cache::ReferencePage;HalFile source=Storage.open(REFERENCE_LOG);if(!source)return false;
+  const auto length=source.fileSize(),keep=length-length%sizeof(Page);if(length==keep)return true;
+  const auto budget=orbify::mirror::budget(sdBytes+extraBytes(),0,keep+4096ULL,OrbifySettings::storageBytes(),freeBytes());
+  if(budget!=orbify::mirror::Stop::None){stopReason=budget;return false;}
+  const auto temporary=std::string(REFERENCE_LOG)+".repair";HalFile output;if(!Storage.openFileForWrite(TAG,temporary,output))return false;
+  char buffer[2048];orbify::BufferedReader<HalFile> input(source,buffer,sizeof(buffer));
+  for(size_t n=0;n<keep/sizeof(Page);++n){Page page;if(input.readBytes(reinterpret_cast<char*>(&page),sizeof(page))!=sizeof(page)||!page.valid()||output.write(&page,sizeof(page))!=sizeof(page))return false;}
+  const bool ok=output.sync();source.close();output.close();if(!ok||!replaceFile(temporary,REFERENCE_LOG))return false;
+  usageKnown=false;measureUsage();++referenceRevision;return true;
+}
+bool appendReferencePage(orbify::cache::ReferencePage& page){
+  if(page.empty())return true;page.seal();
+  HalFile file=Storage.open(REFERENCE_LOG,O_WRONLY|O_CREAT|O_APPEND);
+  if(!file){stopReason=orbify::mirror::Stop::Io;return false;}
+  if(file.fileSize()%sizeof(page)){file.close();if(!repairReferenceTail()){stopReason=orbify::mirror::Stop::Io;return false;}file=Storage.open(REFERENCE_LOG,O_WRONLY|O_APPEND);if(!file)return false;}
+  const bool ok=file.write(&page,sizeof(page))==sizeof(page)&&file.sync();file.close();++referenceRevision;
+  if(ok)sdBytes+=sizeof(page);else {usageKnown=false;stopReason=orbify::mirror::Stop::Io;}return ok;
+}
+template<class Visit> void eachReferencePage(int64_t id,const Visit& visit){
+  HalFile file;size_t count=0;
+  {std::lock_guard<std::recursive_mutex> guard(s_lock);file=Storage.open(REFERENCE_LOG);if(!file)return;count=file.fileSize()/sizeof(orbify::cache::ReferencePage);++referenceReaders;}
+  struct Done{~Done(){--referenceReaders;}} done;
+  char buffer[2048];orbify::BufferedReader<HalFile> input(file,buffer,sizeof(buffer));
+  if(!orbify::cache::visitReferencePages(count,[&](auto& page){return input.readBytes(reinterpret_cast<char*>(&page),sizeof(page))==sizeof(page);},id,[&](uint32_t hash){visit(hash);return true;}))
+    stopReason=orbify::mirror::Stop::Io;
+}
+bool compactReferences(bool (*cancelled)(),const std::function<void(unsigned)>& progress){
+  HalFile source;size_t bytes=0;uint64_t revision;
+  {std::lock_guard<std::recursive_mutex> guard(s_lock);if(!Storage.exists(REFERENCE_LOG))return true;source=Storage.open(REFERENCE_LOG);if(!source){stopReason=orbify::mirror::Stop::Io;return false;}bytes=source.fileSize();revision=referenceRevision.load();}
+  using Page=orbify::cache::ReferencePage;if(!bytes)return true;if(bytes%sizeof(Page)){stopReason=orbify::mirror::Stop::Io;return false;}
+  constexpr size_t capacity=256,needed=capacity*sizeof(Page);
+  if(heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT)<needed+32768||heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT)<needed+16384){OrbifyHeap::noteBulkMemoryFailure();return false;}
+  std::unique_ptr<Page,void(*)(void*)> scratch(static_cast<Page*>(heap_caps_malloc(needed,MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT)),heap_caps_free);
+  if(!scratch){OrbifyHeap::noteBulkMemoryFailure();return false;}
+  for(size_t n=0;n<capacity;++n)new (scratch.get()+n) Page;
+  const auto budget=orbify::mirror::budget(sdBytes+extraBytes(),0,bytes+4096ULL,OrbifySettings::storageBytes(),freeBytes());
+  if(budget!=orbify::mirror::Stop::None){stopReason=budget;return false;}
+  const auto temporary=std::string(REFERENCE_LOG)+".compact";HalFile output;if(!Storage.openFileForWrite(TAG,temporary,output))return false;
+  char readBuffer[2048];uint8_t writeBuffer[2048];orbify::BufferedReader<HalFile> input(source,readBuffer,sizeof(readBuffer));
+  orbify::bulk::BufferedSink<HalFile> sink(output,writeBuffer,sizeof(writeBuffer));size_t next=0;
+  const bool ok=orbify::cache::compactReferencePages(bytes/sizeof(Page),scratch.get(),capacity,[&](size_t n,Page& page){
+    if(!n){if(!source.seekSet(0))return false;input.invalidate();next=0;}
+    if(n!=next++)return false;return input.readBytes(reinterpret_cast<char*>(&page),sizeof(page))==sizeof(page);
+  },[&](const Page& page){return sink.write(reinterpret_cast<const uint8_t*>(&page),sizeof(page))==sizeof(page);},[&]{return (cancelled&&cancelled())||referenceRevision.load()!=revision;},[&](size_t done,size_t total){if(!sink.flush())return false;OrbifyMirror::catalogStep(3,done,total);progress(90+done*9/total);return true;});
+  source.close();const bool synced=ok&&sink.flush()&&output.sync();const auto kept=output.fileSize();output.close();
+  std::lock_guard<std::recursive_mutex> guard(s_lock);
+  if(referenceRevision.load()!=revision||referenceReaders.load()){Storage.remove(temporary.c_str());return true;}
+  if(!synced){Storage.remove(temporary.c_str());stopReason=orbify::mirror::Stop::Io;return false;}
+  if(!replaceFile(temporary,REFERENCE_LOG))return false;
+  sdBytes=sdBytes-std::min<uint64_t>(sdBytes,bytes)+kept;saveUsage();return true;
+}
+#endif
+
 uint32_t hashReply(const std::string& path, uint32_t hash) {
 #if !CROSSINK_TAILNET_TLS_PSRAM
   HalFile raw;if(!Storage.openFileForRead(TAG,path,raw))return 0;
@@ -371,33 +435,41 @@ uint32_t hashReply(const std::string& path, uint32_t hash) {
   while((got=raw.read(chunk,sizeof(chunk)))>0)for(int i=0;i<got;++i)value=(value^chunk[i])*16777619u;
   raw.close();
   // Keep write-through book references without retaining the entire reply.
-  JsonDocument filter;filter["id"]=true;filter["title"]=true;
-  filter["items"][0]["id"]=true;filter["items"][0]["title"]=true;
-  JsonDocument ids(&psram);HalFile input;
-  if(Storage.openFileForRead(TAG,path,input)) {
-    struct Reader { HalFile& file;int read(){return file.read();}
-      size_t readBytes(char* data,size_t size){const int n=file.read(data,size);return n>0?n:0;} } reader{input};
-    if(!deserializeJson(ids,reader,DeserializationOption::Filter(filter)))rememberBooks(ids.as<JsonVariantConst>(),hash);
-  }
+  HalFile input;orbify::cache::ReferencePage references;references.hash=hash;bool array=false;
+  if(Storage.openFileForRead(TAG,path,input)&&orbify::cache::visitReferenceIds(input,&psram,reinterpret_cast<char*>(chunk),sizeof(chunk),[&](JsonVariantConst row){const auto id=row["id"].as<int64_t>();if(id>0&&!row["title"].isUnbound())references.add(id);},&array)&&array)
+    appendReferencePage(references);
   return value;
 #else
   HalFile file;
   if (!Storage.openFileForRead(TAG, path, file)) return 0;
   JsonDocument doc(&psram);
-  struct Reader {
-    HalFile& f;
-    int read() { return f.read(); }
-    size_t readBytes(char* b, size_t n) {
-      const int got = f.read(b, n);
-      return got > 0 ? static_cast<size_t>(got) : 0;
-    }
-  } reader{file};
+  char buffer[256];orbify::BufferedReader<HalFile> reader(file,buffer,sizeof(buffer));
   const DeserializationError error = deserializeJson(doc, reader);
   file.close();
   if (!error) rememberBooks(doc.as<JsonVariantConst>(), hash);
   return error ? 0 : canonicalHash(doc.as<JsonVariantConst>());
 #endif
 }
+
+
+#if !CROSSINK_TAILNET_TLS_PSRAM
+template<class Mutate>
+bool streamReply(const std::string& path,const Mutate& mutate,bool& handled,size_t& bytes,uint32_t& hash){
+  HalFile source;if(!Storage.openFileForRead(TAG,path,source)){handled=true;return false;}
+  struct CountOnly {size_t write(const uint8_t*,size_t n){return n;}} count;
+  const auto plan=orbify::rewriteItems(source,count,&psram,mutate);handled=plan.located;
+  if(!handled||!plan.ok||!plan.changed)return false;
+  const auto budget=orbify::mirror::budget(sdBytes+extraBytes(),source.fileSize(),plan.bytes+4096ULL,OrbifySettings::storageBytes(),freeBytes());
+  if(budget!=orbify::mirror::Stop::None){stopReason=budget;return false;}
+  const auto temporary=path+".stream";HalFile output;
+  if(!Storage.openFileForWrite(TAG,temporary,output))return false;
+  const auto result=orbify::rewriteItems(source,output,&psram,mutate);source.close();handled=result.located;
+  const bool synced=result.ok&&result.changed&&output.sync();output.close();
+  if(!synced){Storage.remove(temporary.c_str());if(handled&&!result.ok)stopReason=orbify::mirror::Stop::Io;return false;}
+  if(!replaceFile(temporary,path)){stopReason=orbify::mirror::Stop::Io;return false;}
+  bytes=result.bytes;hash=result.hash;return true;
+}
+#endif
 
 }  // namespace
 
@@ -454,7 +526,20 @@ Lookup lookup(const std::string& url) {
 
 bool readWindow(const std::string& url, JsonVariantConst filter, JsonDocument& out) {
 #if !CROSSINK_TAILNET_TLS_PSRAM
-  return false; // C3 saves exact 20-row browser replies, not rich 100-row sources.
+  std::lock_guard<std::recursive_mutex> guard(s_lock);
+  if(modeForTask()!=Mode::Open||!BOOKORBIT_STORE.hasCredentials()||!filter.is<JsonObjectConst>())return false;
+  index();const auto account=BOOKORBIT_STORE.getUsername();IndexEntry exact;
+  const bool hadExact=loadEntry(keyHash(keyForUrl(account,"GET",url)),exact);
+  IndexEntry selected;
+  const bool ok=orbify::catalog::readCachedSlice(url,[&](const std::string& source,size_t offset,size_t size,JsonDocument& doc){
+    IndexEntry entry;if(!loadEntry(keyHash(keyForUrl(account,"GET",source)),entry))return false;
+    if(hadExact&&std::make_pair(exact.fetchedAt,exact.usedAt)>=std::make_pair(entry.fetchedAt,entry.usedAt))return false;
+    HalFile file;if(!Storage.openFileForRead(TAG,entryPath(entry.hash),file))return false;
+    char buffer[256];if(!orbify::readJsonWindow(file,filter,offset,size,doc,buffer,sizeof(buffer)))return false;
+    selected=entry;return true;
+  },out);
+  if(ok)windowStamps[nextWindowStamp++%3]={keyHash(keyForUrl(account,"GET",url)),{true,selected.validatedAt?selected.validatedAt:selected.fetchedAt,(selected.flags&FLAG_NOT_UPDATED)!=0}};
+  return ok;
 #else
   std::lock_guard<std::recursive_mutex> guard(s_lock);
   if (modeForTask()!=Mode::Open || !BOOKORBIT_STORE.hasCredentials()) return false;
@@ -484,7 +569,15 @@ bool readWindow(const std::string& url, JsonVariantConst filter, JsonDocument& o
 #endif
 }
 
-bool storeReply(const Lookup& l, const std::string& url, const char* tmpPath) {
+bool finishReferences(bool (*cancelled)(),const std::function<void(unsigned)>& progress){
+#if !CROSSINK_TAILNET_TLS_PSRAM
+  return compactReferences(cancelled,progress);
+#else
+  return true;
+#endif
+}
+
+bool storeReply(const Lookup& l, const std::string& url, const char* tmpPath,const JsonDocument* parsed,uint32_t rawHash) {
   const std::lock_guard<std::recursive_mutex> guard(s_lock);
   if (!l.cacheable) return false;
   Index& idx = index();
@@ -504,7 +597,18 @@ bool storeReply(const Lookup& l, const std::string& url, const char* tmpPath) {
     Storage.remove(tmpPath);
     return false;
   }
+#if !CROSSINK_TAILNET_TLS_PSRAM
+  uint32_t replyHash=rawHash;
+  if(parsed){
+    if(pathOf(url).find("/catalog/books")!=std::string::npos){
+      orbify::cache::ReferencePage page;page.hash=l.hash;
+      for(JsonObjectConst row:(*parsed)["items"].as<JsonArrayConst>()){const auto id=row["id"].as<int64_t>();if(id>0)page.add(id);}
+      if(!appendReferencePage(page))return false;
+    }
+  }else replyHash=bytes<=MAX_REPLY_BYTES?hashReply(tmpPath,l.hash):0;
+#else
   const uint32_t replyHash = bytes <= MAX_REPLY_BYTES ? hashReply(tmpPath, l.hash) : 0;
+#endif
   if (stopReason != orbify::mirror::Stop::None) {
     Storage.remove(tmpPath);
     return false;
@@ -580,6 +684,11 @@ void afterWrite(const char* method, const std::string& url, const char* body, co
     // one reply, never for a library scan beside foreground cached navigation.
     std::lock_guard<std::recursive_mutex> guard(s_lock);
     const auto path = entryPath(e.hash);
+#if !CROSSINK_TAILNET_TLS_PSRAM
+    bool handled=false;size_t streamedBytes=0;uint32_t streamedHash=0;
+    const bool changed=streamReply(path,[&](JsonVariant row){return patchBook(row,effect.bookId,effect.fields.as<JsonObjectConst>());},handled,streamedBytes,streamedHash);
+    if(handled){if(changed){sdBytes=sdBytes-std::min<uint64_t>(sdBytes,e.bytes)+streamedBytes;e.bytes=uint32_t(streamedBytes);e.replyHash=streamedHash;saveEntry(e);++patched;}return;}
+#endif
     JsonDocument doc(&psram);
     if (!readDocument(path, doc) ||
         !patchBook(doc.as<JsonVariant>(), effect.bookId, effect.fields.as<JsonObjectConst>()))
@@ -594,6 +703,11 @@ void afterWrite(const char* method, const std::string& url, const char* body, co
     }
   };
   if (effect.bookId > 0) {
+#if !CROSSINK_TAILNET_TLS_PSRAM
+    auto applyHash=[&](uint32_t hash){IndexEntry entry;{std::lock_guard<std::recursive_mutex> guard(s_lock);if(!loadEntry(hash,entry))return;}patch(entry);};
+    applyHash(keyHash(keyForUrl(BOOKORBIT_STORE.getUsername(),"GET",BOOKORBIT_STORE.getBaseUrl()+BookOrbitCatalogClient::bookDetailPath(effect.bookId))));
+    eachReferencePage(effect.bookId,applyHash);
+#endif
     HalFile refs = Storage.open(refsPath(effect.bookId).c_str());
     char row[10]{};
     while (refs && refs.read(row, 9) == 9) {
@@ -674,32 +788,40 @@ std::vector<int64_t> mergeRecent() {
   for (JsonObjectConst book : items) {
     const int64_t id = book["id"] | 0LL;
     if (id <= 0) continue;
-    HalFile refs = Storage.open(refsPath(id).c_str());
-    char row[10]{};
-    while (refs && refs.read(row, 9) == 9) {
-      IndexEntry e;
-      if (!loadEntry(static_cast<uint32_t>(strtoul(row, nullptr, 16)), e) || e.hash == hash) continue;
+    const auto applyHash=[&](uint32_t entryHash){
+      IndexEntry e;if(!loadEntry(entryHash,e)||e.hash==hash)return;
       const auto path = entryPath(e.hash);
+#if !CROSSINK_TAILNET_TLS_PSRAM
+      bool handled=false;size_t streamedBytes=0;uint32_t streamedHash=0;
+      const bool updated=streamReply(path,[&](JsonVariant row){return mergeRecentBooks(row,items);},handled,streamedBytes,streamedHash);
+      if(handled){if(updated){sdBytes=sdBytes-std::min<uint64_t>(sdBytes,e.bytes)+streamedBytes;e.bytes=uint32_t(streamedBytes);e.replyHash=streamedHash;saveEntry(e);++changed;}return;}
+#endif
       JsonDocument doc(&psram);
-      if (!readDocument(path, doc)) continue;
+      if (!readDocument(path, doc)) return;
       if (doc["id"].as<int64_t>() == id && doc["files"].is<JsonArray>()) {
         if (doc["updatedAt"] != book["updatedAt"] &&
             std::find(details.begin(), details.end(), id) == details.end())
           details.push_back(id);
-        continue;  // details are fetched only when their version changed
+        return;  // details are fetched only when their version changed
       }
-      if (!mergeRecentBooks(doc.as<JsonVariant>(), items)) continue;
+      if (!mergeRecentBooks(doc.as<JsonVariant>(), items)) return;
       const auto bytes = measureJson(doc);
       if (orbify::mirror::budget(sdBytes + extraBytes(), e.bytes, bytes + 4096ULL,
                                  OrbifySettings::storageBytes(), freeBytes()) != orbify::mirror::Stop::None)
-        continue;
-      if (!writeDocument(path, doc)) continue;
+        return;
+      if (!writeDocument(path, doc)) return;
       sdBytes = sdBytes - std::min<uint64_t>(sdBytes, e.bytes) + bytes;
       e.bytes = static_cast<uint32_t>(bytes);
       e.replyHash = canonicalHash(doc.as<JsonVariantConst>());
       saveEntry(e);
       ++changed;
-    }
+    };
+#if !CROSSINK_TAILNET_TLS_PSRAM
+    applyHash(keyHash(keyForUrl(BOOKORBIT_STORE.getUsername(),"GET",BOOKORBIT_STORE.getBaseUrl()+BookOrbitCatalogClient::bookDetailPath(id))));
+    eachReferencePage(id,applyHash);
+#endif
+    HalFile refs=Storage.open(refsPath(id).c_str());char row[10]{};
+    while(refs&&refs.read(row,9)==9)applyHash(static_cast<uint32_t>(strtoul(row,nullptr,16)));
   }
   if (changed) saveUsage();
   LOG_INF(TAG,

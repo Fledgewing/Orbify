@@ -1,0 +1,45 @@
+--- a/src/network/BookOrbitCatalogClient.cpp
++++ b/src/network/BookOrbitCatalogClient.cpp
+@@ -1,3 +1,4 @@
++#include "orbify/RefreshProfile.h"
+ #include "orbify/core/BulkProjection.h"
+ #include "orbify/core/SpillReply.h"
+ #include "orbify/core/BufferedReader.h"
+@@ -346,6 +347,7 @@
+   if(OrbifyBulk::networkFetch()&&heap_caps_get_free_size(MALLOC_CAP_SPIRAM)>=REPLY_BYTES+2*1024*1024)
+     replyMemory.reset(static_cast<uint8_t*>(heap_caps_malloc(REPLY_BYTES,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT)));
+ #endif
++  const auto profileNetworkAt=micros();
+   for (int attempt = 0; attempt < (OrbifyRefreshNetwork::active()?1:2); attempt++) {
+ #if CROSSINK_TAILNET_ORBIFY_MIRROR
+     // A memory/cancel abort is not a failed connection to retry immediately.
+@@ -353,6 +355,7 @@
+         OrbifyMirror::cancelCatalogRequest() || (attempt && !catalogHeapReady())))return false;
+     OrbifyMirror::countCatalogRequest();
+ #endif
++    if(OrbifyMirror::catalogTask()){REFRESH_COUNT(requests,1);}
+     OrbifyRefreshNetwork::beginRequest();
+     const bool transportFailed=OrbifyRefreshNetwork::simulateFailure();
+ #if CROSSINK_TAILNET_ORBIFY_MIRROR && CROSSINK_TAILNET_TLS_PSRAM
+@@ -391,6 +394,7 @@
+     LOG_ERR("BookOrbit", "Catalog fetch attempt %d failed (err=%d, http=%d)", attempt + 1, static_cast<int>(err),
+             HttpDownloader::lastHttpStatus);
+   }
++  if(OrbifyMirror::catalogTask()){REFRESH_COUNT(network,uint32_t(micros()-profileNetworkAt));}
+   CROSSINK_TAILNET_LOG_STACK("after a catalog fetch");
+   CROSSINK_TAILNET_TLS_ARENA_LOG("catalog request");
+ #if CATALOG_BOOT_SESSION
+@@ -472,6 +476,13 @@
+       ,reply.inMemory()
+ #endif
+       );
++  if(OrbifyMirror::catalogTask()){
++#if CROSSINK_TAILNET_ORBIFY_MIRROR && CROSSINK_TAILNET_TLS_PSRAM
++    REFRESH_COUNT(received,reply.inMemory()?reply.size():file.fileSize());
++#else
++    REFRESH_COUNT(received,file.fileSize());
++#endif
++  }
+   const DeserializationError error = deserializeJson(outDoc, reader, DeserializationOption::Filter(filter));
+ 
+   // ArduinoJson's lenient mode parses an HTML page as a bare string and returns Ok,

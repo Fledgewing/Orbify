@@ -38,6 +38,11 @@ struct FacetQuery {
   std::string sort, order, readStatus, shelf, query, author, seriesId, series, collectionId, smartScopeId,
       libraryId;
 };
+inline bool canonicalDetails(const FacetQuery& f){
+  return f.sort=="recently_added"&&f.order.empty()&&f.readStatus.empty()&&f.query.empty()&&
+      f.author.empty()&&f.series.empty()&&f.seriesId.empty()&&f.collectionId.empty()&&
+      f.smartScopeId.empty()&&f.libraryId.empty()&&f.shelf.empty();
+}
 // The finite browse controls exposed by CrossInk's book list (not arbitrary search).
 // Visit one identity at a time: no vector of scopes or whole lists on the reader.
 template <class Visit>

@@ -1,0 +1,27 @@
+--- a/src/network/BookOrbitCatalogClient.cpp
++++ b/src/network/BookOrbitCatalogClient.cpp
+@@ -658,10 +658,10 @@
+ #endif
+ 
+ #if CROSSINK_TAILNET_ORBIFY_MIRROR
+-bool BookOrbitCatalogClient::fetchBulk(const std::string& path, JsonDocument& out) {
++bool BookOrbitCatalogClient::fetchBulk(const std::string& path, JsonDocument& out,bool ranksOnly) {
+   if (!BOOKORBIT_STORE.hasCredentials() || path.find("/plugin/catalog/") != 0) return false;
+-  return fetchJson(BOOKORBIT_STORE.getBaseUrl()+path,[&path](JsonDocument& filter){
+-    if(const auto* projection=orbify::bulk::replyProjection(path))bookOrbitSetFilter(filter,projection);else filter.set(true);
++  return fetchJson(BOOKORBIT_STORE.getBaseUrl()+path,[&path,ranksOnly](JsonDocument& filter){
++    if(const auto* projection=orbify::bulk::replyProjection(path,ranksOnly))bookOrbitSetFilter(filter,projection);else filter.set(true);
+   },out);
+ }
+ #endif
+--- a/src/network/BookOrbitCatalogClient.h
++++ b/src/network/BookOrbitCatalogClient.h
+@@ -148,7 +148,7 @@
+  public:
+   static constexpr int PAGE_SIZE = orbify::catalog::BROWSE_SIZE;
+ #if CROSSINK_TAILNET_ORBIFY_MIRROR
+-  static bool fetchBulk(const std::string& path, JsonDocument& out);
++  static bool fetchBulk(const std::string& path, JsonDocument& out,bool ranksOnly=false);
+ #endif
+   // The dashboard shelf of books marked "want to read", which BookOrbit's KOReader plugin
+   // shows; the catalog lists it as a root section of the same id.

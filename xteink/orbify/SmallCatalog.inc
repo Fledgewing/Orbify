@@ -43,6 +43,10 @@ bool step(const Step& current, int pageNumber, RefreshPlan& plan) {
       BookOrbitCatalogCounts counts;
       if (!stop() && OrbifyHeap::roomForRequest("Full refresh counts"))
         BookOrbitCatalogClient::fetchCatalogCounts(counts);
+      if(counts.authors>=0&&counts.series>=0&&counts.libraries>=0&&counts.collections>=0&&counts.smartScopes>=0){
+        const uint64_t facets=uint64_t(counts.authors)+counts.series+counts.libraries+counts.collections+counts.smartScopes;
+        plan.expectDiscovery(7+48*(1+facets)+(facets+9)/10);
+      }
       for (const auto& section : sections) {
         if (isFacetSection(section.id))
           plan.add(Kind::Section, section.id);
@@ -82,9 +86,12 @@ bool step(const Step& current, int pageNumber, RefreshPlan& plan) {
           plan.expectDetails(std::max(0, page.total));
         const int size = std::max(1, page.pageSize);
         const int pages = std::max(1, (page.total + size - 1) / size);
-        for (int n = 2; n <= pages; ++n) plan.add(Kind::Books, current.arg, n, true);
+        if(pages>1)plan.addPages(current.arg,2,pages);
       }
-      for (const auto& book : page.books)
+      // One complete global sequence supplies every detail ID. Rechecking the
+      // per-book FAT marker from every author/status/sort page is quadratic
+      // work in the number of saved views, and adds no catalog coverage.
+      if(canonicalDetails(f))for (const auto& book : page.books)
         if (book.id > 0) plan.add(Kind::Detail, std::to_string(book.id));
       return true;
     }
@@ -97,6 +104,11 @@ bool step(const Step& current, int pageNumber, RefreshPlan& plan) {
 }
 }
 bool refresh(bool fresh,bool (*cancelled)(),const std::function<void(unsigned)>& progress,bool) {
+#ifdef BOOKSYNC_REFRESH_PROFILE
+  RefreshProfile::reset();RefreshProfile::select(1);
+  struct ReportOnExit {~ReportOnExit(){RefreshProfile::report();}} reportOnExit;
+  uint32_t profileAt=millis();
+#endif
   cancelWork=cancelled;
   constexpr const char* checkpoint="/.crosspoint/orbify/small.state";
   OrbifyMirror::RefreshJournal journal(fresh || !Storage.exists(checkpoint),cancelled);
@@ -108,6 +120,11 @@ bool refresh(bool fresh,bool (*cancelled)(),const std::function<void(unsigned)>&
   if(!journal.count(0))plan.add(Kind::Root,"");
   Step current;int page;size_t books=plan.detailsSaved();
   while(!stop() && plan.next(current,page)) {
+#ifdef BOOKSYNC_REFRESH_PROFILE
+    const auto phase=1+unsigned(current.kind);
+    if(RefreshProfile::phase!=phase||millis()-profileAt>=5000){RefreshProfile::report();profileAt=millis();}
+    RefreshProfile::select(phase);
+#endif
     if(!OrbifyHeap::roomForBulk()){OrbifyHeap::noteBulkMemoryFailure();return false;}
     if(!step(current,page,plan))return false; // retain the failed item for retry
     if(OrbifyCache::storageStop()!=Stop::None || !journal.good())return false;
@@ -120,14 +137,20 @@ bool refresh(bool fresh,bool (*cancelled)(),const std::function<void(unsigned)>&
     file.close();Storage.remove(checkpoint);
     if(!Storage.rename(temporary,checkpoint)){OrbifyCache::setStorageStop(Stop::Io);return false;}
     OrbifyMirror::catalogProgress(plan.listsSaved(),plan.listCount(),books);
-    // Discovery grows the queue. Publish a bounded first-half estimate as
+    // Discovery grows the queue. Publish a bounded first-fifth estimate as
     // replies land; the runner retains its high-water mark across discoveries.
-    const unsigned percent=plan.enumerated()?plan.percent():static_cast<unsigned>(
-        std::min<size_t>(49,plan.doneCount()*50/std::max<size_t>(1,plan.total())));
+    const unsigned percent=plan.enumerated()?20+plan.percent()*70/100:static_cast<unsigned>(
+        std::min<size_t>(19,plan.discoveryDone()*20/std::max<size_t>(1,plan.discoveryCount())));
     progress(percent);delay(10);
   }
   LOG_INF("ORB","Small catalog: complete=%d saved=%u requests=%u",plan.finished(),unsigned(plan.savedCount()),unsigned(plan.doneCount()));
-  if(plan.finished()){Storage.remove(checkpoint);return true;}
+  if(plan.finished()&&plan.errors()==0){
+#ifdef BOOKSYNC_REFRESH_PROFILE
+    RefreshProfile::select(6);
+#endif
+    if(!OrbifyCache::finishReferences(cancelled,progress))return false;
+    Storage.remove(checkpoint);progress(100);return true;
+  }
   return false;
 }
 bool active(){return false;}

@@ -16,6 +16,10 @@ int main(){
   CHECK(out["items"][0]["unusedSynopsis"].isNull());CHECK(out["items"][0]["title"].isNull());CHECK(out["items"][0]["previewBooks"].isNull());CHECK(measureJson(out)<1024);
  }
  const auto* desc=orbify::bulk::replyProjection("/plugin/catalog/sections/series?sort=name_desc&size=100");CHECK(desc);JsonDocument filter,out;if(desc){CHECK(!deserializeJson(filter,desc));}else filter.set(true);CHECK(!deserializeJson(out,bytes,DeserializationOption::Filter(filter)));CHECK(out["items"][0].size()==1);CHECK(out["items"][0]["id"]==7);CHECK(out["hasNext"]==true);
+ const auto* ranks=orbify::bulk::replyProjection("/plugin/catalog/books?sort=title",true);
+ CHECK(ranks);CHECK(!deserializeJson(filter,ranks));CHECK(!deserializeJson(out,bytes,DeserializationOption::Filter(filter)));
+ CHECK(out["items"][0].size()==1);CHECK(out["items"][0]["id"]==7);CHECK(out["total"]==10020);
+ CHECK(out["buckets"][0]["key"]=="A");CHECK(out["buckets"][0]["index"]==4);
  for(const char* path:{"/plugin/catalog/manifest?size=200","/plugin/catalog/sections/series?size=100","/plugin/catalog/sections/authors?size=100","/plugin/catalog/dashboard","/plugin/catalog/root"})CHECK(!orbify::bulk::replyProjection(path));
  return report("bulk reply projection");
 }

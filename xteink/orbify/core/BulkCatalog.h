@@ -101,6 +101,8 @@ class Catalog {
   // Called between row/page work units, including when the percentage has not changed.
   std::function<void(const Stats&)> observe;
   Stats stats;
+  // Valid only during Fetch: complete hydration permits ID-only global ranks.
+  bool ranksOnlyRequest=false;
   std::string error;
  private:
   Files& fs;
