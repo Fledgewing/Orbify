@@ -22,7 +22,8 @@ cleanup retains its smaller bounded working set and atomic budget publication.
 Arduino's active Wi-Fi initializer uses dynamic TX: its four static RX buffers
 and 32/32 dynamic RX/TX defaults differ from the alternate SDK static defaults.
 The device log measures a 26,336 B internal drop at Wi-Fi initialization.
-S3 now uses two static RX buffers and 4/4 dynamic buffers. DMA storage and task
+S3 uses two static RX buffers, sixteen dynamic software RX slots and four
+static TX DMA buffers. DMA storage and task
 stacks stay internal. MicroLink's combined DERP/WireGuard layout reserves
 33,280 B instead of 43,008 B in its tasks; direct UDP remains enabled.
 
@@ -54,17 +55,37 @@ remained 31,732 B. Both that prediction and the older isolated-driver
 for each heap region, so a scalar idle reservation model cannot predict the
 lifetime minimum or fragmentation. Complete firmware measurements decide.
 
-The 16/16 dynamic Wi-Fi limits permitted variable-size driver copies far beyond
-the measured 64,200 B live budget. A compiled initialization regression retains
-every allowed RX/TX frame, charges 2,304 B per frame, two bounded 1,600 B crypto
-DMA scratch blocks and 8,192 B of software work. It fails with 16/16; with 4/4,
-copy capacity is 18,432 B and its scoped remainder is 34,376 B. This is a bounded
-component stress budget, not a replacement full-run prediction. The cap is
-already used on C3, keeps direct UDP and DERP available, and preserves backpressure.
-A numeric allocation trace on the same 1073 firmware did not reproduce the rare
-low-water event; it confirms retained task stacks, SD DMA and variable Wi-Fi /
-crypto allocations, but cannot establish the exact owner of that event. The
-new CI image must independently pass the untraced heap and progress gates.
+The numeric allocation trace distinguishes two Wi-Fi allocation paths: fixed
+2,216-byte internal allocations through the coex/internal wrapper, and
+2,312-byte software copies through `wifi_malloc` → default malloc. Eight of
+the latter were simultaneously retained at the traced peak (18,496 B).
+The framework's 4 KiB default internal preference kept these and ordinary C++
+strings internal, despite abundant PSRAM. The trace also sees bounded
+1,600-byte AES DMA scratch allocations; those must remain internal.
+
+S3 boot now lowers the SDK's default internal preference to 512 B after checking
+PSRAM exists. Explicit INTERNAL/DMA allocations and task stacks keep their
+original domain. The Wi-Fi wrapper selects four static internal TX buffers,
+as ESP-IDF requires when Wi-Fi software copies prefer PSRAM; dynamic RX keeps
+sixteen slots. This removes the variable software-copy load from internal RAM
+without relying on undersized receive queues. Source references in the installed
+ESP-IDF are `components/heap/heap_caps.c` (default malloc/realloc preference),
+`components/esp_wifi/esp32s3/esp_adapter.c` (`wifi_malloc`) and
+`components/esp_wifi/Kconfig` (static-TX requirement with external Wi-Fi storage).
+
+The compiled boot-policy regression uses a controlled 60,000 B internal fixture,
+sixteen traced-size software copies, 6,400 B TX DMA and 3,200 B crypto scratch.
+The prior boot path fails the 32 KiB reserve at 13,408 B; the new policy places
+36,992 B externally and retains 50,400 B internal. The actual Wi-Fi initializer
+regression also fails on the former dynamic-TX caller and passes with bounded
+static TX. These are component seams, not full-run predictions.
+
+A 4/4 dynamic-queue candidate was explicitly rejected after two signed-in
+transport failures despite passing memory floors. Its diagnostic shows all
+three TCP connections retransmitting while authenticated WireGuard reception
+stops, rather than TLS OOM. CI 1075 was cancelled before qualification. The
+new arrangement must independently pass the complete CI firmware gate. No
+feature or direct/relay transport is disabled.
 
 ## Catalog persistence and progress
 

@@ -42,13 +42,10 @@ for column in (1, 2):
     modeled_minimum = 23708 + savings + lazy_credit - table_cost - foreground_peak - recovery_state
     # This historical estimate excludes variable packet occupancy and the
     # sum-of-region-minima history. It must never qualify an image.
-    rx=settings['TAILNET_WIFI_DYNAMIC_RX'][column]
-    tx=settings['TAILNET_WIFI_DYNAMIC_TX'][column]
-    steady=64200
-    burst=(rx+tx)*2304
-    scoped_remaining=steady-burst-2*1600-8192
-    assert scoped_remaining>=32768, scoped_remaining
+    # Dynamic software copies follow the default external preference; static
+    # hardware TX remains internal. Per-region history still needs measurement.
+    tx_dma=4*1600
     print(f'S3 calibrated accounting: baselineMin=23708 taskSaving={savings} '
           f'recoveryBss={recovery_state} historicalReservationOnly={modeled_minimum}; '
-          f'driverBurstCapacity={burst} scopedRemainder={scoped_remaining}; '
+          f'internalTxDmaCapacity={tx_dma}; '
           'full-run minimum and largest block require firmware measurement')
