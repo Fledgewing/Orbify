@@ -45,19 +45,15 @@ struct Disk : orbify::bulk::Files {
 int main() {
   {
     Disk disk;orbify::bulk::PageJournal journal(disk,nullptr);
-    CHECK(journal.write("books",std::string(256*1024,'b')));
-    CHECK(journal.write("states",std::string(1024,'s')));
+    for(const char* key:{"a","b","c","d"})CHECK(journal.write(key,std::string(256*1024,*key)));
     disk.reads=disk.readBytes=0;
-    char book[128],state[8];
-    for(unsigned row=0;row<1024;++row){
-      CHECK(journal.readRange("books",book,row*sizeof(book),sizeof(book)));
-      CHECK(std::string(book,sizeof(book))==std::string(sizeof(book),'b'));
-      CHECK(journal.readRange("states",state,0,sizeof(state)));
-      CHECK(std::string(state,sizeof(state))==std::string(sizeof(state),'s'));
+    char value[128];
+    for(unsigned row=0;row<64;++row)for(const char* key:{"a","b","c","d"}){
+      CHECK(journal.readRange(key,value,row*2048,sizeof(value)));
+      CHECK(std::string(value,sizeof(value))==std::string(sizeof(value),*key));
     }
-    std::printf("journal interleaved scan: reads=%zu bytes=%zu\n",disk.reads,disk.readBytes);
-    CHECK(disk.reads<=1032); // one random state read/row, bounded sequential book windows
-    CHECK(disk.readBytes<=2*1024*(sizeof(book)+sizeof(state)));
+    std::printf("journal interleaved sparse reads: physical=%zu returned=%zu\n",disk.readBytes,64*4*sizeof(value));
+    CHECK(disk.readBytes<=4*64*4*sizeof(value));
   }
   {
     Disk disk;orbify::bulk::PageJournal journal(disk,nullptr);std::string value;

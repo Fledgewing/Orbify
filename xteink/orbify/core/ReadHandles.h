@@ -6,7 +6,7 @@
 #include <string>
 
 namespace orbify::bulk {
-constexpr size_t CatalogReadHandleCount=4;
+constexpr size_t CatalogReadHandleCount=32;
 // Caller serializes access and invalidates before replacing/removing a path.
 // Keep only handles, not record contents or an unbounded path dictionary.
 template<class File, size_t Count> class ReadHandles {
@@ -20,9 +20,18 @@ public:
     return nullptr;
   }
   template<class Open> File* get(const std::string& path,Open open) {
+    return get(path,open,[]{return true;});
+  }
+  template<class Open,class Admit> File* get(const std::string& path,Open open,Admit admit) {
     if(auto* file=find(path))return file;
-    Slot* victim=&slots[0];
-    for(auto& slot:slots){if(!slot.file){victim=&slot;break;}if(slot.used<victim->used)victim=&slot;}
+    Slot* victim=nullptr;Slot* empty=nullptr;
+    for(auto& slot:slots){
+      if(!slot.file){if(!empty)empty=&slot;}
+      else if(!victim||slot.used<victim->used)victim=&slot;
+    }
+    // Denied growth reuses an existing handle; it never makes an otherwise
+    // readable file fail just because the optional cache cannot grow.
+    if(empty&&(!victim||admit()))victim=empty;
     victim->file.close();victim->path.clear();victim->used=0;
     if(!open(path,victim->file)){victim->file.close();return nullptr;}
     victim->path=path;victim->used=++clock;return &victim->file;
@@ -31,7 +40,7 @@ public:
     for(auto& slot:slots)if(slot.path==path){slot.file.close();slot.path.clear();slot.used=0;}
   }
   void clear() {
-    for(auto& slot:slots){slot.file.close();slot.path.clear();slot.used=0;}
+    for(auto& slot:slots){slot.file.close();std::string{}.swap(slot.path);slot.used=0;}
     clock=0;
   }
 };

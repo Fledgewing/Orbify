@@ -123,7 +123,10 @@ class SdFiles final:public orbify::bulk::Files {
   bool readRange(const std::string& p,void* out,size_t offset,size_t n)override{
     REFRESH_IO();REFRESH_COUNT(reads,1);REFRESH_COUNT(readBytes,n);
     StorageStep step("catalog page read");std::lock_guard<std::mutex> lock(readMutex);
-    auto* file=reads.get(path(p),[](const std::string& name,HalFile& handle){REFRESH_COUNT(opens,1);return Storage.openFileForRead("ORBB",name,handle);});
+    auto* file=reads.get(path(p),[](const std::string& name,HalFile& handle){REFRESH_COUNT(opens,1);return Storage.openFileForRead("ORBB",name,handle);},[]{
+      constexpr unsigned caps=MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT;
+      return heap_caps_get_free_size(caps)>=48*1024&&heap_caps_get_largest_free_block(caps)>=24*1024;
+    });
     return file&&offset<=file->fileSize()&&n<=file->fileSize()-offset&&file->seekSet(offset)&&(!n||file->read(out,n)==int(n));
   }
   uint32_t now() const override {const auto t=std::time(nullptr);return t>1700000000?static_cast<uint32_t>(t):0;}
