@@ -184,7 +184,13 @@ bool refresh(bool fresh,bool (*cancelled)(),const std::function<void(unsigned)>&
 #ifdef BOOKSYNC_REFRESH_PROFILE
       RefreshProfile::select(5);
 #endif
-      if(!OrbifySmallStore::build(journal,plan.listsSaved(),cancelled,progress))return false;
+      auto deriveProgress=[&](unsigned value){
+#ifdef BOOKSYNC_REFRESH_PROFILE
+        if(millis()-profileAt>=5000){RefreshProfile::report();profileAt=millis();}
+#endif
+        progress(value);
+      };
+      if(!OrbifySmallStore::build(journal,plan.listsSaved(),cancelled,deriveProgress))return false;
 #ifdef BOOKSYNC_REFRESH_PROFILE
       RefreshProfile::select(6);
 #endif

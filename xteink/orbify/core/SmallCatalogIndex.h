@@ -53,9 +53,11 @@ enum class Found { No, Yes, Failed };
 // this derived table from the CRC-checked committed locator prefix.
 template<class File> class Table {
   File& file;uint8_t* buffer;uint32_t rows,slots,cached=UINT32_MAX;bool valid=false;
+  uint16_t* dense=nullptr;uint64_t firstDense=0;size_t denseCells=0;
   bool block(uint32_t index){
     const uint32_t page=index/(HEADER/SLOT);if(cached==page)return true;
-    if(!file.seekSet(HEADER+uint64_t(page)*HEADER)||file.read(buffer,HEADER)!=int(HEADER)){valid=false;return false;}cached=page;return true;
+    const size_t length=std::min<size_t>(HEADER,size_t(slots-page*(HEADER/SLOT))*SLOT);
+    if(!file.seekSet(HEADER+uint64_t(page)*HEADER)||file.read(buffer,length)!=int(length)){valid=false;return false;}cached=page;return true;
   }
  public:
   uint64_t probes=0;
@@ -63,8 +65,36 @@ template<class File> class Table {
     valid=slots&&file.fileSize()==HEADER+uint64_t(slots)*SLOT&&file.seekSet(0)&&file.read(buffer,HEADER)==int(HEADER)&&headerValid(buffer,"BSH1",owner,rows)&&cache::record::get32(buffer+12)==slots;
   }
   bool good()const{return valid;}
+  // Optional bounded RAM projection for dense numeric IDs. Sparse/64-bit IDs
+  // retain the checked disk hash path. The source is immutable during ranks.
+  size_t denseBytes(size_t limit,uint64_t& first){
+    if(!valid||!rows||rows>=UINT16_MAX)return 0;
+    uint64_t low=UINT64_MAX,high=0;uint32_t count=0;
+    for(uint32_t n=0;n<slots;++n){if(!block(n))return 0;const auto* slot=buffer+(n%(HEADER/SLOT))*SLOT;const auto id=get64(slot);
+      if(!id){if(cache::record::get32(slot+8)||cache::record::get32(slot+12)){valid=false;return 0;}continue;}
+      if(cache::record::get32(slot+12)!=cache::record::crc(slot,12)||cache::record::get32(slot+8)>=rows){valid=false;return 0;}
+      low=std::min(low,id);high=std::max(high,id);++count;
+      if(high-low>=limit/sizeof(uint16_t))return 0;
+    }
+    if(count!=rows){valid=false;return 0;}first=low;return size_t(high-low+1)*sizeof(uint16_t);
+  }
+  bool loadDense(uint16_t* output,size_t bytes,uint64_t first){
+    if(!valid||!output||!bytes||bytes%sizeof(uint16_t)||rows>=UINT16_MAX)return false;
+    const auto cells=bytes/sizeof(uint16_t);std::memset(output,0,bytes);uint32_t count=0;
+    for(uint32_t n=0;n<slots;++n){if(!block(n))return false;const auto* slot=buffer+(n%(HEADER/SLOT))*SLOT;const auto id=get64(slot);
+      if(!id){if(cache::record::get32(slot+8)||cache::record::get32(slot+12)){valid=false;return false;}continue;}const auto ordinal=cache::record::get32(slot+8);
+      if(cache::record::get32(slot+12)!=cache::record::crc(slot,12)||ordinal>=rows||id<first||id-first>=cells||output[id-first]){valid=false;return false;}
+      output[id-first]=uint16_t(ordinal+1);++count;
+    }
+    if(count!=rows){valid=false;return false;}dense=output;firstDense=first;denseCells=cells;return true;
+  }
   Found find(uint64_t id,uint32_t& ordinal,bool insert=false,uint32_t wanted=0){
     if(!valid||!id||(insert&&wanted>=rows))return Found::Failed;
+    if(dense&&!insert){
+      if(id<firstDense||id-firstDense>=denseCells||!dense[id-firstDense])return Found::No;
+      ordinal=dense[id-firstDense]-1;return Found::Yes;
+    }
+    if(insert)dense=nullptr; // A writer invalidates the immutable projection.
     uint32_t at=uint32_t(mixed(id))&(slots-1);
     for(uint32_t n=0;n<slots;++n,at=(at+1)&(slots-1)){
       ++probes;if(!block(at))return Found::Failed;auto* slot=buffer+(at%(HEADER/SLOT))*SLOT;const auto existing=get64(slot);

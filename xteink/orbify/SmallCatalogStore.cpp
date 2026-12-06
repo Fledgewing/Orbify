@@ -10,6 +10,7 @@
 #include "RefreshProfile.h"
 #include "core/SmallCatalogQuery.h"
 #include "core/EdgeBuckets.h"
+#include "core/SmallCatalogWork.h"
 #include <esp_heap_caps.h>
 #include <Logging.h>
 #include <ctime>
@@ -24,7 +25,7 @@ namespace record=orbify::cache::record;
 constexpr const char* ROOT="/.crosspoint/orbify-small";
 struct State {
   uint32_t owner=0,rows=0,clock=0,stamp=0,phase=0,page=1,ordinal=0,part=0,parts=64;
-  uint64_t cursor=0,dataBytes=0,disk=0;char generation='a';unsigned layout=4;
+  uint64_t cursor=0,dataBytes=0,disk=0,rankDone=0,rankTotal=0;char generation='a';unsigned layout=4;
 };
 State stage,head;bool loaded=false;uint32_t loadedOwner=0;uint64_t disk=0;bool (*cancelled)()=nullptr;
 bool stop(){return (cancelled&&cancelled())||OrbifyMirror::cancelCatalogRequest();}
@@ -88,14 +89,14 @@ bool blob(const std::string& name,uint64_t id,const void* bytes,size_t size){
 void encode(const State& state,uint8_t* bytes){
   std::memset(bytes,0,96);std::memcpy(bytes,state.layout==3?"BSS3":"BSS4",4);
   const uint32_t values[]={state.owner,state.rows,state.clock,state.stamp,state.phase,state.page,state.ordinal,state.part,state.parts};
-  for(unsigned n=0;n<9;++n)record::put32(bytes+4+n*4,values[n]);put64(bytes+40,state.cursor);put64(bytes+48,state.dataBytes);put64(bytes+56,disk);bytes[64]=state.generation;
+  for(unsigned n=0;n<9;++n)record::put32(bytes+4+n*4,values[n]);put64(bytes+40,state.cursor);put64(bytes+48,state.dataBytes);put64(bytes+56,disk);bytes[64]=state.generation;put64(bytes+72,state.rankDone);put64(bytes+80,state.rankTotal);
   record::put32(bytes+92,record::crc(bytes,92));
 }
 bool decode(const uint8_t* bytes,State& state){
   if((std::memcmp(bytes,"BSS3",4)&&std::memcmp(bytes,"BSS4",4))||record::get32(bytes+92)!=record::crc(bytes,92))return false;state.layout=bytes[3]=='3'?3:4;
   uint32_t* values[]={&state.owner,&state.rows,&state.clock,&state.stamp,&state.phase,&state.page,&state.ordinal,&state.part,&state.parts};
   for(unsigned n=0;n<9;++n)*values[n]=record::get32(bytes+4+n*4);
-  state.cursor=get64(bytes+40);state.dataBytes=get64(bytes+48);state.disk=get64(bytes+56);state.generation=char(bytes[64]);
+  state.cursor=get64(bytes+40);state.dataBytes=get64(bytes+48);state.disk=get64(bytes+56);state.generation=char(bytes[64]);state.rankDone=get64(bytes+72);state.rankTotal=get64(bytes+80);
   return state.owner==OrbifyCache::ownerKey()&&(state.generation=='a'||state.generation=='b')&&state.phase<=4&&state.rows<1000000&&state.ordinal<=state.rows&&state.page&&state.parts&&state.parts<=256&&!(state.parts&(state.parts-1))&&state.part<=state.parts;
 }
 bool saveState(const char* leaf,const State& state){uint8_t bytes[96];encode(state,bytes);return blob(std::string(ROOT)+"/"+leaf,key("state",leaf),bytes,sizeof(bytes));}
@@ -115,7 +116,7 @@ bool checkpoint(){
 }
 struct Scratch {
   std::unique_ptr<uint8_t,decltype(&heap_caps_free)> data{nullptr,heap_caps_free};size_t size=0;
-  bool reserve(size_t wanted){
+  bool reserve(size_t wanted,bool required=true,size_t extra=0){
     constexpr unsigned caps=MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT;
 #ifdef SIMULATOR
     constexpr size_t freeFloor=8192,blockFloor=0;
@@ -123,14 +124,14 @@ struct Scratch {
     constexpr size_t freeFloor=32768,blockFloor=16384;
 #endif
     const size_t free=heap_caps_get_free_size(caps),block=heap_caps_get_largest_free_block(caps);
-    if(free<freeFloor+4096+wanted||block<blockFloor+
+    if(free<freeFloor+4096+extra+wanted||block<blockFloor+
 #ifdef SIMULATOR
       wanted
 #else
       4096+wanted
 #endif
-    ){OrbifyHeap::noteBulkMemoryFailure();return false;}
-    data.reset(static_cast<uint8_t*>(heap_caps_malloc(wanted,caps)));size=data?wanted:0;if(!data)OrbifyHeap::noteBulkMemoryFailure();return bool(data);
+    ){if(required)OrbifyHeap::noteBulkMemoryFailure();return false;}
+    data.reset(static_cast<uint8_t*>(heap_caps_malloc(wanted,caps)));size=data?wanted:0;if(!data&&required)OrbifyHeap::noteBulkMemoryFailure();return bool(data);
   }
 };
 bool metadata(const orbify::mirror::FacetQuery& query,bool all,int page,JsonDocument& out){
@@ -211,7 +212,7 @@ bool canonical(const std::function<void(unsigned)>& progress){
     if(writing){if(!output.flush()||ordinal!=std::min<uint32_t>(stage.rows,page*100)||!loc.sync()||!data.sync()||!table.sync())return false;
       disk+=data.fileSize64()-previousData+loc.fileSize64()-previousLoc;stage.page=page+1;stage.ordinal=ordinal;stage.dataBytes=data.position();if(!checkpoint())return false;
     }
-    progress(75+page*5/pages);delay(1);
+    progress(75+page*4/pages);delay(1);
   }
   if(!edges.finish()||!blob(object(stage.generation,"m",key("format","epub")),key("format","epub"),epub.data.get(),bitmapBytes)||
      !blob(object(stage.generation,"m",key("format","cbz")),key("format","cbz"),cbz.data.get(),bitmapBytes))return false;
@@ -220,7 +221,36 @@ bool canonical(const std::function<void(unsigned)>& progress){
 bool ranks(OrbifyMirror::RefreshJournal& journal,const std::function<void(unsigned)>& progress){
   uint8_t sector[HEADER];HalFile table=Storage.open(path(stage.generation,"ids").c_str());if(!table)return false;
   Table<HalFile> index(table,sector,stage.owner,stage.rows);if(!index.good())return false;
-  const size_t count=journal.length(0);size_t visited=0,offset=stage.cursor;
+  Scratch dense;uint64_t firstDense=0;const auto denseBytes=index.denseBytes(32*1024,firstDense);
+  if(!index.good())return false;
+  // Keep another 8 KiB for query masks, wrappers and metadata. Denial of this
+  // optional cache must not turn a correct disk lookup into a memory failure.
+  if(denseBytes&&dense.reserve(denseBytes,false,8192)&&!index.loadDense(reinterpret_cast<uint16_t*>(dense.data.get()),denseBytes,firstDense))return false;
+  const size_t count=journal.length(0);
+  if(!stage.rankTotal){
+    // Older staging checkpoints had no work counter. Replay local ranks from
+    // cached sources; network checkpoints and the active generation stay put.
+    stage.cursor=0;stage.rankDone=0;
+    size_t at=0;orbify::mirror::Step source;int page,last;size_t next;
+    while(at<count){
+      if(stop()||!journal.readRange(0,at,source,page,last,next))return false;
+      if(source.kind==orbify::mirror::Kind::Books&&page==1){
+        orbify::mirror::FacetQuery query;bool all;if(!decodeSource(source.arg,query,all))return false;
+        if(all&&query.shelf.empty()){
+          JsonDocument meta;if(!metadata(query,true,1,meta))return false;const int total=meta["total"]|-1;
+          if(total<0||total>int(stage.rows))return false;stage.rankTotal+=rankUnits(uint64_t(total));
+        }
+      }
+      at=next;delay(1);
+    }
+    if(!journal.good()||!checkpoint())return false;
+  }
+  if(stage.rankDone>stage.rankTotal)return false;
+  progress(80);
+  auto advanced=[&](uint64_t units){stage.rankDone+=units;
+    if(stage.rankDone>stage.rankTotal)return false;
+    progress(rankPercent(stage.rankDone,stage.rankTotal));return true;};
+  size_t visited=0,offset=stage.cursor;
   orbify::mirror::Step item;int page,last;size_t next;
   while(offset<count){
     if(!journal.readRange(0,offset,item,page,last,next))return false;
@@ -239,12 +269,12 @@ bool ranks(OrbifyMirror::RefreshJournal& journal,const std::function<void(unsign
       if(ranked){const auto name=object(stage.generation,"r",rankId);if(!parent(name))return false;HalFile old=Storage.open(name.c_str());before=old?old.fileSize64():0;old.close();rank=Storage.open(name.c_str(),O_RDWR|O_CREAT|O_TRUNC);
         if(!rank)return false;writer.reset(new RankWriter<HalFile>(rank,buffer,sizeof(buffer),stage.owner,stage.rows,rankId));}
       std::string seriesName;uint32_t found=0;
-      for(int number=1;number<=pages;++number){if(!scan(query,true,number,[&](JsonObjectConst row){
+      for(int number=1;number<=pages;++number){const auto beforePage=found;if(!scan(query,true,number,[&](JsonObjectConst row){
         uint32_t ordinal;if(index.find(row["id"]|uint64_t(0),ordinal)!=Found::Yes)return false;
         if(scope)bits.data.get()[ordinal/8]|=uint8_t(1u<<(ordinal%8));
         if(seriesName.empty()&&series)seriesName=row["seriesName"].as<std::string>();++found;
         return !writer||writer->add(ordinal);
-      }))return false;delay(1);}
+      }))return false;if(!advanced(found-beforePage))return false;delay(1);}
       if(found!=uint32_t(total))return false;
       if(writer){if(!writer->finish())return false;disk+=rank.fileSize64()-std::min(before,rank.fileSize64());writer.reset();rank.close();}
       // The second server direction validates membership; it writes only its
@@ -268,10 +298,10 @@ bool ranks(OrbifyMirror::RefreshJournal& journal,const std::function<void(unsign
         if(!blob(object(stage.generation,"b",rankId),rankId,encoded.c_str(),encoded.size()+1))return false;
       }
     }
-    offset=next;stage.cursor=offset;if(++visited%16==0&&!checkpoint())return false;
-    progress(80+std::min<size_t>(9,offset*9/std::max<size_t>(1,count)));delay(1);
+    if(page==1&&all&&query.shelf.empty()&&!advanced(rankUnits(0)))return false;
+    offset=next;stage.cursor=offset;if(++visited%16==0&&!checkpoint())return false;delay(1);
   }
-  if(!journal.good())return false;stage.phase=3;stage.part=0;return checkpoint();
+  if(!journal.good()||stage.rankDone!=stage.rankTotal)return false;stage.phase=3;stage.part=0;if(!checkpoint())return false;progress(90);return true;
 }
 bool members(const std::function<void(unsigned)>& progress){
   const size_t bytes=std::max<size_t>(1,(stage.rows+7)/8);Scratch memory;

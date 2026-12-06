@@ -183,10 +183,38 @@ libraries, preserving ABI). FAT16/FAT32 tests compare allocation/deletion/
 truncation/reboot with independently scanned oracles: 1,500 queries go from
 95,622 sector reads to zero.
 
-The normal corrected images are 6,506,240 B (X3) and 6,491,968 B (Pro), below
+The normal corrected images are 6,508,064 B (X3) and 6,491,968 B (Pro), below
 the unchanged 6,520,832 B flash gate. Size/LTO policy covers owned catalog
 units and existing catalog activities; TLS, MicroLink and partition layouts
 are unchanged. CI builds all three reader targets.
+
+## C3 rank lookup and local progress repair
+
+The sharded candidate passes Pro in 698.974 guest seconds but fails X3's
+unchanged progress gate at 1,398.324 seconds, showing 80%. Its memory minima
+are 34,840 B / 32,288 B. The inactive generation contains four complete global
+ranks and part of the fifth. The old queue-byte progress weights do not account
+for the large global ranks at the beginning of that phase.
+
+Local rank progress now counts actual mapped rows and completed query commits,
+with persisted counters at the existing query checkpoints. A metadata preflight
+counts the complete work; canonical construction gets 75–79%, metadata completion
+80%, ranks 80–90%, then membership/reference work retains its remaining range.
+An older unpublished staging checkpoint replays local ranks from cached sources;
+network checkpoints and the active catalog remain intact. This does not add a
+clock heartbeat or relax the 60-second gate. The conservative host timing replay
+has a 58.612-second maximum gap, versus 290.944 seconds for queue-byte weighting.
+
+An optional read-only ordinal map avoids per-ID SD sector lookup when numeric
+IDs occupy a bounded range. It validates the disk hash table first, admits at
+most 32 KiB while preserving both heap floors plus 8 KiB for query work, and
+falls back to the checked disk table for sparse IDs or denied allocation. It
+owns no book metadata. The closed real-catalog copy's 10,020 books span 10,440
+numeric values: 20,880 bytes of ordinal storage, without retaining or publishing
+original IDs. A high-64-bit-ID replay with that density reduces fourteen ranks'
+reads from 140,980 to 2,047. Sparse-ID, hole, CRC, owner and 1–8-row table tests
+retain exact results; the small-table test also covers a partial final sector.
+The next fresh X3 run is recorded separately from the retained failed candidate.
 
 ## Regression and floor interpretation
 

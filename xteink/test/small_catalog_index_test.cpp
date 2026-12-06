@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "SmallCatalogIndex.h"
+#include "SmallCatalogWork.h"
 #include <cassert>
 #include <cstdio>
 #include <ctime>
@@ -16,6 +17,13 @@ struct File {
   bool sync(){return !failSync;}
 };
 int main(){
+  for(uint32_t rows=1;rows<=8;++rows){
+    File tiny;uint8_t buffer[512];assert(small::initialize(tiny,"BSH1",7,rows,small::SLOT,small::capacity(rows),buffer));
+    small::Table<File> index(tiny,buffer,7,rows);assert(index.good());
+    for(uint32_t n=0;n<rows;++n){uint32_t ordinal;assert(index.find(n+1,ordinal,true,n)==small::Found::Yes);}
+    uint64_t first;const auto bytes=index.denseBytes(32768,first);std::vector<uint16_t> cache(bytes/2);assert(bytes==rows*2&&index.loadDense(cache.data(),bytes,first));
+    for(uint32_t n=0;n<rows;++n){uint32_t ordinal;assert(index.find(n+1,ordinal)==small::Found::Yes&&ordinal==n);}
+  }
   uint8_t buffer[512];File tableFile,locations;constexpr uint32_t count=10020;
   assert(small::initialize(tableFile,"BSH1",7,count,small::SLOT,small::capacity(count),buffer));
   assert(small::initialize(locations,"BSL1",7,count,small::LOCATION,count,buffer));
@@ -31,6 +39,48 @@ int main(){
   const auto cpu=double(std::clock()-began)/CLOCKS_PER_SEC;
   // A linear per-ID scan grows to billions of probes on this same replay.
   assert(table.probes<32*count&&tableFile.reads<32*count&&cpu<10);
+  {
+    // Replay the same fourteen permutations with and without the optional
+    // dense projection. Sparse/high/gappy identifiers retain exact disk lookup.
+    File file;uint8_t block[512];assert(small::initialize(file,"BSH1",9,count,small::SLOT,small::capacity(count),block));
+    small::Table<File> dense(file,block,9,count);constexpr uint64_t base=1000000000017ULL;
+    auto id=[](uint32_t n){return base+n+uint64_t(n)*420/(count-1);};
+    for(uint32_t n=0;n<count;++n){uint32_t result;assert(dense.find(id(n),result,true,count-1-n)==small::Found::Yes);}
+    file.reads=0;
+    for(unsigned pass=0;pass<14;++pass)for(uint32_t n=0;n<count;++n){uint32_t result;assert(dense.find(id(n),result)==small::Found::Yes&&result==count-1-n);}
+    const auto before=file.reads;assert(before>10*count);
+    uint64_t first=0;assert(dense.denseBytes(16,first)==0&&dense.good()); // denied/too-small budget is optional
+    file.reads=0;const auto bytes=dense.denseBytes(32*1024,first);assert(bytes>0&&bytes<=32*1024);
+    std::vector<uint16_t> memory(bytes/2);assert(dense.loadDense(memory.data(),bytes,first));
+    for(unsigned pass=0;pass<14;++pass)for(uint32_t n=0;n<count;++n){uint32_t result;assert(dense.find(id((n*97)%count),result)==small::Found::Yes&&result==count-1-(n*97)%count);}
+    uint64_t hole=0;for(uint32_t n=0;n+1<count;++n)if(id(n+1)>id(n)+1){hole=id(n)+1;break;}
+    uint32_t result;assert(hole&&dense.find(base-1,result)==small::Found::No&&dense.find(hole,result)==small::Found::No);
+    assert(file.reads<=2*small::capacity(count)/(small::HEADER/small::SLOT)+2);
+    std::printf("dense rank replay: beforeReads=%zu afterReads=%zu cacheBytes=%zu\n",before,file.reads,bytes);
+    auto corrupt=file;corrupt.bytes[small::HEADER+11]^=128;small::Table<File> bad(corrupt,block,9,count);uint64_t ignored=0;bad.denseBytes(32*1024,ignored);assert(!bad.good());
+    assert(table.denseBytes(32*1024,ignored)==0&&table.good()); // adversarial sparse IDs, exact fallback retained
+  }
+  {
+    // The measured 10k stall completed only four global ranks in 68 guest
+    // seconds. Queue strings give those large ranks almost no percentage.
+    struct Query {uint32_t rows;bool series;};std::vector<Query> queries;
+    for(unsigned n=0;n<14;++n)queries.push_back({count,false});
+    queries.push_back({count,false});queries.push_back({0,false});queries.push_back({0,false});
+    for(unsigned n=0;n<1482;++n)for(unsigned dir=0;dir<2;++dir)queries.push_back({n<731?6u:5u,true});
+    uint64_t total=0,bytes=0;for(auto q:queries){total+=small::rankUnits(q.rows);bytes+=q.series?90:60;}
+    double now=0,lastOld=30,lastNew=0,maxOld=0,maxNew=0;unsigned old=80,next=80;uint64_t done=0,offset=0;
+    // Metadata preflight is a separate completed step, not a heartbeat.
+    now=30;maxNew=30;lastNew=now;
+    auto sample=[&]{const auto value=small::rankPercent(done,total);if(value>next){maxNew=std::max(maxNew,now-lastNew);lastNew=now;next=value;}};
+    for(auto q:queries){for(uint32_t n=0;n<q.rows;n+=100){const auto rows=std::min<uint32_t>(100,q.rows-n);now+=rows*.0017;done+=rows;sample();}
+      now+=q.series?.1:.01;done+=small::rankUnits(0);sample();offset+=q.series?90:60;
+      const auto value=80+unsigned(offset*9/bytes);if(value>old){maxOld=std::max(maxOld,now-lastOld);lastOld=now;old=value;}
+    }
+    maxNew=std::max(maxNew,now-lastNew); // durable rank completion advances to 90
+    assert(done==total&&next==89&&maxOld>60&&maxNew<60);
+    assert(small::rankPercent(0,total)==80&&small::rankPercent(total,total)==89);
+    std::printf("rank progress replay: oldMaxGap=%.3fs rowWorkMaxGap=%.3fs\n",maxOld,maxNew);
+  }
   uint32_t ordinal;assert(table.find(6,ordinal)==small::Found::No);
   small::Table<File> wrongOwner(tableFile,buffer,8,count);assert(!wrongOwner.good());
   auto broken=locations;broken.bytes[small::HEADER+10]^=128;small::Location invalid;assert(!small::readLocation(broken,0,invalid));
