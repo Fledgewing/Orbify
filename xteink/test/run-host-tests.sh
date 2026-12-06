@@ -219,6 +219,7 @@ orbify_test index_memory "$core/PageJournal.cpp"
 "${CXX:-c++}" -std=c++17 -O2 -DBOOKSYNC_PAGE_JOURNAL -I"$ajson" -I"$core" "$here/catalog_10k_benchmark.cpp" "$core/BulkCatalog.cpp" "$core/PageJournal.cpp" "$core/CatalogCache.cpp" -o "$out/catalog_10k_benchmark"
 "$out/catalog_10k_benchmark"
 "$out/catalog_10k_benchmark" source-crash
+"$out/catalog_10k_benchmark" 10020 derivation
 "$out/catalog_10k_benchmark" 10020 resume
 "$out/catalog_10k_benchmark" 10020 quarantine
 "$out/catalog_10k_benchmark" 10020 memory 5

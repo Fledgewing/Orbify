@@ -23,6 +23,7 @@ int main(){
   assert(!journal.write("synthetic key longer than inline storage","unpublished"));assert(indexMemoryFailed);assert(disk.data["page-journal/head"]==head);
   heap.limit=heap.live+5;indexMemoryFailed=false;assert(!journal.write("node","unpublished"));assert(indexMemoryFailed);assert(disk.data["page-journal/head"]==head);
   heap.limit=heap.live;std::string out;assert(journal.read("kept",out)&&out=="value");
+  indexMemoryFailed=false;assert(journal.read("kept",out)&&out=="value");assert(!indexMemoryFailed); // optional read-ahead may be denied
   indexMemoryFailed=false;assert(!journal.consolidate([]{return false;},[](size_t,size_t){}));assert(indexMemoryFailed);assert(disk.data["page-journal/head"]==head);
   heap.limit=heap.live+12;indexMemoryFailed=false;assert(!journal.consolidate([]{return false;},[](size_t,size_t){}));assert(indexMemoryFailed);assert(disk.data["page-journal/head"]==head);
   heap.limit=SIZE_MAX;indexMemoryFailed=false;assert(journal.consolidate([]{return false;},[](size_t,size_t){}));assert(journal.read("kept",out)&&out=="value");

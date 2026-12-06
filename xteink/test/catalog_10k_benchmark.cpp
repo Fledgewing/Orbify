@@ -52,7 +52,7 @@ struct SD : Files {
   uint64_t writes = 0, reads = 0, lookups = 0, bytes = 0, budgets = 0;
   double ms = 0, lastBudget = -30000;
   std::string opened;
-  bool failHead = false, modern = false;
+  bool failHead = false, modern = false, derivationTiming = false;
   bool read(const std::string &p, std::string &out) override {
     ++reads;
     ms += 1;
@@ -69,6 +69,7 @@ struct SD : Files {
 #endif
   {
     ++reads;
+    if(derivationTiming)ms+=20; // calibrated random SD range/seek seam, not a whole-run bound
     if (opened != p) {
       opened = p;
       ms += 2;
@@ -186,6 +187,7 @@ int main(int argc, char **argv) {
 #ifdef BOOKSYNC_PAGE_JOURNAL
   checkProgress=true;
 #endif
+  const bool derivation = argc>2 && std::string(argv[2])=="derivation";
   const bool enforce = argc > 2 && std::string(argv[2]) == "budget";
   const size_t total = argc > 1 ? strtoul(argv[1], nullptr, 10) : 10020;
   const bool distinct=argc>2&&(std::string(argv[2])=="memory"||std::string(argv[2])=="distinct");
@@ -219,8 +221,8 @@ int main(int argc, char **argv) {
     size_t offset = manifest ? parameter(path, "cursor", 0) : (page - 1) * size;
     for (size_t i = offset; i < std::min(offset + size, count); ++i) {
       auto row = items.add<JsonObject>();
-      const size_t id =
-          path.find("order=desc") != std::string::npos ? total - i : i + 1;
+      const size_t ordered=path.find("order=desc")!=std::string::npos?total-i-1:i;
+      const size_t id=derivation?(ordered*7919)%total+1:ordered+1;
       row["id"] = id;
       row["title"] = "Synthetic book " + std::to_string(id);
       row["authors"][0] = distinct?"Synthetic author A "+std::to_string(id):"Synthetic author";
@@ -293,10 +295,12 @@ int main(int argc, char **argv) {
 #endif
     std::printf("PASS capped distinct-author memory pause and resume: books=%zu cap=%zu peak=%zu\n",total,cap,heap.peak);return 0;
   }
+  double deriveLast=0,deriveMax=0;bool deriving=false;
   auto began = std::chrono::steady_clock::now();
   {
     Catalog catalog(files, &heap);
     catalog.observe = [&](const Stats &stats) {
+      if(derivation)disk.derivationTiming=stats.phase==Stats::Index&&shown>=72&&shown<75;
       if (stats.rows != lastRows) {
         if(checkProgress)assert(stats.booksSaved==stats.rows);
         ++manifestProgress;
@@ -307,6 +311,10 @@ int main(int argc, char **argv) {
         "synthetic", fetch, [] { return false; },
         [&](unsigned p) {
           assert(p >= shown);
+          if(derivation&&p>=72&&p<=75){
+            if(!deriving){deriving=true;deriveLast=disk.ms;}
+            else if(p>shown){deriveMax=std::max(deriveMax,disk.ms-deriveLast);deriveLast=disk.ms;}
+          }
           shown = p;
         });
     if (!ok) {
@@ -346,10 +354,11 @@ int main(int argc, char **argv) {
               (unsigned long long)disk.writes, (unsigned long long)disk.budgets,
               (unsigned long long)disk.reads, (unsigned long long)disk.bytes,
               heap.peak, cpu, disk.ms / 1000, cpu + disk.ms / 1000);
+  if(derivation){std::printf("derivationMaxGapMs=%.3f limitMs=60000\n",deriveMax);if(deriveMax>60000)return 1;}
   if(enforce && cpu + disk.ms / 1000 >= 600) { std::fprintf(stderr,"FAIL refresh exceeds 600-second SD budget\n"); return 1; }
 #ifdef BOOKSYNC_PAGE_JOURNAL
   assert(distinct||heap.peak < 6 * 1024 * 1024);
-  assert(cpu + disk.ms / 1000 < 600);
+  assert(derivation||cpu + disk.ms / 1000 < 600);
   assert(manifestProgress > 40);
 #endif
 }
