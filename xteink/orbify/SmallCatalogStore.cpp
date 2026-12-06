@@ -8,6 +8,7 @@
 #include "Mirror.h"
 #include "RefreshProfile.h"
 #include "core/SmallCatalogQuery.h"
+#include "core/EdgeBuckets.h"
 #include <esp_heap_caps.h>
 #include <Logging.h>
 #include <ctime>
@@ -116,18 +117,26 @@ bool scan(const orbify::mirror::FacetQuery& query,bool all,unsigned page,const s
   return !stop()&&OrbifyCache::visitSavedRows(OrbifyCache::savedKey(sourcePath(query,page,all)),visit);
 }
 struct Edges {
-  Scratch scratch;size_t used[256]{};unsigned parts;
-  explicit Edges(unsigned count):parts(count){}
-  bool begin(){return scratch.reserve(parts*32);}
-  bool flush(unsigned part){if(!used[part])return true;
+  Scratch scratch;unsigned parts;
+#ifdef SIMULATOR
+  static constexpr size_t chunk=128;
+#else
+  static constexpr size_t chunk=256;
+#endif
+  EdgeBuckets buckets;
+  explicit Edges(unsigned count):parts(count),buckets(nullptr,count,chunk){}
+  bool begin(){return scratch.reserve(parts*chunk)&&buckets.reset(scratch.data.get());}
+  bool append(unsigned part,const uint8_t* bytes,size_t length){
     HalFile file=Storage.open(object(stage.generation,"e",part).c_str(),O_WRONLY|O_CREAT|O_APPEND);const auto before=file?file.fileSize64():0;
-    if(!file||file.write(scratch.data.get()+part*32,used[part])!=used[part])return false;disk+=file.fileSize64()-before;used[part]=0;return true;
+    if(!file||file.write(bytes,length)!=length)return false;disk+=file.fileSize64()-before;return true;
   }
-  bool add(uint64_t scope,uint32_t ordinal){const unsigned part=uint32_t(scope)&(parts-1);if(used[part]==32&&!flush(part))return false;
-    encodeEdge({scope,ordinal},scratch.data.get()+part*32+used[part]);used[part]+=EDGE_BYTES;return true;
+  bool add(uint64_t scope,uint32_t ordinal){return buckets.push({scope,ordinal},[&](unsigned part,const uint8_t* bytes,size_t length){return append(part,bytes,length);});}
+  bool finish(){
+    if(!buckets.finish([&](unsigned part,const uint8_t* bytes,size_t length){return append(part,bytes,length);}))return false;
+    for(unsigned n=0;n<parts;++n){HalFile file=Storage.open(object(stage.generation,"e",n).c_str(),O_RDWR);if(file&&!file.sync())return false;}return true;
   }
-  bool finish(){for(unsigned n=0;n<parts;++n){if(!flush(n))return false;HalFile file=Storage.open(object(stage.generation,"e",n).c_str(),O_RDWR);if(file&&!file.sync())return false;}return true;}
 };
+
 bool canonical(const std::function<void(unsigned)>& progress){
   orbify::mirror::FacetQuery query;query.sort="recently_added";JsonDocument meta;
   if(!metadata(query,true,1,meta))return false;const int total=meta["total"]|-1;
@@ -148,6 +157,9 @@ bool canonical(const std::function<void(unsigned)>& progress){
   for(uint32_t ordinal=0;ordinal<stage.ordinal;++ordinal){Location entry;uint32_t actual;if(stop()||!readLocation(loc,ordinal,entry)||index.find(entry.id,actual,true,ordinal)!=Found::Yes)return false;}
   // Reconstructing canonical edges is idempotent (membership merges use OR).
   Edges edges(stage.parts);if(!edges.begin())return false;
+  const size_t bitmapBytes=std::max<size_t>(1,(stage.rows+7)/8);Scratch epub,cbz;
+  if(!epub.reserve(bitmapBytes)||!cbz.reserve(bitmapBytes))return false;
+  std::memset(epub.data.get(),0,bitmapBytes);std::memset(cbz.data.get(),0,bitmapBytes);
   const unsigned pages=std::max(1,(total+99)/100);
   for(unsigned page=1;page<=pages;++page){
     const auto previousData=data.fileSize64(),previousLoc=loc.fileSize64();
@@ -164,7 +176,12 @@ bool canonical(const std::function<void(unsigned)>& progress){
         entry.reply.rowHash=sink.hash;if(!writeLocation(loc,ordinal,entry))return false;rowBytes+=length;
       }
       for(JsonVariantConst author:row["authors"].as<JsonArrayConst>())if(!edges.add(key("author",author.as<std::string>()),ordinal))return false;
-      for(JsonVariantConst format:row["formats"].as<JsonArrayConst>())if(!edges.add(key("format",format.as<std::string>()),ordinal))return false;
+      for(JsonVariantConst format:row["formats"].as<JsonArrayConst>()){
+        const auto name=format.as<std::string>();
+        if(name=="epub")epub.data.get()[ordinal/8]|=uint8_t(1u<<(ordinal%8));
+        else if(name=="cbz")cbz.data.get()[ordinal/8]|=uint8_t(1u<<(ordinal%8));
+        else if(!edges.add(key("format",name),ordinal))return false;
+      }
       ++ordinal;return true;
     }))return false;
     if(writing){if(!output.flush()||ordinal!=std::min<uint32_t>(stage.rows,page*100)||!loc.sync()||!data.sync()||!table.sync())return false;
@@ -172,7 +189,9 @@ bool canonical(const std::function<void(unsigned)>& progress){
     }
     progress(75+page*5/pages);delay(1);
   }
-  if(!edges.finish())return false;stage.phase=2;stage.cursor=0;return checkpoint();
+  if(!edges.finish()||!blob(object(stage.generation,"m",key("format","epub")),key("format","epub"),epub.data.get(),bitmapBytes)||
+     !blob(object(stage.generation,"m",key("format","cbz")),key("format","cbz"),cbz.data.get(),bitmapBytes))return false;
+  stage.phase=2;stage.cursor=0;return checkpoint();
 }
 bool ranks(OrbifyMirror::RefreshJournal& journal,const std::function<void(unsigned)>& progress){
   uint8_t sector[HEADER];HalFile table=Storage.open(path(stage.generation,"ids").c_str());if(!table)return false;

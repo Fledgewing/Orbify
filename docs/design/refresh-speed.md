@@ -553,3 +553,35 @@ The supplied redacted device-1025 log contains no completed matching inventory,
 source or index phases: only three failure/pause markers. An emulator/device
 compute-speed factor cannot be inferred from it. Fixed timeout durations are
 not a substitute for completed matched work.
+
+
+The reproducible test shape is `xteink/test/fixtures/refresh-shape.json.gz`:
+only numeric lengths/counts, anonymized graph indexes and seven format labels.
+Node indexes and book order are shuffled; no original names, titles, paths,
+book IDs or account values are retained. `tools/test/test-refresh-shape.py`
+checks this vocabulary and the exact graph degrees/file-format counts.
+`python3 tools/e2e/seed_refresh_shape.py --state <disposable-state>` starts an
+isolated Compose project, seeds it through existing administrative APIs, checks
+the manifest shape, and leaves its fault proxy running. Rare non-EPUB/CBZ files
+are metadata-only fixtures; these runs test refresh, not downloading them.
+Provision blank disposable cards with
+`tools/e2e/provision_refresh_shape.py --state <seed-state> --emulator-state <card-root> --runner <tools/emu-loop> --device x3|x4pro`.
+It invokes the runner's unchanged `seed-e2e`, overriding only the synthetic seed
+ports; its identity-overwrite guard remains in place.
+The separately extracted closed snapshot has 1,480 server series facets versus
+1,482 distinct primary-series strings; their total links both equal 8,141.
+The synthetic shape preserves primary-name cardinality, author links, primary
+series links, multi-file counts and format mix; it does not reproduce private
+secondary-series edges or read-state history. Dedicated native oracles cover
+those semantics independently.
+
+
+The primary S3 section projection now retains exactly the reader's requested
+fields plus `readingCount` and `finishedCount` for local sorting/filtering.
+Unused preview books previously increased parse/storage and later index work.
+The projection regression and a contract check against the pinned reader's real
+JSON filter protect every displayed field. Manifest records remain complete.
+C3 membership edges use a fixed 16 KiB device buffer (2 KiB in the existing
+fragmented native fixture), plus admitted EPUB/CBZ masks. The actual bucket codec
+replay reduces 10,020-row append opens from 6,693 to 862; data/CRC/order match
+exactly and append failures stop the writer. Common format masks write once.

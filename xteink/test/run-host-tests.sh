@@ -23,6 +23,7 @@ fi
 "$out/credential_decode_test"
 
 python3 "$repo/tools/test/test-product-names.py"
+python3 "$repo/tools/test/test-refresh-shape.py"
 python3 "$here/tailnet_unreachable_test.py"
 python3 "$here/refresh_admission_test.py" "$up"
 python3 "$here/transfer_reserve_test.py"
@@ -218,6 +219,8 @@ orbify_test cache_reply
 "$out/small_catalog_index_test"
 "$out/reply_record_test"
 "${CXX:-c++}" -std=c++17 -O2 -I"$core" "$here/small_catalog_plan_test.cpp" "$core/Mirror.cpp" -o "$out/small_catalog_plan_test"
+"${CXX:-c++}" -std=c++17 -O2 -I"$core" "$here/edge_buckets_test.cpp" -o "$out/edge_buckets_test"
+"$out/edge_buckets_test"
 "$out/small_catalog_plan_test"
 "${CXX:-c++}" -std=c++17 -O2 -I"$core" "$here/reference_log_test.cpp" -o "$out/reference_log_test"
 "${CXX:-c++}" -std=c++17 -O2 -I"$core" "$here/usage_ledger_test.cpp" -o "$out/usage_ledger_test"
@@ -239,6 +242,7 @@ orbify_test cache_reply
 "${CXX:-c++}" -std=c++17 -O2 -DBOOKSYNC_REFRESH_PROFILE -I"$here/refresh_profile_stubs" -I"$repo/xteink/orbify" "$here/refresh_profile_test.cpp" -o "$out/refresh_profile_test"
 "$out/refresh_profile_test"
 python3 "$here/catalog_transport_guard.py" "$up"
+python3 "$here/bulk_projection_contract.py" "$up"
 orbify_test directory_set
 orbify_test spill_reply
 orbify_test bulk_projection
