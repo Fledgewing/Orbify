@@ -123,7 +123,65 @@ static size_t parameter(const std::string &p, const std::string &k,
              ? fallback
              : strtoul(p.c_str() + at + k.size() + 1, nullptr, 10);
 }
+#ifdef BOOKSYNC_PAGE_JOURNAL
+static bool sourceCheckpointCrash() {
+  for(bool headFault:{false,true}) {
+    SD disk;disk.modern=true;Heap heap;bool cut=true;unsigned shown=0,rankStart=0;
+    unsigned firstPages=0,secondPages=0;
+    auto fetch=[&](const std::string& path,JsonDocument& out){
+      disk.opened.clear();
+      const bool manifest=path.find("/manifest?")!=std::string::npos;
+      const bool books=path.find("/books?")!=std::string::npos;
+      const bool library=path.find("/sections/libraries?")!=std::string::npos;
+      const bool rank=books&&path.find("sort=recently_added&order=asc")!=std::string::npos;
+      const auto page=parameter(path,"page",1),size=parameter(path,"size",100);
+      if(rank){
+        if(page==1){++firstPages;if(cut)rankStart=shown;}
+        if(page==2)++secondPages;
+        if(cut&&page==(headFault?4u:3u)){
+          if(headFault)disk.failHead=true;else return false;
+        }
+      }
+      if(path.find("/dashboard")!=std::string::npos)out["browseCounts"]["libraries"]=1;
+      size_t count=manifest||books?320:library?1:0;
+      if(path.find("readStatus=reading")!=std::string::npos||path.find("readStatus=finished")!=std::string::npos)count=0;
+      const auto offset=manifest?parameter(path,"cursor",0):(page-1)*size;
+      auto rows=out["items"].to<JsonArray>();
+      for(size_t i=offset;i<std::min(offset+size,count);++i){
+        auto row=rows.add<JsonObject>();row["id"]=path.find("order=desc")!=std::string::npos?count-i:i+1;
+        if(library){row["count"]=320;continue;}
+        row["title"]="Synthetic";row["fileHash"]="fixture";row["authors"].to<JsonArray>();row["formats"][0]="epub";row["readStatus"]="unread";
+      }
+      out["total"]=count;out["size"]=size;out["hasNext"]=offset+size<count;
+      if(manifest&&offset+size<count)out["nextCursor"]=std::to_string(offset+size);
+      return true;
+    };
+    {
+      PageJournal journal(disk,&heap);Catalog partial(journal,&heap);
+      assert(!partial.refresh("checkpoint-crash-fixture",fetch,[]{return false;},[&](unsigned n){shown=n;}));
+    }
+    disk.failHead=false;
+    {
+      PageJournal recovered(disk,&heap);
+      const auto path="bulk/a/pages/"+encode("recently_added:asc")+"/";
+      if(recovered.exists(path+"1")||recovered.exists(path+"2")||shown!=rankStart){
+        std::puts("FAIL source checkpoint group: rank pages/progress published before group boundary");return false;
+      }
+      cut=false;Catalog resumed(recovered,&heap);
+      assert(resumed.refresh("checkpoint-crash-fixture",fetch,[]{return false;},[&](unsigned n){shown=n;}));
+      assert(shown==100&&firstPages==2&&secondPages==2);
+      JsonDocument reply;assert(resumed.reply("/plugin/catalog/books?sort=title&size=20",reply));
+      assert(reply["total"]==320&&reply["items"].size()==20);
+    }
+    assert(heap.live==0);
+  }
+  std::puts("PASS source checkpoint group: fetch/head failures retain only durable progress; reopen refetches pages");return true;
+}
+#endif
 int main(int argc, char **argv) {
+#ifdef BOOKSYNC_PAGE_JOURNAL
+  if(argc>1&&std::string(argv[1])=="source-crash")return sourceCheckpointCrash()?0:1;
+#endif
   bool checkProgress=argc>2 && std::string(argv[2])=="progress";
 #ifdef BOOKSYNC_PAGE_JOURNAL
   checkProgress=true;

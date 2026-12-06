@@ -380,8 +380,9 @@ int main(int argc, char** argv) {
   // and the short final page, repeatedly, with NO transport in the read object.
   struct Arena final : ArduinoJson::Allocator {
     struct alignas(std::max_align_t) Header {size_t bytes;};
-    size_t live=0,peak=0;
+    size_t live=0,peak=0,allocations=0;
     void* allocate(size_t n) override {
+      ++allocations;
       auto* h=static_cast<Header*>(std::malloc(sizeof(Header)+n));
       if(!h)return nullptr;h->bytes=n;live+=n;peak=std::max(peak,live);return h+1;
     }
@@ -395,19 +396,23 @@ int main(int argc, char** argv) {
   MemoryFiles large;
   bool rankList=false;unsigned rankRoomChecks=0;
   large.onRoom=[&](size_t){if(rankList)++rankRoomChecks;};
+  size_t rankAllocationBaseline=0,maxCheckpointAllocations=0;bool rankSampleActive=false;
+  unsigned listEvents=0,rankPageWrites=0,rankPageCommits=0;bool pendingRankPages=false;
   unsigned requests=0,progressEvents=0,sourcePercent=0,indexWrites=0;size_t largestHydrationCheckpoint=0,scopedMembershipBytes=0;unsigned scopedMembershipWrites=0;
   bool checkedSourceAdvance=false,cutHydration=true;
   large.onWrite=[&](const std::string& path){
+    if(rankSampleActive&&path.find("/pages/")!=std::string::npos){maxCheckpointAllocations=std::max(maxCheckpointAllocations,arena.allocations-rankAllocationBaseline);rankSampleActive=false;++rankPageWrites;pendingRankPages=true;}
     if(path=="bulk/a/manifest.index")++indexWrites;
     if(path=="bulk/a/members/"+orbify::bulk::encode("libraryId:1")){++scopedMembershipWrites;scopedMembershipBytes+=large.files[path].size();}
     if(path=="bulk/a/rich.ids"||path.find("bulk/a/rich.pages/")==0)
       largestHydrationCheckpoint=std::max(largestHydrationCheckpoint,large.files[path].size());
   };
+  large.onCommit=[&]{if(pendingRankPages){++rankPageCommits;pendingRankPages=false;}};
   {
     orbify::bulk::Catalog refresh(large,&arena);
-    refresh.observe=[&](const orbify::bulk::Stats& stats){++progressEvents;CHECK(stats.listsDone<=stats.listsTotal);};
+    refresh.observe=[&](const orbify::bulk::Stats& stats){++progressEvents;if(stats.phase==orbify::bulk::Stats::Lists)++listEvents;CHECK(stats.listsDone<=stats.listsTotal);};
     auto transport=[&](const std::string& path,JsonDocument& out) {
-      ++requests;auto q=params(path);rankList=path.find("/books?")!=std::string::npos&&!q["sort"].empty()&&q["readStatus"].empty();
+      rankSampleActive=false;++requests;auto q=params(path);rankList=path.find("/books?")!=std::string::npos&&!q["sort"].empty()&&q["readStatus"].empty();
       if(path.find("/root")!=std::string::npos){out["sections"].to<JsonArray>();return true;}
       if(path.find("/dashboard")!=std::string::npos){out["discover"].to<JsonArray>();return true;}
       const bool manifest=path.find("/manifest?")!=std::string::npos;
@@ -436,6 +441,7 @@ int main(int argc, char** argv) {
       }
       out["page"]=offset/size+1;out["size"]=size;out["total"]=count;out["hasNext"]=end<count;
       if(manifest&&end<count)out["nextCursor"]=std::to_string(end);
+      rankAllocationBaseline=arena.allocations;rankSampleActive=rankList;
       large.clock+=1;return true;
     };
     CHECK(!refresh.refresh("synthetic",transport,[]{return false;},[&](unsigned value){sourcePercent=value;}));
@@ -466,6 +472,10 @@ int main(int argc, char** argv) {
     CHECK(previews["items"][0]["previewBooks"][0]["title"].as<std::string>()==std::string(1000,'x'));
   }
   CHECK(arena.live==0);CHECK(progressEvents>245);
+  std::printf("page checkpoint work: temporary JSON allocations=%zu; list notifications=%u requests=%u\n",maxCheckpointAllocations,listEvents,requests);
+  CHECK(maxCheckpointAllocations<=8);CHECK(listEvents<requests*12);
+  std::printf("hydrated rank checkpoints: pages=%u durable publications=%u\n",rankPageWrites,rankPageCommits);
+  CHECK(rankPageWrites>0&&rankPageCommits*2<=rankPageWrites);
   const auto requestCount=requests;
   for(int repeat=0;repeat<3;++repeat)for(const char* sort:{"recently_added","recently_read","recently_updated","title","author","series","published"}) {
     for(size_t page=1;page<=14;++page) {
