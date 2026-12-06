@@ -2,18 +2,18 @@
 +++ b/src/network/BookOrbitCatalogClient.h
 @@ -244,6 +244,7 @@
    static bool fetchSectionEntries(const std::string& sectionId, int page, BookOrbitFacetPage& outPage, bool allowNetwork = true);
- 
+
    /** Fetch full detail (including downloadable files) for one book. */
 +  static std::string bookDetailPath(int64_t bookId);
    static bool fetchBookDetail(int64_t bookId, BookOrbitBookDetail& outDetail);
- 
+
    /**
 --- a/src/network/BookOrbitCatalogClient.cpp
 +++ b/src/network/BookOrbitCatalogClient.cpp
 @@ -1096,6 +1096,10 @@
    return true;
  }
- 
+
 +std::string BookOrbitCatalogClient::bookDetailPath(int64_t bookId){
 +  return "/plugin/catalog/books/"+std::to_string(bookId)+"?deviceId="+BookOrbitSyncClient::deviceId();
 +}

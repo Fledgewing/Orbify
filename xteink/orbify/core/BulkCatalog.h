@@ -130,7 +130,7 @@ class Catalog {
   std::string indexedGeneration,previousIndexedGeneration;
   bool manifestBook(int64_t id,JsonDocument& out,const std::string& gen="");
   bool sameManifest(int64_t id);
-  bool ask(const std::string& path, JsonDocument& out);
+  bool ask(const std::string& path, JsonDocument& out, bool ranksOnly=false);
   bool save(const std::string& path, JsonVariantConst value);
   bool load(const std::string& path, JsonDocument& out);
   bool readIds(const std::string& path, Ids& out);

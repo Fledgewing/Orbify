@@ -2,13 +2,14 @@
 #pragma once
 #include <algorithm>
 #include <cstring>
+#include <cstdint>
 #include <fcntl.h>
 #include <map>
 #include <memory>
 #include <set>
 #include <string>
 struct HalFile {
-  inline static size_t reads=0;
+  inline static size_t reads=0,opens=0;
   std::shared_ptr<std::string> bytes;size_t at=0;
   explicit operator bool()const{return bool(bytes);}
   bool seek(size_t n){if(!bytes||n>bytes->size())return false;at=n;return true;}
@@ -33,6 +34,7 @@ struct StorageStub {
   bool remove(const char* p){files.erase(p);return true;}
   bool rename(const char* a,const char* b){auto it=files.find(a);if(it==files.end())return false;files[b]=it->second;files.erase(it);return true;}
   HalFile open(const char* p,int flags=O_RDONLY){
+    ++HalFile::opens;
     if((flags&O_CREAT)&&!files.count(p))files[p]=std::make_shared<std::string>();
     auto it=files.find(p);if(it==files.end())return {};
     if(flags&O_TRUNC)it->second->clear();

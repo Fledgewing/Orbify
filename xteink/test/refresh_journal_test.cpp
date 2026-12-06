@@ -26,6 +26,17 @@ int main(){
   assert(HalFile::reads<600);
   for(unsigned lane=0;lane<3;++lane)for(size_t n=0;n<jobs.size();++n)assert(reopened.contains(lane,jobs[n],int(n+1)));
   {
+    RefreshPlan plan(reopened);Step current;int page;assert(plan.next(current,page));plan.advance();
+    const auto saved=plan.checkpoint();
+#if CROSSINK_TAILNET_TLS_PSRAM
+    assert(saved.rfind("W9 1\n",0)==0);
+#else
+    assert(saved.rfind("W9 2\n",0)==0);
+#endif
+    RefreshPlan resume(reopened);assert(resume.restore(saved)&&resume.doneCount()==1);
+  }
+  #if !CROSSINK_TAILNET_TLS_PSRAM
+  {
     Storage={};OrbifyMirror::RefreshJournal journal(false);
     const std::string query="sort=title";
     // A partially queued installed list must not lose its missing suffix.
@@ -45,5 +56,21 @@ int main(){
     OrbifyMirror::RefreshJournal again(false);assert(again.count(1)==1001&&again.good());
     RefreshPlan old(again);assert(old.restore("W9 1\n0 0 0 0 0 0 0 0 0 0\n"));
   }
+  {
+    Storage={};HalFile::opens=0;OrbifyMirror::RefreshJournal journal(false);
+    for(int64_t start=1;start<=10020;start+=100){std::vector<int64_t> ids;
+      for(int64_t id=start;id<std::min<int64_t>(start+100,10021);++id)ids.push_back(id);
+      ids.push_back(start);assert(journal.appendDetails(ids.size()>100?std::vector<int64_t>(ids.begin(),ids.begin()+100):ids));
+    }
+    assert(journal.count(2)==10020);assert(Storage.files.size()<20);assert(HalFile::opens<4000);
+    assert(journal.appendDetails({1,1,10020}));assert(journal.count(2)==10020);
+    // Derived hints may be lost after the queue publication; rebuild exact IDs.
+    for(unsigned bucket=0;bucket<16;++bucket)Storage.remove(("/.crosspoint/orbify/walk/details-"+std::to_string(bucket)).c_str());
+    OrbifyMirror::RefreshJournal resumed(false);assert(resumed.good()&&resumed.count(2)==10020);
+    assert(resumed.contains(2,{Kind::Detail,"1"},1)&&resumed.contains(2,{Kind::Detail,"10020"},1));
+    assert(!resumed.contains(2,{Kind::Detail,"10021"},1));
+    assert(resumed.appendDetails({10020,10021,10021}));assert(resumed.count(2)==10021);
+  }
+  #endif
   std::puts("PASS real SD refresh journal: buffered IO, exact consumed cursors across read-ahead and long rows, resume and dedup");
 }

@@ -213,6 +213,12 @@ orbify_test registry
 orbify_test buffered_reader
 orbify_test cache_reply
 "${CXX:-c++}" -std=c++17 -O2 -I"$core" "$here/reference_log_test.cpp" -o "$out/reference_log_test"
+"${CXX:-c++}" -std=c++17 -O2 -I"$core" "$here/usage_ledger_test.cpp" -o "$out/usage_ledger_test"
+"${CXX:-c++}" -std=c++17 -O2 -I"$core" "$here/replace_file_test.cpp" -o "$out/replace_file_test"
+"${CXX:-c++}" -std=c++17 -O2 -I"$core" "$here/revision_snapshot_test.cpp" -o "$out/revision_snapshot_test"
+"$out/revision_snapshot_test"
+"$out/replace_file_test"
+"$out/usage_ledger_test"
 "$out/reference_log_test"
 "${CXX:-c++}" -std=c++17 -O1 -DARDUINOJSON_POOL_CAPACITY=32 -I"$ajson" -I"$core" -I"$here" \
   "$here/stream_window_test.cpp" "$core/CatalogWindow.cpp" "$core/CatalogCache.cpp" -o "$out/stream_window_test"
@@ -220,6 +226,9 @@ orbify_test cache_reply
 "${CXX:-c++}" -std=c++17 -O1 -I"$here/refresh_journal_stubs" -I"$repo/xteink/orbify" \
   "$here/refresh_journal_test.cpp" -o "$out/refresh_journal_test"
 "$out/refresh_journal_test"
+"${CXX:-c++}" -std=c++17 -O1 -DCROSSINK_TAILNET_TLS_PSRAM=1 -I"$here/refresh_journal_stubs" -I"$repo/xteink/orbify" \
+  "$here/refresh_journal_test.cpp" -o "$out/refresh_journal_s3_test"
+"$out/refresh_journal_s3_test"
 orbify_test spill_reply
 orbify_test bulk_projection
 orbify_test page_journal "$core/PageJournal.cpp"

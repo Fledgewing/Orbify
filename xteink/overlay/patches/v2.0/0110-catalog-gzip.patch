@@ -73,7 +73,7 @@
 +          options.bodyBuffer?reinterpret_cast<char*>(options.bodyBuffer):smallReadBuffer,
 +      responseMemory?responseSize:options.bodyBuffer?options.bodyBufferSize:sizeof(smallReadBuffer),responseMemory!=nullptr);
    const DeserializationError error = deserializeJson(outDoc, reader, DeserializationOption::Filter(filter));
- 
+
    // ArduinoJson's lenient mode parses an HTML page as a bare string and returns Ok,
 @@ -500,7 +508,7 @@
      BookOrbitCatalogClient::lastFetchBadResponse = true;
@@ -91,5 +91,5 @@
 -            HttpDownloader::lastHttpStatus, (unsigned)file.fileSize(), preview);
 +            HttpDownloader::lastHttpStatus, (unsigned)responseSize, preview);
    }
- 
+
    file.close();

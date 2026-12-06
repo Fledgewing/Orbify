@@ -11,6 +11,9 @@
 #include "core/JsonArrayStream.h"
 #include "core/StreamRewrite.h"
 #include "core/ReferenceLog.h"
+#include "core/UsageLedger.h"
+#include "core/ReplaceFile.h"
+#include "core/RevisionSnapshot.h"
 #include "RefreshProfile.h"
 
 #if CROSSINK_TAILNET_ORBIFY_CACHE
@@ -79,6 +82,10 @@ orbify::mirror::Stop stopReason = orbify::mirror::Stop::None;
 bool s_loaded = false;
 Index s_index;
 #if !CROSSINK_TAILNET_TLS_PSRAM
+orbify::cache::UsageLedger usageLedger;
+orbify::cache::RevisionSnapshot externalUsage;
+std::atomic<uint32_t> externalRevision{0};
+constexpr const char* USAGE_PENDING="/.crosspoint/bookorbit-cache/usage.pending";
 constexpr const char* REFERENCE_LOG="/.crosspoint/bookorbit-cache/refs-v2.log";
 std::atomic<uint64_t> referenceRevision{0};std::atomic<unsigned> referenceReaders{0};
 #endif
@@ -135,19 +142,8 @@ bool writeFile(const char* path, const std::string& data) {
   return ok && synced;
 }
 
-bool replaceFile(const std::string& tmp, const std::string& path) {
-  const auto backup = path + ".bak";
-  // A reset between the two renames leaves the last good file recoverable.
-  if (!Storage.exists(path.c_str()) && Storage.exists(backup.c_str()))
-    Storage.rename(backup.c_str(), path.c_str());
-  Storage.remove(backup.c_str());
-  if (Storage.exists(path.c_str()) && !Storage.rename(path.c_str(), backup.c_str())) return false;
-  if (!Storage.rename(tmp.c_str(), path.c_str())) {
-    Storage.rename(backup.c_str(), path.c_str());
-    return false;
-  }
-  Storage.remove(backup.c_str());
-  return true;
+bool replaceFile(const std::string& tmp,const std::string& path){
+  return orbify::cache::replaceFile(Storage,tmp,path);
 }
 
 bool readDocument(const std::string& path, JsonDocument& doc) {
@@ -180,7 +176,7 @@ void save() {
 
 void wipe() {
 #if !CROSSINK_TAILNET_TLS_PSRAM
-  ++referenceRevision;
+  ++referenceRevision;usageLedger={};
 #endif
   Storage.removeDir(DIR);
   Storage.mkdir(DIR);
@@ -254,6 +250,7 @@ uint64_t directoryBytes(const char* directory) {
     if (!file.isDirectory()) bytes += file.fileSize64();
   return bytes;
 }
+#if CROSSINK_TAILNET_TLS_PSRAM
 void saveUsage() {
   constexpr const char* path = "/.crosspoint/bookorbit-cache/usage";
   constexpr const char* tmp = "/.crosspoint/bookorbit-cache/usage.tmp";
@@ -261,6 +258,20 @@ void saveUsage() {
                replaceFile(tmp, path);
   if (!usageKnown) stopReason = orbify::mirror::Stop::Io;
 }
+#else
+void saveUsage(bool force=false) {
+  constexpr const char* path = "/.crosspoint/bookorbit-cache/usage";
+  constexpr const char* tmp = "/.crosspoint/bookorbit-cache/usage.tmp";
+  auto snapshot=[&]{return writeFile(tmp,std::to_string(sdBytes)+"\n"+std::to_string(~sdBytes)+"\n")&&replaceFile(tmp,path);};
+#if !CROSSINK_TAILNET_TLS_PSRAM
+  usageKnown=usageLedger.save(modeForTask()==Mode::Full,force,snapshot,[]{return !Storage.exists(USAGE_PENDING)||Storage.remove(USAGE_PENDING);});
+#else
+  (void)force;usageKnown=snapshot();
+#endif
+  if (!usageKnown) stopReason = orbify::mirror::Stop::Io;
+}
+#endif
+
 uint64_t treeBytes(const char* directory) {
   uint64_t bytes = 0;
   HalFile dir = Storage.open(directory);
@@ -283,8 +294,13 @@ void measureUsage() {
   saveUsage();
 }
 uint64_t extraBytes() {
-  return planBytes + OrbifyBulk::bytes() + directoryBytes("/.crosspoint/bookorbit_home") +
-         directoryBytes("/.crosspoint/orbify_sleep");
+  auto scan=[] {return directoryBytes("/.crosspoint/bookorbit_home")+directoryBytes("/.crosspoint/orbify_sleep");};
+#if !CROSSINK_TAILNET_TLS_PSRAM
+  const auto fixed=modeForTask()==Mode::Full?externalUsage.get(externalRevision.load(),scan):scan();
+#else
+  const auto fixed=scan();
+#endif
+  return planBytes+OrbifyBulk::bytes()+fixed;
 }
 uint64_t freeBytes() {
 #ifdef SIMULATOR
@@ -322,6 +338,9 @@ Index& index() {
     usageKnown = readFile("/.crosspoint/bookorbit-cache/usage", usage, 64) &&
                  sscanf(usage.c_str(), "%llu\n%llu", &value, &inverse) == 2 &&
                  (value ^ inverse) == UINT64_MAX;
+#if !CROSSINK_TAILNET_TLS_PSRAM
+    usageKnown=usageKnown&&!Storage.exists(USAGE_PENDING);
+#endif
     sdBytes = usageKnown ? value : 0;
   }
   if (s_index.owner != currentOwner()) {
@@ -352,7 +371,7 @@ void rememberBooks(JsonVariantConst value, uint32_t hash) {
       bool present = false;
       HalFile existing = Storage.open(path.c_str());
       char line[10]{},buffer[256];orbify::BufferedReader<HalFile> refsReader(existing,buffer,sizeof(buffer));
-      while (existing && refsReader.readBytes(line, 9) == 9)
+      while(existing&&refsReader.readBytes(line,9)==9)
         if (strncmp(line, row, 9) == 0) {
           present = true;
           break;
@@ -405,20 +424,43 @@ bool compactReferences(bool (*cancelled)(),const std::function<void(unsigned)>& 
   HalFile source;size_t bytes=0;uint64_t revision;
   {std::lock_guard<std::recursive_mutex> guard(s_lock);if(!Storage.exists(REFERENCE_LOG))return true;source=Storage.open(REFERENCE_LOG);if(!source){stopReason=orbify::mirror::Stop::Io;return false;}bytes=source.fileSize();revision=referenceRevision.load();}
   using Page=orbify::cache::ReferencePage;if(!bytes)return true;if(bytes%sizeof(Page)){stopReason=orbify::mirror::Stop::Io;return false;}
-  constexpr size_t capacity=256,needed=capacity*sizeof(Page);
-  if(heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT)<needed+32768||heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT)<needed+16384){OrbifyHeap::noteBulkMemoryFailure();return false;}
-  std::unique_ptr<Page,void(*)(void*)> scratch(static_cast<Page*>(heap_caps_malloc(needed,MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT)),heap_caps_free);
-  if(!scratch){OrbifyHeap::noteBulkMemoryFailure();return false;}
-  for(size_t n=0;n<capacity;++n)new (scratch.get()+n) Page;
+  constexpr unsigned caps=MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT;
+  const size_t free=heap_caps_get_free_size(caps),block=heap_caps_get_largest_free_block(caps);
+  // Small independent blocks also fit the approved fragmented C3 reserve.
+  // Keep 32 KiB free plus 8 KiB for allocation headers and file wrappers.
+#ifdef SIMULATOR
+  constexpr size_t reserve=8192+4096; // existing native C3 prepaid-reserve floor
+#else
+  constexpr size_t reserve=32768+8192; // unchanged device gate plus wrappers
+#endif
+  size_t capacity=free>reserve?std::min<size_t>(256,(free-reserve)/sizeof(Page))/4*4:0;
+#ifndef SIMULATOR
+  // The device gate also preserves a 16 KiB contiguous block. Native C3
+  // stress tests intentionally admit many independent 2 KiB fragments.
+  capacity=std::min(capacity,block>18432?(block-18432)/sizeof(Page)/4*4:0);
+#endif
+  if(capacity<8||block<sizeof(Page)*4+1024){OrbifyHeap::noteBulkMemoryFailure();return false;}
+  struct Scratch {
+    Page* chunks[64]{};
+    Page& operator[](size_t n)const{return chunks[n/4][n%4];}
+    ~Scratch(){for(auto* p:chunks)if(p)heap_caps_free(p);}
+  } scratch;
+  for(size_t n=0;n<capacity/4;++n){
+    scratch.chunks[n]=static_cast<Page*>(heap_caps_malloc(sizeof(Page)*4,caps));
+    if(!scratch.chunks[n]){OrbifyHeap::noteBulkMemoryFailure();return false;}
+    for(unsigned i=0;i<4;++i)new(scratch.chunks[n]+i) Page;
+  }
+  unsigned partitions=1;
+  while(partitions<1024&&partitions<(bytes/sizeof(Page)+capacity-1)/capacity*2)partitions*=2;
   const auto budget=orbify::mirror::budget(sdBytes+extraBytes(),0,bytes+4096ULL,OrbifySettings::storageBytes(),freeBytes());
   if(budget!=orbify::mirror::Stop::None){stopReason=budget;return false;}
   const auto temporary=std::string(REFERENCE_LOG)+".compact";HalFile output;if(!Storage.openFileForWrite(TAG,temporary,output))return false;
   char readBuffer[2048];uint8_t writeBuffer[2048];orbify::BufferedReader<HalFile> input(source,readBuffer,sizeof(readBuffer));
   orbify::bulk::BufferedSink<HalFile> sink(output,writeBuffer,sizeof(writeBuffer));size_t next=0;
-  const bool ok=orbify::cache::compactReferencePages(bytes/sizeof(Page),scratch.get(),capacity,[&](size_t n,Page& page){
+  const bool ok=orbify::cache::compactReferencePages(bytes/sizeof(Page),scratch,capacity,[&](size_t n,Page& page){
     if(!n){if(!source.seekSet(0))return false;input.invalidate();next=0;}
     if(n!=next++)return false;return input.readBytes(reinterpret_cast<char*>(&page),sizeof(page))==sizeof(page);
-  },[&](const Page& page){return sink.write(reinterpret_cast<const uint8_t*>(&page),sizeof(page))==sizeof(page);},[&]{return (cancelled&&cancelled())||referenceRevision.load()!=revision;},[&](size_t done,size_t total){if(!sink.flush())return false;OrbifyMirror::catalogStep(3,done,total);progress(90+done*9/total);return true;});
+  },[&](const Page& page){return sink.write(reinterpret_cast<const uint8_t*>(&page),sizeof(page))==sizeof(page);},[&]{return (cancelled&&cancelled())||referenceRevision.load()!=revision;},[&](size_t done,size_t total){if(!sink.flush())return false;OrbifyMirror::catalogStep(3,done,total);progress(90+done*9/total);return true;},partitions);
   source.close();const bool synced=ok&&sink.flush()&&output.sync();const auto kept=output.fileSize();output.close();
   std::lock_guard<std::recursive_mutex> guard(s_lock);
   if(referenceRevision.load()!=revision||referenceReaders.load()){Storage.remove(temporary.c_str());return true;}
@@ -478,6 +520,9 @@ ScopedMode::ScopedMode(const Mode mode) {
   if(mode!=Mode::Open)for(auto& stamp:windowStamps)stamp={};
   previous = modeForTask();
   modes[xTaskGetCurrentTaskHandle()] = mode;
+#if !CROSSINK_TAILNET_TLS_PSRAM
+  if(mode==Mode::Full)externalUsage.reset();
+#endif
 }
 ScopedMode::~ScopedMode() {
   std::lock_guard<std::recursive_mutex> guard(s_lock);
@@ -505,6 +550,13 @@ Lookup lookup(const std::string& url) {
   l.hash = keyHash(key);
   l.path = entryPath(l.hash);
   index();
+#if !CROSSINK_TAILNET_TLS_PSRAM
+  if(modeForTask()==Mode::Full){
+    l.hasEntry=Storage.exists(l.path.c_str());
+    if(!l.hasEntry&&Storage.exists((l.path+".bak").c_str()))l.hasEntry=Storage.rename((l.path+".bak").c_str(),l.path.c_str());
+    l.fetch=true;return l;
+  }
+#endif
   IndexEntry entry;
   const IndexEntry* e = loadEntry(l.hash, entry) ? &entry : nullptr;
   l.hasEntry = e != nullptr && Storage.exists(l.path.c_str());
@@ -571,7 +623,9 @@ bool readWindow(const std::string& url, JsonVariantConst filter, JsonDocument& o
 
 bool finishReferences(bool (*cancelled)(),const std::function<void(unsigned)>& progress){
 #if !CROSSINK_TAILNET_TLS_PSRAM
-  return compactReferences(cancelled,progress);
+  if(!compactReferences(cancelled,progress))return false;
+  const std::lock_guard<std::recursive_mutex> guard(s_lock);saveUsage(true);
+  return usageKnown&&stopReason==orbify::mirror::Stop::None;
 #else
   return true;
 #endif
@@ -588,7 +642,17 @@ bool storeReply(const Lookup& l, const std::string& url, const char* tmpPath,con
     probe.close();
   }
   IndexEntry entry;
-  const bool hadEntry = loadEntry(l.hash, entry);
+#if !CROSSINK_TAILNET_TLS_PSRAM
+  const bool full=modeForTask()==Mode::Full;
+  bool hadEntry;
+  if(full){
+    HalFile old=Storage.open(l.path.c_str());if(!old)old=Storage.open((l.path+".bak").c_str());
+    hadEntry=bool(old);if(hadEntry){entry.hash=l.hash;entry.bytes=old.fileSize();}
+  }
+  else hadEntry=loadEntry(l.hash,entry);
+#else
+  const bool hadEntry=loadEntry(l.hash,entry);
+#endif
   IndexEntry* e = hadEntry ? &entry : nullptr;
   measureUsage();
   stopReason = orbify::mirror::budget(sdBytes + extraBytes(), e ? e->bytes : 0, bytes + 4096ULL,
@@ -598,6 +662,8 @@ bool storeReply(const Lookup& l, const std::string& url, const char* tmpPath,con
     return false;
   }
 #if !CROSSINK_TAILNET_TLS_PSRAM
+  if(!usageLedger.before(modeForTask()==Mode::Full,[]{return writeFile(USAGE_PENDING,"1");})){stopReason=orbify::mirror::Stop::Io;return false;}
+  struct UsageFailure {bool complete=false;~UsageFailure(){if(!complete)usageKnown=false;}} usageFailure;
   uint32_t replyHash=rawHash;
   if(parsed){
     if(pathOf(url).find("/catalog/books")!=std::string::npos){
@@ -643,7 +709,10 @@ bool storeReply(const Lookup& l, const std::string& url, const char* tmpPath,con
 #ifdef SIMULATOR
   ++repliesSinceClear;
 #endif
-  if (r.changed) LOG_INF(TAG, "Changed on the server: %s", orbify::logging::endpoint(url));
+  if (r.changed&&modeForTask()!=Mode::Full) LOG_INF(TAG, "Changed on the server: %s", orbify::logging::endpoint(url));
+#if !CROSSINK_TAILNET_TLS_PSRAM
+  usageFailure.complete=stopReason==orbify::mirror::Stop::None;
+#endif
   return r.changed;
 }
 
@@ -872,7 +941,13 @@ void dropAll() {
   save();
 }
 
+#if !CROSSINK_TAILNET_TLS_PSRAM
+void externalUsageChanged(){externalRevision.fetch_add(1);}
+#endif
 }  // namespace OrbifyCache
+#if !CROSSINK_TAILNET_TLS_PSRAM
+void orbifyCacheExternalUsageChanged(){OrbifyCache::externalUsageChanged();}
+#endif
 
 // The hook sendBookOrbitRequest calls (lib/BookOrbitSync, declared weak there).
 void orbifyCacheAfterWrite(const char* method, const std::string& url, const char* body,

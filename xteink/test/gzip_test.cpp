@@ -8,6 +8,7 @@
 #include <string>
 int main(int argc,char** argv){
   assert(argc==4);
+  assert(orbify::gzip::crc32Update(0,reinterpret_cast<const uint8_t*>("123456789"),9)==0xcbf43926u);
   auto load=[](const char* p){std::ifstream f(p,std::ios::binary);return std::string(std::istreambuf_iterator<char>(f),{});};
   const auto input=load(argv[1]),expected=load(argv[2]);
   const bool valid=std::string(argv[3])=="valid";

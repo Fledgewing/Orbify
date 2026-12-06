@@ -69,17 +69,39 @@ is a regression budget, not device calibration.
 * C3 cache references use append-only 136-byte page hints, including CRC and
   a Bloom membership filter. False positives are checked against the actual
   JSON row; old/new hint union prevents false negatives. A torn tail is repaired
-  before appending. Bounded 64-partition compaction publishes only after sync;
+  before appending. Adaptive hash-partition compaction uses admitted 544-byte scratch blocks
+  and publishes only after sync;
   concurrent readers/writers retain the complete original log. Cached write
   effects stream one row at a time into a separately budgeted temporary file.
 * C3 cache JSON and queue records use 256-byte buffered reads.
   Queue offsets count consumed bytes, never the file's read-ahead position.
 * C3 stores remaining list pages as one range, with one durable range marker.
-  The plan still executes/checkpoints each individual page. Installed single
+  The plan still executes each individual page. A durable cursor is saved at
+  most every sixteen completed jobs or five seconds; a cut replays at most
+  fifteen completed jobs, whose payloads are already durable. Installed single
   rows and `W9 1` checkpoints remain readable; `W9 2` checkpoints retain the
   next page inside a range. Partial installed prefixes are completed without
   duplicate or skipped jobs. Discovery receives a bounded first fifth of
   progress; completed work, never a clock heartbeat, advances the percentage.
+* C3 detail IDs are deduplicated exactly in sixteen binary bucket files,
+  rebuilt from the authoritative queue at startup. Each canonical page appends
+  up to 100 detail jobs in one synced write, followed by bounded bucket appends.
+  Lost derived buckets are rebuilt; IDs are compared exactly, never by title
+  or probabilistic membership.
+* C3 writes one durable usage-dirty marker before a full-refresh payload
+  mutation, defers repeated aggregate snapshots, and flushes the total at
+  completion. A restart with that marker scans actual files before applying
+  budgets. An open-mode write forces a fresh snapshot. Payloads and sidecars
+  retain their own durability; only the aggregate is deferred.
+* Full C3 budgets reuse Home/sleep byte totals only while their storage
+  mutation revision remains unchanged. Writable opens, writes, syncs, closes,
+  renames and removals invalidate that revision through a weak storage hook;
+  a mutation during a scan forces a new scan on the next check. New runs reset
+  the snapshot. Full mode always fetches; it reads the previous payload size
+  for replacement budgets instead of parsing a freshness sidecar twice.
+* Cache file publication reuses existence checks and skips redundant removal
+  operations for new files. Failed backup recovery preserves the old backup.
+  Cut-point tests cover every publication stage.
 * HTTP framing shares a fixed 256-byte client buffer across headers, chunk
   lines and body readers. Read-ahead across the header/body boundary is drained
   before another socket read. Existing deadlines, retry and cancellation rules
@@ -144,6 +166,35 @@ before/after pair.
 | Publish | 0 / 0 | 0.271 / 0.131 | 0.018 / 0.009 | 0 / 0 |
 | Consolidate/reopen | 0 / 0 | 58.501 / 38.879 | 2.153 / 6.012 | 16,368,784 / 18,826,825 |
 
+The host replay supplies actual process CPU counters (not guest CPU):
+
+| Phase | Host CPU s before/after |
+|---|---:|
+| Setup | 0.000369 / 0.000341 |
+| Manifest | 0.037195 / 0.037654 |
+| Transition | 0.000017 / 0.000017 |
+| Sources | 0.354158 / 0.334520 |
+| Local indexes | 0.039544 / 0.021682 |
+| Publish | 0.000148 / 0.000081 |
+| Consolidate/reopen | 0.027241 / 0.024295 |
+
+The final host replay performs 963 writes, 965 reads and 26,175,391 written
+bytes, with 3,133,013 bytes peak admitted arena, 152.083 modeled SD seconds
+and 0.419 process CPU seconds. The host uses recorded/uncompressed synthetic
+responses; its CPU and byte counts do not include firmware HTTP/gzip.
+
+The C3 wider-page/reference candidate failed the unchanged progress gate at
+74.798 guest seconds (181.123 host), with 43,064 B free internal minimum and
+38,400 B largest-block minimum. It completed work while the discovery estimate
+still displayed zero. Discovery now receives the first fifth of progress;
+only completed jobs advance it. The first fifth fixed initial discovery, but that follow-up also failed the
+60-second gate at **861.142 guest seconds**, with 959 HTTP requests accounting
+for 59.316 seconds in the source phase. It retained the same 43,064/38,400 B
+memory minima. Queue buckets, grouped appends, deferred usage snapshots and
+batched cursors address that remaining local work; a fresh run is pending. Its
+earlier telemetry covered transfer/inflate IO only, so C3 zeros must not be
+interpreted as no cache/queue SD work.
+
 ### Transfer and write lower-bound model
 
 The baseline manifest delivered 4.87 MB in 18.70 seconds of HTTP time,
@@ -158,6 +209,24 @@ bytes, RTT, TCP/TLS work, FAT metadata and staging writes raise the attainable
 floor. The model excludes those terms explicitly rather than inventing a
 physical throughput measurement. A pure network-wait/task-CPU split and a
 hardware-calibrated physical floor remain unmeasured.
+
+A subsequent C3 candidate reached the same 36% at **296.131 seconds**, versus
+790.822 seconds before grouped queue/cursor/usage writes. It failed the unchanged
+progress gate at **364.601 guest seconds**: double rounding and the old job
+weights no longer represented the faster enqueue phase. At 1,026 source
+requests it recorded 53.076 HTTP seconds, 200.356 inclusive HAL seconds,
+33,118 reads / 27,744,421 bytes, 7,261 writes / 23,913,499 bytes, 10,144 counted
+opens, 24,203 metadata calls and 7,713 syncs. Those opens precede instrumentation
+of the direct open-for-read/write helpers. The new weighted replay includes
+6,991 list jobs and 10,000 details; direct scaling removes double rounding and
+its maximum percentage gap is **56.2 modeled seconds**. Runtime proof is pending.
+
+The native fragmented-reserve regression now uses 201 C3 books, so it exercises
+multiple 100-ID transfers under the unchanged 2,048/2,292/7,156-byte limits.
+The wider page holds numeric IDs, never 100 full book objects. Full reference
+compaction uses small independent blocks; device builds preserve the existing
+32 KiB / 16 KiB gate, while native tests retain their existing prepaid fragmented
+C3 budget. No memory or progress gate is lowered.
 
 ## 0.12 port
 

@@ -218,11 +218,10 @@ bool Catalog::book(int64_t id,JsonDocument& out,const std::string& gen) {
 }
 bool Catalog::active() const {return fs.exists("bulk/active");}
 void Catalog::tick(unsigned n) {shown=std::max(shown,std::min(99u,n));progress(shown);if(observe)observe(stats);}
-bool Catalog::ask(const std::string& path,JsonDocument& out) {
+bool Catalog::ask(const std::string& path,JsonDocument& out,bool ranksOnly) {
   if(cancelled()) {error="cancelled";return false;}
   out.clear();++stats.requests;
-  ranksOnlyRequest=!ids.empty()&&hydratedIds.size()==ids.size()&&
-      path.find("/books?sort=")!=std::string::npos&&path.find("&readStatus=")==std::string::npos;
+  ranksOnlyRequest=ranksOnly;
   if(!fetch(path,out)) {error="network";return false;}
   const size_t bytes=measureJson(out);stats.bytes+=bytes;stats.peakPageBytes=std::max(stats.peakPageBytes,bytes);
   stats.peakJsonBytes=std::max(stats.peakJsonBytes,out.size()*sizeof(JsonVariant));
@@ -251,13 +250,15 @@ bool Catalog::pages(const std::string& endpoint,const std::string& q,const std::
   };
   for(size_t page=1;;++page) {
     const auto marker=keyPath("pages",key)+"/"+std::to_string(page);
+    const bool ranksOnly=endpoint=="/books"&&q.find("sort=")==0&&q.find("readStatus=")==std::string::npos&&
+        !ids.empty()&&hydratedIds.size()==ids.size();
     JsonDocument body(arena);
     if(!load(marker,body)) {
       auto requestQuery=q;
       // Only the saved first page supplies jump buckets. Computing the whole
       // filtered book set again on every later page wastes server and reader IO.
       if(page>1) {const auto at=requestQuery.find("&buckets=1");if(at!=std::string::npos)requestQuery.erase(at,10);}
-      if(!ask(BASE+endpoint+"?"+requestQuery+(requestQuery.empty()?"":"&")+"size="+std::to_string(catalog::FETCH_SIZE)+"&page="+std::to_string(page),body))return false;
+      if(!ask(BASE+endpoint+"?"+requestQuery+(requestQuery.empty()?"":"&")+"size="+std::to_string(catalog::FETCH_SIZE)+"&page="+std::to_string(page),body,ranksOnly))return false;
     }
     auto items=body["items"].as<JsonArrayConst>();
     if(items.isNull()) {error="items missing";return false;}

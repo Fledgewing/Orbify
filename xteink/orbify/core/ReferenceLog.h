@@ -26,20 +26,21 @@ bool visitReferencePages(size_t records,const Read& read,int64_t id,const Visit&
   for(size_t n=0;n<records;++n){if(!read(page)||!page.valid())return false;if(page.maybe(id)&&!visit(page.hash))return false;}
   return true;
 }
-template<class Read,class Write,class Cancel,class Progress>
-bool compactReferencePages(size_t records,ReferencePage* scratch,size_t capacity,const Read& read,const Write& write,const Cancel& cancel,const Progress& progress){
-  // 64 bounded hash partitions keep scratch under 35 KiB on C3. Overflow
+template<class Scratch,class Read,class Write,class Cancel,class Progress>
+bool compactReferencePages(size_t records,Scratch&& scratch,size_t capacity,const Read& read,const Write& write,const Cancel& cancel,const Progress& progress,unsigned partitions=64){
+  if(!partitions||partitions>1024||(partitions&(partitions-1))||!capacity)return false;
+  // Bounded hash partitions keep scratch admitted on C3. Overflow
   // fails safely; an un-compacted log remains complete and readable.
-  for(unsigned bucket=0;bucket<64;++bucket){size_t used=0;
+  for(unsigned bucket=0;bucket<partitions;++bucket){size_t used=0;
     for(size_t n=0;n<records;++n){
       if(cancel())return false;ReferencePage page;if(!read(n,page)||!page.valid())return false;
-      if((page.hash&63)!=bucket)continue;
+      if((page.hash&(partitions-1))!=bucket)continue;
       size_t at=0;while(at<used&&scratch[at].hash!=page.hash)++at;
       if(at==used){if(used==capacity)return false;scratch[used++]=page;}
       else for(unsigned i=0;i<32;++i)scratch[at].bits[i]|=page.bits[i];
     }
     for(size_t n=0;n<used;++n){scratch[n].seal();if(!write(scratch[n]))return false;}
-    if(!progress(bucket+1,64))return false;
+    if(!progress(bucket+1,partitions))return false;
   }return true;
 }
 }

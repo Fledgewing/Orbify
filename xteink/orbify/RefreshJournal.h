@@ -2,9 +2,11 @@
 #pragma once
 #include <Arduino.h>
 #include <HalStorage.h>
+#include <cstdlib>
 
 #include "core/RefreshPlan.h"
 #include "core/BufferedReader.h"
+#include "core/BufferedSink.h"
 
 namespace OrbifyMirror {
 // Append-only queues on SD. Startup streams the journals to rebuild dedup
@@ -27,6 +29,10 @@ class RefreshJournal final : public orbify::mirror::Journal {
       }
     }
     ok = Storage.exists(DIR) || Storage.mkdir(DIR);
+#if !CROSSINK_TAILNET_TLS_PSRAM
+    std::vector<int64_t> detailIds;detailIds.reserve(100);
+    for(unsigned bucket=0;bucket<16;++bucket)if(Storage.exists(detailBucket(bucket).c_str())&&!Storage.remove(detailBucket(bucket).c_str()))ok=false;
+#endif
     for (unsigned lane = 0; lane < 3 && ok; ++lane) {
       size_t offset = 0, next;
       orbify::mirror::Step step;
@@ -34,20 +40,35 @@ class RefreshJournal final : public orbify::mirror::Journal {
       HalFile probe = Storage.open(path(lane).c_str());
       const size_t length = probe ? probe.fileSize() : 0;
       probe.close();
-      while (offset < length && readRange(lane, offset, step, page,last,next)) {
+      while (offset < length && readRow(lane, offset, step, page,last,next)) {
         if (cancelled && cancelled()) {
           interrupted = true;
           return;
         }
         counts[lane]+=size_t(last-page)+1;
-        if(last>page)markRange(lane,step,page,last);else mark(lane, step, page);
+        #if !CROSSINK_TAILNET_TLS_PSRAM
+        if(last>page)markRange(lane,step,page,last);else
+#endif
+#if !CROSSINK_TAILNET_TLS_PSRAM
+        if(lane==2&&step.kind==orbify::mirror::Kind::Detail){
+          const auto id=detailId(step);if(id<=0){ok=false;return;}detailIds.push_back(id);
+          if(detailIds.size()==100){if(!indexDetails(detailIds)){ok=false;return;}detailIds.clear();}
+        }else
+#endif
+        mark(lane, step, page);
         offset = next;
       }
+#if !CROSSINK_TAILNET_TLS_PSRAM
+      if(lane==2&&!detailIds.empty()&&!indexDetails(detailIds))ok=false;
+#endif
       if (offset != length) ok = false;
     }
   }
   bool append(unsigned lane, const orbify::mirror::Step& step, int page) override {
     if (!ok) return false;
+#if !CROSSINK_TAILNET_TLS_PSRAM
+    if(lane==2&&step.kind==orbify::mirror::Kind::Detail){const auto id=detailId(step);return page==1&&id>0?appendDetails({id}):ok=false;}
+#endif
     // Arguments are encoded queries with no newlines/tabs. A malformed row is
     // terminal, never retried into an infinite walk.
     if (step.arg.find_first_of("\r\n\t") != std::string::npos || step.arg.size() > 4096) return ok = false;
@@ -61,7 +82,36 @@ class RefreshJournal final : public orbify::mirror::Journal {
     return ok;
   }
   bool read(unsigned lane, size_t offset, orbify::mirror::Step& step, int& page, size_t& next) override {
-    int last;return readRange(lane,offset,step,page,last,next);
+    int last;return readRow(lane,offset,step,page,last,next);
+  }
+  #if !CROSSINK_TAILNET_TLS_PSRAM
+  bool appendDetails(const std::vector<int64_t>& wanted)override{
+    if(!ok||wanted.size()>100)return ok=false;
+    std::vector<int64_t> ids;ids.reserve(wanted.size());
+    for(auto id:wanted){if(id<=0)return ok=false;if(std::find(ids.begin(),ids.end(),id)==ids.end())ids.push_back(id);}
+    bool keep[100];std::fill(keep,keep+ids.size(),true);
+    for(unsigned bucket=0;bucket<16;++bucket){
+      if(std::none_of(ids.begin(),ids.end(),[&](auto id){return unsigned(id&15)==bucket;}))continue;
+      HalFile file=Storage.open(detailBucket(bucket).c_str());
+      if(!file){if(Storage.exists(detailBucket(bucket).c_str()))return ok=false;continue;}
+      const size_t records=file.fileSize()/sizeof(int64_t);if(file.fileSize()%sizeof(int64_t))return ok=false;
+      char buffer[256];orbify::BufferedReader<HalFile> input(file,buffer,sizeof(buffer));int64_t saved;
+      for(size_t n=0;n<records;++n){
+        if(input.readBytes(reinterpret_cast<char*>(&saved),sizeof(saved))!=sizeof(saved))return ok=false;
+        for(size_t i=0;i<ids.size();++i)if(ids[i]==saved)keep[i]=false;
+      }
+    }
+    std::vector<int64_t> fresh;fresh.reserve(ids.size());
+    for(size_t n=0;n<ids.size();++n)if(keep[n])fresh.push_back(ids[n]);
+    if(fresh.empty())return true;
+    HalFile file=Storage.open(path(2).c_str(),O_WRONLY|O_CREAT|O_APPEND);if(!file)return ok=false;
+    uint8_t buffer[512];orbify::bulk::BufferedSink<HalFile> output(file,buffer,sizeof(buffer));
+    for(auto id:fresh){char row[32];const int size=snprintf(row,sizeof(row),"3\t1\t%lld\n",static_cast<long long>(id));
+      if(size<=0||size>=int(sizeof(row))||output.write(reinterpret_cast<const uint8_t*>(row),size)!=size_t(size))return ok=false;
+    }
+    if(!output.flush()||!file.sync())return ok=false;
+    file.close();counts[2]+=fresh.size();
+    if(!indexDetails(fresh))return ok=false;return true;
   }
   bool appendRange(unsigned lane,const orbify::mirror::Step& step,int first,int last)override{
     if(!ok||lane!=1||step.kind!=orbify::mirror::Kind::Books||first<1||last<first||
@@ -80,6 +130,10 @@ class RefreshJournal final : public orbify::mirror::Journal {
     file.close();counts[lane]+=size_t(last-first)+1;markRange(lane,step,first,last);return ok;
   }
   bool readRange(unsigned lane,size_t offset,orbify::mirror::Step& step,int& page,int& last,size_t& next)override{
+    return readRow(lane,offset,step,page,last,next);
+  }
+  #endif
+  bool readRow(unsigned lane,size_t offset,orbify::mirror::Step& step,int& page,int& last,size_t& next){
     HalFile file = Storage.open(path(lane).c_str());
     if (!file || !file.seek(offset)) return ok = false;
     std::string row;
@@ -94,7 +148,9 @@ class RefreshJournal final : public orbify::mirror::Journal {
     const int kind = atoi(row.c_str());
     page = atoi(row.c_str() + first + 1);
     if (kind < 0 || kind > 3 || page < 1) return ok = false;
-    const auto third=row.find('\t',second+1);last=page;
+    last=page;
+#if !CROSSINK_TAILNET_TLS_PSRAM
+    const auto third=row.find('\t',second+1);
     if(third!=std::string::npos){
       if(lane!=1||kind!=int(orbify::mirror::Kind::Books))return ok=false;
       char* end=nullptr;const auto value=strtol(row.c_str()+third+1,&end,10);
@@ -102,10 +158,24 @@ class RefreshJournal final : public orbify::mirror::Journal {
       last=int(value);
     }
     step = {static_cast<orbify::mirror::Kind>(kind), row.substr(second + 1,third==std::string::npos?std::string::npos:third-second-1)};
+#else
+    step={static_cast<orbify::mirror::Kind>(kind),row.substr(second+1)};
+#endif
     return true;
   }
   size_t count(unsigned lane) override { return counts[lane]; }
   bool contains(unsigned lane, const orbify::mirror::Step& step, int page) override {
+#if !CROSSINK_TAILNET_TLS_PSRAM
+    if(lane==2&&step.kind==orbify::mirror::Kind::Detail){
+      const auto id=detailId(step);if(page!=1||id<=0)return false;
+      HalFile file=Storage.open(detailBucket(unsigned(id&15)).c_str());if(!file)return false;
+      const size_t records=file.fileSize()/sizeof(int64_t);
+      if(file.fileSize()%sizeof(int64_t)){ok=false;return false;}
+      char buffer[256];orbify::BufferedReader<HalFile> input(file,buffer,sizeof(buffer));int64_t saved;
+      for(size_t n=0;n<records;++n){if(input.readBytes(reinterpret_cast<char*>(&saved),sizeof(saved))!=sizeof(saved)){ok=false;return false;}if(saved==id)return true;}
+      return false;
+    }
+#endif
     return Storage.exists(marker(lane, step, page).c_str());
   }
   bool good() const override { return ok; }
@@ -116,6 +186,9 @@ class RefreshJournal final : public orbify::mirror::Journal {
       HalFile file = Storage.open(path(lane).c_str());
       if (file) bytes += file.fileSize64();
     }
+#if !CROSSINK_TAILNET_TLS_PSRAM
+    bytes+=detailBytes;
+#endif
     return bytes;
   }
 
@@ -135,6 +208,21 @@ class RefreshJournal final : public orbify::mirror::Journal {
   }
 
  private:
+#if !CROSSINK_TAILNET_TLS_PSRAM
+  static int64_t detailId(const orbify::mirror::Step& step){
+    char* end=nullptr;const auto id=strtoll(step.arg.c_str(),&end,10);return end!=step.arg.c_str()&&!*end&&id>0?id:0;
+  }
+  std::string detailBucket(unsigned bucket)const{return std::string(DIR)+"/details-"+std::to_string(bucket);}
+  bool indexDetails(const std::vector<int64_t>& ids){
+    std::vector<int64_t> group;group.reserve(ids.size());
+    for(unsigned bucket=0;bucket<16;++bucket){
+      group.clear();for(auto id:ids)if(unsigned(id&15)==bucket)group.push_back(id);if(group.empty())continue;
+      HalFile file=Storage.open(detailBucket(bucket).c_str(),O_WRONLY|O_CREAT|O_APPEND);
+      const auto bytes=group.size()*sizeof(int64_t);
+      if(!file||file.write(group.data(),bytes)!=bytes||!file.sync())return false;
+      detailBytes+=bytes;
+    }return true;
+  }
   int rangeEnd(unsigned lane,const orbify::mirror::Step& step,int first){
     HalFile file=Storage.open((marker(lane,step,first)+".range").c_str());if(!file)return 0;
     char text[16]{};const int n=file.read(text,sizeof(text)-1);if(n<=0)return 0;
@@ -148,6 +236,7 @@ class RefreshJournal final : public orbify::mirror::Journal {
     HalFile file=Storage.open(name.c_str(),O_WRONLY|O_CREAT|O_TRUNC);const auto text=std::to_string(last);
     if(!file||file.write(text.data(),text.size())!=text.size()||!file.sync())ok=false;
   }
+ #endif
   static bool removeTree(const char* path, bool (*cancelled)()) {
     HalFile dir = Storage.open(path);
     while (HalFile file = dir.openNextFile()) {
@@ -169,6 +258,9 @@ class RefreshJournal final : public orbify::mirror::Journal {
   static constexpr const char* DIR = "/.crosspoint/orbify/walk";
   bool ok = true, interrupted = false;
   size_t counts[3]{};
+#if !CROSSINK_TAILNET_TLS_PSRAM
+  uint64_t detailBytes=0;
+#endif
   std::string path(unsigned lane) const { return std::string(DIR) + "/" + std::to_string(lane) + ".q"; }
   std::string marker(unsigned lane, const orbify::mirror::Step& step, int page) const {
     const std::string key = std::to_string(lane) + ":" + std::to_string(static_cast<unsigned>(step.kind)) +

@@ -3,6 +3,7 @@
 #include <HalStorage.h>
 #include <WiFi.h>
 #include <Logging.h>
+#include <esp_heap_caps.h>
 #include "CacheStore.h"
 #include "HeapFloor.h"
 #include "RefreshJournal.h"
@@ -91,8 +92,16 @@ bool step(const Step& current, int pageNumber, RefreshPlan& plan) {
       // One complete global sequence supplies every detail ID. Rechecking the
       // per-book FAT marker from every author/status/sort page is quadratic
       // work in the number of saved views, and adds no catalog coverage.
-      if(canonicalDetails(f))for (const auto& book : page.books)
-        if (book.id > 0) plan.add(Kind::Detail, std::to_string(book.id));
+      if(canonicalDetails(f)){
+        constexpr unsigned caps=MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT;
+#ifdef SIMULATOR
+        constexpr bool fragmented=true;
+#else
+        constexpr bool fragmented=false;
+#endif
+        if(!detailQueueFits(heap_caps_get_free_size(caps),heap_caps_get_largest_free_block(caps),fragmented)){OrbifyHeap::noteBulkMemoryFailure();return false;}
+        if(!plan.addDetails(page.refreshIds))return false;
+      }
       return true;
     }
     case Kind::Detail: {
@@ -119,6 +128,7 @@ bool refresh(bool fresh,bool (*cancelled)(),const std::function<void(unsigned)>&
   OrbifyCache::setPlanBytes(journal.bytes());
   if(!journal.count(0))plan.add(Kind::Root,"");
   Step current;int page;size_t books=plan.detailsSaved();
+  JournalCheckpointCadence checkpoints;
   while(!stop() && plan.next(current,page)) {
 #ifdef BOOKSYNC_REFRESH_PROFILE
     const auto phase=1+unsigned(current.kind);
@@ -131,17 +141,21 @@ bool refresh(bool fresh,bool (*cancelled)(),const std::function<void(unsigned)>&
     if(current.kind==Kind::Detail)++books;
     plan.advance();
     OrbifyCache::setPlanBytes(journal.bytes());
+    const bool durable=checkpoints.due(plan.doneCount(),plan.finished(),millis());
+    if(durable){
     const auto saved=plan.checkpoint();HalFile file;
     constexpr const char* temporary="/.crosspoint/orbify/small.state.tmp";
     if(!Storage.openFileForWrite("ORB",temporary,file) || file.write(saved.data(),saved.size())!=saved.size() || !file.sync()){OrbifyCache::setStorageStop(Stop::Io);return false;}
     file.close();Storage.remove(checkpoint);
     if(!Storage.rename(temporary,checkpoint)){OrbifyCache::setStorageStop(Stop::Io);return false;}
+    checkpoints.committed(plan.doneCount(),millis());
+    }
     OrbifyMirror::catalogProgress(plan.listsSaved(),plan.listCount(),books);
     // Discovery grows the queue. Publish a bounded first-fifth estimate as
     // replies land; the runner retains its high-water mark across discoveries.
-    const unsigned percent=plan.enumerated()?20+plan.percent()*70/100:static_cast<unsigned>(
+    const unsigned percent=plan.enumerated()?20+plan.scaledPercent(70):static_cast<unsigned>(
         std::min<size_t>(19,plan.discoveryDone()*20/std::max<size_t>(1,plan.discoveryCount())));
-    progress(percent);delay(10);
+    if(durable)progress(percent);delay(10);
   }
   LOG_INF("ORB","Small catalog: complete=%d saved=%u requests=%u",plan.finished(),unsigned(plan.savedCount()),unsigned(plan.doneCount()));
   if(plan.finished()&&plan.errors()==0){

@@ -35,6 +35,20 @@ struct MemoryJournal final : Journal {
   bool good() const override { return healthy; }
 };
 int main() {
+  CHECK(detailQueueFits(36864,20480));CHECK(!detailQueueFits(36863,20480));CHECK(!detailQueueFits(36864,20479));
+  CHECK(detailQueueFits(12288,1024,true));CHECK(!detailQueueFits(12287,1024,true));CHECK(!detailQueueFits(12288,1023,true));
+  {
+    JournalCheckpointCadence cadence;size_t writes=0;
+    for(size_t done=1;done<=10020;++done){
+      const auto now=uint32_t(done*125);
+      if(cadence.due(done,done==10020,now)){cadence.committed(done,now);++writes;}
+      CHECK(done-cadence.saved<16); // every possible cut replays at most 15 jobs
+    }
+    CHECK(writes<=628&&cadence.saved==10020); // per-job cursors do 10,020 writes
+    cadence.committed(20,UINT32_MAX-100);CHECK(!cadence.due(21,false,100));
+    CHECK(cadence.due(21,false,5000));
+  }
+
   { MemoryJournal journal; RefreshPlan plan(journal); CHECK(!plan.restore("W9 2\n0 0 0 0 0 0 0 0 0\n")); }
   for(const char* sort:{"","title","recently_added"}){
     FacetQuery global;global.sort=sort;unsigned canonical=0;
@@ -96,14 +110,16 @@ int main() {
   CHECK(ran == plan.doneCount());
   {
     MemoryJournal queued;RefreshPlan weighted(queued);weighted.add(Kind::Root,"");weighted.expectDetails(10000);
-    CHECK(weighted.next(step,page));CHECK(weighted.addPages("canonical",1,100));weighted.advance();
+    CHECK(weighted.next(step,page));CHECK(weighted.addPages("canonical",1,100));CHECK(weighted.addPages("other",1,6890));weighted.advance();
     double seconds=0,last=0,largest=0;unsigned percent=0;size_t id=0;
     while(weighted.next(step,page)){
-      if(step.kind==Kind::Books){for(unsigned n=0;n<100;++n)CHECK(weighted.add(Kind::Detail,std::to_string(++id)));seconds+=4;}
-      else seconds+=0.125;
-      weighted.advance();const auto now=weighted.percent();if(now>percent){largest=std::max(largest,seconds-last);last=seconds;percent=now;}
+      if(step.kind==Kind::Books){
+        if(step.arg=="canonical"){for(unsigned n=0;n<100;++n)CHECK(weighted.add(Kind::Detail,std::to_string(++id)));seconds+=0.4;}
+        seconds+=0.35;
+      }else seconds+=0.125;
+      weighted.advance();const auto now=20+weighted.scaledPercent(70);if(now>percent){largest=std::max(largest,seconds-last);last=seconds;percent=now;}
     }
-    CHECK(weighted.finished()&&weighted.errors()==0&&percent==100);CHECK(largest<=60);
+    CHECK(weighted.finished()&&weighted.errors()==0&&percent==90);CHECK(largest<=60);
     std::printf("C3 weighted queue replay: largest percent gap %.1f seconds\n",largest);
   }
   MemoryJournal missing;

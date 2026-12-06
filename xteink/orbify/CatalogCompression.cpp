@@ -29,11 +29,11 @@ bool decode(HalFile& file,const uint8_t* source,size_t wireSize,Memory& memory,s
 #endif
   // C3 releases this 44 KiB scratch before JSON decoding. Its SD path never
   // overlaps inflate state with a live TLS session or retained JSON pools.
-  const auto outputPath=std::string(tmpPath)+".inflate";HalFile output;
+  const auto outputPath=std::string(tmpPath)+".tmp";HalFile output;
   if(!memory){REFRESH_COUNT(opens,1);if(!Storage.openFileForWrite("ORB",outputPath,output))return false;}
   size_t at=0;
   const bool ok=orbify::gzip::decode(wireSize,*scratch,read,[&](const uint8_t* data,size_t n){
-    if(at>jsonSize||n>jsonSize-at)return false;
+    // decode() bounds produced bytes against ISIZE before calling this sink.
     if(memory)std::memcpy(memory.get()+at,data,n);
     else {REFRESH_IO();REFRESH_COUNT(writes,1);REFRESH_COUNT(writeBytes,n);if(output.write(data,n)!=n)return false;}
     at+=n;return true;

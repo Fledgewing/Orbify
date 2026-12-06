@@ -20,6 +20,18 @@ int main(){
     assert(visitReferencePages(output.size(),[&](ReferencePage& page){page=output[at++];return true;},id,[&](uint32_t hash){candidates.insert(hash);return true;}));
     for(unsigned n=0;n<members.size();++n)if(members[n].count(id))assert(candidates.count(n*2654435761u));
   }
+  {
+    struct Sharded {ReferencePage chunks[22][4];ReferencePage& operator[](size_t n){return chunks[n/4][n%4];}} fragmented;
+    size_t emitted=0;
+    assert(compactReferencePages(input.size(),fragmented,88,[&](size_t n,ReferencePage& p){p=input[n];return true;},[&](const ReferencePage& p){assert(p.valid());++emitted;return true;},[]{return false;},[](size_t,size_t){return true;},256));
+    assert(emitted==6000);
+    // Approved C3 fragmentation can expose only 2 KiB allocations. The tiny
+    // fixture still compacts with 1,088 bytes of caller scratch.
+    ReferencePage tiny[8];emitted=0;
+    assert(compactReferencePages(600,tiny,8,[&](size_t n,ReferencePage& p){p=input[n];return true;},[&](const ReferencePage& p){assert(p.valid());++emitted;return true;},[]{return false;},[](size_t,size_t){return true;},128));
+    assert(emitted==600);
+    assert(!compactReferencePages(1,tiny,8,[&](size_t n,ReferencePage& p){p=input[n];return true;},[](const ReferencePage&){return true;},[]{return false;},[](size_t,size_t){return true;},3));
+  }
   auto corrupt=output[0];corrupt.bits[0]^=1;assert(!corrupt.valid());
   assert(!visitReferencePages(1,[&](ReferencePage& page){page=corrupt;return true;},42,[](uint32_t){return true;}));
   assert(!compactReferencePages(input.size(),scratch.data(),1,[&](size_t n,ReferencePage& page){page=input[n];return true;},[](const ReferencePage&){return true;},[]{return false;},[](size_t,size_t){return true;}));

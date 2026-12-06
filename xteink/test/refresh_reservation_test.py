@@ -31,7 +31,7 @@ class Handler(socketserver.StreamRequestHandler):
    self.wfile.write(b'HTTP/1.1 200 OK\r\nContent-Length: '+str(len(raw)).encode()+b'\r\n\r\n'+raw);self.wfile.flush()
 def run(program,profile,block,mode='normal',captures=None):
  with Server(('localhost',0),Handler) as server,tempfile.TemporaryDirectory() as d:
-  server.total=20 if profile=='x3' else 200;server.requests=0;server.pages=[];threading.Thread(target=server.serve_forever,daemon=True).start()
+  server.total=201 if profile=='x3' else 200;server.requests=0;server.pages=[];threading.Thread(target=server.serve_forever,daemon=True).start()
   user=secrets.token_hex(16);password=secrets.token_hex(16)
   url='http://'+socket.gethostbyname('localhost')+':'+str(server.server_address[1])
   card=SdCard(Path(d),url,{'username':user,'password':password})
@@ -81,7 +81,9 @@ def run(program,profile,block,mode='normal',captures=None):
    assert 'allocation denied' not in text,'late large heap allocation'
    assert any(page==2 for page,size in server.pages),'next page never fetched'
    assert 'largest='+str(block) in text,'fragmented connected fixture not reached'
-   if profile=='x3':assert all(size<=10 for page,size in server.pages),'C3 page grew'
+   if profile=='x3':
+    assert all(size<=100 for page,size in server.pages),'C3 transfer exceeded API cap'
+    assert any(size==100 for page,size in server.pages),'C3 compact ID transfer not exercised'
    if mode=='once':assert text.count('one clean-heap restart pending')==1 and text.count('pending flag consumed before reserve/run')==1,'fallback did not resume once'
    else:assert 'one clean-heap restart pending' not in text,'normal path restarted'
    print('PASS '+profile+': '+mode+' reserve; connected largest='+str(block)+'; paged SD catalog completes')
