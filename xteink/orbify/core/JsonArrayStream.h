@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
+#include "JsonInput.h"
 #include "BufferedReader.h"
 #include <ArduinoJson.h>
 namespace orbify {
@@ -108,6 +109,6 @@ bool readJsonWindow(File& file,JsonVariantConst filter,size_t offset,size_t coun
     }
   } slice{file,{0,first,suffix},{prefix,last,file.fileSize()}};
   BufferedReader<Slice> reader(slice,buffer,length);
-  return !deserializeJson(out,reader,DeserializationOption::Filter(filter))&&!out.overflowed();
+  return !orbify::readJsonStream(out,reader,filter)&&!out.overflowed();
 }
 }

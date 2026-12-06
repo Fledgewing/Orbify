@@ -15,7 +15,7 @@ namespace OrbifyBulk {
 namespace {
 using namespace orbify::mirror;
 bool (*cancelWork)()=nullptr;
-bool derived=false;
+bool derived=false,narrowLegacy=false;
 bool stop(){return cancelWork && cancelWork();}
 FacetQuery facet(const BookOrbitBookQuery& q) {
   return {q.sort,     q.order,  q.readStatus,   q.shelf,        q.query,    q.author,
@@ -85,7 +85,7 @@ bool step(const Step& current, int pageNumber, RefreshPlan& plan) {
       bool all=false;
       if (!(derived?orbify::small::decodeSource(current.arg,f,all):decodeQuery(current.arg,f))) return false;
       BookOrbitBookPage page;
-      if (!BookOrbitCatalogClient::fetchBooks(query(f), pageNumber, page,true,all)) return false;
+      if (!BookOrbitCatalogClient::fetchBooks(query(f), pageNumber, page,true,all,!narrowLegacy)) return false;
       if (pageNumber == 1) {
         // Canonical all-books includes every downloadable catalog book. Its total
         // fixes the number of distinct detail jobs before the data pass starts.
@@ -138,6 +138,7 @@ bool refresh(bool fresh,bool (*cancelled)(),const std::function<void(unsigned)>&
   RefreshPlan plan(journal);
   if(fresh)Storage.remove(checkpoint);
   char text[512]{};Storage.readFileToBuffer(checkpoint,text,sizeof(text));
+  narrowLegacy=!derived&&std::strncmp(text,"W9 1\n",5)==0;
   if(!journal.good() || (*text && !plan.restore(text))){OrbifyCache::setStorageStop(Stop::Io);return false;}
   OrbifyCache::setPlanBytes(journal.bytes());
   if(!journal.count(0))plan.add(Kind::Root,"");

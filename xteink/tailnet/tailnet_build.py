@@ -96,7 +96,11 @@ if pioenv in SMALL_READER_ENVS:
         build_env = node_env.Clone()
         build_env.Append(CCFLAGS=["-Oz", "-flto"])
         return build_env.Object(node)
-    env.AddBuildMiddleware(small_reader, "*src/activities/reader/*")  # noqa: F821
+    env.AddBuildMiddleware(small_reader, "*src/activities/reader/*")
+    # Catalog controls share templates with the owned cache/client. Keep the
+    # same fixed-slot policy at these callers without changing any UI feature.
+    env.AddBuildMiddleware(small_reader, "*src/activities/browser/bookorbit/*")
+    env.AddBuildMiddleware(small_reader, "*src/activities/network/BookOrbitHomeRefreshActivity.cpp")  # noqa: F821
     env.AddBuildMiddleware(small_reader, "*src/network/BookOrbitCatalogClient.cpp")
     # Checked storage grows without exceptions; keep the owned storage/runner
     # units in the same fixed-slot size policy as reader activities.

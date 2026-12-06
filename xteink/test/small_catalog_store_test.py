@@ -4,7 +4,7 @@
 
 Synthetic account only. Firmware output and request targets are never printed.
 """
-import json,os,secrets,socket,subprocess,sys,tempfile,threading,time
+import json,os,secrets,socket,struct,subprocess,sys,tempfile,threading,time
 from pathlib import Path
 from urllib.parse import urlencode
 from refresh_reservation_test import Handler,Server,SdCard,SILENT_REBOOT_MAGIC
@@ -88,6 +88,17 @@ def main(program):
   assert all(private not in output for private in (user,password,url)),'private diagnostic'
   assert proc.returncode==0 and 'Full refresh: Done' in output,'C3 oracle refresh failed; '+str([line for line in output.splitlines() if 'Small verification' in line or 'Small query' in line])
   assert 'Small verification passed cases='+str(len(queries)) in output,'query oracle was not exercised'
+  generation=card.crosspoint/'orbify-small/a'
+  # All keyed objects use bounded bucket directories and strict 8.3 names.
+  for kind in generation.iterdir():
+   if not kind.is_dir():continue
+   assert len(list(kind.iterdir()))<=128
+   for bucket in kind.iterdir():
+    for record in bucket.iterdir():
+     assert len(record.stem)==8 and len(record.suffix)==4 and len(record.name)==12,'long FAT filename returned'
+  for prefix in ('n','a'):
+   records=list((generation/prefix).glob('*/*'));assert len(records)==55,'series metadata missing'
+   assert all(record.read_bytes()[:4]==b'BSR1' and struct.unpack_from('<I',record.read_bytes(),4)[0]==1 for record in records),'second series direction recommitted identical metadata'
   assert server.requests<500,'per-facet sort/status enumeration returned'
   assert elapsed<22,'host replay exceeded its work/time bound'
   server.shutdown();print('PASS C3 production disk views: '+str(len(queries))+' rank/filter/bucket oracles; '+str(server.requests)+' HTTP requests; '+format(elapsed,'.3f')+' host seconds')

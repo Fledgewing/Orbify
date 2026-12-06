@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "core/JsonInput.h"
 #include <CrossInkTailnetCuts.h>
 #if CROSSINK_TAILNET_ORBIFY_MIRROR && !CROSSINK_TAILNET_TLS_PSRAM
 #include "SmallCatalogStore.h"
@@ -23,7 +24,7 @@ namespace record=orbify::cache::record;
 constexpr const char* ROOT="/.crosspoint/orbify-small";
 struct State {
   uint32_t owner=0,rows=0,clock=0,stamp=0,phase=0,page=1,ordinal=0,part=0,parts=64;
-  uint64_t cursor=0,dataBytes=0,disk=0;char generation='a';
+  uint64_t cursor=0,dataBytes=0,disk=0;char generation='a';unsigned layout=4;
 };
 State stage,head;bool loaded=false;uint32_t loadedOwner=0;uint64_t disk=0;bool (*cancelled)()=nullptr;
 bool stop(){return (cancelled&&cancelled())||OrbifyMirror::cancelCatalogRequest();}
@@ -34,25 +35,48 @@ struct HashedOutput {
 };
 std::string path(char generation,const std::string& leaf){return std::string(ROOT)+"/"+generation+"/"+leaf;}
 std::string numbered(const char* prefix,uint64_t value){char text[32];snprintf(text,sizeof(text),"%s%016llx",prefix,static_cast<unsigned long long>(value));return text;}
-std::string object(char generation,const char* kind,uint64_t value){return path(generation,numbered(kind,value));}
+// Bounded FAT directories and 8.3 names avoid quadratic long-name scans.
+// mixed() is a permutation; 11 base-37 digits encode all remaining 57 bits.
+uint8_t ready[2][7][16]{};
+std::string object(char generation,const char* kind,uint64_t value){
+  const auto& state=stage.owner==OrbifyCache::ownerKey()&&stage.generation==generation?stage:head;
+  if(state.layout==3)return path(generation,numbered(kind,value));
+  uint64_t encoded=mixed(value);const unsigned bucket=encoded&127;encoded>>=7;
+  constexpr const char* digits="0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ_";char leaf[13]{};
+  for(int n=11;n>=0;--n){if(n==8){leaf[n]='.';continue;}leaf[n]=digits[encoded%37];encoded/=37;}
+  char prefix[8];snprintf(prefix,sizeof(prefix),"%c/%02X/",*kind,bucket);
+  return path(generation,std::string(prefix)+leaf);
+}
+bool parent(const std::string& name){
+  const auto base=std::string(ROOT).size()+3;
+  if(name.size()<base+6||name[base+1]!='/'||name[base+4]!='/')return true;
+  const char* kinds="rmnabeo";const char* kind=strchr(kinds,name[base]);if(!kind)return false;
+  const auto digit=[](char c){return c<='9'?c-'0':c-'A'+10;};
+  const unsigned bucket=unsigned(digit(name[base+2])*16+digit(name[base+3]));if(bucket>=128)return false;
+  auto& bits=ready[name[std::string(ROOT).size()+1]=='b'][kind-kinds][bucket/8];const uint8_t mask=1u<<(bucket%8);
+  if(bits&mask)return true;
+  const auto type=name.substr(0,base+1),dir=name.substr(0,base+4);
+  if((!Storage.exists(type.c_str())&&!Storage.mkdir(type.c_str()))||(!Storage.exists(dir.c_str())&&!Storage.mkdir(dir.c_str())))return false;
+  bits|=mask;return true;
+}
 bool fail(){OrbifyCache::setStorageStop(orbify::mirror::Stop::Io);return false;}
 bool rmTree(const std::string& name){
   if(!Storage.exists(name.c_str()))return true;HalFile dir=Storage.open(name.c_str());if(!dir)return false;
-  while(HalFile child=dir.openNextFile()){
+  unsigned visited=0;while(HalFile child=dir.openNextFile()){
     if(stop())return false;char leaf[64]{};child.getName(leaf,sizeof(leaf));const bool folder=child.isDirectory();const auto bytes=child.fileSize64();child.close();
-    const auto target=name+"/"+leaf;if(folder){if(!rmTree(target))return false;}else {if(!Storage.remove(target.c_str()))return false;disk-=std::min(disk,bytes);}delay(1);
+    const auto target=name+"/"+leaf;if(folder){if(!rmTree(target))return false;}else {if(!Storage.remove(target.c_str()))return false;disk-=std::min(disk,bytes);}if(++visited%16==0)delay(1);
   }dir.close();return Storage.rmdir(name.c_str());
 }
 bool measure(HalFile& file,uint64_t& total){
   if(!file.isDirectory()){total+=file.fileSize64();return true;}
-  while(HalFile child=file.openNextFile()){if(stop()||!measure(child,total))return false;child.close();delay(1);}return !file.iterationFailed()&&!file.allocationFailed();
+  unsigned visited=0;while(HalFile child=file.openNextFile()){if(stop()||!measure(child,total))return false;child.close();if(++visited%16==0)delay(1);}return !file.iterationFailed()&&!file.allocationFailed();
 }
 bool readBlob(const std::string& name,uint64_t id,void* bytes,size_t size){
   HalFile file=Storage.open(name.c_str());record::Header h;
   return file&&record::load(file,OrbifyCache::ownerKey(),uint32_t(id^(id>>32)),h,true)&&h.length()==size&&file.seekSet(h.offset())&&file.read(bytes,size)==int(size);
 }
 bool blob(const std::string& name,uint64_t id,const void* bytes,size_t size){
-  HalFile file=Storage.open(name.c_str(),O_RDWR|O_CREAT);if(!file)return false;const auto before=file.fileSize64();record::Header old;
+  if(!parent(name))return false;HalFile file=Storage.open(name.c_str(),O_RDWR|O_CREAT);if(!file)return false;const auto before=file.fileSize64();record::Header old;
   record::load(file,OrbifyCache::ownerKey(),uint32_t(id^(id>>32)),old,true);
   if(old.ioError)return false;
   const bool ok=record::write(file,old,OrbifyCache::ownerKey(),uint32_t(id^(id>>32)),size,
@@ -62,13 +86,13 @@ bool blob(const std::string& name,uint64_t id,const void* bytes,size_t size){
   disk+=file.fileSize64()-before;return ok;
 }
 void encode(const State& state,uint8_t* bytes){
-  std::memset(bytes,0,96);std::memcpy(bytes,"BSS3",4);
+  std::memset(bytes,0,96);std::memcpy(bytes,state.layout==3?"BSS3":"BSS4",4);
   const uint32_t values[]={state.owner,state.rows,state.clock,state.stamp,state.phase,state.page,state.ordinal,state.part,state.parts};
   for(unsigned n=0;n<9;++n)record::put32(bytes+4+n*4,values[n]);put64(bytes+40,state.cursor);put64(bytes+48,state.dataBytes);put64(bytes+56,disk);bytes[64]=state.generation;
   record::put32(bytes+92,record::crc(bytes,92));
 }
 bool decode(const uint8_t* bytes,State& state){
-  if(std::memcmp(bytes,"BSS3",4)||record::get32(bytes+92)!=record::crc(bytes,92))return false;
+  if((std::memcmp(bytes,"BSS3",4)&&std::memcmp(bytes,"BSS4",4))||record::get32(bytes+92)!=record::crc(bytes,92))return false;state.layout=bytes[3]=='3'?3:4;
   uint32_t* values[]={&state.owner,&state.rows,&state.clock,&state.stamp,&state.phase,&state.page,&state.ordinal,&state.part,&state.parts};
   for(unsigned n=0;n<9;++n)*values[n]=record::get32(bytes+4+n*4);
   state.cursor=get64(bytes+40);state.dataBytes=get64(bytes+48);state.disk=get64(bytes+56);state.generation=char(bytes[64]);
@@ -127,7 +151,7 @@ struct Edges {
   explicit Edges(unsigned count):parts(count),buckets(nullptr,count,chunk){}
   bool begin(){return scratch.reserve(parts*chunk)&&buckets.reset(scratch.data.get());}
   bool append(unsigned part,const uint8_t* bytes,size_t length){
-    HalFile file=Storage.open(object(stage.generation,"e",part).c_str(),O_WRONLY|O_CREAT|O_APPEND);const auto before=file?file.fileSize64():0;
+    const auto name=object(stage.generation,"e",part);if(!parent(name))return false;HalFile file=Storage.open(name.c_str(),O_WRONLY|O_CREAT|O_APPEND);const auto before=file?file.fileSize64():0;
     if(!file||file.write(bytes,length)!=length)return false;disk+=file.fileSize64()-before;return true;
   }
   bool add(uint64_t scope,uint32_t ordinal){return buckets.push({scope,ordinal},[&](unsigned part,const uint8_t* bytes,size_t length){return append(part,bytes,length);});}
@@ -212,7 +236,7 @@ bool ranks(OrbifyMirror::RefreshJournal& journal,const std::function<void(unsign
       const size_t bitmapBytes=(stage.rows+7)/8;Scratch bits;if(scope&&!bits.reserve(std::max<size_t>(1,bitmapBytes)))return false;
       if(scope)std::memset(bits.data.get(),0,bitmapBytes);
       HalFile rank;uint8_t buffer[512];std::unique_ptr<RankWriter<HalFile>> writer;uint64_t before=0;
-      if(ranked){const auto name=object(stage.generation,"r",rankId);HalFile old=Storage.open(name.c_str());before=old?old.fileSize64():0;old.close();rank=Storage.open(name.c_str(),O_RDWR|O_CREAT|O_TRUNC);
+      if(ranked){const auto name=object(stage.generation,"r",rankId);if(!parent(name))return false;HalFile old=Storage.open(name.c_str());before=old?old.fileSize64():0;old.close();rank=Storage.open(name.c_str(),O_RDWR|O_CREAT|O_TRUNC);
         if(!rank)return false;writer.reset(new RankWriter<HalFile>(rank,buffer,sizeof(buffer),stage.owner,stage.rows,rankId));}
       std::string seriesName;uint32_t found=0;
       for(int number=1;number<=pages;++number){if(!scan(query,true,number,[&](JsonObjectConst row){
@@ -223,12 +247,21 @@ bool ranks(OrbifyMirror::RefreshJournal& journal,const std::function<void(unsign
       }))return false;delay(1);}
       if(found!=uint32_t(total))return false;
       if(writer){if(!writer->finish())return false;disk+=rank.fileSize64()-std::min(before,rank.fileSize64());writer.reset();rank.close();}
+      // The second server direction validates membership; it writes only its
+      // distinct rank. Recommitting identical scope/name/alias files adds no
+      // reader information and doubles small-file work.
+      if(series&&order(query)=="desc"){
+        Scratch previous;if(!previous.reserve(std::max<size_t>(1,bitmapBytes))||
+          !readBlob(object(stage.generation,"m",scope),scope,previous.data.get(),std::max<size_t>(1,bitmapBytes))||
+          std::memcmp(previous.data.get(),bits.data.get(),bitmapBytes))return false;
+      }else if(scope){
       // A nonempty fixed payload also represents an empty library's mask.
-      if(scope&&!blob(object(stage.generation,"m",scope),scope,bits.data.get(),std::max<size_t>(1,bitmapBytes)))return false;
+      if(!blob(object(stage.generation,"m",scope),scope,bits.data.get(),std::max<size_t>(1,bitmapBytes)))return false;
       if(series&&!seriesName.empty()){
         if(!blob(object(stage.generation,"n",scope),scope,seriesName.c_str(),seriesName.size()+1))return false;
         const auto alias=key("series",seriesName);uint8_t encoded[8];put64(encoded,scope);
         if(!blob(object(stage.generation,"a",alias),alias,encoded,8)||!blob(object(stage.generation,"m",alias),alias,bits.data.get(),std::max<size_t>(1,bitmapBytes)))return false;
+      }
       }
       if(ranked&&!meta["buckets"].isNull()){
         std::string encoded;serializeJson(meta["buckets"],encoded);
@@ -270,7 +303,7 @@ bool begin(bool fresh,bool (*cancel)()){
   auto lock=OrbifyCache::lockForRead();cancelled=cancel;load();
   if(!Storage.exists(ROOT)&&!Storage.mkdir(ROOT))return fail();
   if(!fresh&&loadState("stage",stage)){HalFile root=Storage.open(ROOT);disk=0;return root&&measure(root,disk);}
-  stage={};stage.owner=OrbifyCache::ownerKey();stage.generation=head.phase==4&&head.generation=='a'?'b':'a';
+  std::memset(ready,0,sizeof(ready));stage={};stage.owner=OrbifyCache::ownerKey();stage.generation=head.phase==4&&head.generation=='a'?'b':'a';
 #ifdef SIMULATOR
   stage.parts=16;
 #endif
@@ -325,7 +358,7 @@ bool read(const std::string& url,JsonVariantConst filter,JsonDocument& out){
     HalFile saved=Storage.open(bucketName.c_str());record::Header header;
     if(saved){if(!record::load(saved,head.owner,uint32_t(rankId^(rankId>>32)),header,true))return queryFailure(6);
     record::Slice<HalFile> slice{saved,header.offset(),header.length()};char small[256];orbify::BufferedReader<decltype(slice)> reader(slice,small,sizeof(small));
-    if(deserializeJson(buckets,reader))return queryFailure(7);}
+    if(orbify::readJsonStream(buckets,reader))return queryFailure(7);}
   }
   std::string seriesName;if(req.series){const auto name=object(head.generation,"n",req.scope);HalFile saved=Storage.open(name.c_str());record::Header h;
     if(saved&&record::load(saved,head.owner,uint32_t(req.scope^(req.scope>>32)),h,true)&&h.length()<4096){seriesName.resize(h.length());if(!saved.seekSet(h.offset())||saved.read(&seriesName[0],seriesName.size())!=int(seriesName.size()))return queryFailure(8);if(seriesName.back()!=0)return queryFailure(9);seriesName.pop_back();}}
@@ -340,11 +373,11 @@ bool read(const std::string& url,JsonVariantConst filter,JsonDocument& out){
       if(found>=req.offset&&found-req.offset<req.size){
         Location entry;if(!readLocation(loc,ordinal,entry)||!data.seekSet(entry.reply.offset))return queryFailure(11);
         record::Slice<HalFile> slice{data,entry.reply.offset,entry.reply.length};orbify::HashingFile<decltype(slice)> hashing(slice);char bytes[256];orbify::BufferedReader<decltype(hashing)> reader(hashing,bytes,sizeof(bytes));
-        row.clear();if(deserializeJson(row,reader)||row.overflowed()||hashing.hash!=entry.reply.rowHash)return queryFailure(12);
+        row.clear();if(orbify::readJsonStream(row,reader)||row.overflowed()||hashing.hash!=entry.reply.rowHash)return queryFailure(12);
         const auto overlay=object(head.generation,"o",entry.id);HalFile saved=Storage.open(overlay.c_str());record::Header h;
         if(saved){if(!record::load(saved,head.owner,uint32_t(entry.id^(entry.id>>32)),h,true))return queryFailure(13);
           record::Slice<HalFile> slice{saved,h.offset(),h.length()};char chunk[256];orbify::BufferedReader<decltype(slice)> reader(slice,chunk,sizeof(chunk));JsonDocument fields;
-          if(deserializeJson(fields,reader))return queryFailure(14);for(JsonPairConst field:fields.as<JsonObjectConst>())row[field.key()].set(field.value());}
+          if(orbify::readJsonStream(fields,reader))return queryFailure(14);for(JsonPairConst field:fields.as<JsonObjectConst>())row[field.key()].set(field.value());}
         if(req.series&&!seriesName.empty())row["seriesName"]=seriesName;
         auto item=items.add<JsonObject>();const auto wanted=filter["items"][0];
         for(JsonPairConst field:row.as<JsonObjectConst>())if(wanted==true||wanted[field.key()]==true)item[field.key()].set(field.value());
@@ -361,7 +394,7 @@ void patch(int64_t id,JsonObjectConst fields){
   auto lock=OrbifyCache::lockForRead();if(id<=0||!active())return;
   const auto name=object(head.generation,"o",uint64_t(id));HalFile saved=Storage.open(name.c_str());record::Header h;JsonDocument overlay;
   if(saved){if(!record::load(saved,head.owner,uint32_t(uint64_t(id)^(uint64_t(id)>>32)),h,true))return;
-    record::Slice<HalFile> slice{saved,h.offset(),h.length()};char chunk[256];orbify::BufferedReader<decltype(slice)> reader(slice,chunk,sizeof(chunk));if(deserializeJson(overlay,reader))return;}
+    record::Slice<HalFile> slice{saved,h.offset(),h.length()};char chunk[256];orbify::BufferedReader<decltype(slice)> reader(slice,chunk,sizeof(chunk));if(orbify::readJsonStream(overlay,reader))return;}
   bool changed=false;for(const char* field:{"title","authors","seriesName","addedAt","updatedAt"})if(!fields[field].isUnbound()){overlay[field].set(fields[field]);changed=true;}
   if(!changed)return;std::string body;serializeJson(overlay,body);saved.close();if(!blob(name,uint64_t(id),body.data(),body.size()))fail();
 }

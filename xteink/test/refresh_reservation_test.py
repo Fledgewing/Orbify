@@ -171,6 +171,23 @@ def run(program,profile,block,mode='normal',captures=None):
      assert head.read_bytes()!=committed,'completed generation pointer not published'
      checkBrowser()
      print('PASS x3: interrupted staging preserves the old catalog; local-index resume makes zero detail requests')
+     # The published W9/1 firmware queued ten-row page numbers. Do not
+     # reinterpret page 2 as rows 101..200 after this upgrade.
+     import shutil
+     walk=folder/'walk';shutil.rmtree(walk);walk.mkdir()
+     query='sort=recently_added'
+     lane0='0\t1\t\n2\t1\t'+query+'\n'
+     lane1=''.join('2\t'+str(page)+'\t'+query+'\n' for page in range(2,22))
+     lane2=''.join('3\t1\t'+str(book)+'\n' for book in range(1,11))
+     for lane,body in enumerate((lane0,lane1,lane2)):(walk/(str(lane)+'.q')).write_text(body)
+     (folder/'small-v3').unlink(missing_ok=True)
+     (folder/'small.state').write_text('W9 1\n'+str(len(lane0))+' 0 0 2 0 0 201 0 0 223\n')
+     (folder/'mirror.request').write_text('1\n');server.pages.clear();details=server.details
+     resumed=subprocess.run([str(program.resolve())],cwd=d,env=warmEnv,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=22)
+     assert resumed.returncode==0 and 'Full refresh: Done' in resumed.stdout.decode(errors='replace'),'installed ten-row checkpoint did not resume'
+     assert server.details-details==201,'ten-row checkpoint skipped detail IDs'
+     assert server.pages and all(size==10 for _,size in server.pages),'legacy page numbers were widened'
+     print('PASS x3: installed ten-row W9/1 queue resumes every detail without widening saved page numbers')
      print('PASS x3: production legacy migration, warm-region reuse and cached list/detail UI with zero HTTP')
    if mode=='once':assert text.count('one clean-heap restart pending')==1 and text.count('pending flag consumed before reserve/run')==1,'fallback did not resume once'
    else:assert 'one clean-heap restart pending' not in text,'normal path restarted'

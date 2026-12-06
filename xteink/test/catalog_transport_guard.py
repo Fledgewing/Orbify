@@ -8,7 +8,7 @@ assert '"Invalid catalog JSON: %s (http=%d, bytes=%u)"' in source
 assert "jsonAllocate(1900)" in source and "wireReply.append" in source
 release=source.index("  wireMemory.reset();")
 filter_build=source.index("buildFilter(filter)",release)
-parse=source.index("deserializeJson(outDoc, reader",filter_build)
+parse=source.index("orbify::readJsonStream(outDoc, reader",filter_build)
 assert release<filter_build<parse
 copy=source.index("std::memcpy(decodedMemory.get(),responseMemory,responseSize)")
 project=source.index("OrbifyCompression::project",release)

@@ -289,44 +289,52 @@ C3 budget. No memory or progress gate is lowered.
 
 ## 0.12 port
 
-The named `dev-0.12-device` directory was absent during inspection. The read-only
-0.12 source inspected instead is `95f94635174c0696328ce5fb2079b3cd80eb3768`,
-with `xteink/firmware/src/booksync/storage/ProjectionStore.*`. No 0.12 files
-are changed here.
+The requested `dev-0.12-device` worktree is now present. Read-only inspection
+at `c8684e4876143a78e4f15df94dec94406736926c` supersedes the earlier snapshot:
+its compact projection/reference format and numeric join are already implemented.
+No files in that worktree were edited. Paths below are relative to its
+`src/booksync/` directory.
 
-1. Put gzip negotiation/validation and buffered HTTP framing in the
-   BookOrbit adapter's `DeviceHttp`/`HttpPort` transport, below `ServerAdapter`.
-   Preserve transport cancellation, delivery tickets and capability gating.
-   `Catalog::openPage()` already requests 200 inventory or 100 metadata rows
-   (`server/bookorbit/Catalog.cpp:91`). Recompute the wire-byte floor for these
-   two feeds; do not import fourteen legacy rank downloads.
-2. Keep the existing single publication pointer. `ProjectionStore::commit()`
-   syncs and closes records before `index_.commit()` publishes the common
-   manifest (`storage/ProjectionStore.cpp:220`). Do not add 0.11 generation,
-   rank-checkpoint or page-journal files beside it.
-3. Apply sequential buffering to `rowCodec`/index append, not per-record syncs.
-   `ProjectionStore.cpp:14` defines **9,643 bytes per catalog record**: 10,020
-   records require 96,622,860 bytes before headers/indexes. `LiveSync::catalog()`
-   currently writes both inventory and metadata projections, doubling that
-   record payload. The 0.11 SD floor and PSRAM peak cannot be reused.
-4. Address the inventory/metadata join before calling the port fast.
-   `CatalogFrame::files()` in `server/bookorbit/LiveSync.cpp:40` binary-searches
-   by reading whole inventory records for each metadata row. A 10k run can read
-   roughly fourteen full records per lookup. Use an adapter-private compact
-   alias-to-record locator, buffered on SD for C3 and admitted in PSRAM on S3,
-   then read only the matched record. Keep scope/provenance checks and exact
-   alias comparison; neither titles nor hashes become identity.
-5. Keep 0.12 native query rows and delivery tickets instead of importing the
-   C3 legacy page-reference hint log or ten-row JSON window slicer. The wider
-   transfer/retained-small-window principle applies at the native row codec.
-   Build query/search keys during the existing row stream. Reuse the bounded
-   collection principle where secondary memberships are needed; do not port
-   0.11 rank-file rebuilding or its compact queue format into ProjectionStore.
-   Existing native query semantics remain the authority.
-6. Add cut-point tests for data sync, index sync and manifest publication;
-   malformed/truncated gzip and cancellation must retain the previous valid
-   projection. Repeat Pro/X3 guest-time, IO and memory measurements with 0.12's
-   actual record sizes and matched server responses before setting its budget.
+1. Measure its existing two-feed stream first. `Catalog::openPage()` requests
+   200 inventory / 100 metadata rows (`server/bookorbit/Catalog.cpp:141-142`):
+   51 + 101 pages for 10,020 books, before any auxiliary work. Preserve its native
+   query semantics and adapter capabilities; do not import fourteen 0.11 rank
+   downloads or the C3 facet walk.
+2. Port gzip negotiation/validated streaming and framing-buffer reuse beneath
+   `ServerAdapter`, through its `DeviceHttp`/`HttpPort` transport. The native
+   catalog parser already streams rows, so do not add a temporary JSON file,
+   legacy reply-record cache, or ID-only DOM. Bring over the CRC/truncation,
+   chunk/trailer, cancellation and aliasing tests at that transport seam.
+3. Preserve the sole publication pointer. `ProjectionStore::commit()` seals
+   and syncs the payload, syncs/closes the record stream, then calls
+   `index_.commit()` (`storage/ProjectionStore.cpp:638-667`). Its sector boundary
+   padding prevents later appends rewriting a published payload sector
+   (`:574-584`). Do not add a separate 0.11 generation or rank-file pointer.
+4. Measure compact bytes, not the legacy fixed row. New append paths measure
+   variable-length row/index payloads, reuse byte-checked unchanged payloads,
+   and append a 32-byte reference (`ProjectionStore.cpp:606-629`,
+   `Index.h:70`). One 10,020-row reference stream is 320,640 bytes; the old
+   9,643-byte row is only a legacy path and is not the normal 0.12 floor.
+   Instrument encoded payload bytes and two-feed reuse before computing its
+   network/SD floor. Apply bounded sequential buffering to `Codec::bytes`
+   (`ProjectionStore.cpp:24-47`) and reference append if the measured call counts
+   dominate; logical offsets, hashes, compare/measure modes and sync boundaries
+   must remain exact.
+5. Reuse its existing join before adding another map. `CatalogFrame::files()`
+   calls `inventory.findNumericAlias()` and restores only `CatalogMetadata`
+   (`server/bookorbit/LiveSync.cpp:75-80`). Compact lookup binary-searches
+   32-byte references and reads one checked matching payload
+   (`ProjectionStore.cpp:747-768`, `Index.cpp:260-284`); the legacy path probes
+   only 64-byte aliases, not fourteen full records. Measure those probes and
+   per-row file opens. If costly, retain worker-scoped read handles and bounded
+   sector windows, with exact alias/hash/provenance checks. The 0.11 physical
+   read-order technique applies; its numeric ordinals are not 0.12 identities.
+6. Build native search/query keys during the existing row stream and batch
+   checkpoint bookkeeping as measurements justify. Keep C3 buffers admitted
+   against its internal floor, with larger scratch only on PSRAM hardware.
+   Repeat cold/warm 10k Pro/X3 guest timing, progress, IO and memory tests;
+   include interrupted payload/reference publication, malformed gzip and
+   cancellation. Preserve the previous committed projection throughout.
 
 The first retained-output C3 candidate failed the unchanged 60-second progress
 gate at 478.973 guest seconds (902.608 host), with internal minima
@@ -543,7 +551,7 @@ server jump buckets. Ordinary browser/legacy cache keys retain their existing
 row fields. This removes repeated row materialization without changing API
 parameters or server behavior.
 
-The opt-in profile C3 binary is 6,542,064 bytes in its existing 6,553,600-byte
+The opt-in profile C3 binary is 6,542,384 bytes in its existing 6,553,600-byte
 app partition. The owned catalog units and catalog adapter share the existing
 size/LTO policy; TLS, MicroLink and partition layouts are unchanged. The Pro
 profile build also fits. Subsequent shape-matched timing runs remain in flight;
@@ -557,8 +565,10 @@ not a substitute for completed matched work.
 
 The reproducible test shape is `xteink/test/fixtures/refresh-shape.json.gz`:
 only numeric lengths/counts, anonymized graph indexes and seven format labels.
-Node indexes and book order are shuffled; no original names, titles, paths,
-book IDs or account values are retained. `tools/test/test-refresh-shape.py`
+Nodes, title/name lengths and book order are shuffled; edges are rewired within
+EPUB/non-EPUB classes while preserving every degree and format count. Per-file
+sizes and paths are omitted. No original names, titles, book IDs, relationships
+or account values are retained. `tools/test/test-refresh-shape.py`
 checks this vocabulary and the exact graph degrees/file-format counts.
 `python3 tools/e2e/seed_refresh_shape.py --state <disposable-state>` starts an
 isolated Compose project, seeds it through existing administrative APIs, checks
@@ -585,3 +595,49 @@ C3 membership edges use a fixed 16 KiB device buffer (2 KiB in the existing
 fragmented native fixture), plus admitted EPUB/CBZ masks. The actual bucket codec
 replay reduces 10,020-row append opens from 6,693 to 862; data/CRC/order match
 exactly and append failures stop the writer. Common format masks write once.
+
+
+## Final flash-budget correction
+
+The normal C3 image initially linked at 6,536,016 bytes and failed the existing
+99.5% slot budget (6,520,832 bytes). Sharing one bounded stream JSON decoder
+across file/slice/row adapters and extending the existing size/LTO policy to the
+BookOrbit catalog controls, followed by the sharded directory layout, reduced
+the normal image to 6,506,240 bytes: 29,776 bytes smaller, 14,592 bytes below
+the gate. Direct memory parsing, wire loans, JSON fields and
+logical read bounds keep their existing behavior. The shared decoder regression
+compares every truncation, full/filtered output, consumed cursor and bounded row
+stream against ArduinoJson's original path. All seven native C3 scenarios and
+383 ordering/filter/bucket oracles pass with the shared decoder.
+
+The earlier shape Pro/C3 binaries failed progress at 693.036 / 1,454.948 guest
+seconds respectively. Their minima were 107,724 / 34,928 B internal free and
+65,524 / 37,712 B largest block. Those failures remain retained; the former
+predates the target branch's derivation fixes, and the latter predates the
+larger edge buffer/common format masks. Superseded partial combined runs were
+stopped when the normal flash-budget failure was discovered. They are diagnostic
+samples, not acceptance evidence. Final acceptance runs use the corrected build
+and run serially to keep synthetic server load comparable.
+
+## Final-candidate storage and compatibility checks
+
+C3 generation 4 shards keyed objects into at most 128 directories per type.
+The file names are strict 8.3: a bijective 64-bit mixer chooses the bucket and
+11 base-37 digits encode the remaining 57 bits. This avoids large flat FAT
+directories and long-name directory entries without collisions. The checked
+head still reads generation-3 prototypes; a fresh refresh writes generation 4
+into the other generation and publishes only after all derivation succeeds.
+Recursive scans retain directory cursors and yield every 16 entries. The
+383-query native replay checks the physical names and one commit per series
+name/alias, as well as ordering and content.
+
+A direct read-only API probe against the synthetic server accepted 100 book
+rows and rejected sizes 200, 500 and 1,000 with HTTP 400. Deployed W9/1
+checkpoints retain their original ten-row pages; widening an unfinished queue
+would skip rows. A 201-row legacy-queue regression checks every detail.
+
+CI on 6d00dc43 passed all three firmware simulator jobs. Its Android emulator
+leave/return scenario exposed a nested cached-only navigation lease being
+cleared by Home's first paint. That wrapper now restores the caller's previous
+value; a regression checks both ordinary and nested paint. The failure is
+retained and is not retried unchanged.

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
+#include "JsonInput.h"
 #include "BufferedReader.h"
 #include "JsonArrayStream.h"
 #include <ArduinoJson.h>
@@ -11,7 +12,7 @@ bool readReferenceIds(File& source,JsonDocument& ids,char* buffer,size_t length)
   JsonDocument filter;filter["id"]=true;filter["title"]=true;
   filter["items"][0]["id"]=true;filter["items"][0]["title"]=true;
   orbify::BufferedReader<File> reader(source,buffer,length);
-  return !deserializeJson(ids,reader,DeserializationOption::Filter(filter));
+  return !orbify::readJsonStream(ids,reader,filter.as<JsonVariantConst>());
 }
 template<class File,class Visit>
 bool visitReferenceIds(File& source,ArduinoJson::Allocator* allocator,char* buffer,size_t length,const Visit& visit,bool* array=nullptr){
@@ -23,7 +24,7 @@ bool visitReferenceIds(File& source,ArduinoJson::Allocator* allocator,char* buff
       if(array)*array=true;
       JsonDocument filter;filter["id"]=true;filter["title"]=true;
       return stream.each([&](auto& reader,size_t){JsonDocument row(allocator);
-        if(deserializeJson(row,reader,DeserializationOption::Filter(filter)))return false;
+        if(orbify::readJsonStream(row,reader,filter.as<JsonVariantConst>()))return false;
         visit(row.template as<JsonVariantConst>());return true;
       });
     }

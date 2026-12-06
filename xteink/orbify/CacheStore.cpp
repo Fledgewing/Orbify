@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "core/JsonInput.h"
 #include "core/DirectorySet.h"
 #include "core/PrivateLog.h"
 #include "CacheStore.h"
@@ -161,7 +162,7 @@ bool readDocument(const std::string& path, JsonDocument& doc) {
   HalFile file = Storage.open(path.c_str());
   if (!file) return false;
   char buffer[256];orbify::BufferedReader<HalFile> reader(file,buffer,sizeof(buffer));
-  return !deserializeJson(doc, reader);
+  return !orbify::readJsonStream(doc, reader);
 }
 bool writeDocument(const std::string& path, JsonDocument& doc) {
   const auto tmp = path + ".tmp";
@@ -270,7 +271,7 @@ int saveRecordMetadata(const IndexEntry& entry){
 }
 bool readReply(uint32_t hash,JsonDocument& out){
   IndexEntry entry;ReplyFile file;if(!loadEntry(hash,entry,nullptr,&file))return false;
-  char buffer[256];orbify::BufferedReader<ReplyFile> reader(file,buffer,sizeof(buffer));return !deserializeJson(out,reader);
+  char buffer[256];orbify::BufferedReader<ReplyFile> reader(file,buffer,sizeof(buffer));return !orbify::readJsonStream(out,reader);
 }
 #else
 bool loadEntry(uint32_t hash,IndexEntry& out){return loadLegacyEntry(hash,out);}
@@ -582,7 +583,7 @@ uint32_t hashReply(const std::string& path, uint32_t hash) {
   if (!Storage.openFileForRead(TAG, path, file)) return 0;
   JsonDocument doc(&psram);
   char buffer[256];orbify::BufferedReader<HalFile> reader(file,buffer,sizeof(buffer));
-  const DeserializationError error = deserializeJson(doc, reader);
+  const DeserializationError error = orbify::readJsonStream(doc, reader);
   file.close();
   if (!error) rememberBooks(doc.as<JsonVariantConst>(), hash);
   return error ? 0 : canonicalHash(doc.as<JsonVariantConst>());
@@ -715,7 +716,7 @@ bool readSavedPage(uint32_t hash,JsonVariantConst filter,JsonDocument& out){
   std::lock_guard<std::recursive_mutex> guard(s_lock);index();IndexEntry entry;ReplyFile file;
   if(!loadEntry(hash,entry,nullptr,&file))return false;
   char buffer[256];orbify::BufferedReader<ReplyFile> reader(file,buffer,sizeof(buffer));
-  const auto error=deserializeJson(out,reader,DeserializationOption::Filter(filter));
+  const auto error=orbify::readJsonStream(out,reader,filter);
   if(error==DeserializationError::NoMemory)OrbifyHeap::noteBulkMemoryFailure();
   return !error&&out.is<JsonObject>()&&!out.overflowed();
 }
@@ -726,7 +727,7 @@ bool visitSavedRows(uint32_t hash,const std::function<bool(JsonObjectConst)>& vi
   orbify::JsonArrayStream<decltype(input)> rows(input);if(!rows.items())return false;
   JsonDocument row(&psram);
   return rows.each([&](auto& source,size_t){
-    row.clear();const auto error=deserializeJson(row,source);
+    row.clear();const auto error=orbify::readJsonStream(row,source);
     if(error==DeserializationError::NoMemory)OrbifyHeap::noteBulkMemoryFailure();
     return !error&&row.is<JsonObject>()&&!row.overflowed()&&!OrbifyMirror::cancelCatalogRequest()&&visit(row.as<JsonObjectConst>());
   });

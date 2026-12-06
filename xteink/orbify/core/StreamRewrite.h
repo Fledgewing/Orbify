@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
+#include "JsonInput.h"
 #include "JsonArrayStream.h"
 #include "BufferedSink.h"
 namespace orbify {
@@ -24,7 +25,7 @@ RewriteResult rewriteItems(File& file,Destination& output,ArduinoJson::Allocator
   };
   if(!copy(0,stream.position()))return result;
   if(!stream.each([&](auto& reader,size_t index){
-    JsonDocument row(allocator);if(deserializeJson(row,reader))return false;
+    JsonDocument row(allocator);if(orbify::readJsonStream(row,reader))return false;
     result.changed|=mutate(row.template as<JsonVariant>());
     if(row.overflowed())return false;
     if(index&&sink.write(uint8_t(','))!=1)return false;
