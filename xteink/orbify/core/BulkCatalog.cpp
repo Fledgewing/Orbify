@@ -98,7 +98,7 @@ SeriesKey seriesKey(int64_t id,JsonVariantConst row,size_t title) {
   return {id,row["seriesIndex"].isNull(),strtod(ix.substr(0,dot).c_str(),nullptr),dot==std::string::npos?-1:strtod(ix.substr(dot+1).c_str(),nullptr),ix,title};
 }
 }
-namespace {struct Batch {Files& fs;bool ready,done=false;Batch(Files& f):fs(f),ready(f.beginBatch()){}~Batch(){if(!done)fs.abortBatch();}bool commit(){done=fs.endBatch();return done;}};}
+namespace {struct Batch {Files& fs;bool owned,ready,done=false;Batch(Files& f,bool own=true):fs(f),owned(own),ready(!own||f.beginBatch()){}~Batch(){if(owned&&!done)fs.abortBatch();}bool commit(){done=!owned||fs.endBatch();return done;}};}
 namespace {
 // Index arrays and name markers are small logical records. Publishing each separately made
 // thousands of physical FAT transactions, even with bounded directories.
@@ -230,6 +230,22 @@ bool Catalog::pages(const std::string& endpoint,const std::string& q,const std::
   // 29 fixed lists: seven facets, five dashboard/root entries, fourteen ranks, three states.
   if(q.find("libraryId=")==0||q.find("collectionId=")==0||q.find("smartScopeId=")==0||
      q.find("seriesId=")==0||q.find("series=")==0) ++stats.listsTotal;
+  // Fully hydrated source ranks only add ID checkpoints. Publish up to four
+  // together instead of opening and syncing a journal head for every100 IDs.
+  // Hydration, metadata, contextual series and fresh read-state retain their
+  // existing page transaction; no progress is credited before a durable head.
+  const bool grouped=sourcePhase&&endpoint=="/books"&&key.compare(0,7,"status:")!=0&&hydratedIds.size()==ids.size();
+  IndexBatch checkpoints(fs);size_t pendingRows=0,pendingPos=0,pendingTotal=0;
+  auto advanceSource=[&](size_t rows,size_t fresh){
+    sourceWorkDone+=(2+(key.compare(0,7,"status:")==0))*rows+fresh;
+    tick(18+std::min<uint64_t>(53,sourceWorkDone*54/std::max<uint64_t>(1,sourceWorkTotal)));
+  };
+  auto flushPages=[&]{
+    if(!checkpoints.active)return true;
+    if(!checkpoints.flush())return false;
+    stats.stepDone=pendingPos;stats.stepTotal=pendingTotal;tick(shown);
+    advanceSource(pendingRows,0);pendingRows=0;return true;
+  };
   for(size_t page=1;;++page) {
     const auto marker=keyPath("pages",key)+"/"+std::to_string(page);
     JsonDocument body(arena);
@@ -246,7 +262,7 @@ bool Catalog::pages(const std::string& endpoint,const std::string& q,const std::
     if(items.size()==0 && (page-1)*100<total) {error="incomplete page";return false;}
     const size_t pageSize=body["size"]|size_t(100);
     if(!pageSize||pageSize>100){error="invalid page size";return false;}
-    Batch batch(fs);if(!batch.ready)return false;
+    Batch batch(fs,!grouped);if(!batch.ready)return false;
     const auto hydratedBefore=hydratedIds.size();
     size_t pos=catalog::Window::page(page,pageSize).offset;
     for(JsonObjectConst item:items) {
@@ -256,36 +272,43 @@ bool Catalog::pages(const std::string& endpoint,const std::string& q,const std::
         if(!load(sectionRowPath(endpoint.c_str()+10,pos),saved)||saved["id"]!=item["id"]){error="metadata checkpoint mismatch";return false;}
         if(!row(saved.as<JsonObjectConst>(),pos++))return false;
       } else if(!row(item,pos++))return false;
-      tick(shown);
     }
     // Page data and idempotent rows are durable before a completed page is reused.
     {
       const bool seriesContext=endpoint=="/books"&&(key.find("seriesId:")==0||key.find("series:")==0);
+      // One reusable scratch document per page, not one allocation tree per
+      // row. Preserve the existing compact checkpoint representation exactly.
+      JsonDocument compact(arena);
       for(JsonObject item:body["items"].as<JsonArray>()) {
-        JsonDocument compact(arena);compact["id"].set(item["id"]);
+        compact["id"].set(item["id"]);
         if(seriesContext)for(const char* field:{"seriesId","seriesName","seriesIndex"})compact[field].set(item[field]);
-        if(compact.overflowed())return memoryFailure();item.set(compact.as<JsonObjectConst>());
+        if(compact.overflowed())return memoryFailure();item.set(compact.as<JsonVariantConst>());
       }
     }
     // Full metadata rows, including previews, are already durable in this
     // batch. Keep only IDs in the page checkpoint and restore rows on resume.
     if(endpoint!="/books")body["rowsStored"]=true;
     if(body.overflowed())return memoryFailure();
+    if(grouped){
+      const size_t bytes=64+marker.size()+measureJson(body),limit=256*1024;
+      if(checkpoints.active&&(checkpoints.records>=4||checkpoints.bytes>=limit||bytes>limit-checkpoints.bytes)&&!flushPages())return false;
+      if(!checkpoints.add(bytes))return false;
+    }
     if(!save(marker,body.as<JsonVariantConst>()))return false;
     if(!saveHydrated(hydratedBefore))return false;
     if(!batch.commit())return false;
-    stats.stepDone=pos;stats.stepTotal=total;tick(shown);
-    if(endpoint!="/books") {
-      metadataWorkDone+=items.size()*(endpoint=="/sections/series"?2:1);
-      tick(5+std::min<uint64_t>(12,metadataWorkDone*13/std::max<uint64_t>(1,metadataWorkTotal)));
-    } else if(sourcePhase) {
-      // Two units per returned row, plus one for first hydration or the
-      // persisted-row reread performed by a read-state list. Both cost about
-      // 1.5 times a rank row after buffered IO; count only durable pages.
-      sourceWorkDone+=(2+(key.compare(0,7,"status:")==0))*items.size()+(hydratedIds.size()-hydratedBefore);
-      tick(18+std::min<uint64_t>(53,sourceWorkDone*54/std::max<uint64_t>(1,sourceWorkTotal)));
+    const bool complete=page*pageSize>=total&&body["hasNext"]!=true;
+    if(grouped){
+      pendingRows+=items.size();pendingPos=pos;pendingTotal=total;
+      if((checkpoints.records>=4||complete)&&!flushPages())return false;
+    }else{
+      stats.stepDone=pos;stats.stepTotal=total;tick(shown);
+      if(endpoint!="/books") {
+        metadataWorkDone+=items.size()*(endpoint=="/sections/series"?2:1);
+        tick(5+std::min<uint64_t>(12,metadataWorkDone*13/std::max<uint64_t>(1,metadataWorkTotal)));
+      }else if(sourcePhase)advanceSource(items.size(),hydratedIds.size()-hydratedBefore);
     }
-    if(page*pageSize>=total && body["hasNext"]!=true){++stats.listsDone;tick(shown);return true;}
+    if(complete){++stats.listsDone;tick(shown);return true;}
   }
 }
 bool Catalog::manifest() {
