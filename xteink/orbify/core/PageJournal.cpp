@@ -417,11 +417,9 @@ bool PageJournal::readRow(const std::string &p, uint32_t offset,
 bool PageJournal::consolidate(const std::function<bool()>& cancel,const std::function<void(size_t,size_t)>& progress){
   std::unique_lock<std::recursive_mutex> guard(mutex);
   if(!initialize()||batching)return false;
-  IndexVector<Entry> positions{IndexAllocator<Entry>(allocator)};
   using Record=Table::value_type;
   IndexVector<Record*> order{IndexAllocator<Record*>(allocator)};
-  if(!disk.room(table.size()*(sizeof(Entry)+sizeof(Record*))+512*1024))return memoryFailure();
-  if(!positions.reserve(table.size()))return false;
+  if(table.size()>(SIZE_MAX-512*1024)/sizeof(Record*)||!disk.room(table.size()*sizeof(Record*)+512*1024))return memoryFailure();
   if(!order.reserve(table.size()))return false;
   for(auto& item:table)if(!order.push_back(&item))return false;
   // Logical keys are sharded by book ID, so key order repeatedly reopened old
@@ -461,11 +459,19 @@ bool PageJournal::consolidate(const std::function<bool()>& cancel,const std::fun
     if(!bytes.resize(at+n))return false;
     std::memcpy(bytes.data()+at,&h,sizeof(h));std::memcpy(bytes.data()+at+sizeof(h),item.first.data(),h.key);
     if(h.value!=DELETED&&!range(e,bytes.data()+at+sizeof(h)+h.key,0,h.value))return false;
-    if(!positions.push_back({number,uint32_t(at+sizeof(h)+h.key),h.value}))return false;
-    ++count;++source;guard.unlock();progress(positions.size(),total);
+    ++count;++source;guard.unlock();progress(source,total);
   }
   if(!flush()||!publishHead(number,newEpoch))return false;
-  for(size_t i=0;i<order.size();++i)order[i]->second=positions[i];head=number;const auto oldEpoch=epoch;epoch=newEpoch;flatSegments=0;readSegment=readCandidate=UINT32_MAX;++revision;
+  // Packing depends only on immutable key/value lengths. Reconstruct offsets
+  // after the durable head instead of retaining another Entry per live key.
+  // The lock/version check keeps this allocation-free remap atomic to readers.
+  uint32_t destination=0;size_t offset=sizeof(Segment);
+  for(auto* item:order){const auto length=item->second.length;
+    const size_t n=sizeof(Header)+item->first.size()+(length==DELETED?0:length);
+    if(offset+n>512*1024){++destination;offset=sizeof(Segment);}
+    item->second={destination,uint32_t(offset+sizeof(Header)+item->first.size()),length};offset+=n;
+  }
+  head=number;const auto oldEpoch=epoch;epoch=newEpoch;flatSegments=0;readSegment=readCandidate=UINT32_MAX;++revision;
   return disk.erase(oldEpoch?"page-journal/b/":"page-journal/a/");
 }
 bool PageJournal::readJson(const std::string &p, JsonDocument &out) {

@@ -281,47 +281,52 @@ bool refresh(bool fresh,bool (*cancelled)(),const std::function<void(unsigned)>&
   if(!inventory())return false;
   if(cancelled())return false;
   rawFiles.closeRead();
-  Arena arena;orbify::bulk::Catalog catalog(files,&arena);
-  unsigned long rowLogAt=millis();
-  uint64_t loggedRows=0;unsigned loggedPhase=~0u;unsigned long stepLogAt=0;
-  catalog.observe=[&](const orbify::bulk::Stats& s){
-    OrbifyMirror::catalogProgress(s.listsDone,s.listsTotal,s.booksSaved);
-    OrbifyMirror::catalogStep(s.phase,s.stepDone,s.stepTotal);
-    if(loggedPhase!=unsigned(s.phase)||millis()-stepLogAt>=5000){LOG_INF("ORB","Catalog phase=%u done=%llu total=%llu lists=%u",unsigned(s.phase),static_cast<unsigned long long>(s.stepDone),static_cast<unsigned long long>(s.stepTotal),unsigned(s.listsDone));loggedPhase=s.phase;stepLogAt=millis();}
-    if(s.rows!=loggedRows && (millis()-rowLogAt>=5000 || s.phase==orbify::bulk::Stats::ManifestIndex)) {
-      LOG_INF("ORB","Bulk manifest saved: rows=%llu",static_cast<unsigned long long>(s.rows));
-      rowLogAt=millis();loggedRows=s.rows;
-    }
-  };
-  const auto start=millis();
-  bool ok=catalog.refresh(owner(),[&](const std::string& path,JsonDocument& out){
-    // The cached SD handle is useful within a page, not while TLS is reading.
-    rawFiles.closeRead();
-    if(!OrbifyHeap::roomForBulk())return false;
-#ifdef SIMULATOR
-    // The simulator omits Tailscale. Inject its synchronous resolver-side
-    // rememberServer/storePin NVS write, with ESP-IDF's cache-disabled stack rule.
-    orbify_sim_flash::write();
-#endif
-    OrbifyHeap::logHeap("before bulk HTTP");
-    fetching.store(xTaskGetCurrentTaskHandle());
-    const bool result=BookOrbitCatalogClient::fetchBulk(path+(path.find("/manifest?")!=std::string::npos?"&deviceId="+orbify::bulk::encode(BookOrbitSyncClient::deviceId()):""),out);
-    fetching.store(nullptr);OrbifyHeap::logHeap("after bulk HTTP and JSON");return result;
-  },[&]{if(heap_caps_get_free_size(MALLOC_CAP_SPIRAM)<1024*1024)OrbifyHeap::noteBulkMemoryFailure();return cancelled()||OrbifyHeap::bulkMemoryBlocked();},[&](unsigned p){progress(std::min(97u,p));},fresh,manual);
+  Arena arena;orbify::bulk::Stats savedStats;std::string savedError;
+  const auto start=millis();bool ok=false;size_t releasedScratch=0;
+  {
+    orbify::bulk::Catalog catalog(files,&arena);
+    unsigned long rowLogAt=millis();
+    uint64_t loggedRows=0;unsigned loggedPhase=~0u;unsigned long stepLogAt=0;
+    catalog.observe=[&](const orbify::bulk::Stats& s){
+      OrbifyMirror::catalogProgress(s.listsDone,s.listsTotal,s.booksSaved);
+      OrbifyMirror::catalogStep(s.phase,s.stepDone,s.stepTotal);
+      if(loggedPhase!=unsigned(s.phase)||millis()-stepLogAt>=5000){LOG_INF("ORB","Catalog phase=%u done=%llu total=%llu lists=%u",unsigned(s.phase),static_cast<unsigned long long>(s.stepDone),static_cast<unsigned long long>(s.stepTotal),unsigned(s.listsDone));loggedPhase=s.phase;stepLogAt=millis();}
+      if(s.rows!=loggedRows && (millis()-rowLogAt>=5000 || s.phase==orbify::bulk::Stats::ManifestIndex)) {
+        LOG_INF("ORB","Bulk manifest saved: rows=%llu",static_cast<unsigned long long>(s.rows));
+        rowLogAt=millis();loggedRows=s.rows;
+      }
+    };
+    ok=catalog.refresh(owner(),[&](const std::string& path,JsonDocument& out){
+      // The cached SD handle is useful within a page, not while TLS is reading.
+      rawFiles.closeRead();
+      if(!OrbifyHeap::roomForBulk())return false;
+  #ifdef SIMULATOR
+      // The simulator omits Tailscale. Inject its synchronous resolver-side
+      // rememberServer/storePin NVS write, with ESP-IDF's cache-disabled stack rule.
+      orbify_sim_flash::write();
+  #endif
+      OrbifyHeap::logHeap("before bulk HTTP");
+      fetching.store(xTaskGetCurrentTaskHandle());
+      const bool result=BookOrbitCatalogClient::fetchBulk(path+(path.find("/manifest?")!=std::string::npos?"&deviceId="+orbify::bulk::encode(BookOrbitSyncClient::deviceId()):""),out);
+      fetching.store(nullptr);OrbifyHeap::logHeap("after bulk HTTP and JSON");return result;
+    },[&]{if(heap_caps_get_free_size(MALLOC_CAP_SPIRAM)<1024*1024)OrbifyHeap::noteBulkMemoryFailure();return cancelled()||OrbifyHeap::bulkMemoryBlocked();},[&](unsigned p){progress(std::min(97u,p));},fresh,manual);
+    savedStats=catalog.stats;savedError=std::move(catalog.error);releasedScratch=arena.live;
+  } // Release completed catalog indexes and scratch before consolidation.
   if(ok){
     StorageStep step("catalog page consolidation");
-    LOG_INF("ORB","Catalog consolidation started");const auto began=millis();
+    OrbifyHeap::logHeap("before catalog consolidation");
+    LOG_INF("ORB","Catalog consolidation started: releasedScratchBytes=%u",unsigned(releasedScratch));const auto began=millis();
     ok=files.consolidate(cancelled,[&](size_t done,size_t total){OrbifyMirror::catalogStep(4,done,total);progress(97+std::min<size_t>(2,done*2/std::max<size_t>(1,total)));});
     if(ok)ok=files.finishStage();
     LOG_INF("ORB","Catalog consolidation finished: ok=%d elapsedMs=%lu",ok,millis()-began);
   }
   LOG_INF("ORB","Bulk catalog: ok=%d requests=%llu secondaryRequests=%llu bytes=%llu elapsedMs=%lu rows=%llu psramPeakBytes=%u bytesOnSD=%llu result=%s",ok,
-    static_cast<unsigned long long>(catalog.stats.requests),static_cast<unsigned long long>(catalog.stats.seriesRequests),
-    static_cast<unsigned long long>(catalog.stats.bytes),millis()-start,static_cast<unsigned long long>(catalog.stats.rows),
-    static_cast<unsigned>(arena.peak),static_cast<unsigned long long>(bytes()),catalog.error.c_str());
-  if(catalog.error=="memory"||orbify::bulk::indexMemoryFailed)OrbifyHeap::noteBulkMemoryFailure();
+    static_cast<unsigned long long>(savedStats.requests),static_cast<unsigned long long>(savedStats.seriesRequests),
+    static_cast<unsigned long long>(savedStats.bytes),millis()-start,static_cast<unsigned long long>(savedStats.rows),
+    static_cast<unsigned>(arena.peak),static_cast<unsigned long long>(bytes()),savedError.c_str());
+  if(savedError=="memory"||orbify::bulk::indexMemoryFailed)OrbifyHeap::noteBulkMemoryFailure();
   // Keep the concrete card/budget cause recorded by the storage adapter.
-  if(!ok&&!cancelled()&&!OrbifyHeap::bulkMemoryBlocked()&&catalog.error!="network"&&OrbifyCache::storageStop()==orbify::mirror::Stop::None)OrbifyCache::setStorageStop(orbify::mirror::Stop::Io);
+  if(!ok&&!cancelled()&&!OrbifyHeap::bulkMemoryBlocked()&&savedError!="network"&&OrbifyCache::storageStop()==orbify::mirror::Stop::None)OrbifyCache::setStorageStop(orbify::mirror::Stop::Io);
   if(ok)progress(100);
   HalFile usage;if(Storage.openFileForWrite("ORBB",std::string(DIR)+"/usage",usage)) {
     const auto count=std::to_string(bytes());usage.write(count.data(),count.size());usage.sync();
