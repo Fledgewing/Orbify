@@ -2,7 +2,10 @@
 """Accounting replay calibrated to 1057's full eink-qemu run, not SDL malloc.
 
 The observed trough already includes Wi-Fi, Tailscale, TLS, SD and the catalog.
-Only credit changed reservations; this cannot predict fragmentation or replace
+CI1073 later exposed a 23,488 B lifetime trough; the earlier 38,028 B scalar
+reservation estimate is withdrawn as a full-run prediction. Keep reservation
+checks separate from a bounded driver-burst capacity budget. Neither predicts
+per-region minimum history or fragmentation or replaces
 the complete firmware gate. The previous isolated driver credit missed these
 concurrent lifetimes and used the wrong S3 timer-stack reservation.
 """
@@ -37,6 +40,15 @@ for column in (1, 2):
     foreground_peak = 3072
     recovery_state = 64  # Measured S3 BSS delta of the bounded 16-peer data timers.
     modeled_minimum = 23708 + savings + lazy_credit - table_cost - foreground_peak - recovery_state
-    assert modeled_minimum >= 32768 + 4096, modeled_minimum
+    # This historical estimate excludes variable packet occupancy and the
+    # sum-of-region-minima history. It must never qualify an image.
+    rx=settings['TAILNET_WIFI_DYNAMIC_RX'][column]
+    tx=settings['TAILNET_WIFI_DYNAMIC_TX'][column]
+    steady=64200
+    burst=(rx+tx)*2304
+    scoped_remaining=steady-burst-2*1600-8192
+    assert scoped_remaining>=32768, scoped_remaining
     print(f'S3 calibrated accounting: baselineMin=23708 taskSaving={savings} '
-          f'recoveryBss={recovery_state} conservativeMin={modeled_minimum}; largest block requires firmware measurement')
+          f'recoveryBss={recovery_state} historicalReservationOnly={modeled_minimum}; '
+          f'driverBurstCapacity={burst} scopedRemainder={scoped_remaining}; '
+          'full-run minimum and largest block require firmware measurement')

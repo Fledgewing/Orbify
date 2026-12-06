@@ -22,7 +22,7 @@ cleanup retains its smaller bounded working set and atomic budget publication.
 Arduino's active Wi-Fi initializer uses dynamic TX: its four static RX buffers
 and 32/32 dynamic RX/TX defaults differ from the alternate SDK static defaults.
 The device log measures a 26,336 B internal drop at Wi-Fi initialization.
-S3 now uses two static RX buffers and 16/16 dynamic buffers. DMA storage and task
+S3 now uses two static RX buffers and 4/4 dynamic buffers. DMA storage and task
 stacks stay internal. MicroLink's combined DERP/WireGuard layout reserves
 33,280 B instead of 43,008 B in its tasks; direct UDP remains enabled.
 
@@ -47,8 +47,24 @@ become demand allocations on S3, as already on C3; dictionary task stacks still
 use internal memory. The model starts from 1057's measured 23,708 B minimum,
 credits changed reservations conservatively, charges foreground font work and
 alignment/table overhead, and deducts the 64 B WireGuard recovery table. It
-estimates 38,028 B and makes no fragmentation prediction. The old isolated-driver
-36,396/17,008 estimate is withdrawn; complete firmware measurements decide.
+previously estimated 38,028 B. CI 1073 disproved that as a full-run prediction:
+its internal minimum reached 23,488 B during metadata while the largest block
+remained 31,732 B. Both that prediction and the older isolated-driver
+36,396/17,008 estimate are withdrawn. ESP-IDF accumulates minima separately
+for each heap region, so a scalar idle reservation model cannot predict the
+lifetime minimum or fragmentation. Complete firmware measurements decide.
+
+The 16/16 dynamic Wi-Fi limits permitted variable-size driver copies far beyond
+the measured 64,200 B live budget. A compiled initialization regression retains
+every allowed RX/TX frame, charges 2,304 B per frame, two bounded 1,600 B crypto
+DMA scratch blocks and 8,192 B of software work. It fails with 16/16; with 4/4,
+copy capacity is 18,432 B and its scoped remainder is 34,376 B. This is a bounded
+component stress budget, not a replacement full-run prediction. The cap is
+already used on C3, keeps direct UDP and DERP available, and preserves backpressure.
+A numeric allocation trace on the same 1073 firmware did not reproduce the rare
+low-water event; it confirms retained task stacks, SD DMA and variable Wi-Fi /
+crypto allocations, but cannot establish the exact owner of that event. The
+new CI image must independently pass the untraced heap and progress gates.
 
 ## Catalog persistence and progress
 
