@@ -28,6 +28,7 @@
 #include "core/BulkCatalog.h"
 #include "core/PageJournal.h"
 #include "core/BufferedSink.h"
+#include "core/ReadHandles.h"
 #include "network/BookOrbitCatalogClient.h"
 namespace OrbifyBulk {
 namespace {
@@ -93,7 +94,7 @@ class StorageStep {
 };
 class SdFiles final:public orbify::bulk::Files {
   uint64_t freeSnapshot=0,diskSnapshot=0,cacheSnapshot=0,fixedBytes=0;uint32_t budgetAt=0;bool haveBudget=false;
-  HalFile readFile;std::string readPath;std::mutex readMutex;
+  orbify::bulk::ReadHandles<HalFile,orbify::bulk::CatalogReadHandleCount> reads;std::mutex readMutex;
  public:
   bool checkedExists(const char* p){REFRESH_IO();REFRESH_COUNT(opens,1);return Storage.exists(p);}
   bool writeRecovery(const std::string& p,const std::string& value)override{
@@ -103,12 +104,14 @@ class SdFiles final:public orbify::bulk::Files {
     if(!checkedExists(parent.c_str())&&!Storage.mkdir(parent.c_str()))return false;
     HalFile f;if(!Storage.openFileForWrite("ORBB",tmp,f))return false;
     const bool ok=f.write(value.data(),value.size())==value.size()&&f.sync();f.close();if(!ok)return false;
+    invalidateRead(file);
     Storage.remove(bak.c_str());if(checkedExists(file.c_str())&&!Storage.rename(file.c_str(),bak.c_str()))return false;
     if(!Storage.rename(tmp.c_str(),file.c_str()))return false;Storage.remove(bak.c_str());return true;
   }
   bool parentExists(const std::string& p)override{return checkedExists(path(p).c_str());}
   uintptr_t thread()const override{return reinterpret_cast<uintptr_t>(xTaskGetCurrentTaskHandle());}
-  void closeRead(){std::lock_guard<std::mutex> lock(readMutex);readFile.close();std::string{}.swap(readPath);}
+  void closeRead(){std::lock_guard<std::mutex> lock(readMutex);reads.clear();}
+  void invalidateRead(const std::string& file){std::lock_guard<std::mutex> lock(readMutex);reads.invalidate(file);}
   void resetBudget(){haveBudget=false;closeRead();}
   bool prepareBudget(){
     if(!haveBudget&&!OrbifyHeap::roomForStorage())return false;
@@ -119,8 +122,9 @@ class SdFiles final:public orbify::bulk::Files {
   }
   bool readRange(const std::string& p,void* out,size_t offset,size_t n)override{
     REFRESH_IO();REFRESH_COUNT(reads,1);REFRESH_COUNT(readBytes,n);
-    StorageStep step("catalog page read");std::lock_guard<std::mutex> lock(readMutex);const auto file=path(p);if(readPath!=file||!readFile){readFile.close();REFRESH_COUNT(opens,1);if(!Storage.openFileForRead("ORBB",file,readFile))return false;readPath=file;}
-    return offset<=readFile.fileSize()&&n<=readFile.fileSize()-offset&&readFile.seekSet(offset)&&(!n||readFile.read(out,n)==int(n));
+    StorageStep step("catalog page read");std::lock_guard<std::mutex> lock(readMutex);
+    auto* file=reads.get(path(p),[](const std::string& name,HalFile& handle){REFRESH_COUNT(opens,1);return Storage.openFileForRead("ORBB",name,handle);});
+    return file&&offset<=file->fileSize()&&n<=file->fileSize()-offset&&file->seekSet(offset)&&(!n||file->read(out,n)==int(n));
   }
   uint32_t now() const override {const auto t=std::time(nullptr);return t>1700000000?static_cast<uint32_t>(t):0;}
   // Tiny checked allocations need the reserve, not a walk of every PSRAM
@@ -153,6 +157,7 @@ class SdFiles final:public orbify::bulk::Files {
     return checkedExists(file.c_str());
   }
   size_t size(const std::string& p) override {
+    {std::lock_guard<std::mutex> lock(readMutex);if(auto* file=reads.find(path(p)))return file->fileSize();}
     StorageStep step("catalog file size");if(!exists(p))return 0;REFRESH_COUNT(opens,1);HalFile file=Storage.open(path(p).c_str());return file?file.fileSize():0;}
   bool read(const std::string& p,std::string& out) override {
     REFRESH_IO();
@@ -209,6 +214,7 @@ class SdFiles final:public orbify::bulk::Files {
     step.stage("catalog file sync");
     const bool ok=written&&f.sync();f.close();if(!ok){Storage.remove(tmp.c_str());return false;}
     step.stage("catalog file publication");
+    invalidateRead(file);
     Storage.remove(bak.c_str());
     if(checkedExists(file.c_str())&&!Storage.rename(file.c_str(),bak.c_str()))return false;
     if(!Storage.rename(tmp.c_str(),file.c_str())){if(checkedExists(bak.c_str()))Storage.rename(bak.c_str(),file.c_str());return false;}
@@ -242,7 +248,7 @@ class SdFiles final:public orbify::bulk::Files {
   bool erase(const std::string& p) override {
     REFRESH_IO();
     StorageStep step("catalog cleanup");
-    {std::lock_guard<std::mutex> lock(readMutex);readFile.close();readPath.clear();}
+    closeRead();
     const auto file=path(p);if(!checkedExists(file.c_str()))return true;
     HalFile f=Storage.open(file.c_str());const bool directory=f.isDirectory();f.close();
     uint64_t old=0;if(!treeBytes(file,old,false)||OrbifyMirror::cancelCatalogRequest())return false;

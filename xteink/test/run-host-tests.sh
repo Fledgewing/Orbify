@@ -213,6 +213,7 @@ signing="$repo/shared/fixtures/release-signing"
 # shared/fixtures/REGISTRY.json: these tests read every rule table that names "cpp" (registry_test.cpp).
 orbify_test registry
 orbify_test buffered_reader
+orbify_test read_handles
 orbify_test cache_reply
 "${CXX:-c++}" -std=c++17 -O1 -I"$ajson" -I"$core" "$here/json_input_test.cpp" -o "$out/json_input_test"
 "$out/json_input_test"

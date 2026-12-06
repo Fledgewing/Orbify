@@ -20,7 +20,11 @@ class PageJournal final : public Files {
   ArduinoJson::Allocator *allocator;
   Table table;
   Buffer pending,readAhead;
-  uint32_t readSegment=UINT32_MAX,readEpoch=0,readOffset=0,readCandidate=UINT32_MAX,readEnd=0;
+  uint32_t readSegment=UINT32_MAX,readEpoch=0,readOffset=0;
+  struct ReadCursor {uint32_t segment=UINT32_MAX;size_t end=0;uint64_t used=0;};
+  ReadCursor readCursors[4];uint64_t readClock=0;
+  void resetReads(){readSegment=UINT32_MAX;readClock=0;for(auto& cursor:readCursors)cursor={};}
+  bool sequentialRead(uint32_t segment,size_t at,size_t n);
   Table changes;
   uint32_t head = 0, records = 0, epoch = 0, flatSegments = 0;
   uint64_t revision = 0;

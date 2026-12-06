@@ -119,6 +119,21 @@ Immutable journal segments reuse an admitted external 64 KiB sequential window;
 random small reads do not fetch whole windows. Nullable allocation preserves
 failure handling. Catalog scratch is destroyed before consolidation.
 
+The final real-catalog verification exposes additional reopen work that the
+synthetic timing target alone does not bound. Pro/X4 now retain at most four
+physical read handles with LRU eviction, under the existing read mutex. A
+cached immutable segment also supplies its size without another FAT lookup.
+Replacement invalidates the matching handle before publication; cleanup,
+network admission and refresh reset close all handles. No record contents or
+library-sized path dictionary are retained. A 10,020-row alternating-segment
+replay requires at most eight opens (four with the current policy), versus
+40,080 with one handle, and checks eviction, failed opens, replacement and reset.
+Sequential detection likewise remembers four segment positions, so an
+intervening random state lookup cannot erase the adjacent book stream. There
+is still just one 64 KiB data window. The interleaved-stream regression reduces
+2,048 reads to 1,029, bounds transferred bytes at twice returned bytes, and
+retains the independent scattered-read and epoch/reset checks.
+
 The previous catalog remains published while secondary context and ranks are
 fallible. A checked journal transaction publishes the replacement only after
 all work succeeds. Cancellation and failed commits leave the previous catalog
@@ -183,7 +198,7 @@ libraries, preserving ABI). FAT16/FAT32 tests compare allocation/deletion/
 truncation/reboot with independently scanned oracles: 1,500 queries go from
 95,622 sector reads to zero.
 
-The normal corrected images are 6,508,432 B (X3) and 6,491,968 B (Pro), below
+The normal corrected images are 6,508,432 B (X3) and 6,492,608 B (Pro), below
 the unchanged 6,520,832 B flash gate. Size/LTO policy covers owned catalog
 units and existing catalog activities; TLS, MicroLink and partition layouts
 are unchanged. CI builds all three reader targets.
