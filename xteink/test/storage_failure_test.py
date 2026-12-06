@@ -13,7 +13,7 @@ namespace orbify::mirror {enum class Stop {None,SdFull,Limit,Io};}
 namespace OrbifyCache {auto reason=orbify::mirror::Stop::None;auto storageStop(){return reason;}void setStorageStop(orbify::mirror::Stop r){reason=r;}}
 namespace OrbifyHeap {bool memory=false;bool bulkMemoryBlocked(){return memory;}}
 bool stopped=false;bool cancelled(){return stopped;}
-void map(bool ok,const std::string& error){struct {std::string error;}catalog{error};
+void map(bool ok,const std::string& savedError){
 '''+line+'''
 }
 int main(){using orbify::mirror::Stop;
