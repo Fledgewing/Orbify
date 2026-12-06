@@ -7,6 +7,7 @@ source=(Path(sys.argv[1]) if len(sys.argv)>1 else Path(__file__).resolve().paren
 body=re.search(r'bool room\(size_t n\) override \{(.*?)\n  \}',source,re.S)[1]
 program=r'''
 #include <cstddef>
+#include <cstdint>
 #include <cassert>
 constexpr int MALLOC_CAP_SPIRAM=1;
 size_t available=8*1024*1024,block=1024*1024;unsigned scans=0;
@@ -16,13 +17,15 @@ bool room(size_t n){BODY}
 int main(){
  for(unsigned n=0;n<10020;++n)assert(room(64));
  assert(scans==0);
- assert(room(128*1024)&&scans==1);
- block=1024;assert(!room(128*1024));
- available=1024*1024;assert(!room(64));
+ for(unsigned n=0;n<500;++n)assert(room(128*1024));
+ assert(scans==0);
+ block=1024;assert(room(128*1024)); // nullable allocation, not a heap walk, detects fragmentation
+ assert(!room(SIZE_MAX));
+ available=1024*1024;assert(!room(64));assert(!room(0));
 }
 '''.replace('BODY',body)
 with tempfile.TemporaryDirectory() as tmp:
  p=Path(tmp);(p/'test.cpp').write_text(program)
  subprocess.run([os.environ.get('CXX','c++'),'-std=c++17',str(p/'test.cpp'),'-o',str(p/'test')],check=True)
  subprocess.run([str(p/'test')],check=True)
-print('PASS storage allocation budget: 10,020 tiny admissions, zero full-heap scans; large/low-reserve refusal retained')
+print('PASS storage allocation budget: 10,020 tiny and 500 large admissions, zero full-heap scans; spare/overflow budgets retained; fragmentation delegated to nullable allocation')

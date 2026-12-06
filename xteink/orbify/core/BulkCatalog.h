@@ -121,7 +121,7 @@ class Catalog {
   std::string manifestCachePath;size_t manifestCacheOffset=0;
   using MemberKey=IndexKey;
   using Memberships=std::map<MemberKey,Ids,IndexLess,IndexAllocator<std::pair<const MemberKey,Ids>>>;
-  Memberships collected;bool collecting=false;
+  Memberships collected;bool collecting=false;size_t collectedBytes=0;
   bool flushMembers();
   int64_t memberPass=0;
   ManifestIndex manifestIndex,previousIndex;

@@ -123,8 +123,11 @@ class SdFiles final:public orbify::bulk::Files {
   // Tiny checked allocations need the reserve, not a walk of every PSRAM
   // block. The nullable arena reports fragmentation failure without fallback.
   bool room(size_t n) override {
-    return heap_caps_get_free_size(MALLOC_CAP_SPIRAM)>n+1024*1024 &&
-      (n<=4096 || heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM)>n+16*1024);
+    // The strict nullable arena checks contiguous allocation itself. A largest
+    // block query walks every PSRAM block under the SDK heap lock and made
+    // large membership updates stall despite ample external free memory.
+    const auto available=heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
+    return available>1024*1024 && n<available-1024*1024;
   }
   std::string path(const std::string& p) {
     std::string result=DIR;size_t start=0;

@@ -205,6 +205,7 @@ orbify_test index_memory "$core/PageJournal.cpp"
 "$out/catalog_10k_benchmark"
 "$out/catalog_10k_benchmark" source-crash
 "$out/catalog_10k_benchmark" 10020 derivation
+"$out/catalog_10k_benchmark" 10020 member-batches
 "$out/catalog_10k_benchmark" 10020 resume
 "$out/catalog_10k_benchmark" 10020 quarantine
 "$out/catalog_10k_benchmark" 10020 memory 5

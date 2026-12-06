@@ -52,7 +52,8 @@ struct SD : Files {
   uint64_t writes = 0, reads = 0, lookups = 0, bytes = 0, budgets = 0;
   double ms = 0, lastBudget = -30000;
   std::string opened;
-  bool failHead = false, modern = false, derivationTiming = false;
+  bool failHead = false, modern = false, derivationTiming = false, deriving=false;
+  uint64_t deriveHeads=0;
   bool read(const std::string &p, std::string &out) override {
     ++reads;
     ms += 1;
@@ -92,6 +93,7 @@ struct SD : Files {
       lastBudget = ms;
     }
     ++writes;
+    if(deriving&&p=="page-journal/head")++deriveHeads;
     bytes += body.size();
     ms += 20 + 2 + body.size() / 512.0;
     data[p] = body;
@@ -187,10 +189,11 @@ int main(int argc, char **argv) {
 #ifdef BOOKSYNC_PAGE_JOURNAL
   checkProgress=true;
 #endif
+  const bool memberBatches=argc>2&&std::string(argv[2])=="member-batches";
   const bool derivation = argc>2 && std::string(argv[2])=="derivation";
   const bool enforce = argc > 2 && std::string(argv[2]) == "budget";
   const size_t total = argc > 1 ? strtoul(argv[1], nullptr, 10) : 10020;
-  const bool distinct=argc>2&&(std::string(argv[2])=="memory"||std::string(argv[2])=="distinct");
+  const bool distinct=argc>2&&(std::string(argv[2])=="memory"||std::string(argv[2])=="distinct"||memberBatches);
   const bool capped=argc>2&&std::string(argv[2])=="memory";
   SD disk;
   Heap heap;if(distinct)heap.limit=7*1024*1024;if(capped)heap.limit=(argc>3?strtoul(argv[3],nullptr,10):7)*1024*1024;
@@ -213,6 +216,8 @@ int main(int argc, char **argv) {
     bool manifest = path.find("/manifest?") != std::string::npos,
          books = path.find("/books?") != std::string::npos;
     size_t count = (manifest || books) ? total : 0;
+    const bool authorSection=path.find("/sections/authors?")!=std::string::npos,seriesSection=path.find("/sections/series?")!=std::string::npos;
+    if(memberBatches){if(authorSection)count=2725;if(seriesSection)count=1480;if(path.find("/dashboard")!=std::string::npos){out["browseCounts"]["authors"]=2725;out["browseCounts"]["series"]=1480;}}
     if (path.find("readStatus=reading") != std::string::npos ||
         path.find("readStatus=finished") != std::string::npos)
       count = 0;
@@ -224,9 +229,11 @@ int main(int argc, char **argv) {
       const size_t ordered=path.find("order=desc")!=std::string::npos?total-i-1:i;
       const size_t id=derivation?(ordered*7919)%total+1:ordered+1;
       row["id"] = id;
+      if(memberBatches&&(authorSection||seriesSection)){const auto item=path.find("sort=name_desc")!=std::string::npos?count-i:i+1;row["id"]=item;row["title"]=(seriesSection?"Series ":"Author ")+std::to_string(item);row["count"]=(total-item)/(seriesSection?1480:2725)+1;if(seriesSection)row["seriesId"]=item;continue;}
       row["title"] = "Synthetic book " + std::to_string(id);
       row["authors"][0] = distinct?"Synthetic author A "+std::to_string(id):"Synthetic author";
       if(distinct)row["authors"][1]="Synthetic author B "+std::to_string(id);
+      if(memberBatches){const auto author=(id-1)%2725+1,series=(id-1)%1480+1;row["authors"].to<JsonArray>();row["authors"][0]="Author "+std::to_string(author);row["seriesId"]=series;row["seriesName"]="Series "+std::to_string(series);row["seriesIndex"]=(id-1)/1480+1;}
       row["formats"][0] = "epub";
       row["readStatus"] = "unread";
       row["updatedAt"] = 1;
@@ -301,6 +308,7 @@ int main(int argc, char **argv) {
     Catalog catalog(files, &heap);
     catalog.observe = [&](const Stats &stats) {
       if(derivation)disk.derivationTiming=stats.phase==Stats::Index&&shown>=72&&shown<75;
+      if(memberBatches)disk.deriving=stats.phase==Stats::Index&&shown>=72&&shown<75;
       if (stats.rows != lastRows) {
         if(checkProgress)assert(stats.booksSaved==stats.rows);
         ++manifestProgress;
@@ -323,6 +331,7 @@ int main(int argc, char **argv) {
       return 1;
     }
     assert(catalog.stats.booksSaved == total && shown == 100);
+    if(memberBatches){std::printf("deriveMembershipHeads=%llu limit=100\n",(unsigned long long)disk.deriveHeads);if(disk.deriveHeads>100)return 1;}
     JsonDocument reply(&heap);
     assert(catalog.reply("/plugin/catalog/books?sort=title&page=2&size=20",
                          reply));

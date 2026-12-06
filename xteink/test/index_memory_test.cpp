@@ -18,6 +18,8 @@ struct Disk:orbify::bulk::Files{
 };
 int main(){
  using namespace orbify::bulk;Heap heap;Disk disk;
+ {Heap denied;denied.limit=0;Disk empty;PageJournal fresh(empty,&denied);indexMemoryFailed=false;assert(!fresh.write("unpublished","value"));assert(indexMemoryFailed&&empty.data.empty());denied.limit=SIZE_MAX;indexMemoryFailed=false;assert(fresh.write("retry","value"));}
+
  {PageJournal journal(disk,&heap);assert(journal.write("kept","value"));const auto head=disk.data["page-journal/head"];
   heap.limit=heap.live;indexMemoryFailed=false;
   assert(!journal.write("synthetic key longer than inline storage","unpublished"));assert(indexMemoryFailed);assert(disk.data["page-journal/head"]==head);

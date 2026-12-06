@@ -11,6 +11,7 @@
 #include "BulkRefresh.h"
 #include "CatalogCache.h"
 #include <cctype>
+#include <cstddef>
 #include <cstring>
 #include <cstdlib>
 #include <map>
@@ -474,7 +475,20 @@ bool Catalog::metadata() {
 }
 
 bool Catalog::members(const std::string& key,int64_t id) {
-  if(collecting){if(collected.size()>=100&&!flushMembers())return false;auto it=indexEntry(collected,key,IndexAllocator<int64_t>(arena));return it!=collected.end()&&it->second.push_back(id);}
+  if(collecting){
+    // Bound accounted working storage, rather than flushing every 100 keys. Sparse
+    // authors/series otherwise republish common format lists hundreds of times.
+    constexpr size_t limit=128*1024;
+    const size_t entry=sizeof(Memberships::value_type)+8*sizeof(void*)+3*alignof(std::max_align_t)+key.size()+1;
+    auto it=collected.find(std::string_view(key));
+    size_t extra=it==collected.end()?entry+8*sizeof(int64_t):
+        it->second.size()==it->second.capacity()?std::max<size_t>(8,it->second.capacity())*sizeof(int64_t):0;
+    if(collectedBytes&&extra>limit-collectedBytes){if(!flushMembers())return false;it=collected.end();extra=entry+8*sizeof(int64_t);}
+    if(extra>limit-collectedBytes)return memoryFailure();
+    if(it==collected.end())it=indexEntry(collected,key,IndexAllocator<int64_t>(arena));
+    if(it==collected.end()||!it->second.push_back(id))return false;
+    collectedBytes+=extra;return true;
+  }
   Ids values{IndexAllocator<int64_t>(arena)};const auto path=keyPath("members",key);
   if(fs.exists(path)&&!readIds(path,values)){error="SD read error";return false;}
   // Membership append is idempotent across interrupted page replay.
@@ -568,16 +582,16 @@ bool Catalog::flushMembers(){
   }
   if(!batch.commit())return false;collected.erase(collected.begin(),end);
  }
- return true;
+ collectedBytes=0;return true;
 }
 bool Catalog::derive() {
  if(!fs.erase(root()+"named/")||!fs.erase(root()+"reindex/"))return false;
- seriesIndexWork=0;collecting=true;collected.clear();std::string savedPass;fs.read(root()+"derive.pass",savedPass);const auto pass=strtoull(savedPass.c_str(),nullptr,10);memberPass=pass>=uint64_t(INT64_MAX)?1:int64_t(pass+1);if(!fs.write(root()+"derive.pass",std::to_string(memberPass)))return false;stats.phase=Stats::Index;stats.stepDone=0;stats.stepTotal=ids.size();tick(72);
+ seriesIndexWork=0;collecting=true;collected.clear();collectedBytes=0;std::string savedPass;fs.read(root()+"derive.pass",savedPass);const auto pass=strtoull(savedPass.c_str(),nullptr,10);memberPass=pass>=uint64_t(INT64_MAX)?1:int64_t(pass+1);if(!fs.write(root()+"derive.pass",std::to_string(memberPass)))return false;stats.phase=Stats::Index;stats.stepDone=0;stats.stepTotal=ids.size();tick(72);
   // ID order scatters reads through server-ordered journal pages. Membership
   // arrays are sorted on publication, so visit records in physical order.
   struct Work {uint64_t position;int64_t id;};
   IndexVector<Work> order{IndexAllocator<Work>(arena)};
-  if(ids.size()>SIZE_MAX/(2*sizeof(Work))||!fs.room(ids.size()*2*sizeof(Work)))return memoryFailure();
+  if(ids.size()>(SIZE_MAX-128*1024)/(2*sizeof(Work))||!fs.room(ids.size()*2*sizeof(Work)+128*1024))return memoryFailure();
   if(!order.reserve(ids.size()))return false;
   for(int64_t id:ids){if(cancelled())return false;if(!order.push_back({fs.readOrder(record(id)),id}))return false;}
   std::qsort(order.data(),order.size(),sizeof(Work),[](const void* lhs,const void* rhs){
@@ -587,7 +601,7 @@ bool Catalog::derive() {
   // Rebuild only deterministic local memberships. Scoped server sets stay intact.
   for(const auto& work:order) {
     const auto id=work.id;
-    if(stats.stepDone&&stats.stepDone%100==0&&!flushMembers())return false;
+    if(stats.stepDone&&stats.stepDone%1000==0&&!flushMembers())return false;
     if(cancelled())return false;
     JsonDocument row(arena);if(!book(id,row))return false;
     for(JsonVariantConst a:row["authors"].as<JsonArrayConst>())if(!members("author:"+text(a),id))return false;
@@ -738,6 +752,7 @@ bool Catalog::refresh(const std::string& owner,const Fetch& transport,const std:
   indexMemoryFailed=false;
   struct MemoryResult {std::string& error;~MemoryResult(){if(indexMemoryFailed)error="memory";}} memoryResult{error};
   if(fs.quarantined()&&(!fresh||!fs.repairQuarantine())){error="quarantined";return false;}
+  collecting=false;collected.clear();collectedBytes=0;
   manifestIndex.clear();previousIndex.clear();manifestCachePath.clear();manifestReadCache=IndexVector<uint8_t>(IndexAllocator<uint8_t>(arena));indexedGeneration.clear();previousIndexedGeneration.clear();
   fetch=transport;cancelled=[cancel]{return indexMemoryFailed||cancel();};progress=notify;identity=owner;manualRun=manual;stats={};error.clear();shown=0;
   std::string stageOwner;fs.read("bulk/active",previous);fs.read("bulk/stage-owner",stageOwner);
