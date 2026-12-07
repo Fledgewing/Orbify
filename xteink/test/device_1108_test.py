@@ -125,6 +125,35 @@ with tempfile.TemporaryDirectory() as d:
  p=Path(d);(p/'cache.cpp').write_text(cache_source)
  subprocess.run(['c++','-std=c++17',str(p/'cache.cpp'),'-o',str(p/'cache')],check=True)
  cache_ok=subprocess.run([str(p/'cache')]).returncode==0
-assert display_ok and banner_ok and cache_ok, 'device 1108 regression'
+# Use the real navigation argument and title formatter: a root badge is not a
+# second total, and must disappear when only an unknown continuation is available.
+plain_title=re.search(r'std::string titleWithoutBadge\(const Entry& entry\) \{.*?\n\}',browser,re.S).group(0)
+open_titles=re.findall(r'loadFacetEntries\(std::string\(entry.sectionId\(\)\), (.+?), 1',browser)
+assert len(open_titles)==2
+heading=re.search(r'return facetTitle \+ (.*?);',browser).group(1)
+header_source="""#include <string>
+#include <string_view>
+#include <initializer_list>
+#include <cstdio>
+struct Entry {int badgeAt=7; std::string value="Authors (12)";
+ std::string_view title()const{return value;}};
+"""+plain_title+"""
+std::string facetTitle;int facetTotal;bool hasMorePages(){return true;}
+std::string header(){return facetTitle + """+heading+""";}
+int main(){Entry entry;
+ for(const auto& title:std::initializer_list<std::string>{"""+','.join(open_titles)+"""}){
+  facetTitle=title;facetTotal=500;
+  if(header()!="Authors (500)"){puts("Root badge became a second list total");return 1;}
+  facetTotal=-1;
+  if(header()!="Authors · …"){puts("Unknown list retained a misleading root count");return 2;}
+ }
+ return 0;
+}
+"""
+with tempfile.TemporaryDirectory() as d:
+ p=Path(d);(p/'heading.cpp').write_text(header_source)
+ subprocess.run(['c++','-std=c++17',str(p/'heading.cpp'),'-o',str(p/'heading')],check=True)
+ header_ok=subprocess.run([str(p/'heading')]).returncode==0
+assert display_ok and banner_ok and cache_ok and header_ok, 'device 1108 regression'
 
 print('PASS device 1108 production clock, scrollbar and Home notice paths')

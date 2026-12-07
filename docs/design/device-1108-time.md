@@ -63,3 +63,7 @@ Success announcements last only their first Home view, capped at fifteen seconds
 Home uses the compact “Full refresh done” confirmation during its first-view
 window so it does not collide with the header clock. The detail screen keeps
 the full completion timestamp, using the same configured UTC conversion.
+
+Facet-list navigation removes the root row’s decorative count before adding
+the listing’s own total. Both cached and network opens use the same plain-title
+helper, so an old root badge cannot duplicate or contradict the page count.

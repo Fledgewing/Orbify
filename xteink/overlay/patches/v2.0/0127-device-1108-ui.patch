@@ -195,6 +195,19 @@
    return title;
  }
  
+@@ -1979,10 +1983,10 @@
+                       titleWithoutBadge(entry), /*fromFacet=*/false);
+       break;
+     case EntryType::FACET_SECTION:
+-      if (!loadFacetEntries(std::string(entry.sectionId()), std::string(entry.title()), 1, PageLoad::Open,
++      if (!loadFacetEntries(std::string(entry.sectionId()), titleWithoutBadge(entry), 1, PageLoad::Open,
+                             /*allowNetwork=*/false)) {
+         showLoadingBeforeFetch();
+-        loadFacetEntries(std::string(entry.sectionId()), std::string(entry.title()), 1);
++        loadFacetEntries(std::string(entry.sectionId()), titleWithoutBadge(entry), 1);
+       }
+       break;
+     case EntryType::LOCAL_SECTION:
 @@ -2515,11 +2519,9 @@
                     : std::max(windowStart, scrollListBy(topIndex, 0, visibleRows, loadedEnd()));
    }
