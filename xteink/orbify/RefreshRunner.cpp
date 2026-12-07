@@ -1,6 +1,7 @@
 #include <CrossInkTailnetCuts.h>
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "RefreshRunner.h"
+#include "core/SuccessNotice.h"
 #include "RefreshAdmission.h"
 #include "HomeRefresh.h"
 #include "RefreshNetwork.h"
@@ -62,6 +63,7 @@ std::atomic<unsigned long> retryAt{0}, requestCount{0}, admissionWaitAt{0};
 std::atomic<TaskHandle_t> workerTask{nullptr};
 std::mutex stateMutex;
 Snapshot state;
+orbify::refresh::SuccessNotice successNotice;
 constexpr uint32_t STORAGE_STEP_TIMEOUT_MS = 30000;
 std::mutex storageStepMutex;
 const char* storageStep = nullptr;
@@ -366,7 +368,7 @@ void runTask() {
       write(RESULT,"Done");Storage.remove(REQUEST);terminalThisBoot.store(true);
       LOG_INF("ORB","Full refresh: Done");LOG_INF("ORB","Mirror: saved for offline");
       const auto doneText=OrbifyRefreshTime::done(now);
-      std::lock_guard<std::mutex> lock(stateMutex);state.active=true;state.finished=true;state.percent=100;state.complete=true;state.completedAt=now>1700000000?uint32_t(now):0;state.result=doneText;
+      std::lock_guard<std::mutex> lock(stateMutex);state.active=true;state.finished=true;state.percent=100;state.complete=true;successNotice.completed();state.completedAt=now>1700000000?uint32_t(now):0;state.result=doneText;
       } else {terminalThisBoot.store(true);}
     } else {
       const auto terminal=OrbifyCache::storageStop();
@@ -552,6 +554,17 @@ bool requestIncremental() {
   }
   userAuthorized.store(true);incrementalRequested.store(true);terminalThisBoot.store(false);retryAt.store(0);sleeping.store(false);
   return true;
+}
+void homeViewClosed() {
+  std::lock_guard<std::mutex> lock(stateMutex);
+  successNotice.leave();
+}
+std::string homeStatusLine() {
+  {
+    std::lock_guard<std::mutex> lock(stateMutex);
+    if(state.complete && !successNotice.visible(millis()))return {};
+  }
+  return statusLine();
 }
 std::string statusLine() {
   const auto s = snapshot();

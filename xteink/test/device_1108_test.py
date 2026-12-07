@@ -1,0 +1,93 @@
+#!/usr/bin/env python3
+"""Execute the production count selection and HAL display paths with divergent clocks."""
+from pathlib import Path
+import re, subprocess, sys, tempfile
+up=Path(sys.argv[1]); core=Path(__file__).resolve().parents[1]/'orbify/core'
+browser=(up/'src/activities/browser/bookorbit/BookOrbitCatalogBrowserActivity.cpp').read_text()
+clock=(up/'lib/hal/HalClock.cpp').read_text()
+runner=(Path(__file__).resolve().parents[1]/'orbify/RefreshRunner.cpp').read_text()
+ui=(up/'src/components/themes/bookorbit/BookOrbitHomeUi.cpp').read_text()
+# Count selection is the real expression passed to the indicator, not a mirrored formula.
+expr=re.search(r'const int scrollTotal = (.*?);',browser,re.S).group(1)
+method=clock[clock.index('bool HalClock::formatCurrentTime('):clock.index('bool HalClock::formatCurrentDate(')]
+source='''#include <algorithm>
+#include <cstdint>
+#include <cstdio>
+#include <ctime>
+#include <cstdlib>
+#include <cstring>
+#include "ListExtent.h"
+#include "RefreshTime.h"
+time_t fakeTime = 1796540040; // 2026-12-06 06:54 UTC / Dec 5 22:54 PST
+#define time(...) fakeTime
+bool systemClockIsSet(){return true;}
+struct HalClock {bool _available=true;bool formatTime(char* b,size_t n,uint8_t,bool)const{snprintf(b,n,"17:54");return true;}
+bool formatCurrentTime(char*,size_t,uint8_t,bool)const;};
+'''+method+'''
+enum class NavLevel {Books,FacetList};
+int main(){
+ int failed=0; char text[16]; HalClock h;h.formatCurrentTime(text,sizeof(text),16,false);
+ if(strcmp(text,"22:54")){fprintf(stderr,"Home must use synchronized UTC, not stale RTC: %s\\n",text);++failed;}
+ struct Row {time_t utc;uint8_t offset;const char* label;};
+ for(const auto& row : {Row{1772963940,16,"01:59"},Row{1772964000,20,"03:00"},
+                       Row{1793523540,20,"01:59"},Row{1793523600,16,"01:00"},
+                       Row{1782888840,20,"23:54"}}) {
+   fakeTime=row.utc;h.formatCurrentTime(text,sizeof(text),row.offset,false);
+   if(strcmp(text,row.label))++failed;
+   if(orbify::refresh::timeLabel(row.utc,row.utc,row.offset,true).text!=row.label)++failed;
+ }
+ int end=20,listTotal=1000,facetTotal=500,visibleRows=8;
+ auto loadedEnd=[&]{return end;};bool more=true;auto hasMorePages=[&]{return more;};
+ for(auto navLevel:{NavLevel::Books,NavLevel::FacetList}) {
+ const int scrollTotal = '''+expr+''';
+ if(scrollTotal!=(navLevel==NavLevel::Books?1000:500)){fprintf(stderr,"Scrollbar lost known total\\n");++failed;}
+ }
+ facetTotal=-1;auto navLevel=NavLevel::FacetList;
+ const int scrollTotal = '''+expr+''';
+ if(scrollTotal<=end){fprintf(stderr,"Unknown list falsely ends\\n");++failed;} // unknown continuation must never put thumb at end
+ return failed?1:0;
+}
+'''
+# The pre-fix expression has no helper include; omit it so failures exercise old behavior.
+if not (core/'ListExtent.h').exists():source=source.replace('#include "ListExtent.h"','')
+with tempfile.TemporaryDirectory() as d:
+ p=Path(d);(p/'test.cpp').write_text(source)
+ subprocess.run(['c++','-std=c++17','-I'+str(core),str(p/'test.cpp'),'-o',str(p/'test')],check=True)
+ display_ok=subprocess.run([str(p/'test')]).returncode==0
+# Run the Home banner's production selector with a completed result, then leave/reenter.
+new='OrbifyMirror::homeStatusLine()' in ui
+if new:
+    start=runner.index('void homeViewClosed() {')
+    end=runner.index('std::string statusLine() {',start)
+    methods=runner[start:end]
+else:
+    methods='void homeViewClosed() {}\nstd::string homeStatusLine(){return statusLine();}\n'
+banner='''#include <mutex>
+#include <string>
+#include <cstdint>
+#include <cstdio>
+#include "SuccessNotice.h"
+std::mutex stateMutex;
+struct {bool complete=true;} state;
+orbify::refresh::SuccessNotice successNotice;
+uint32_t tick=0;
+uint32_t millis(){return tick;}
+std::string statusLine(){return "Full refresh done";}
+'''+methods+'''
+int main(){
+ if(!homeStatusLine().empty()){puts("Old success reannounced on boot");return 1;}
+ successNotice.completed();
+ if(homeStatusLine().empty())return 2;
+ homeViewClosed();
+ if(!homeStatusLine().empty()){puts("Success reappeared on next Home");return 3;}
+ successNotice.completed();if(homeStatusLine().empty())return 4;
+ tick=15000;if(!homeStatusLine().empty()){puts("Success never expired");return 5;}
+ return 0;
+}
+'''
+with tempfile.TemporaryDirectory() as d:
+ p=Path(d);(p/'banner.cpp').write_text(banner)
+ subprocess.run(['c++','-std=c++17','-I'+str(core),str(p/'banner.cpp'),'-o',str(p/'banner')],check=True)
+ banner_ok=subprocess.run([str(p/'banner')]).returncode==0
+assert display_ok and banner_ok, 'device 1108 regression' 
+print('PASS device 1108 production clock, scrollbar and Home notice paths')
