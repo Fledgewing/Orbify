@@ -13,7 +13,7 @@ The source reference throughout is BookOrbit
 interface; its optional mutations use only the disposable kit's admin API.
 The helper refuses arbitrary origins and requires the owned Docker project.
 Only response field names, counts, host durations and boolean comparisons are
-written to its report. The recorded [observations](../../shared/fixtures/e2e/delta-api-observations.json)
+written to its report. The recorded [observations](../../xteink/test/delta-api-observations.json)
 include passing assertions for the measured clock and membership behavior.
 These are API measurements, not emulator guest timings.
 
