@@ -130,7 +130,7 @@ with tempfile.TemporaryDirectory() as d:
 plain_title=re.search(r'std::string titleWithoutBadge\(const Entry& entry\) \{.*?\n\}',browser,re.S).group(0)
 open_titles=re.findall(r'loadFacetEntries\(std::string\(entry.sectionId\(\)\), (.+?), 1',browser)
 assert len(open_titles)==2
-heading=re.search(r'return facetTitle \+ (.*?);',browser).group(1)
+heading=re.search(r'return facetTitle[^;]*;',browser).group(0)
 header_source="""#include <string>
 #include <string_view>
 #include <initializer_list>
@@ -139,7 +139,7 @@ struct Entry {int badgeAt=7; std::string value="Authors (12)";
  std::string_view title()const{return value;}};
 """+plain_title+"""
 std::string facetTitle;int facetTotal;bool hasMorePages(){return true;}
-std::string header(){return facetTitle + """+heading+""";}
+std::string header(){"""+heading+"""}
 int main(){Entry entry;
  for(const auto& title:std::initializer_list<std::string>{"""+','.join(open_titles)+"""}){
   facetTitle=title;facetTotal=500;
