@@ -133,8 +133,8 @@ bool runView(const orbify::mirror::Step& step, int pageNumber) {
 namespace OrbifyMirror {
 
 void refreshChanged(bool (*cancelled)()) {
-  if (requestIncremental()) return;
-  if (requested() || WiFi.status() != WL_CONNECTED || (cancelled && cancelled()) ||
+  if (!normalRefreshProblem().empty()) return;
+  if (busy() || WiFi.status() != WL_CONNECTED || (cancelled && cancelled()) ||
       !OrbifyHeap::roomForRequest("Catalog incremental"))
     return;
   // The pinned catalog has no delta endpoint. One bounded head page, never a
@@ -151,6 +151,12 @@ void refreshChanged(bool (*cancelled)()) {
       BookOrbitCatalogClient::fetchBookDetail(id, detail);
     }
   }
+}
+
+std::string normalRefreshProblem() {
+  if (recoveryPending()) return "Your saved library needs repair. Run Full refresh to rebuild it?";
+  if (!saved()) return "Your library has not been synced yet. Run Full refresh to save it?";
+  return {};
 }
 
 bool saved() { return loadState().saved; }
@@ -171,7 +177,10 @@ bool takeStartIntent() {
 void request() {
   writeText("/.crosspoint/orbify/mirror.view", "1\n");
   userRunThisBoot = true;
-  if (busy() || requested() || (!recoveryPending() && saved())) return;
+  if (busy() || requested()) {
+    writeText("/.crosspoint/orbify/mirror.start", "1\n");
+    return;
+  }
   freshRequest();
   writeText("/.crosspoint/orbify/mirror.start", "1\n");
   writeText(REQUEST_PATH, "1\n");
@@ -230,7 +239,6 @@ void Walk::end() {
 
 void Walk::step() {
   if (!viewOnly || !started || connectionFailed || plan.next() == nullptr) return;
-  if (recoveryPending()) requestIncremental();
   OrbifyCache::ScopedMode full(orbify::cache::Mode::Full);
   const bool ok = runView(*plan.next(), viewPage);
   plan.advance(!ok);
