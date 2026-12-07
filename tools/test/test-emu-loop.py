@@ -127,6 +127,22 @@ class RunnerTests(unittest.TestCase):
         with patch.object(loop, 'BASE', self.root), loop.identity_lock(first):
             with self.assertRaisesRegex(loop.LoopFailure, 'identity is already in use'):
                 with loop.identity_lock(second): pass
+        # The same cryptographic keys in blob-v2 chunks/index must share a lock
+        # with legacy single-entry blobs, regardless of storage representation.
+        import struct
+        offset, size = n.partition(data)
+        store = n.NVS(data[offset:offset+size])
+        for key in ('machine_pri', 'wg_private'):
+            value = store.blob('microlink', key)
+            store.erase('microlink', key)
+            ns = store.namespaces['microlink']
+            store.append(n.entry(ns, 0x42, key, struct.pack('<HH',32,0xffff)+n.crc(value),2,128)+value)
+            store.append(n.entry(ns, 0x48, key, struct.pack('<IBB',32,1,128)))
+        rewritten=bytearray(data); rewritten[offset:offset+size]=store.data
+        (b/'x4pro/flash.bin').write_bytes(rewritten)
+        with patch.object(loop, 'BASE', self.root), loop.identity_lock(first):
+            with self.assertRaisesRegex(loop.LoopFailure, 'identity is already in use'):
+                with loop.identity_lock(second): pass
         for state, reader in ((a,'clone-a'), (b,'clone-b')):
             (state/'x4pro/flash.bin').write_bytes(n.provision(data,'tskey-auth-synthetic','synthetic',reader))
         with patch.object(loop, 'BASE', self.root), loop.identity_lock(first), loop.identity_lock(second):

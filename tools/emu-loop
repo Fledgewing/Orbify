@@ -1427,18 +1427,21 @@ def identity_lock(args):
                 nvs = nvs_module()
                 try:
                     offset, size = nvs.partition(data)
-                    values = nvs.NVS(data[offset:offset+size]).values()
+                    store = nvs.NVS(data[offset:offset+size])
+                    values = store.values()
+                    keys = [store.blob('microlink', key) for key in ('machine_pri', 'wg_private')]
+                    if any(key is not None and len(key) != 32 for key in keys):
+                        raise ValueError('invalid key size')
                 except ValueError:
                     raise LoopFailure('cannot determine emulator identity from NVS') from None
                 # Lock both credentials and reader override. A clone's reader
                 # stays stable while its first boot generates new node keys.
-                keys = [(k, v) for k, v in values.items()
-                        if k[0] == 'microlink' and k[1] in ('machine_pri', 'wg_private')]
+                keys = [key for key in keys if key is not None]
                 readers = [v for k, v in values.items() if k[:2] == ('tailnet', 'reader_id')]
                 if keys or readers:
                     identities = []
                 if keys:
-                    identities.append(b'keys:' + b''.join(v for _, v in sorted(keys)))
+                    identities.append(b'keys:' + b''.join(keys))
                 if readers:
                     identities.append(b'reader:' + readers[-1])
         locks = BASE / 'emu/private/identity-locks'

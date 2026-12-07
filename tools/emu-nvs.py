@@ -83,6 +83,24 @@ class NVS:
                 out[(names.get(ns, ''), key, kind, chunk)] = value
         return out
 
+    def blob(self, namespace, key):
+        ns = self.namespaces.get(namespace)
+        records = [r for r in self.records if r[3] == ns and r[5] == key and r[4] in (0x41, 0x48)]
+        if not records:
+            return None
+        record = records[-1]
+        if record[4] == 0x41:
+            return record[7]
+        length, count, start = struct.unpack_from('<IBB', record[7])
+        values = self.values()
+        chunks = [values.get((namespace, key, 0x42, start+i)) for i in range(count)]
+        if not count or any(chunk is None for chunk in chunks):
+            raise ValueError('incomplete NVS blob')
+        value = b''.join(chunks)
+        if len(value) != length:
+            raise ValueError('invalid NVS blob size')
+        return value
+
     def erase(self, namespace, key):
         ns = self.namespaces.get(namespace)
         for page, slot, span, n, _, k, _, _ in self.records:
