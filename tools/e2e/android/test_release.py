@@ -20,6 +20,27 @@ class ReleaseTest(unittest.TestCase):
         source=inspect.getsource(setup)
         self.assertIn('if not release:\n        device.shell("am","start","-n","org.koreader.launcher/.MainActivity")',source)
 
+    def test_setup_publishes_status_before_staging_plugin(self):
+        import inspect
+        source=inspect.getsource(setup)
+        directory=source.index('device.shell("mkdir","-p","/sdcard/koreader/plugins","/sdcard/koreader/settings")')
+        launch=source.index('PACKAGE+"/.LauncherActivity"')
+        ready=source.index('device.wait_companion_file(30)')
+        stage=source.index('device.push(work/"orbit.koplugin"')
+        self.assertLess(directory,launch);self.assertLess(launch,ready);self.assertLess(ready,stage)
+
+    def test_first_status_publication_waits_without_loading_plugin(self):
+        device=object.__new__(Emulator)
+        missing=subprocess.CalledProcessError(1,'test status file')
+        device.shell=Mock(side_effect=[missing,''])
+        with patch('run.time.monotonic',side_effect=[100,101]),patch('run.time.sleep'):
+            device.wait_companion_file(30)
+        self.assertEqual(2,device.shell.call_count)
+        device.shell.assert_called_with('test','-s','/sdcard/koreader/settings/orbit-companion.json')
+        device.shell=Mock(side_effect=missing)
+        with patch('run.time.monotonic',side_effect=[100,131]),self.assertRaises(TimeoutError):
+            device.wait_companion_file(30)
+
     def test_driver_probe_uses_callers_remaining_deadline(self):
         device=object.__new__(Emulator)
         device.command=Mock(side_effect=[RuntimeError('plugin not loaded'),'ready'])

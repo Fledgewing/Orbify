@@ -60,6 +60,17 @@ class Emulator:
                 if not str(error).endswith('plugin not loaded'):raise
                 time.sleep(.2)
 
+    def wait_companion_file(self,timeout=30):
+        deadline=time.monotonic()+timeout
+        while True:
+            try:
+                self.shell('test','-s','/sdcard/koreader/settings/orbit-companion.json')
+                return
+            except subprocess.CalledProcessError:
+                if time.monotonic()>=deadline:
+                    raise TimeoutError('companion first status file was not published')
+                time.sleep(.2)
+
     def wait_companion(self,timeout=20):
         deadline=time.monotonic()+timeout
         while self.command('return Companion.workerProblem()==nil and "ready" or "pending"')!="ready":
@@ -114,8 +125,13 @@ def setup(device, apk, koreader, apksigner, *, release=False):
     device.shell("appops","set","org.koreader.launcher","MANAGE_EXTERNAL_STORAGE","allow")
     for permission in ("READ_EXTERNAL_STORAGE","WRITE_EXTERNAL_STORAGE"):
         device.shell("pm","grant",PACKAGE,"android.permission."+permission)
+    # StatusFile writes only inside an existing KOReader installation. Publish
+    # before the plugin can memoize a missing version for its 30-second cache.
+    device.shell("mkdir","-p","/sdcard/koreader/plugins","/sdcard/koreader/settings")
+    device.shell("rm","-f","/sdcard/koreader/settings/orbit-companion.json")
     # A fresh APK has not run its first-launch initialization/status publication yet.
     device.shell("am","start","-W","-n",PACKAGE+"/.LauncherActivity")
+    device.wait_companion_file(30)
     device.shell("am","force-stop","org.koreader.launcher")
     with tempfile.TemporaryDirectory() as directory:
         work=Path(directory)
