@@ -18,6 +18,12 @@ def run(program, mode, script='7500:QUIT', delay=1000, boot=True, bulk=False, vi
         card = SdCard(Path(directory), 'http://' + socket.gethostbyname('localhost') + ':9',
                       {'username': secrets.token_hex(16), 'password': secrets.token_hex(16)})
         if not boot:card.theme(UI_THEME_BOOKORBIT)
+        if boot and not bulk:
+            # This exercises an ordinary refresh of an already-synced legacy
+            # mirror, not the first-sync Full-refresh offer.
+            folder = card.crosspoint / 'orbify'
+            folder.mkdir()
+            (folder / 'mirror.state').write_text('1700000000\tfixture\n')
         if not boot or bulk:
             folder = card.crosspoint / 'orbify'
             folder.mkdir()
