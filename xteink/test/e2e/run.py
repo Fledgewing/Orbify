@@ -340,7 +340,7 @@ def full_refresh_device_heap_budget(ctx: Context, tmp: Path) -> None:
 
 @scenario("x3")
 def full_refresh_c3_foreground_pause(ctx: Context, tmp: Path) -> None:
-    """Back releases C3's parked network for foreground use; reopening resumes the request."""
+    """Back releases C3; a status-only reopen stays idle until explicit Start over."""
     card=ctx.card(tmp);card.theme(UI_THEME_BOOKORBIT)
     folder=card.crosspoint / "orbify";folder.mkdir(exist_ok=True)
     (folder / "mirror.request").write_text("1\n")
@@ -360,8 +360,15 @@ def full_refresh_c3_foreground_pause(ctx: Context, tmp: Path) -> None:
     assert "Full refresh worker:" not in reading.output and not ctx.requests()
     assert (folder / "mirror.request").exists()
     (folder / "mirror.view").write_text("1\n")
+    reopened=ctx.sim.run(card,"foreground-status",boot_target=NetworkBootTarget.HOME_REFRESH,
+        script="6000:QUIT",timeout_s=12,env={"ORBIFY_SIM_C3_PARKED":"1"})
+    after(reopened.output,"Paused: refresh interrupted")
+    assert "Full refresh worker:" not in reopened.output and not ctx.requests(), "status-only reopen started work"
+    assert (folder / "mirror.request").exists()
+    (folder / "mirror.view").write_text("1\n")
     resumed=ctx.sim.run(card,"foreground-resume",boot_target=NetworkBootTarget.HOME_REFRESH,
-        script="180000:QUIT",timeout_s=195,env={"ORBIFY_SIM_QUIT_BULK_DONE":"1","ORBIFY_SIM_C3_PARKED":"1"})
+        script="3000:RIGHT:100;3500:CONFIRM:100;180000:QUIT",timeout_s=195,
+        env={"ORBIFY_SIM_QUIT_BULK_DONE":"1","ORBIFY_SIM_C3_PARKED":"1"})
     after(resumed.output,"Full refresh: Done")
     assert not (folder / "mirror.request").exists()
 
@@ -2022,7 +2029,9 @@ def orbismart_override_offline(ctx: Context, tmp: Path) -> None:
     after(run.output, "orbismart: override sent")
     puts = [e for e in ctx.requests("/syncs/progress") if e["method"] == "PUT"]
     assert puts and puts[0]["status"] == 200
-    sent = json.loads(re.search(r"Request body: (.*)", run.output).group(1))
+    # Request bodies include private metadata and must not be diagnostic output.
+    assert "Request body:" not in run.output
+    sent = kit.Device().call("GET", f"/syncs/progress/{ctx.book('Standalone 03')['hash']}")
     assert "DocFragment[2]" in sent["progress"], "override lost its offline chosen place"
     assert run.output.index("orbismart: override sent") < run.output.index("orbismart: rule")
 
