@@ -105,7 +105,7 @@ Subject: [PATCH] BookSync: keep short refresh separate from Full refresh
 
  #include <Arduino.h>
  #include <GfxRenderer.h>
-@@ -54,12 +55,10 @@
+@@ -54,13 +55,11 @@
    // This boot's onEnter() can run inside setup(): the scan waits for the first loop().
  #if CROSSINK_TAILNET_ORBIFY_MIRROR
    const bool showStatus = OrbifyMirror::takeStatusView();
@@ -115,13 +115,15 @@ Subject: [PATCH] BookSync: keep short refresh separate from Full refresh
 -  userFullRefresh = statusOnly || OrbifyMirror::requested() || OrbifyMirror::busy() || showStatus;
 -  if(userFullRefresh)OrbifyMirror::statusViewOpened();
 -  const bool userStart=!statusOnly && OrbifyMirror::takeStartIntent();
+-  if(!statusOnly && (!showStatus || userStart) && OrbifyMirror::requested())OrbifyMirror::resumeRequested();
 +  const bool userStart = OrbifyMirror::takeStartIntent();
 +  userFullRefresh = !normalOnly && (statusOnly || OrbifyMirror::requested() || OrbifyMirror::busy() || showStatus || userStart);
 +  if (userFullRefresh) OrbifyMirror::statusViewOpened();
 +  offerFullRefresh = !userFullRefresh && !OrbifyMirror::normalRefreshProblem().empty();
-   if(!statusOnly && (!showStatus || userStart) && OrbifyMirror::requested())OrbifyMirror::resumeRequested();
++  if(userFullRefresh && !statusOnly && (!showStatus || userStart) && OrbifyMirror::requested())OrbifyMirror::resumeRequested();
    if (userFullRefresh && !statusOnly && !showStatus && !OrbifyMirror::snapshot().active) mirrorPopupUntil = millis() + orbify::mirror::START_POPUP_MS;
  #endif
+   scanPending = true;
 @@ -161,14 +160,6 @@
  }
  void BookOrbitHomeRefreshActivity::runRefresh() {

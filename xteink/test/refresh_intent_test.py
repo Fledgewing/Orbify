@@ -53,7 +53,7 @@ namespace orbify::mirror {constexpr int START_POPUP_MS=1200;}
 unsigned long millis(){return 0;}
 const char* tr(int){return "refresh";}
 void setSilentRestartMessage(const char*){}
-int requests=0,restarts=0,quickPayload=0,statuses=0,offers=0,normalRuns=0;
+int requests=0,restarts=0,quickPayload=0,statuses=0,offers=0,normalRuns=0,resumes=0;
 struct ActivityResult {bool isCancelled=false;};
 struct ConfirmationActivity {
  template<class... A> ConfirmationActivity(A&&...){++offers;}
@@ -87,7 +87,7 @@ namespace OrbifyMirror {
  bool takeStatusView(){return std::exchange(viewFlag,false);}
  bool takeStartIntent(){return std::exchange(startFlag,false);}
  void request(){++requests;pending=true;viewFlag=true;startFlag=true;}
- void statusViewOpened(){}void resumeRequested(){}
+ void statusViewOpened(){}void resumeRequested(){++resumes;}
  bool requestIncremental(){if(repair){++requests;pending=true;}return true;}
  std::string normalRefreshProblem();
 }
@@ -139,7 +139,7 @@ struct BookOrbitCatalogBrowserActivity {
 ''' + view_prefix + r'''
  ++normalRuns;
 }
-void reset(){requests=restarts=statuses=offers=normalRuns=quickPayload=0;
+void reset(){requests=restarts=statuses=offers=normalRuns=quickPayload=resumes=0;
  using namespace OrbifyMirror;hasSaved=true;repair=pending=running=viewFlag=startFlag=false;}
 int main(int argc,char** argv){
  const int selected=argc>1?std::atoi(argv[1]):-1;
@@ -153,7 +153,7 @@ int main(int argc,char** argv){
   // Reboot must honor that intent despite an old retained request/status/start marker.
   if(!full){OrbifyMirror::pending=true;OrbifyMirror::viewFlag=true;OrbifyMirror::startFlag=true;}
   BookOrbitHomeRefreshActivity boot;boot.normalOnly=quickPayload==BOOKORBIT_HOME_REFRESH_PAYLOAD_QUICK;
-  boot.onEnter();assert(boot.userFullRefresh==full);
+  boot.onEnter();assert(boot.userFullRefresh==full);assert(full?resumes==1:resumes==0);
   // Library: real touch callback or focused Confirm branches.
   reset();BookOrbitCatalogBrowserActivity c;
   if(touch){c.control({HEADER_CONTROL_REFRESH,full});c.refreshView(c.refreshTapped==2);}
