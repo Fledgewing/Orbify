@@ -116,7 +116,7 @@ Subject: [PATCH] BookSync: keep short refresh separate from Full refresh
 -  if(userFullRefresh)OrbifyMirror::statusViewOpened();
 -  const bool userStart=!statusOnly && OrbifyMirror::takeStartIntent();
 +  const bool userStart = OrbifyMirror::takeStartIntent();
-+  userFullRefresh = !normalOnly && (statusOnly || showStatus || userStart);
++  userFullRefresh = !normalOnly && (statusOnly || OrbifyMirror::requested() || OrbifyMirror::busy() || showStatus || userStart);
 +  if (userFullRefresh) OrbifyMirror::statusViewOpened();
 +  offerFullRefresh = !userFullRefresh && !OrbifyMirror::normalRefreshProblem().empty();
    if(!statusOnly && (!showStatus || userStart) && OrbifyMirror::requested())OrbifyMirror::resumeRequested();
