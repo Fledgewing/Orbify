@@ -15,6 +15,11 @@ else
   trap 'rm -rf "$out"' EXIT
 fi
 
+# Provisioning uses actual shim code with a synthetic NVS store; no secret output.
+"${CXX:-c++}" -std=c++17 -Wall -Wextra -I"$here/provision_stubs" "$here/provision_test.cpp" -o "$out/provision_test"
+python3 "$here/provision_wiring_test.py"
+"$out/provision_test"
+
 # Compile the real credential decoder; use synthetic hardware/base64 shims only.
 "${CXX:-c++}" -std=c++17 -Wall -Wextra -O1 \
   -I"$here/credentials/stubs" -I"$up/lib/Serialization" \
