@@ -1,5 +1,7 @@
 # Roadmap
 
+- Parallel signed-in X4 Pro emulator clones with independent auth-key tailnet identities (X4 Pro/X4/X3 provisioning; Android unchanged, emulator tooling only; building, implementation requested).
+
 - Agents exercise persistent firmware boot, app-only upgrade and Full refresh in eink-qemu before devices (X4 Pro, X3; X4 model fidelity deferred; Android uses existing emulator; building, maintainer-requested developer tooling).
 
 - Make the 0.11 10k-book firmware Full refresh show step progress, batch catalog writes and recover idle connections/transient memory pressure (X4 Pro/X4; shared transport on X3; Android unchanged; building, device-test repair requested 2026-12-04).

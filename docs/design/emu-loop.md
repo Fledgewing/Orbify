@@ -775,3 +775,62 @@ matching, patch idempotence/tampering and refusal to stress a real-server state.
 Twenty focused runner checks and four focused local watchdog checks pass.
 No new dependencies or Homebrew changes were needed. No firmware code changed.
 X3 Wi-Fi/software-reset stress is not covered by this X4 Pro scenario.
+
+
+## Independent signed-in clones
+
+`tools/emu-loop clone 1` creates `~/booksync-review/emu-runs/clone-1/x4pro/`
+from the immutable `emu/snapshots/x4pro/signed-in/{flash.bin,sd.img}` pair.
+The X4 Pro snapshot is the only supplied signed-in baseline; the provisioning
+firmware code also builds for X4 Classic and X3. Android is unchanged because
+this is emulator test tooling, not an account setting or sign-in UI.
+
+Create a Tailscale auth key in the admin console: **Reusable**, **Ephemeral**,
+**Pre-approved**, **no tag**. Save only the key in
+`~/booksync-review/emu/private/ts-authkey`, owned by your account and mode 0600.
+Use a private editor; do not put the key in a shell command, argument or history.
+The runner opens it without following symlinks and checks the opened file's
+owner, exact permissions and regular-file type before reading it. Missing or
+unsafe files fail before any state is copied. The credential travels only in
+memory into the intended copied flash, never a sidecar or subprocess argument.
+
+The NVS v2 editor preserves positions and unrelated bytes. It scrubs only
+`microlink/{machine_pri,machine_pub,wg_private,wg_public}`, leaving discovery
+keys and other NVS data intact. It provisions `tailnet/auth_key`,
+`tailnet/device_name` (the clone number) and a fresh `tailnet/reader_id`.
+The SD image is copied verbatim: BookSync sign-in stays intact. Reader identity
+uses the NVS override rather than changing eFuse, which would break decoding of
+the copied credentials. Firmware without the provisioning support must not be
+used for clone runs.
+
+Firmware passes the optional key and name to MicroLink; absent values keep the
+normal interactive behavior. On CONNECTED it erases and commits `auth_key` from
+NVS, retrying a failed erase/commit. MicroLink retains the runtime buffer for
+renewal until reboot. ESP-IDF NVS erase is logical deletion; flash wear leveling
+does not promise forensic erasure of stale cells. The copied images are private
+credentials and must stay under the private emulator-run directory.
+
+Create distinct numbered clones, then run them concurrently with matching
+provisioning-enabled firmware and its partition table:
+
+```sh
+for n in 1 2 3; do tools/emu-loop clone "$n"; done
+for n in 1 2 3; do
+  tools/emu-loop run full-refresh firmware.bin \
+    --state "$HOME/booksync-review/emu-runs/clone-$n" \
+    --emulator-wifi --bookorbit-home --parser ../device-loop/tools/device-loop &
+done
+wait
+```
+
+An existing clone is never overwritten. A per-state lock prevents simultaneous
+writes; shared private identity locks also exclude copied states with the same
+node credentials or reader override. Distinct clones can proceed together.
+Original signed-in copies remain exclusive even when stored in different state
+directories. Locks never print identity material or their hashes.
+
+Local tests cover absent/unsafe key refusal, synthetic clone creation, credential
+preservation, exact unaffected NVS bytes, changed reader identity, wiped keys,
+and same-identity exclusion versus distinct-clone concurrency. They do not prove
+real tailnet registration or live server behavior. Headscale conformance must
+use already-installed images only; never pull images for that optional check.

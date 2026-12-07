@@ -30,6 +30,111 @@ class RunnerTests(unittest.TestCase):
         self.args = SimpleNamespace(state=self.root, device='x4pro', emulator=self.root,
                                     partitions=None, command='snapshot', name='baseline')
 
+    def synthetic_flash(self):
+        import struct
+        n = loop.nvs_module()
+        nv = n.NVS(b'\xff' * 0x6000)
+        nv.string('microlink', 'unrelated', 'preserve')
+        for key in ('machine_pri', 'machine_pub', 'wg_private', 'wg_public', 'disco_pri', 'disco_pub'):
+            data = bytes(range(32))
+            nv.append(n.entry(nv.namespaces['microlink'], 0x41, key,
+                              struct.pack('<HH', 32, 0xffff) + n.crc(data), 2) + data)
+        nv.string('tailnet', 'reader_id', 'old-reader')
+        nv.string('account', 'signed_in', 'preserve-account')
+        data = bytearray(b'\xff' * 0x20000)
+        data[0x8000:0x8020] = struct.pack('<HBBII16sI', 0x50aa, 1, 2, 0x9000, len(nv.data), b'nvs', 0)
+        data[0x9000:0x9000+len(nv.data)] = nv.data
+        return bytes(data)
+
+    def test_provision_preserves_unrelated_entries_and_bytes(self):
+        n = loop.nvs_module()
+        before = self.synthetic_flash()
+        after = n.provision(before, 'tskey-auth-synthetic', 'synthetic', 'new-reader')
+        offset, size = n.partition(before)
+        old = n.NVS(before[offset:offset+size])
+        new = n.NVS(after[offset:offset+size])
+        changed = {('microlink', k) for k in ('machine_pri', 'machine_pub', 'wg_private', 'wg_public')}
+        changed |= {('tailnet', k) for k in ('auth_key', 'device_name', 'reader_id')}
+        self.assertEqual({k:v for k,v in old.values().items() if k[:2] not in changed},
+                         {k:v for k,v in new.values().items() if k[:2] not in changed})
+        self.assertFalse(any(k[:2] in changed and k[0] == 'microlink' for k in new.values()))
+        self.assertNotEqual(old.values()[('tailnet','reader_id',0x21,255)],
+                            new.values()[('tailnet','reader_id',0x21,255)])
+        self.assertEqual(before[:offset], after[:offset])
+        self.assertEqual(before[offset+size:], after[offset+size:])
+        # Every original unaffected entry and payload stays at the same offset.
+        for page, slot, span, ns, kind, key, chunk, value in old.records:
+            names = {v:k for k,v in old.namespaces.items()}
+            if (names.get(ns), key) not in changed:
+                start = page+64+slot*32
+                self.assertEqual(old.data[start:start+span*32], new.data[start:start+span*32])
+        # Bitmaps may change only at erased or appended entry positions.
+        allowed = set()
+        for nv in (old, new):
+            for page, slot, span, ns, kind, key, chunk, value in nv.records:
+                names = {v:k for k,v in nv.namespaces.items()}
+                if (names.get(ns), key) in changed:
+                    allowed.update(range(page+64+slot*32, page+64+(slot+span)*32))
+                    allowed.update(page+32+i//4 for i in range(slot,slot+span))
+        self.assertTrue(all(i in allowed for i,(a,b) in enumerate(zip(old.data,new.data)) if a != b))
+
+    def test_clone_absent_secure_file_and_complete_flow(self):
+        import contextlib, io
+        self.args.items = ['2']
+        private = self.root / 'emu/private'; private.mkdir(parents=True)
+        with patch.object(loop, 'BASE', self.root):
+            with self.assertRaisesRegex(loop.LoopFailure, 'reusable, ephemeral, pre-approved'):
+                with patch.object(loop.sys, 'argv', ['emu-loop', 'clone', '2']):
+                    loop.main()
+            self.assertFalse((self.root / 'emu-runs').exists())
+            key = private / 'ts-authkey'
+            key.write_text('tskey-auth-synthetic')
+            key.chmod(0o644)
+            with self.assertRaisesRegex(loop.LoopFailure, '0600'):
+                loop.clone(self.args)
+            key.chmod(0o600)
+            with patch.object(loop.os, 'getuid', return_value=-1):
+                with self.assertRaisesRegex(loop.LoopFailure, 'owned by you'):
+                    loop.auth_key_file(key)
+            link = private / 'link'; link.symlink_to(key)
+            with self.assertRaises(loop.LoopFailure): loop.auth_key_file(link)
+            source = self.root / 'emu/snapshots/x4pro/signed-in'; source.mkdir(parents=True)
+            flash = self.synthetic_flash()
+            (source / 'flash.bin').write_bytes(flash)
+            (source / 'sd.img').write_bytes(b'synthetic-signed-in-card')
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
+                loop.clone(self.args)
+            self.assertEqual(output.getvalue(), '')
+            live = self.root / 'emu-runs/clone-2/x4pro'
+            self.assertEqual((live/'sd.img').read_bytes(), (source/'sd.img').read_bytes())
+            self.assertEqual((source/'flash.bin').read_bytes(), flash)
+            self.assertNotEqual((live/'flash.bin').read_bytes(), flash)
+            n = loop.nvs_module(); data=(live/'flash.bin').read_bytes(); offset,size=n.partition(data)
+            reader=n.NVS(data[offset:offset+size]).values()[('tailnet','reader_id',0x21,255)]
+            self.assertLessEqual(len(reader),24)  # firmware's BookOrbit buffer includes the NUL
+            with self.assertRaisesRegex(loop.LoopFailure, 'already exists'): loop.clone(self.args)
+
+    def test_identity_lock_excludes_copies_and_allows_distinct_clones(self):
+        n = loop.nvs_module()
+        data = self.synthetic_flash()
+        a = self.root / 'a'; b = self.root / 'b'
+        for state in (a,b):
+            (state/'x4pro').mkdir(parents=True)
+            (state/'x4pro/flash.bin').write_bytes(data)
+        first = SimpleNamespace(state=a, device='x4pro')
+        second = SimpleNamespace(state=b, device='x4pro')
+        with patch.object(loop, 'BASE', self.root), loop.identity_lock(first):
+            with self.assertRaisesRegex(loop.LoopFailure, 'identity is already in use'):
+                with loop.identity_lock(second): pass
+        for state, reader in ((a,'clone-a'), (b,'clone-b')):
+            (state/'x4pro/flash.bin').write_bytes(n.provision(data,'tskey-auth-synthetic','synthetic',reader))
+        with patch.object(loop, 'BASE', self.root), loop.identity_lock(first), loop.identity_lock(second):
+            pass
+        with patch.object(loop, 'BASE', self.root), loop.identity_lock(first):
+            with self.assertRaisesRegex(loop.LoopFailure, 'state is already in use'):
+                with loop.identity_lock(first): pass
+
     def test_reviewed_local_patches_apply_idempotently_and_reject_tampering(self):
         import hashlib
         import subprocess
@@ -42,8 +147,9 @@ class RunnerTests(unittest.TestCase):
         git('config', 'core.abbrev', '10')
         for name in ('a', 'b'): (repo / name).write_text('old\n')
         git('add', 'a', 'b')
-        git('-c', 'commit.gpgsign=false', '-c', 'user.name=BookSync Test', '-c', 'user.email=noreply@example.invalid',
-            'commit', '-qm', 'fixture')
+        git('-c', 'commit.gpgsign=false', 'commit', '-qm',
+            'fixture\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\n'
+            'Claude-Session: https://claude.ai/code/session_01BLYjLJzEkmBRpMx6vsJ4xw')
         patches = self.root / 'toolchains'; patches.mkdir()
         specs = []
         for name in ('a', 'b'):
