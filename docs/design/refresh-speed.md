@@ -143,7 +143,7 @@ point. Reopening or retrying after a failed segment/head write removes only the
 next unpublished segment and its old sidecars once. Consolidation still prunes
 the inactive epoch first. SDK empty-file allocation anchoring remains enabled
 through `Storage.open(O_WRONLY|O_CREAT|O_EXCL)`: at CrossInk
-`0695f2e1456e2cfcaa7218027f1b3b71050a8f7b`, `lib/hal/HalStorage.cpp:388-420`
+`0695f2e1456e2cfcaa7218027f1b3b71050a8f7b`, `lib/hal/HalStorage.cpp:362-394`
 passes the writable/empty test to `HalFileWriteAnchor.h:14`. Byte/sector boundary cuts,
 head failure, reopen and retry preserve the previous head in the native oracle;
 the routing assertion fails against the earlier implementation.
