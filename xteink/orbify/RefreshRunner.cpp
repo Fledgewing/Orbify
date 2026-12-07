@@ -562,7 +562,11 @@ void homeViewClosed() {
 std::string homeStatusLine() {
   {
     std::lock_guard<std::mutex> lock(stateMutex);
-    if(state.complete && !successNotice.visible(millis()))return {};
+    if(state.complete) {
+      if(!successNotice.visible(millis()))return {};
+      // Home shares this line with the clock. Keep the full stamp in details.
+      return tr(STR_ORBIFY_DONE);
+    }
   }
   return statusLine();
 }

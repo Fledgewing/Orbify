@@ -59,3 +59,7 @@ Production-code regression cases cover that separation on both firmware lines.
 Use API/saved-catalog totals for book and facet indicators, preserve total/size in the legacy facet cache, and keep unknown lists open while more pages remain. Draw indicators with the rows actually painted, including wrapping/headings.
 
 Success announcements last only their first Home view, capped at fifteen seconds; old persisted successes remain inspectable in refresh details. Actionable failures retain their existing presentation.
+
+Home uses the compact “Full refresh done” confirmation during its first-view
+window so it does not collide with the header clock. The detail screen keeps
+the full completion timestamp, using the same configured UTC conversion.

@@ -72,12 +72,15 @@ struct {bool complete=true;} state;
 orbify::refresh::SuccessNotice successNotice;
 uint32_t tick=0;
 uint32_t millis(){return tick;}
-std::string statusLine(){return "Full refresh done";}
+enum { STR_ORBIFY_DONE };
+const char* tr(int){return "Full refresh done";}
+std::string statusLine(){return "Full refresh done at 01:48";}
 '''+methods+'''
 int main(){
  if(!homeStatusLine().empty()){puts("Old success reannounced on boot");return 1;}
  successNotice.completed();
- if(homeStatusLine().empty())return 2;
+ if(homeStatusLine()!=tr(STR_ORBIFY_DONE)){puts("Home confirmation overlaps the clock with a second timestamp");return 2;}
+ if(statusLine().find("01:48")==std::string::npos)return 6;
  homeViewClosed();
  if(!homeStatusLine().empty()){puts("Success reappeared on next Home");return 3;}
  successNotice.completed();if(homeStatusLine().empty())return 4;
