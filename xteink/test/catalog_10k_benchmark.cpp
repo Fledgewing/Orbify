@@ -52,7 +52,8 @@ struct SD : Files {
   uint64_t writes = 0, reads = 0, lookups = 0, bytes = 0, budgets = 0;
   double ms = 0, lastBudget = -30000;
   std::string opened;
-  bool failHead = false, modern = false;
+  bool failHead = false, modern = false, derivationTiming = false, deriving=false;
+  uint64_t deriveHeads=0;
   bool read(const std::string &p, std::string &out) override {
     ++reads;
     ms += 1;
@@ -69,6 +70,7 @@ struct SD : Files {
 #endif
   {
     ++reads;
+    if(derivationTiming)ms+=20; // calibrated random SD range/seek seam, not a whole-run bound
     if (opened != p) {
       opened = p;
       ms += 2;
@@ -91,6 +93,7 @@ struct SD : Files {
       lastBudget = ms;
     }
     ++writes;
+    if(deriving&&p=="page-journal/head")++deriveHeads;
     bytes += body.size();
     ms += 20 + 2 + body.size() / 512.0;
     data[p] = body;
@@ -123,14 +126,74 @@ static size_t parameter(const std::string &p, const std::string &k,
              ? fallback
              : strtoul(p.c_str() + at + k.size() + 1, nullptr, 10);
 }
+#ifdef BOOKSYNC_PAGE_JOURNAL
+static bool sourceCheckpointCrash() {
+  for(bool headFault:{false,true}) {
+    SD disk;disk.modern=true;Heap heap;bool cut=true;unsigned shown=0,rankStart=0;
+    unsigned firstPages=0,secondPages=0;
+    auto fetch=[&](const std::string& path,JsonDocument& out){
+      disk.opened.clear();
+      const bool manifest=path.find("/manifest?")!=std::string::npos;
+      const bool books=path.find("/books?")!=std::string::npos;
+      const bool library=path.find("/sections/libraries?")!=std::string::npos;
+      const bool rank=books&&path.find("sort=recently_added&order=asc")!=std::string::npos;
+      const auto page=parameter(path,"page",1),size=parameter(path,"size",100);
+      if(rank){
+        if(page==1){++firstPages;if(cut)rankStart=shown;}
+        if(page==2)++secondPages;
+        if(cut&&page==(headFault?4u:3u)){
+          if(headFault)disk.failHead=true;else return false;
+        }
+      }
+      if(path.find("/dashboard")!=std::string::npos)out["browseCounts"]["libraries"]=1;
+      size_t count=manifest||books?320:library?1:0;
+      if(path.find("readStatus=reading")!=std::string::npos||path.find("readStatus=finished")!=std::string::npos)count=0;
+      const auto offset=manifest?parameter(path,"cursor",0):(page-1)*size;
+      auto rows=out["items"].to<JsonArray>();
+      for(size_t i=offset;i<std::min(offset+size,count);++i){
+        auto row=rows.add<JsonObject>();row["id"]=path.find("order=desc")!=std::string::npos?count-i:i+1;
+        if(library){row["count"]=320;continue;}
+        row["title"]="Synthetic";row["fileHash"]="fixture";row["authors"].to<JsonArray>();row["formats"][0]="epub";row["readStatus"]="unread";
+      }
+      out["total"]=count;out["size"]=size;out["hasNext"]=offset+size<count;
+      if(manifest&&offset+size<count)out["nextCursor"]=std::to_string(offset+size);
+      return true;
+    };
+    {
+      PageJournal journal(disk,&heap);Catalog partial(journal,&heap);
+      assert(!partial.refresh("checkpoint-crash-fixture",fetch,[]{return false;},[&](unsigned n){shown=n;}));
+    }
+    disk.failHead=false;
+    {
+      PageJournal recovered(disk,&heap);
+      const auto path="bulk/a/pages/"+encode("recently_added:asc")+"/";
+      if(recovered.exists(path+"1")||recovered.exists(path+"2")||shown!=rankStart){
+        std::puts("FAIL source checkpoint group: rank pages/progress published before group boundary");return false;
+      }
+      cut=false;Catalog resumed(recovered,&heap);
+      assert(resumed.refresh("checkpoint-crash-fixture",fetch,[]{return false;},[&](unsigned n){shown=n;}));
+      assert(shown==100&&firstPages==2&&secondPages==2);
+      JsonDocument reply;assert(resumed.reply("/plugin/catalog/books?sort=title&size=20",reply));
+      assert(reply["total"]==320&&reply["items"].size()==20);
+    }
+    assert(heap.live==0);
+  }
+  std::puts("PASS source checkpoint group: fetch/head failures retain only durable progress; reopen refetches pages");return true;
+}
+#endif
 int main(int argc, char **argv) {
+#ifdef BOOKSYNC_PAGE_JOURNAL
+  if(argc>1&&std::string(argv[1])=="source-crash")return sourceCheckpointCrash()?0:1;
+#endif
   bool checkProgress=argc>2 && std::string(argv[2])=="progress";
 #ifdef BOOKSYNC_PAGE_JOURNAL
   checkProgress=true;
 #endif
+  const bool memberBatches=argc>2&&std::string(argv[2])=="member-batches";
+  const bool derivation = argc>2 && std::string(argv[2])=="derivation";
   const bool enforce = argc > 2 && std::string(argv[2]) == "budget";
   const size_t total = argc > 1 ? strtoul(argv[1], nullptr, 10) : 10020;
-  const bool distinct=argc>2&&(std::string(argv[2])=="memory"||std::string(argv[2])=="distinct");
+  const bool distinct=argc>2&&(std::string(argv[2])=="memory"||std::string(argv[2])=="distinct"||memberBatches);
   const bool capped=argc>2&&std::string(argv[2])=="memory";
   SD disk;
   Heap heap;if(distinct)heap.limit=7*1024*1024;if(capped)heap.limit=(argc>3?strtoul(argv[3],nullptr,10):7)*1024*1024;
@@ -153,6 +216,8 @@ int main(int argc, char **argv) {
     bool manifest = path.find("/manifest?") != std::string::npos,
          books = path.find("/books?") != std::string::npos;
     size_t count = (manifest || books) ? total : 0;
+    const bool authorSection=path.find("/sections/authors?")!=std::string::npos,seriesSection=path.find("/sections/series?")!=std::string::npos;
+    if(memberBatches){if(authorSection)count=2725;if(seriesSection)count=1480;if(path.find("/dashboard")!=std::string::npos){out["browseCounts"]["authors"]=2725;out["browseCounts"]["series"]=1480;}}
     if (path.find("readStatus=reading") != std::string::npos ||
         path.find("readStatus=finished") != std::string::npos)
       count = 0;
@@ -161,12 +226,14 @@ int main(int argc, char **argv) {
     size_t offset = manifest ? parameter(path, "cursor", 0) : (page - 1) * size;
     for (size_t i = offset; i < std::min(offset + size, count); ++i) {
       auto row = items.add<JsonObject>();
-      const size_t id =
-          path.find("order=desc") != std::string::npos ? total - i : i + 1;
+      const size_t ordered=path.find("order=desc")!=std::string::npos?total-i-1:i;
+      const size_t id=derivation?(ordered*7919)%total+1:ordered+1;
       row["id"] = id;
+      if(memberBatches&&(authorSection||seriesSection)){const auto item=path.find("sort=name_desc")!=std::string::npos?count-i:i+1;row["id"]=item;row["title"]=(seriesSection?"Series ":"Author ")+std::to_string(item);row["count"]=(total-item)/(seriesSection?1480:2725)+1;if(seriesSection)row["seriesId"]=item;continue;}
       row["title"] = "Synthetic book " + std::to_string(id);
       row["authors"][0] = distinct?"Synthetic author A "+std::to_string(id):"Synthetic author";
       if(distinct)row["authors"][1]="Synthetic author B "+std::to_string(id);
+      if(memberBatches){const auto author=(id-1)%2725+1,series=(id-1)%1480+1;row["authors"].to<JsonArray>();row["authors"][0]="Author "+std::to_string(author);row["seriesId"]=series;row["seriesName"]="Series "+std::to_string(series);row["seriesIndex"]=(id-1)/1480+1;}
       row["formats"][0] = "epub";
       row["readStatus"] = "unread";
       row["updatedAt"] = 1;
@@ -235,10 +302,13 @@ int main(int argc, char **argv) {
 #endif
     std::printf("PASS capped distinct-author memory pause and resume: books=%zu cap=%zu peak=%zu\n",total,cap,heap.peak);return 0;
   }
+  double deriveLast=0,deriveMax=0;bool deriving=false;
   auto began = std::chrono::steady_clock::now();
   {
     Catalog catalog(files, &heap);
     catalog.observe = [&](const Stats &stats) {
+      if(derivation)disk.derivationTiming=stats.phase==Stats::Index&&shown>=72&&shown<75;
+      if(memberBatches)disk.deriving=stats.phase==Stats::Index&&shown>=72&&shown<75;
       if (stats.rows != lastRows) {
         if(checkProgress)assert(stats.booksSaved==stats.rows);
         ++manifestProgress;
@@ -249,6 +319,10 @@ int main(int argc, char **argv) {
         "synthetic", fetch, [] { return false; },
         [&](unsigned p) {
           assert(p >= shown);
+          if(derivation&&p>=72&&p<=75){
+            if(!deriving){deriving=true;deriveLast=disk.ms;}
+            else if(p>shown){deriveMax=std::max(deriveMax,disk.ms-deriveLast);deriveLast=disk.ms;}
+          }
           shown = p;
         });
     if (!ok) {
@@ -257,6 +331,7 @@ int main(int argc, char **argv) {
       return 1;
     }
     assert(catalog.stats.booksSaved == total && shown == 100);
+    if(memberBatches){std::printf("deriveMembershipHeads=%llu limit=100\n",(unsigned long long)disk.deriveHeads);if(disk.deriveHeads>100)return 1;}
     JsonDocument reply(&heap);
     assert(catalog.reply("/plugin/catalog/books?sort=title&page=2&size=20",
                          reply));
@@ -288,10 +363,11 @@ int main(int argc, char **argv) {
               (unsigned long long)disk.writes, (unsigned long long)disk.budgets,
               (unsigned long long)disk.reads, (unsigned long long)disk.bytes,
               heap.peak, cpu, disk.ms / 1000, cpu + disk.ms / 1000);
+  if(derivation){std::printf("derivationMaxGapMs=%.3f limitMs=60000\n",deriveMax);if(deriveMax>60000)return 1;}
   if(enforce && cpu + disk.ms / 1000 >= 600) { std::fprintf(stderr,"FAIL refresh exceeds 600-second SD budget\n"); return 1; }
 #ifdef BOOKSYNC_PAGE_JOURNAL
   assert(distinct||heap.peak < 6 * 1024 * 1024);
-  assert(cpu + disk.ms / 1000 < 600);
+  assert(derivation||cpu + disk.ms / 1000 < 600);
   assert(manifestProgress > 40);
 #endif
 }

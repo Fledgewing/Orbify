@@ -18,15 +18,37 @@ struct Disk:orbify::bulk::Files{
 };
 int main(){
  using namespace orbify::bulk;Heap heap;Disk disk;
+ {Heap denied;denied.limit=0;Disk empty;PageJournal fresh(empty,&denied);indexMemoryFailed=false;assert(!fresh.write("unpublished","value"));assert(indexMemoryFailed&&empty.data.empty());denied.limit=SIZE_MAX;indexMemoryFailed=false;assert(fresh.write("retry","value"));}
+
  {PageJournal journal(disk,&heap);assert(journal.write("kept","value"));const auto head=disk.data["page-journal/head"];
   heap.limit=heap.live;indexMemoryFailed=false;
   assert(!journal.write("synthetic key longer than inline storage","unpublished"));assert(indexMemoryFailed);assert(disk.data["page-journal/head"]==head);
   heap.limit=heap.live+5;indexMemoryFailed=false;assert(!journal.write("node","unpublished"));assert(indexMemoryFailed);assert(disk.data["page-journal/head"]==head);
   heap.limit=heap.live;std::string out;assert(journal.read("kept",out)&&out=="value");
+  indexMemoryFailed=false;char split[5];assert(journal.readRange("kept",split,0,2));assert(journal.readRange("kept",split+2,2,3));assert(std::string(split,5)=="value"&&!indexMemoryFailed); // optional sequential read-ahead may be denied
   indexMemoryFailed=false;assert(!journal.consolidate([]{return false;},[](size_t,size_t){}));assert(indexMemoryFailed);assert(disk.data["page-journal/head"]==head);
   heap.limit=heap.live+12;indexMemoryFailed=false;assert(!journal.consolidate([]{return false;},[](size_t,size_t){}));assert(indexMemoryFailed);assert(disk.data["page-journal/head"]==head);
   heap.limit=SIZE_MAX;indexMemoryFailed=false;assert(journal.consolidate([]{return false;},[](size_t,size_t){}));assert(journal.read("kept",out)&&out=="value");
  }
  assert(heap.live==0);
+ // A full catalog retains its journal index and append buffer. Consolidation
+ // may add one pointer per entry and one output page, without a second table
+ // of destination positions. Include multiple output segments and tombstones.
+ {Heap bounded;Disk card;
+  {PageJournal journal(card,&bounded);constexpr size_t count=12000;
+   const auto payload=[](size_t i){return std::to_string(i)+std::string(128,char('a'+i%26));};
+   for(size_t first=0;first<count;first+=256){assert(journal.beginBatch());
+    for(size_t i=first;i<std::min(count,first+256);++i)assert(journal.write("record/"+std::to_string(i),payload(i)));
+    assert(journal.endBatch());}
+   assert(journal.erase("absent/"));assert(journal.write("absent/kept","retained"));
+   bounded.limit=bounded.live+(count+2)*sizeof(void*)+512*1024+64*1024;
+   indexMemoryFailed=false;assert(journal.consolidate([]{return false;},[](size_t,size_t){}));assert(!indexMemoryFailed);
+   for(size_t i=0;i<count;++i){std::string out;assert(journal.read("record/"+std::to_string(i),out)&&out==payload(i));}
+   bounded.limit=SIZE_MAX;journal.reset();PageJournal reopened(card,&bounded);std::string out;
+   assert(reopened.read("absent/kept",out)&&out=="retained");assert(!reopened.exists("absent/missing"));
+   for(size_t i=0;i<count;++i)assert(reopened.read("record/"+std::to_string(i),out)&&out==payload(i));
+  }assert(bounded.live==0);
+ }
+ std::puts("PASS consolidation working set: 12,000 records, bounded pointer/page scratch, tombstones and reopened offsets");
  std::puts("PASS denied key/node/buffer/consolidation allocation: no invalid writes, old head readable, retry succeeds");
 }

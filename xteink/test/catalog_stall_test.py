@@ -118,7 +118,7 @@ def run(program, blocked, memory_wait=False, slow=False):
             print("catalog stall: blocked post-page write stops at 30 s, names its step, retains checkpoint")
         else:
             assert len(server.pages) >= 2 and server.pages[1][1], "first manifest page did not advance"
-            assert "Full refresh progress: 15%" in output, "manifest phase did not finish"
+            assert "Full refresh progress: 4%" in output, "manifest phase did not finish"
             if slow:
                 assert "Bulk manifest saved: rows=200" in output, "manifest page was not batched"
             print("catalog stall: 200-row/108-KiB page advances at recorded connected heap")

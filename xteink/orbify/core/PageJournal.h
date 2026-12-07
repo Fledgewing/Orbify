@@ -19,9 +19,10 @@ class PageJournal final : public Files {
   Files &disk;
   ArduinoJson::Allocator *allocator;
   Table table;
-  Buffer pending;
+  Buffer pending,readAhead;
+  uint32_t readSegment=UINT32_MAX,readEpoch=0,readOffset=0,readCandidate=UINT32_MAX,readEnd=0;
   Table changes;
-  uint32_t head = 0, records = 0, epoch = 0;
+  uint32_t head = 0, records = 0, epoch = 0, flatSegments = 0;
   uint64_t revision = 0;
   bool loaded = false, batching = false;
   int bypass=-1;std::atomic<bool> disabled{false};
@@ -30,7 +31,7 @@ class PageJournal final : public Files {
   uintptr_t writer = 0;
   std::recursive_mutex mutex;
   static constexpr uint32_t DELETED = UINT32_MAX;
-  static std::string segment(uint32_t n,uint32_t epoch);
+  std::string segment(uint32_t n,uint32_t epoch) const;
   bool publishHead(uint32_t n,uint32_t epoch);
   void prune(std::string_view);
   bool initialize();
@@ -45,7 +46,7 @@ public:
   PageJournal(Files &source, ArduinoJson::Allocator *a)
       : disk(source), allocator(a),
         table(IndexLess(), IndexAllocator<std::pair<const Key, Entry>>(a)),
-        pending(IndexAllocator<uint8_t>(a)),
+        pending(IndexAllocator<uint8_t>(a)),readAhead(IndexAllocator<uint8_t>(a)),
         changes(IndexLess(),
                 IndexAllocator<std::pair<const Key, Entry>>(a)) {}
   static constexpr const char* BYPASS="page-journal/quarantine";
@@ -76,6 +77,7 @@ public:
   bool readIds(const std::string &p, void *out, size_t n) override {
     return readRange(p, out, 0, n) && size(p) == n;
   }
+  uint64_t readOrder(const std::string&) override;
   bool readRange(const std::string &, void *, size_t, size_t) override;
   size_t size(const std::string &) override;
   bool exists(const std::string &) override;

@@ -33,6 +33,8 @@ struct Files {
   virtual bool repairQuarantine(){return true;}
   virtual bool deferStageRetirement()const{return false;}
   virtual bool room(size_t) { return true; }
+  // Advisory physical position; callers may visit independent records in this order.
+  virtual uint64_t readOrder(const std::string&) { return UINT64_MAX; }
   virtual uint32_t now() const { return 0; }
   virtual uintptr_t thread() const {return 0;}
   virtual bool parentExists(const std::string&) {return true;}
@@ -65,6 +67,10 @@ struct Files {
     return write(path,std::string(static_cast<const char*>(data),length));
   }
 };
+__attribute__((noinline)) inline bool readJsonBytes(const void* bytes,size_t length,JsonDocument& out) {
+ const auto error=deserializeJson(out,static_cast<const char*>(bytes),length);
+ if(error==DeserializationError::NoMemory||out.overflowed())return memoryFailure();return !error;
+}
 __attribute__((noinline)) bool readJsonRange(Files&,const std::string&,uint32_t,uint32_t,JsonDocument&);
 // Numeric catalog indexes may outgrow internal SRAM; the firmware adapter supplies
 // a PSRAM allocator. Rich JSON is always one page or one requested window.
@@ -92,7 +98,7 @@ class Catalog {
   static bool recognizes(const std::string& path);
   bool patch(int64_t id, JsonObjectConst fields);
   bool active() const;
-  // Called between durable rows/pages, including when the percentage has not changed.
+  // Called between row/page work units, including when the percentage has not changed.
   std::function<void(const Stats&)> observe;
   Stats stats;
   std::string error;
@@ -104,12 +110,18 @@ class Catalog {
   std::function<bool()> cancelled;
   std::function<void(unsigned)> progress;
   unsigned shown = 0;
-  bool manualRun = true;
+  bool manualRun = true,sourcePhase=false;
+  uint64_t metadataWorkDone=0,metadataWorkTotal=0,sourceMemberships=0,seriesCount=0,sectionRowTotal=0,seriesIndexWork=0;
+  uint64_t sourceWorkDone=0,sourceWorkTotal=0;
   Ids ids,hydratedIds;
-  IndexVector<uint8_t> hydrated;
+  size_t hydratedChunks=0;
+  bool loadHydrated();
+  bool saveHydrated(size_t before);
+  IndexVector<uint8_t> hydrated,manifestReadCache;
+  std::string manifestCachePath;size_t manifestCacheOffset=0;
   using MemberKey=IndexKey;
   using Memberships=std::map<MemberKey,Ids,IndexLess,IndexAllocator<std::pair<const MemberKey,Ids>>>;
-  Memberships collected;bool collecting=false;
+  Memberships collected;bool collecting=false;size_t collectedBytes=0;
   bool flushMembers();
   int64_t memberPass=0;
   ManifestIndex manifestIndex,previousIndex;
@@ -132,10 +144,12 @@ class Catalog {
   bool secondary();
   bool copyContexts(const std::string& key,const Ids& values);
   bool seriesNames();
-  bool indexes();
+  bool indexes(unsigned base,unsigned span,bool seriesOnly);
   bool members(const std::string& key, int64_t id);
   std::string root(const std::string& gen = "") const;
+  std::string keyPath(const char* directory,const std::string& key,const std::string& gen = "") const;
   std::string record(int64_t id, const std::string& gen = "") const;
+  __attribute__((noinline)) std::string sectionRowPath(const char*,size_t) const;
   void tick(unsigned value);
 };
 std::string encode(const std::string& value);

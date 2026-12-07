@@ -168,6 +168,14 @@ def patch_refresh_transport(root):
         s=s.replace(anchor,"      if (!hostResolves(_host.c_str()) || !_plain.connect(_host.c_str(), _port)) { if(booksync_http_failure)booksync_http_failure(3);return false; }")
         s=s.replace("    _connHost = _host;", "    if(booksync_http_connected)booksync_http_connected();\n    _connHost = _host;")
         p.write_text(s)
+    if "BookSync separate connect and read budgets" not in s:
+        anchor='    closeConnection();\n    if (_scheme == "https") {'
+        if s.count(anchor)!=1:raise RuntimeError("SDK connection budget anchor changed")
+        s=s.replace(anchor,'    closeConnection();\n    // BookSync separate connect and read budgets: cancellation polls during reads.\n    const uint32_t budget=booksync_http_budget_ms?booksync_http_budget_ms():0;\n    const uint32_t connectTimeout=budget?std::min<uint32_t>(_timeoutMs,budget):_timeoutMs;\n    if (_scheme == "https") {')
+        for before,after in [('      _secure.setTimeout(_timeoutMs);','      _secure.setTimeout(connectTimeout);'),('      _plain.setConnectionTimeout(_timeoutMs);','      _plain.setConnectionTimeout(connectTimeout);')]:
+            if s.count(before)!=1:raise RuntimeError("SDK connect timeout selector changed")
+            s=s.replace(before,after)
+        p.write_text(s)
     p=base/"src/SecureClient.cpp";s=p.read_text()
     if "BookSync refresh failure classification" in s:return
     s=s.replace('#include "SecureClient.h"','#include "SecureClient.h"\n// BookSync refresh failure classification; no host or credential data.\nextern "C" void booksync_http_failure(unsigned) __attribute__((weak));',1)

@@ -4,6 +4,9 @@
 #include <atomic>
 #include <cstdint>
 namespace OrbifyRefreshNetwork {
+constexpr uint32_t CONNECT_MS=5000;
+// Connected reads poll cancellation independently; allow a WireGuard path handover.
+constexpr uint32_t READ_IDLE_MS=30000;
 enum class Failure : unsigned { None, Dns, Tls, Connect, Tunnel, Timeout, Auth, Response, Busy, Memory };
 struct Context {
   orbify::bulk::IndexContext indexes;

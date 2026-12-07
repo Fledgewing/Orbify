@@ -64,6 +64,13 @@ template<class T>class IndexVector {
   for(size_t i=0;i<length;++i){new(next+i)T(std::move(values[i]));values[i].~T();}
   if(space)indexFree(arena,values);values=next;space=n;return true;
  }
+ // Optional read-ahead must not make an otherwise allocation-free read fail.
+ bool tryReserve(size_t n){
+  if(n<=space)return true;if(n>SIZE_MAX/sizeof(T))return false;
+  auto* next=static_cast<T*>(arena?arena->allocate(n*sizeof(T)):std::malloc(n*sizeof(T)));if(!next)return false;
+  for(size_t i=0;i<length;++i){new(next+i)T(std::move(values[i]));values[i].~T();}
+  if(space)indexFree(arena,values);values=next;space=n;return true;
+ }
  bool resize(size_t n){if(!reserve(n))return false;while(length>n)values[--length].~T();while(length<n)new(values+length++)T{};return true;}
  bool assign(size_t n,const T& value){if(!reserve(n))return false;clear();while(length<n)new(values+length++)T(value);return true;}
  bool push_back(T value){if(!grow(length+1))return false;new(values+length++)T(std::move(value));return true;}
