@@ -10,11 +10,24 @@ from pathlib import Path
 import xml.etree.ElementTree as ET
 from unittest.mock import patch, Mock
 from release import assert_clean, assert_no_pauses, Release, SCENARIOS, stop_companion
-from run import Emulator, PACKAGE
+from run import Emulator, PACKAGE, setup
 from snapshot import is_avd, wait_stopped
 from patch_emulator import patch as patch_emulator, NEEDLE, REPLACEMENT, HELPER
 
 class ReleaseTest(unittest.TestCase):
+    def test_release_setup_starts_reader_only_after_all_plugins_are_staged(self):
+        import inspect
+        source=inspect.getsource(setup)
+        self.assertIn('if not release:\n        device.shell("am","start","-n","org.koreader.launcher/.MainActivity")',source)
+
+    def test_driver_probe_uses_callers_remaining_deadline(self):
+        device=object.__new__(Emulator)
+        device.command=Mock(side_effect=[RuntimeError('plugin not loaded'),'ready'])
+        with patch('run.time.monotonic',side_effect=[100,100,101]),patch('run.time.sleep'):
+            device.wait_driver(45)
+        self.assertEqual([call.kwargs['timeout'] for call in device.command.call_args_list],[45,44])
+        self.assertTrue(all(call.args==('return true',) for call in device.command.call_args_list))
+
     def test_pinned_action_wait_checks_services_before_unlocking(self):
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory);(root/'lib').mkdir()
