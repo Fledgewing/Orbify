@@ -89,5 +89,39 @@ with tempfile.TemporaryDirectory() as d:
  p=Path(d);(p/'banner.cpp').write_text(banner)
  subprocess.run(['c++','-std=c++17','-I'+str(core),str(p/'banner.cpp'),'-o',str(p/'banner')],check=True)
  banner_ok=subprocess.run([str(p/'banner')]).returncode==0
-assert display_ok and banner_ok, 'device 1108 regression' 
+# Execute the real facet-cache field selection with a pre-upgrade page that
+# lacks total/size, while the catalog root still has the category counts.
+cache=(up/'src/activities/browser/bookorbit/BookOrbitCatalogListCache.cpp').read_text()
+start=cache.index('  outPage = BookOrbitFacetPage{};',cache.index('bool loadFacetPage('))
+fields=cache[start:cache.index('  for (JsonObjectConst',start)]
+cache_source=r"""#include <map>
+#include <string>
+#include <cstdio>
+struct BookOrbitFacetPage {int page=1,total=-1,pageSize=0;bool hasNext=false;};
+struct BookOrbitCatalogCounts {int libraries=0,authors=500,series=200,collections=30,smartScopes=6;};
+bool countsAvailable=true;
+bool loadCatalogCounts(BookOrbitCatalogCounts& out){out=BookOrbitCatalogCounts{};return countsAvailable;}
+struct Cell {bool present;int value;template<class T>T operator|(T fallback)const{return present?T(value):fallback;}};
+struct Document {std::map<std::string,int> values;Cell operator[](const char* key){auto i=values.find(key);return {i!=values.end(),i!=values.end()?i->second:0};}} doc;
+void load(const std::string& sectionId,int page,BookOrbitFacetPage& outPage){
+"""+fields+r"""}
+int main(){
+ int failed=0;BookOrbitFacetPage out;
+ doc.values={{"page",2},{"hasNext",1}};
+ for(const auto& entry:std::map<std::string,int>{{"libraries",0},{"authors",500},{"series",200},{"collections",30},{"smart-scopes",6}}){
+  load(entry.first,2,out);
+  if(out.total!=entry.second){puts("Old facet page lost the known root count");++failed;}
+ }
+ doc.values["total"]=42;load("authors",2,out);if(out.total!=42)++failed;
+ doc.values.erase("total");load("unknown-section",2,out);if(out.total!=-1)++failed;
+ countsAvailable=false;load("authors",2,out);if(out.total!=-1)++failed;
+ return failed?1:0;
+}
+"""
+with tempfile.TemporaryDirectory() as d:
+ p=Path(d);(p/'cache.cpp').write_text(cache_source)
+ subprocess.run(['c++','-std=c++17',str(p/'cache.cpp'),'-o',str(p/'cache')],check=True)
+ cache_ok=subprocess.run([str(p/'cache')]).returncode==0
+assert display_ok and banner_ok and cache_ok, 'device 1108 regression'
+
 print('PASS device 1108 production clock, scrollbar and Home notice paths')

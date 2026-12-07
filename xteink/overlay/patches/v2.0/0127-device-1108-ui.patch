@@ -173,16 +173,27 @@
    int facetTopIndex = 0;
 --- a/src/activities/browser/bookorbit/BookOrbitCatalogListCache.cpp
 +++ b/src/activities/browser/bookorbit/BookOrbitCatalogListCache.cpp
-@@ -220,6 +220,8 @@
+@@ -220,6 +220,19 @@
    outPage = BookOrbitFacetPage{};
    outPage.page = doc["page"] | page;
    outPage.hasNext = doc["hasNext"] | false;
 +  outPage.total = doc["total"] | -1;
 +  outPage.pageSize = doc["size"] | 0;
++  // Older page caches dropped totals; the cached catalog root still knows them.
++  if (outPage.total < 0) {
++    BookOrbitCatalogCounts counts;
++    if (loadCatalogCounts(counts)) {
++      if (sectionId == "libraries") outPage.total = counts.libraries;
++      else if (sectionId == "authors") outPage.total = counts.authors;
++      else if (sectionId == "series") outPage.total = counts.series;
++      else if (sectionId == "collections") outPage.total = counts.collections;
++      else if (sectionId == "smart-scopes") outPage.total = counts.smartScopes;
++    }
++  }
    for (JsonObjectConst item : doc["items"].as<JsonArrayConst>()) {
      BookOrbitFacetEntry entry;
      entry.id = std::string(item["id"] | "");
-@@ -238,6 +240,7 @@
+@@ -238,6 +251,7 @@
    std::string json;
    json.reserve(96 + pageData.entries.size() * 80);
    json += "{\"page\":" + std::to_string(pageData.page) +
@@ -190,7 +201,7 @@
            ",\"hasNext\":" + std::string(pageData.hasNext ? "true" : "false") + ",\"items\":[";
    for (size_t i = 0; i < pageData.entries.size(); i++) {
      if (i > 0) json += ",";
-@@ -271,7 +274,8 @@
+@@ -271,7 +285,8 @@
  
    outPage = BookOrbitBookPage{};
    outPage.page = doc["page"] | page;
@@ -200,7 +211,7 @@
    outPage.pageSize = doc["size"] | BookOrbitCatalogClient::PAGE_SIZE;
    for (JsonObjectConst item : doc["items"].as<JsonArrayConst>()) {
      BookOrbitCatalogBook book;
-@@ -300,7 +304,7 @@
+@@ -300,7 +315,7 @@
    json += "{\"key\":";
    appendJsonEscaped(json, booksCacheKey(query, page));
    json += ",\"page\":" + std::to_string(pageData.page) + ",\"total\":" + std::to_string(pageData.total) +
