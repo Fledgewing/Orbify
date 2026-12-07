@@ -1,0 +1,317 @@
+{
+  "responses": {
+    "books": {
+      "secondsHost": 0.04,
+      "fields": [
+        "hasNext",
+        "hasPrevious",
+        "items",
+        "nextUrl",
+        "page",
+        "previousUrl",
+        "seriesSummary",
+        "size",
+        "total"
+      ],
+      "rowFields": [
+        "addedAt",
+        "authors",
+        "detailUrl",
+        "formats",
+        "hasCover",
+        "id",
+        "lastReadAt",
+        "progressPercentage",
+        "readStatus",
+        "seriesId",
+        "seriesIndex",
+        "seriesName",
+        "thumbnailUrl",
+        "title",
+        "updatedAt"
+      ],
+      "rows": 100,
+      "total": 7911,
+      "size": 100,
+      "hasNext": true
+    },
+    "epub": {
+      "secondsHost": 0.026,
+      "fields": [
+        "hasNext",
+        "hasPrevious",
+        "items",
+        "nextUrl",
+        "page",
+        "previousUrl",
+        "seriesSummary",
+        "size",
+        "total"
+      ],
+      "rowFields": [
+        "addedAt",
+        "authors",
+        "detailUrl",
+        "formats",
+        "hasCover",
+        "id",
+        "lastReadAt",
+        "progressPercentage",
+        "readStatus",
+        "seriesId",
+        "seriesIndex",
+        "seriesName",
+        "thumbnailUrl",
+        "title",
+        "updatedAt"
+      ],
+      "rows": 100,
+      "total": 3988,
+      "size": 100,
+      "hasNext": true
+    },
+    "manifest": {
+      "secondsHost": 0.021,
+      "fields": [
+        "hasNext",
+        "items",
+        "manifestVersion",
+        "nextCursor",
+        "restartRequired"
+      ],
+      "rowFields": [
+        "authors",
+        "files",
+        "formats",
+        "id",
+        "seriesIndex",
+        "seriesName",
+        "title"
+      ],
+      "rows": 200,
+      "total": null,
+      "size": null,
+      "hasNext": true,
+      "fileFields": [
+        "contentVersion",
+        "devicePath",
+        "downloadUrl",
+        "downloadVariant",
+        "fileHash",
+        "format",
+        "id",
+        "narrationPlaybackAvailable",
+        "sizeBytes",
+        "sourceMediaOverlayAvailable"
+      ]
+    },
+    "libraries": {
+      "secondsHost": 0.017,
+      "fields": [
+        "items",
+        "section"
+      ],
+      "rowFields": [
+        "booksHref",
+        "count",
+        "id",
+        "previewBooks",
+        "readingCount",
+        "section",
+        "title"
+      ],
+      "rows": 1,
+      "total": null,
+      "size": null,
+      "hasNext": null
+    },
+    "collections": {
+      "secondsHost": 0.018,
+      "fields": [
+        "items",
+        "section"
+      ],
+      "rowFields": [
+        "booksHref",
+        "count",
+        "id",
+        "previewBooks",
+        "readingCount",
+        "section",
+        "title"
+      ],
+      "rows": 2,
+      "total": null,
+      "size": null,
+      "hasNext": null
+    },
+    "scopes": {
+      "secondsHost": 0.01,
+      "fields": [
+        "items",
+        "section"
+      ],
+      "rowFields": [
+        "booksHref",
+        "count",
+        "icon",
+        "id",
+        "previewBooks",
+        "readingCount",
+        "section",
+        "title"
+      ],
+      "rows": 2,
+      "total": null,
+      "size": null,
+      "hasNext": null
+    },
+    "booksSize200": {
+      "errorType": "HttpError",
+      "http": 400
+    },
+    "booksSize500": {
+      "errorType": "HttpError",
+      "http": 400
+    },
+    "booksFields": {
+      "errorType": "HttpError",
+      "http": 400
+    }
+  },
+  "changes": {
+    "title": {
+      "bookTimestampChanged": true,
+      "detailChanged": true,
+      "globalTotalChanged": false,
+      "globalHeadIdsChanged": true,
+      "manifestRowChanged": true
+    },
+    "description": {
+      "bookTimestampChanged": true,
+      "detailChanged": true,
+      "globalTotalChanged": false,
+      "globalHeadIdsChanged": false,
+      "manifestRowChanged": false
+    },
+    "authors": {
+      "bookTimestampChanged": false,
+      "detailChanged": true,
+      "globalTotalChanged": false,
+      "globalHeadIdsChanged": false,
+      "manifestRowChanged": true
+    },
+    "tags": {
+      "bookTimestampChanged": false,
+      "detailChanged": true,
+      "globalTotalChanged": false,
+      "globalHeadIdsChanged": false,
+      "manifestRowChanged": false,
+      "manifestRowChangedAfterIdle": false
+    },
+    "genres": {
+      "bookTimestampChanged": false,
+      "detailChanged": true,
+      "globalTotalChanged": false,
+      "globalHeadIdsChanged": false,
+      "manifestRowChanged": false,
+      "manifestRowChangedAfterIdle": false
+    },
+    "seriesMemberships": {
+      "bookTimestampChanged": true,
+      "detailChanged": true,
+      "globalTotalChanged": false,
+      "globalHeadIdsChanged": false,
+      "manifestRowChanged": true
+    },
+    "coverAdd": {
+      "bookTimestampChanged": true,
+      "detailChanged": true,
+      "globalTotalChanged": false,
+      "globalHeadIdsChanged": false,
+      "manifestRowChanged": false
+    },
+    "coverReplace": {
+      "bookTimestampChanged": true,
+      "detailChanged": true,
+      "globalTotalChanged": false,
+      "globalHeadIdsChanged": false,
+      "manifestRowChanged": false
+    },
+    "status_reading": {
+      "bookTimestampChanged": false,
+      "detailChanged": true,
+      "globalTotalChanged": false,
+      "globalHeadIdsChanged": false,
+      "manifestRowChanged": false
+    },
+    "status_read": {
+      "bookTimestampChanged": false,
+      "detailChanged": true,
+      "globalTotalChanged": false,
+      "globalHeadIdsChanged": false,
+      "manifestRowChanged": false
+    },
+    "status_unread": {
+      "bookTimestampChanged": false,
+      "detailChanged": true,
+      "globalTotalChanged": false,
+      "globalHeadIdsChanged": false,
+      "manifestRowChanged": false
+    },
+    "status_want_to_read": {
+      "bookTimestampChanged": false,
+      "detailChanged": true,
+      "globalTotalChanged": false,
+      "globalHeadIdsChanged": false,
+      "manifestRowChanged": false
+    },
+    "collectionAdd": {
+      "bookTimestampChanged": false,
+      "detailChanged": true,
+      "globalTotalChanged": false,
+      "globalHeadIdsChanged": false,
+      "manifestRowChanged": false
+    },
+    "collectionRemove": {
+      "bookTimestampChanged": false,
+      "detailChanged": true,
+      "globalTotalChanged": false,
+      "globalHeadIdsChanged": false,
+      "manifestRowChanged": false
+    },
+    "collectionEqualCountSwap": {
+      "bookTimestampChanged": false,
+      "detailChanged": true,
+      "globalTotalChanged": false,
+      "globalHeadIdsChanged": false,
+      "manifestRowChanged": false,
+      "scopedTotalChanged": false,
+      "scopedHeadIdsChanged": false
+    },
+    "scopeDefinition": {
+      "bookTimestampChanged": false,
+      "detailChanged": false,
+      "globalTotalChanged": false,
+      "globalHeadIdsChanged": false,
+      "manifestRowChanged": false
+    },
+    "addition": {
+      "globalTotalChanged": true,
+      "newBookInHead": true,
+      "newBookHasTimestamp": true
+    },
+    "removal": {
+      "globalTotalChanged": true,
+      "globalHeadIdsChanged": false
+    }
+  },
+  "matrixAssertionsPassed": true,
+  "sourceCommit": "c1dd6b4f1947ff50843a155e12e70f1e7d15f0c7",
+  "dataset": "Partial owned synthetic shape seed; not a 10,020-book firmware benchmark",
+  "timingUnit": "host seconds, not guest seconds",
+  "unmeasuredChanges": [
+    "libraryMove",
+    "accountContentPolicy"
+  ]
+}
