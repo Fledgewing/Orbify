@@ -8,6 +8,8 @@ telemetry, decoded diagnostics and numeric heap data reach the terminal.
 import argparse
 import base64
 import struct
+import stat
+import uuid
 import contextlib
 import concurrent.futures
 import fcntl
@@ -1354,9 +1356,110 @@ def interactive(args):
     return 0 if ok else 1
 
 
+def nvs_module():
+    return module(ROOT / 'tools/emu-nvs.py', 'emu_nvs')
+
+
+def auth_key_file(path):
+    # Check the opened descriptor: no symlink, FIFO, permission/owner race or
+    # subprocess/argv/environment transport of the credential.
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except FileNotFoundError:
+        raise LoopFailure('Create a reusable, ephemeral, pre-approved Tailscale auth key with no tag; '
+                          'save it to ~/booksync-review/emu/private/ts-authkey and chmod 600 that file') from None
+    except OSError:
+        raise LoopFailure('auth-key file must be a regular file owned by you with mode 0600') from None
+    with os.fdopen(fd, 'rb') as source:
+        info = os.fstat(source.fileno())
+        if not stat.S_ISREG(info.st_mode) or stat.S_IMODE(info.st_mode) != 0o600 or info.st_uid != os.getuid():
+            raise LoopFailure('auth-key file must be a regular file owned by you with mode 0600')
+        raw = source.read(257).strip()
+    if not raw or len(raw) > 255 or not re.fullmatch(rb'tskey-auth-[A-Za-z0-9_-]+', raw):
+        raise LoopFailure('auth-key file does not contain a supported Tailscale auth key')
+    return raw.decode('ascii')
+
+
+def clone(args):
+    if args.device != 'x4pro' or len(args.items) != 1 or not re.fullmatch(r'[1-9][0-9]{0,5}', args.items[0]):
+        raise LoopFailure('clone takes a positive number and the x4pro signed-in snapshot')
+    number = args.items[0]
+    target = BASE / 'emu-runs' / ('clone-' + number)
+    # Refuse before copying or examining the signed-in state if not provisioned.
+    auth = auth_key_file(BASE / 'emu/private/ts-authkey')
+    source = BASE / 'emu/snapshots/x4pro/signed-in'
+    if not all((source / name).is_file() for name in ('flash.bin', 'sd.img')):
+        raise LoopFailure('signed-in snapshot is incomplete')
+    if target.exists():
+        raise LoopFailure('clone already exists; choose another number')
+    target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    # Publish a complete pair atomically. No plaintext key sidecar or temp file.
+    with tempfile.TemporaryDirectory(prefix='.clone-', dir=target.parent) as tmp:
+        stage = Path(tmp)
+        live = stage / args.device
+        live.mkdir(mode=0o700)
+        flash = nvs_module().provision((source / 'flash.bin').read_bytes(), auth,
+                                       'emu-' + number, 'emu-' + uuid.uuid4().hex[:18])
+        (live / 'flash.bin').write_bytes(flash)
+        quiet(['cp', source / 'sd.img', live / 'sd.img'])
+        os.rename(stage, target)
+    return 'clone ready: --state ~/booksync-review/emu-runs/clone-' + number
+
+
+@contextlib.contextmanager
+def identity_lock(args):
+    """One lock for copies sharing keys, distinct locks for provisioned clones.
+
+    Also serialize writes to a state directory before inspecting its flash.
+    Never emit lock hashes or identity material.
+    """
+    args.state.mkdir(parents=True, exist_ok=True, mode=0o700)
+    with (args.state / (args.device + '.lock')).open('a') as state_lock:
+        try:
+            fcntl.flock(state_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise LoopFailure('emulator state is already in use') from None
+        flash = args.state / args.device / 'flash.bin'
+        identities = [b'default-emulator-' + args.device.encode()]
+        if flash.is_file():
+            data = flash.read_bytes()
+            if data != b'\xff' * len(data):
+                nvs = nvs_module()
+                try:
+                    offset, size = nvs.partition(data)
+                    store = nvs.NVS(data[offset:offset+size])
+                    values = store.values()
+                    keys = [store.blob('microlink', key) for key in ('machine_pri', 'wg_private')]
+                    if any(key is not None and len(key) != 32 for key in keys):
+                        raise ValueError('invalid key size')
+                except ValueError:
+                    raise LoopFailure('cannot determine emulator identity from NVS') from None
+                # Lock both credentials and reader override. A clone's reader
+                # stays stable while its first boot generates new node keys.
+                keys = [key for key in keys if key is not None]
+                readers = [v for k, v in values.items() if k[:2] == ('tailnet', 'reader_id')]
+                if keys or readers:
+                    identities = []
+                if keys:
+                    identities.append(b'keys:' + b''.join(keys))
+                if readers:
+                    identities.append(b'reader:' + readers[-1])
+        locks = BASE / 'emu/private/identity-locks'
+        locks.mkdir(parents=True, exist_ok=True, mode=0o700)
+        with contextlib.ExitStack() as stack:
+            for digest in sorted(hashlib.sha256(value).hexdigest() for value in identities):
+                lock = stack.enter_context((locks / (digest + '.lock')).open('a'))
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    raise LoopFailure('emulator identity is already in use') from None
+            yield
+
+
+
 def main():
     p = ArgumentParser(description=__doc__)
-    p.add_argument('command', choices=('setup', 'snapshot', 'restore', 'boot', 'run', 'interactive', 'seed-e2e'))
+    p.add_argument('command', choices=('setup', 'snapshot', 'restore', 'boot', 'run', 'interactive', 'seed-e2e', 'clone'))
     p.add_argument('items', nargs='*')
     p.add_argument('--device', choices=('x4pro', 'x3'), default='x4pro')
     p.add_argument('--emulator', type=Path, default=BASE / 'toolchains/eink-qemu')
@@ -1386,9 +1489,9 @@ def main():
     for name in ('state', 'emulator', 'reports', 'captures', 'parser'):
         setattr(args, name, getattr(args, name).expanduser().resolve())
     os.umask(0o077)
-    args.state.mkdir(parents=True, exist_ok=True, mode=0o700)
-    with (args.state / (args.device + '.lock')).open('a') as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    if args.command == 'clone':
+        print('PASS ' + clone(args)); return 0
+    with identity_lock(args):
         if args.command == 'setup':
             print('PASS ' + initialize(args)); return 0
         if args.command == 'seed-e2e':

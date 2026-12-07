@@ -1,0 +1,21 @@
+name: Emulator loop checks
+on:
+  pull_request:
+    paths: ["tools/emu-loop", "tools/emu-nvs.py", "tools/test/test-emu-loop.py", ".github/workflows/emu-loop.yml"]
+permissions:
+  contents: read
+concurrency:
+  group: emu-loop-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  safety:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Configure fixture commit identity
+        run: |
+          git config --global user.name BookSync
+          git config --global user.email noreply@users.noreply.github.com
+      - run: python3 tools/test/test-emu-loop.py

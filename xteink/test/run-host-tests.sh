@@ -26,8 +26,23 @@ python3 "$repo/tools/test/test-product-names.py"
 python3 "$here/tailnet_unreachable_test.py"
 python3 "$here/refresh_admission_test.py" "$up"
 python3 "$here/transfer_reserve_test.py"
+python3 "$here/storage_inventory_test.py"
+python3 "$here/storage_preflight_test.py"
+python3 "$here/storage_reserve_test.py"
+python3 "$here/storage_failure_test.py"
+python3 "$here/storage_allocation_budget_test.py"
+python3 "$here/tls_memory_test.py"
+python3 "$here/default_memory_test.py"
+python3 "$here/wifi_driver_budget_test.py"
+python3 "$here/s3_heap_replay_test.py"
+python3 "$here/source_progress_replay_test.py"
+python3 "$here/http_retained_client_test.py" "$up"
+python3 "$here/wireguard_recovery_test.py"
 python3 "$repo/xteink/tailnet/sdk_package.py" "$up"
+python3 "$here/refresh_read_budget_test.py" "$up"
 python3 "$here/test-private-logs.py" "$up"
+python3 "$here/credentials/wifi_1010_test.py" "$up"
+python3 "$here/credentials/wifi_store_test.py" "$up"
 
 # Exercise the generated simulator clock and its guarded/idempotent package edit.
 python3 - "$repo/xteink/tailnet/sim/sim_package.py" "$out" <<'PY'
@@ -171,6 +186,7 @@ fi
   "$here/credentials/CredentialStoreTest.cpp" "$up/lib/BookOrbitSync/BookOrbitCredentialStore.cpp" \
   "$up/lib/Serialization/ObfuscationUtils.cpp" -o "$out/credential_store_test"
 "$out/credential_store_test"
+python3 "$here/e2e/test_catalog_state.py" "$up"
 
 core="$repo/xteink/orbify/core"
 orbify_test() { # name [sources...]: the test reads its tables from shared/fixtures/bookorbit
@@ -193,12 +209,18 @@ signing="$repo/shared/fixtures/release-signing"
 "$out/ota_signature_test" "$signing"
 # shared/fixtures/REGISTRY.json: these tests read every rule table that names "cpp" (registry_test.cpp).
 orbify_test registry
+orbify_test buffered_reader
+orbify_test spill_reply
+orbify_test bulk_projection
 orbify_test page_journal "$core/PageJournal.cpp"
 orbify_test journal_quarantine "$core/PageJournal.cpp"
 orbify_test index_memory "$core/PageJournal.cpp"
 # 10,020 books; strict SD latency and external arena envelope.
 "${CXX:-c++}" -std=c++17 -O2 -DBOOKSYNC_PAGE_JOURNAL -I"$ajson" -I"$core" "$here/catalog_10k_benchmark.cpp" "$core/BulkCatalog.cpp" "$core/PageJournal.cpp" "$core/CatalogCache.cpp" -o "$out/catalog_10k_benchmark"
 "$out/catalog_10k_benchmark"
+"$out/catalog_10k_benchmark" source-crash
+"$out/catalog_10k_benchmark" 10020 derivation
+"$out/catalog_10k_benchmark" 10020 member-batches
 "$out/catalog_10k_benchmark" 10020 resume
 "$out/catalog_10k_benchmark" 10020 quarantine
 "$out/catalog_10k_benchmark" 10020 memory 5

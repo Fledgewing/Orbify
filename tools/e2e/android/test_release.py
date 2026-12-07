@@ -9,7 +9,7 @@ import tempfile
 from pathlib import Path
 import xml.etree.ElementTree as ET
 from unittest.mock import patch, Mock
-from release import assert_clean, assert_no_pauses, Release, SCENARIOS
+from release import assert_clean, assert_no_pauses, Release, SCENARIOS, stop_companion
 from run import Emulator, PACKAGE
 from snapshot import is_avd, wait_stopped
 from patch_emulator import patch as patch_emulator, NEEDLE, REPLACEMENT, HELPER
@@ -210,5 +210,23 @@ class ReleaseTest(unittest.TestCase):
             with self.assertRaises(ValueError):Emulator('emulator-5554')
             self.assertEqual(1,adb.call_count)
             self.assertEqual(['adb','-s','emulator-5554','shell','getprop','ro.kernel.qemu'],adb.call_args.args[0])
+
+class Shell:
+    def __init__(self, after): self.after=after;self.calls=[];self.before=True
+    def shell(self,*args):
+        self.calls.append(args)
+        if args==('am','force-stop',PACKAGE): self.before=False;return ''
+        assert args==('pidof',PACKAGE)
+        if self.before:return '111'
+        if self.after is None:raise subprocess.CalledProcessError(1,'fake-pidof')
+        return self.after
+
+class ProcessDeath(unittest.TestCase):
+    def test_dead_and_absent(self):stop_companion(Shell(None))
+    def test_replacement_is_not_survival(self):stop_companion(Shell('222'))
+    def test_original_process_must_die(self):
+        for after in ('111','111 222'):
+            with self.assertRaisesRegex(AssertionError,'companion survived'):
+                stop_companion(Shell(after))
 
 if __name__=='__main__':unittest.main()

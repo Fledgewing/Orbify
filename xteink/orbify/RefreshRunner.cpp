@@ -293,6 +293,20 @@ void runTask() {
     std::lock_guard<std::mutex> lock(stateMutex);state.active=!quiet.load();state.finished=true;state.failures=1;state.result=result;
     LOG_INF("ORB","%s",result.c_str());return;
   }
+#if CROSSINK_TAILNET_TLS_PSRAM
+  // The catalog can contain thousands of old physical files. Account for them
+  // before spending internal RAM on Wi-Fi/Tailscale or opening a catalog client.
+  OrbifyHeap::resetBulkMemory();
+  OrbifyBulk::invalidateInventory();
+  if(!OrbifyBulk::inventory()) {
+    if(!interrupted()) {
+      terminalThisBoot.store(true);
+      publish(OrbifyHeap::bulkMemoryBlocked()?MEMORY_PAUSE:"Paused: catalog inventory could not be read",true,true);
+      std::lock_guard<std::mutex> lock(stateMutex);state.finished=true;
+    }
+    return;
+  }
+#endif
   {
     OrbifyWifi::Hold radio(OrbifyWifi::Owner::Refresh);
     publish("Waiting for network",true);
@@ -525,11 +539,12 @@ bool requestIncremental() {
   // active pointer. The bulk catalog starts a new generation when none exists.
   const bool recovering = Storage.exists(CRASHED);
   if (!recovering && !OrbifyBulk::active()) return false;
-  if (running.load() || requested() || WiFi.status()!=WL_CONNECTED) return true;
+  if (running.load() || requested() || (!recovering && WiFi.status()!=WL_CONNECTED)) return true;
   if (recovering) {
     // Home refresh restarts when its foreground work ends. Persist the repair
     // so it can finish after that restart, retaining the warning until success.
     if (!write(REQUEST, "1\n")) return true;
+    OrbifyRefreshAdmission::newRequest();
     attempt.complete();
     std::lock_guard<std::mutex> lock(stateMutex);
     state = Snapshot{};
@@ -677,7 +692,7 @@ void service() {
       state.active = true; state.result = read("/.crosspoint/orbify/refresh.status");
       state.percent = Storage.exists(FRESH)?0:strtoul(read(CHECKPOINT).c_str(),nullptr,10);
       if(!userAuthorized.load() && state.result!=AUTH_PAUSE){
-        state.result="Paused: refresh interrupted. Press Retry to continue";state.paused=true;state.retryable=true;state.finished=true;
+        state.result="Paused: refresh interrupted. Choose Start over to retry";state.paused=true;state.retryable=true;state.finished=true;
         LOG_INF("ORB","Retained refresh checkpoint: idle until explicit user Retry");
       }
       if (state.result == MEMORY_PAUSE) terminalThisBoot.store(true);

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "PageJournal.h"
 #include <cstdio>
+#include <cstdlib>
 #if !defined(CROSSINK_TAILNET_TLS_PSRAM) || CROSSINK_TAILNET_TLS_PSRAM
 namespace orbify::bulk {
 bool readJsonRange(Files& files,const std::string& path,uint32_t offset,uint32_t length,JsonDocument& out) {
@@ -9,8 +10,7 @@ bool readJsonRange(Files& files,const std::string& path,uint32_t offset,uint32_t
  auto* allocator=out.allocator();auto* bytes=static_cast<char*>(allocator->allocate(length?length:1));
  if(!bytes)return memoryFailure();
  if(!files.readRange(path,bytes,offset,length)){allocator->deallocate(bytes);return false;}
- const auto error=deserializeJson(out,static_cast<const char*>(bytes),length);allocator->deallocate(bytes);
- if(error==DeserializationError::NoMemory||out.overflowed())return memoryFailure();return !error;
+ const bool ok=readJsonBytes(bytes,length,out);allocator->deallocate(bytes);return ok;
 }
 namespace {
 struct Header {
@@ -21,8 +21,16 @@ struct Segment {
 };
 constexpr uint32_t MAGIC = 0x42535031;
 } // namespace
-std::string PageJournal::segment(uint32_t n,uint32_t epoch){char path[48];std::snprintf(path,sizeof(path),"page-journal/%c/%u",epoch?'b':'a',unsigned(n));return path;}
-bool PageJournal::publishHead(uint32_t n,uint32_t epoch){char value[32];std::snprintf(value,sizeof(value),"%u %u",unsigned(n),unsigned(epoch));return disk.write("page-journal/head",value);}
+std::string PageJournal::segment(uint32_t n,uint32_t whichEpoch) const {
+  char path[64];
+  if(whichEpoch==epoch&&n<flatSegments)std::snprintf(path,sizeof(path),"page-journal/%c/%u",whichEpoch?'b':'a',unsigned(n));
+  else std::snprintf(path,sizeof(path),"page-journal/%c/segments/%u/%u/%u",whichEpoch?'b':'a',unsigned(n/4096),unsigned((n/64)%64),unsigned(n));
+  return path;
+}
+bool PageJournal::publishHead(uint32_t n,uint32_t whichEpoch){
+  char value[40];std::snprintf(value,sizeof(value),"%u %u %u",unsigned(n),unsigned(whichEpoch),unsigned(whichEpoch==epoch?flatSegments:0));
+  return disk.write("page-journal/head",value);
+}
 void PageJournal::prune(std::string_view prefix) {
   for (auto it = table.lower_bound(prefix);
        it != table.end() && it->first.compare(0, prefix.size(), prefix) == 0;)
@@ -31,8 +39,8 @@ void PageJournal::prune(std::string_view prefix) {
 void PageJournal::reset() {
   std::lock_guard<std::recursive_mutex> guard(mutex);
   abortBatch();
-  table.clear();
-  head = epoch = 0;
+  table.clear();readSegment=readCandidate=UINT32_MAX;
+  head = epoch = flatSegments = 0;
   loaded = false;bypass=-1;disabled.store(false);
   ++revision;
 }
@@ -52,6 +60,7 @@ bool PageJournal::finishStage(){
 bool PageJournal::repairQuarantine(){
  std::lock_guard<std::recursive_mutex> guard(mutex);const auto level=quarantineLevel();if(!level)return true;
  if(level==2){
+  readSegment=readCandidate=UINT32_MAX;
   // Remove the suspect head before epochs, keeping the bypass durable until
   // a new logical tombstone also hides any legacy physical catalog.
   for(const char* p:{"page-journal/head","page-journal/head.bak","page-journal/head.tmp","page-journal/a/","page-journal/b/"})if(!disk.erase(p))return false;
@@ -78,23 +87,30 @@ bool PageJournal::initialize() {
   if (disk.exists("page-journal/head")) {
     if (!disk.read("page-journal/head", saved))
       return false;
-    char *end = nullptr;
-    head = strtoul(saved.c_str(), &end, 10);
-    if (end == saved.c_str())
-      return false;
-    epoch = *end ? strtoul(end, nullptr, 10) : 0;
-    if (epoch > 1)
-      return false;
+    const char* cursor=saved.c_str();
+    auto space=[&]{while(*cursor==' '||*cursor=='\t'||*cursor=='\r'||*cursor=='\n')++cursor;};
+    auto number=[&](uint32_t& value){
+      space();if(*cursor<'0'||*cursor>'9')return false;
+      char* end=nullptr;const auto parsed=strtoul(cursor,&end,10);
+      if(parsed>UINT32_MAX)return false;cursor=end;value=uint32_t(parsed);return true;
+    };
+    if(!number(head))return false;
+    // Legacy heads had one or two fields and a flat committed prefix.
+    epoch=0;flatSegments=head;space();
+    if(*cursor){if(!number(epoch))return false;space();if(*cursor){if(!number(flatSegments))return false;space();}}
+    if(*cursor||epoch>1||flatSegments>head)return false;
   }
   for (uint32_t n = 0; n < head; ++n) {
     const auto p = segment(n,epoch);
+    const size_t bytes=disk.size(p);if(bytes>UINT32_MAX)return false;
+    const Entry source{n,0,uint32_t(bytes)};
     Segment h{};
-    if (!disk.readRange(p, &h, 0, sizeof(h)) || h.magic != MAGIC)
+    if (!range(source, &h, 0, sizeof(h)) || h.magic != MAGIC)
       return false;
-    size_t offset = sizeof(h), bytes = disk.size(p);
+    size_t offset = sizeof(h);
     for (uint32_t i = 0; i < h.count; ++i) {
       Header row{};
-      if (!disk.readRange(p, &row, offset, sizeof(row)) || !row.key ||
+      if (!range(source, &row, offset, sizeof(row)) || !row.key ||
           row.key > 4096)
         return false;
       offset += sizeof(row);
@@ -102,7 +118,7 @@ bool PageJournal::initialize() {
         return false;
       Key name{IndexAllocator<char>(allocator)};
       if(!name.resize(row.key))return false;
-      if (!disk.readRange(p, name.data(), offset, row.key))
+      if (!range(source, name.data(), offset, row.key))
         return false;
       offset += row.key;
       if (row.value != DELETED &&
@@ -188,7 +204,36 @@ bool PageJournal::range(const Entry &e, void *out, size_t offset, size_t n) {
       memcpy(out, pending.data() + e.offset + offset, n);
     return true;
   }
-  return disk.readRange(segment(e.segment,epoch), out, size_t(e.offset) + offset, n);
+  const auto at=size_t(e.offset)+offset;
+  // Committed segments are immutable. One external 64 KiB window amortizes
+  // SD seek/driver calls for adjacent values, including JSON records.
+  if(n<=32*1024) {
+    const bool sequential=readCandidate==e.segment&&at>=readEnd&&at-readEnd<=4096;
+    readCandidate=e.segment;readEnd=at+n;
+    if(readSegment==e.segment&&readEpoch==epoch&&at>=readOffset&&
+       at+n<=size_t(readOffset)+readAhead.size()) {
+      memcpy(out,readAhead.data()+at-readOffset,n);return true;
+    }
+    // Random book/state lookups must not amplify a small read into 64 KiB.
+    if(!sequential)return disk.readRange(segment(e.segment,epoch),out,at,n);
+    if(readAhead.capacity()>=64*1024||disk.room(128*1024)) {
+      if(!readAhead.tryReserve(64*1024))return disk.readRange(segment(e.segment,epoch),out,at,n);
+      const auto path=segment(e.segment,epoch);const auto base=(at/(32*1024))*(32*1024);
+      const auto size=disk.size(path);
+      if(base>size||at+n>size)return false;
+      const auto length=std::min<size_t>(64*1024,size-base);
+      readSegment=UINT32_MAX;
+      if(!readAhead.resize(length)||!disk.readRange(path,readAhead.data(),base,length))return false;
+      readSegment=e.segment;readEpoch=epoch;readOffset=base;
+      memcpy(out,readAhead.data()+at-base,n);return true;
+    }
+  }
+  return disk.readRange(segment(e.segment,epoch),out,at,n);
+}
+uint64_t PageJournal::readOrder(const std::string& p) {
+  std::lock_guard<std::recursive_mutex> guard(mutex);
+  if(disabled.load()||hidden(p)||!initialize())return UINT64_MAX;
+  Entry e{};return locate(p,e)&&e.length!=DELETED?(uint64_t(e.segment)<<32)|e.offset:UINT64_MAX;
 }
 bool PageJournal::readRange(const std::string &p, void *out, size_t offset,
                             size_t n) {
@@ -227,11 +272,15 @@ bool PageJournal::read(const std::string &p, std::string &out) {
   out.resize(size(p));
   return readRange(p, out.data(), 0, out.size());
 }
-bool PageJournal::beginBatch() {
+[[gnu::noinline]] bool PageJournal::beginBatch() {
   std::lock_guard<std::recursive_mutex> guard(mutex);
   if (!initialize() || batching || !disk.beginBatch())
     return false;
-  if(!disk.room(512*1024)){disk.abortBatch();return memoryFailure();}
+  // Retained capacity needs the spare-memory reserve, not another large
+  // allocation admission. Rewalking the entire PSRAM heap per small page
+  // made source saving grow with the number of allocated catalog blocks.
+  const size_t needed=pending.capacity()<512*1024?512*1024:0;
+  if(!disk.room(needed)){disk.abortBatch();return memoryFailure();}
   batching = true;
   writer = thread();
   if(!pending.reserve(512*1024)||!pending.resize(sizeof(Segment))){abortBatch();return false;}
@@ -299,7 +348,7 @@ bool PageJournal::commit() {
   batching = false;
   return disk.endBatch();
 }
-bool PageJournal::endBatch() {
+[[gnu::noinline]] bool PageJournal::endBatch() {
   std::lock_guard<std::recursive_mutex> guard(mutex);
   if (!batching || writer != thread())
     return false;
@@ -368,9 +417,26 @@ bool PageJournal::readRow(const std::string &p, uint32_t offset,
 bool PageJournal::consolidate(const std::function<bool()>& cancel,const std::function<void(size_t,size_t)>& progress){
   std::unique_lock<std::recursive_mutex> guard(mutex);
   if(!initialize()||batching)return false;
-  IndexVector<Entry> positions{IndexAllocator<Entry>(allocator)};
-  if(!disk.room(table.size()*sizeof(Entry)+512*1024))return memoryFailure();
-  if(!positions.reserve(table.size()))return false;
+  using Record=Table::value_type;
+  IndexVector<Record*> order{IndexAllocator<Record*>(allocator)};
+  if(table.size()>(SIZE_MAX-512*1024)/sizeof(Record*)||!disk.room(table.size()*sizeof(Record*)+512*1024))return memoryFailure();
+  if(!order.reserve(table.size()))return false;
+  for(auto& item:table)if(!order.push_back(&item))return false;
+  // Logical keys are sharded by book ID, so key order repeatedly reopened old
+  // FAT directory entries and sought backwards through the same segments.
+  // Keep source reads sequential; the additional pointer index is in PSRAM.
+  std::qsort(order.data(),order.size(),sizeof(Record*),[](const void* lhs,const void* rhs){
+    const auto* a=*static_cast<Record* const*>(lhs);
+    const auto* b=*static_cast<Record* const*>(rhs);
+    const bool ap=a->second.length==DELETED&&a->first.back()=='/';
+    const bool bp=b->second.length==DELETED&&b->first.back()=='/';
+    // Reopening replays prefix tombstones. Emit them before retained children,
+    // including absence-cache tombstones with no physical source segment.
+    if(ap!=bp)return ap?-1:1;
+    if(ap)return IndexLess{}(a->first,b->first)?-1:IndexLess{}(b->first,a->first)?1:0;
+    if(a->second.segment!=b->second.segment)return a->second.segment<b->second.segment?-1:1;
+    return a->second.offset<b->second.offset?-1:a->second.offset>b->second.offset?1:0;
+  });
   Buffer bytes{IndexAllocator<uint8_t>(allocator)};
   if(!bytes.reserve(512*1024)||!bytes.resize(sizeof(Segment)))return false;
   const auto version=revision;const auto total=table.size();const auto newEpoch=epoch^1;
@@ -378,14 +444,14 @@ bool PageJournal::consolidate(const std::function<bool()>& cancel,const std::fun
   if(!disk.erase(prefix))return false;
   uint32_t count=0,number=0;
   auto flush=[&]{Segment h{MAGIC,count};std::memcpy(bytes.data(),&h,sizeof(h));if(!disk.writeBytes(segment(number++,newEpoch),bytes.data(),bytes.size()))return false;bytes.resize(sizeof(h));count=0;return true;};
-  auto it=table.begin();guard.unlock();
+  size_t source=0;guard.unlock();
   for(;;){
     if(cancel())return false;guard.lock();
-    // Check before touching the saved iterator: a concurrent writer may have
+    // Check before touching the saved pointer: a concurrent writer may have
     // retired its node. Defer optional collection without losing that write.
     if(revision!=version||batching)return true;
-    if(it==table.end())break;
-    const auto& item=*it;const auto& e=item.second;
+    if(source==order.size())break;
+    const auto& item=*order[source];const auto& e=item.second;
     const size_t n=sizeof(Header)+item.first.size()+(e.length==DELETED?0:e.length);
     if(n>512*1024-sizeof(Segment))return memoryFailure();
     if(bytes.size()+n>512*1024&&!flush())return false;
@@ -393,11 +459,19 @@ bool PageJournal::consolidate(const std::function<bool()>& cancel,const std::fun
     if(!bytes.resize(at+n))return false;
     std::memcpy(bytes.data()+at,&h,sizeof(h));std::memcpy(bytes.data()+at+sizeof(h),item.first.data(),h.key);
     if(h.value!=DELETED&&!range(e,bytes.data()+at+sizeof(h)+h.key,0,h.value))return false;
-    if(!positions.push_back({number,uint32_t(at+sizeof(h)+h.key),h.value}))return false;
-    ++count;++it;guard.unlock();progress(positions.size(),total);
+    ++count;++source;guard.unlock();progress(source,total);
   }
   if(!flush()||!publishHead(number,newEpoch))return false;
-  size_t i=0;for(auto& item:table)item.second=positions[i++];head=number;const auto oldEpoch=epoch;epoch=newEpoch;++revision;
+  // Packing depends only on immutable key/value lengths. Reconstruct offsets
+  // after the durable head instead of retaining another Entry per live key.
+  // The lock/version check keeps this allocation-free remap atomic to readers.
+  uint32_t destination=0;size_t offset=sizeof(Segment);
+  for(auto* item:order){const auto length=item->second.length;
+    const size_t n=sizeof(Header)+item->first.size()+(length==DELETED?0:length);
+    if(offset+n>512*1024){++destination;offset=sizeof(Segment);}
+    item->second={destination,uint32_t(offset+sizeof(Header)+item->first.size()),length};offset+=n;
+  }
+  head=number;const auto oldEpoch=epoch;epoch=newEpoch;flatSegments=0;readSegment=readCandidate=UINT32_MAX;++revision;
   return disk.erase(oldEpoch?"page-journal/b/":"page-journal/a/");
 }
 bool PageJournal::readJson(const std::string &p, JsonDocument &out) {
