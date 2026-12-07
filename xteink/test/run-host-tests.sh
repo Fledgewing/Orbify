@@ -16,6 +16,7 @@ else
 fi
 
 python3 "$here/device_1108_test.py" "$up"
+python3 "$here/clock_boot_test.py" "$up"
 "${CXX:-c++}" -std=c++17 -Wall -Wextra -I"$repo/xteink/orbify/core" "$here/success_notice_test.cpp" -o "$out/success_notice_test"
 "$out/success_notice_test"
 

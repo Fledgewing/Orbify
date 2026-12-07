@@ -39,14 +39,22 @@ Pinned CrossInk commit `0695f2e1456e2cfcaa7218027f1b3b71050a8f7b`:
 - `lib/hal/HalClock.cpp:218` explicitly synchronizes both system UTC and RTC; `:240` synchronizes only system UTC.
 - `src/activities/network/WifiSelectionActivity.cpp:790` synchronizes the RTC only on the first successful Wi-Fi setup (or explicit clock sync).
 - `lib/TrustedTime/TrustedTime.cpp:110` configures SNTP against `pool.ntp.org`, preserving process TZ; `:124` restores an expiry floor on cold boot.
+- `src/activities/network/StatsUploadActivity.cpp:1141` also synchronizes system UTC before a network operation; it does not update the RTC.
+- `lib/WallClock/WallClock.cpp:134` restores a best-effort SD checkpoint only while system UTC is implausible; `:172` stores the raw UTC epoch. Neither checkpoint stores a display offset.
+- `src/main.cpp:1854` requests its boot seed before trusted-time initialization and adopts it at `:1860`. The repair makes that request RTC-only, separate from the getter's display-time fallback.
 
-BookSync's `xteink/orbify/core/RefreshTime.h` applies the same fixed encoded offset to the completion UTC epoch. The Home clock and refresh stamp therefore differ when RTC and system UTC differ. An offset of UTC−07:00 explains the success stamp being one hour ahead of December Pacific time; the two reported displays imply the RTC was six hours behind system UTC. This is a source-backed explanation consistent with the observation, not a direct measurement of the physical RTC.
+BookSync's `xteink/orbify/core/RefreshTime.h` applies the same fixed encoded offset once to the stored completion UTC epoch. The Home clock and refresh stamp therefore differ when RTC and system UTC differ. An offset of UTC−07:00 explains a completion stamp being one hour ahead of December Pacific time. If that completion referred to the reported moment, the displays imply a six-hour RTC/system gap. This is a source-backed explanation consistent with the observation, not a direct measurement of the physical RTC or saved offset.
 
 Neither BookOrbit response Date headers nor Tailscale sets these clocks in the inspected paths. SNTP sets system UTC; the RTC seeds boot UTC; the persisted floor protects expiration checks. Display conversion must not depend on which network path is in use.
 
 ## Repairs independent of the proposed mode
 
 Prefer valid system UTC over the separately cached RTC for all HAL display/calendar readers. Keep fixed-offset conversion explicit and identical for Home, dates and completion labels. In 0.12, publish configured civil time through the owned Clock interface and make the native Home header consume that interface rather than a second HAL read.
+
+Keep boot seeding separate: read the raw RTC UTC calendar even when a warm
+system clock is plausible, and return no RTC seed when hardware is absent or
+unreadable. Display/calendar readers retain their preferred system-clock path.
+Production-code regression cases cover that separation on both firmware lines.
 
 Use API/saved-catalog totals for book and facet indicators, preserve total/size in the legacy facet cache, and keep unknown lists open while more pages remain. Draw indicators with the rows actually painted, including wrapping/headings.
 

@@ -41,16 +41,46 @@
    if (bufSize < 13u) return false;
  
    uint16_t year;
-@@ -249,7 +262,7 @@
+@@ -249,15 +262,8 @@
  
  bool HalClock::getReadingDateTime(uint16_t& year, uint8_t& month, uint8_t& day, uint8_t& hour, uint8_t& minute,
                                    uint8_t& second) const {
 -  if (_available) {
+-    Rtc::DateTime dt;
+-    if (!_sdkRtc.now(dt)) return false;
+-    year = dt.year;
+-    month = dt.month;
+-    day = dt.day;
+-    hour = dt.hour;
+-    minute = dt.minute;
+-    second = dt.second;
 +  if (_available && !(time(nullptr) >= 1577836800)) {
-     Rtc::DateTime dt;
-     if (!_sdkRtc.now(dt)) return false;
-     year = dt.year;
-@@ -284,7 +297,7 @@
++    return readRtcDateTime(year, month, day, hour, minute, second);
+   } else {
+     const time_t now = time(nullptr);
+     if (now < 946684800) return false;
+@@ -273,6 +279,20 @@
+   return isValidDate(year, month, day) && hour < 24 && minute < 60 && second < 60;
+ }
+ 
++bool HalClock::readRtcDateTime(uint16_t& year, uint8_t& month, uint8_t& day, uint8_t& hour, uint8_t& minute,
++                                uint8_t& second) const {
++  if (!_available) return false;
++  Rtc::DateTime dt;
++  if (!_sdkRtc.now(dt)) return false;
++  year = dt.year;
++  month = dt.month;
++  day = dt.day;
++  hour = dt.hour;
++  minute = dt.minute;
++  second = dt.second;
++  return isValidDate(year, month, day) && hour < 24 && minute < 60 && second < 60;
++}
++
+ namespace {
+ constexpr time_t MIN_PLAUSIBLE_EPOCH = 1577836800;  // 2020-01-01: earlier means the clock is unset
+ bool systemClockIsSet() { return time(nullptr) >= MIN_PLAUSIBLE_EPOCH; }
+@@ -284,7 +304,7 @@
  
  bool HalClock::formatCurrentTime(char* buf, const size_t bufSize, const uint8_t utcOffsetQuarterHoursBiased,
                                   const bool use12Hour) const {
@@ -59,7 +89,7 @@
      return formatTime(buf, bufSize, utcOffsetQuarterHoursBiased, use12Hour);
    }
    if (buf == nullptr || bufSize == 0 || !systemClockIsSet()) {
-@@ -306,7 +319,7 @@
+@@ -306,7 +326,7 @@
  
  bool HalClock::formatCurrentDate(char* buf, const size_t bufSize, const uint8_t utcOffsetQuarterHoursBiased,
                                   const DateFormat dateFormat, const char numericSeparator) const {
@@ -68,6 +98,50 @@
      return formatDate(buf, bufSize, utcOffsetQuarterHoursBiased, dateFormat, numericSeparator);
    }
    if (buf == nullptr || bufSize == 0 || !systemClockIsSet()) {
+--- a/lib/hal/HalClock.h
++++ b/lib/hal/HalClock.h
+@@ -40,31 +40,34 @@
+   // True if an RTC is present on this device
+   bool isAvailable() const { return _available; }
+ 
+-  // Get current hour (0-23) and minute (0-59).
+-  // Returns false if RTC is not available.
++  // Get preferred UTC hour (0-23) and minute (0-59).
++  // Returns false when no usable clock is available.
+   bool getTime(uint8_t& hour, uint8_t& minute) const;
+ 
+   // Format time into a caller-provided buffer.
+   // 24h mode produces "HH:MM" (needs >=6 bytes); 12h mode produces "H:MM AM"/"HH:MM PM" (needs >=9 bytes).
+   // utcOffsetQuarterHoursBiased: biased quarter-hour offset (48 = UTC+0, 0 = UTC-12, 104 = UTC+14).
+   // use12Hour: when true, format as 12-hour clock with AM/PM suffix.
+-  // Returns false if RTC is not available.
++  // Returns false when no usable clock is available.
+   bool formatTime(char* buf, size_t bufSize, uint8_t utcOffsetQuarterHoursBiased = 48, bool use12Hour = false) const;
+ 
+-  // Returns the raw RTC date/time before any user-configured timezone offset is applied.
+-  // The RTC is synced in UTC, so callers that need wall-clock local time should apply SETTINGS.clockUtcOffsetQ.
++  // Returns preferred UTC date/time before any display offset is applied.
++  // Callers that need local time apply SETTINGS.clockUtcOffsetQ once.
+   bool getDateTime(uint16_t& year, uint8_t& month, uint8_t& day, uint8_t& hour, uint8_t& minute) const {
+     return getDate(year, month, day, hour, minute);
+   }
+ 
+   // Format date into a caller-provided buffer using the requested display format.
+   // utcOffsetQuarterHoursBiased matches formatTime so the date rolls over at local midnight.
+-  // Returns false if RTC is not available or the RTC date is invalid.
++  // Returns false when no usable calendar is available.
+   bool formatDate(char* buf, size_t bufSize, uint8_t utcOffsetQuarterHoursBiased = 48,
+                   DateFormat dateFormat = MONTH_DAY_YEAR_LONG, char numericSeparator = '/') const;
+ 
+-  // Uncached UTC wall time for dated reading spans. No stale RTC fallback.
++  // Preferred UTC wall time for dated reading spans; boot uses readRtcDateTime.
+   bool getReadingDateTime(uint16_t& year, uint8_t& month, uint8_t& day, uint8_t& hour, uint8_t& minute,
++                          uint8_t& second) const;
++  // Raw RTC UTC calendar for boot seeding; never substitutes retained system time.
++  bool readRtcDateTime(uint16_t& year, uint8_t& month, uint8_t& day, uint8_t& hour, uint8_t& minute,
+                           uint8_t& second) const;
+ 
+   // Sync the RTC from an NTP server. Requires WiFi to be connected.
 --- a/src/activities/browser/bookorbit/BookOrbitCatalogBrowserActivity.cpp
 +++ b/src/activities/browser/bookorbit/BookOrbitCatalogBrowserActivity.cpp
 @@ -1,3 +1,4 @@
@@ -303,6 +377,17 @@
  #endif
    BookOrbitHomePageContext pageContext() const;
    void paintPage(Page page);
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -2100,7 +2100,7 @@
+   // Convert the RTC's UTC calendar without depending on the display timezone.
+   uint16_t rtcYear;
+   uint8_t rtcMonth, rtcDay, rtcHour, rtcMinute, rtcSecond;
+-  if (halClock.getReadingDateTime(rtcYear, rtcMonth, rtcDay, rtcHour, rtcMinute, rtcSecond)) {
++  if (halClock.readRtcDateTime(rtcYear, rtcMonth, rtcDay, rtcHour, rtcMinute, rtcSecond)) {
+     int year = rtcYear - (rtcMonth <= 2);
+     const int era = year / 400;
+     const unsigned yoe = year - era * 400;
 --- a/src/network/BookOrbitCatalogClient.cpp
 +++ b/src/network/BookOrbitCatalogClient.cpp
 @@ -1096,9 +1096,9 @@
