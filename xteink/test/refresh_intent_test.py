@@ -29,6 +29,7 @@ def between(text, start, end):
 hold = between(home, '  const auto startFullRefresh = [this]', '\n#endif\n  int tapped')
 tap = between(home, '    case BookOrbitHomeUi::Action::Refresh:', '    case BookOrbitHomeUi::Action::None:')
 control = between(catalog, '  if (event.value == HEADER_CONTROL_REFRESH)', '\n#endif\n  if (!self->listOptionsAvailable())')
+touch_dispatch = between(catalog, '    if (mappedInput.hasTouchHardware()) {\n      int x = 0, y = 0;', '    if (refreshTapped != 0)') if 'Keep this contact out of the SDK' in catalog else ''
 button = between(catalog, '      if (mappedInput.isPressed(MappedInputManager::Button::Confirm) &&\n          mappedInput.getHeldTime() >= LONG_PRESS_MS)', '      if (backRequested) {')
 onenter = between(activity, 'void BookOrbitHomeRefreshActivity::onEnter()', '\nvoid BookOrbitHomeRefreshActivity::connect()')
 view_prefix = between(view, 'void BookOrbitCatalogBrowserActivity::refreshView', '  // Joining belongs')
@@ -64,8 +65,12 @@ Manager activityManager;
 template<class T,class...A>auto makeUniqueNoThrow(A&&... a){return std::make_unique<T>(std::forward<A>(a)...);}
 namespace NetworkBootTarget{constexpr int BOOKORBIT_HOME_REFRESH=1;}
 void silentRestartToNetwork(int,unsigned payload=0){++restarts;quickPayload=payload;}
+struct Rect {int x,y,width,height;};
+Rect catalogRefreshControlRect(int){return {0,0,1,1};}
 struct MappedInputManager {
  enum class Button{Confirm};bool pressed=false,released=false,touch=false;unsigned long ms=0;
+ bool hasTouchHardware(){return true;}
+ bool wasScreenTapped(int&,int&,unsigned long& t){t=ms;return released;}
  bool isScreenTouchTapCandidate(int&,int&,unsigned long& t){t=ms;return touch;}
  bool isScreenTouchHeld(int&,int&){return touch;}
  void suppressCurrentTouchContact(){touch=false;}
@@ -126,6 +131,9 @@ struct BookOrbitCatalogBrowserActivity {
  void button(){
 ''' + button + r'''
  }
+ void touch(){
+''' + touch_dispatch + r'''
+ }
  void refreshView(bool full);
 };
 ''' + view_prefix + r'''
@@ -151,6 +159,12 @@ int main(int argc,char** argv){
   if(touch){c.control({HEADER_CONTROL_REFRESH,full});c.refreshView(c.refreshTapped==2);}
   else{c.mappedInput.pressed=full;c.mappedInput.released=!full;c.mappedInput.ms=full?1200:100;c.button();}
   assert(full?requests==1:normalRuns==1);assert(offers==0);
+ }
+ if(selected<0)for(unsigned duration:{100u,600u,999u,1000u,1200u}){
+  reset();BookOrbitCatalogBrowserActivity c;c.mappedInput.touch=true;c.mappedInput.ms=duration;
+  c.touch();
+  if(duration<1000){assert(normalRuns==0 && requests==0);c.mappedInput.touch=false;c.mappedInput.released=true;c.touch();}
+  assert(duration<1000?normalRuns==1:requests==1);
  }
  if(selected<0)for(bool repair:{false,true})for(bool cancel:{false,true}){
   reset();OrbifyMirror::hasSaved=false;OrbifyMirror::repair=repair;

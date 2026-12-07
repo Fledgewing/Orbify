@@ -8,9 +8,71 @@ Subject: [PATCH] BookSync: keep short refresh separate from Full refresh
  constexpr uint32_t BOOKORBIT_HOME_REFRESH_PAYLOAD_LIBRARY_CURRENT = 1u << 0;
 +// Explicit short activation survives the clean network reboot and overrides retained Full state.
 +constexpr uint32_t BOOKORBIT_HOME_REFRESH_PAYLOAD_QUICK = 1u << 1;
- 
+
  constexpr bool isNetworkBootTargetValue(const uint32_t value) {
    switch (static_cast<NetworkBootTarget>(value)) {
+--- a/src/activities/browser/bookorbit/BookOrbitCatalogBrowserActivity.cpp
++++ b/src/activities/browser/bookorbit/BookOrbitCatalogBrowserActivity.cpp
+@@ -303,21 +303,26 @@
+ #if CROSSINK_TAILNET_ORBIFY_MIRROR
+ // BookSync (patch 0035): the ⟳ at the header's right on every view; tap = Refresh, hold = Full
+ // refresh (docs/design/write-through-cache.md, "Refresh and Full refresh").
+-template <typename Screen>
+-void addRefreshControl(Screen& screen, const GfxRenderer& renderer) {
++Rect catalogRefreshControlRect(const GfxRenderer& renderer) {
+   int bounds[4]{};
+   renderer.getOrientedViewableTRBL(&bounds[0], &bounds[1], &bounds[2], &bounds[3]);
+   const Rect header = TouchHeaderBackButton::compactHeaderRect(renderer);
+   const int right = renderer.getScreenWidth() - bounds[1] - TouchHeaderBackButton::controlRightInset();
+-  const auto y = static_cast<int16_t>(header.y + header.height - HEADER_CONTROL_SIZE);
++  return Rect{right - HEADER_CONTROL_SIZE, header.y + header.height - HEADER_CONTROL_SIZE,
++          HEADER_CONTROL_SIZE, HEADER_CONTROL_SIZE};
++}
++
++template <typename Screen>
++void addRefreshControl(Screen& screen, const GfxRenderer& renderer) {
++  const auto rect = catalogRefreshControlRect(renderer);
+   fui::ButtonProps control;
+   control.action = ACTION_CONTROL;
+   control.inputMask = static_cast<uint16_t>(fui::InputTouch | fui::InputLongPress);
+   control.styles = fui::plainStyles();
+   control.icon = fui::bitmapFromIcon(icon_refresh_cw_32);
+   control.value = HEADER_CONTROL_REFRESH;
+-  screen.button(control, fui::Rect{static_cast<int16_t>(right - HEADER_CONTROL_SIZE), y, HEADER_CONTROL_SIZE,
+-                                   HEADER_CONTROL_SIZE});
++  screen.button(control, fui::Rect{static_cast<int16_t>(rect.x), static_cast<int16_t>(rect.y),
++                                  static_cast<int16_t>(rect.width), static_cast<int16_t>(rect.height)});
+ }
+
+ uint32_t nowEpoch() {
+@@ -2211,6 +2216,27 @@
+
+   if (state == BrowserState::BROWSING) {
+ #if CROSSINK_TAILNET_ORBIFY_MIRROR
++    // Refresh uses the same one-second hold as Home and physical Confirm.
++    // Keep this contact out of the SDK's 500 ms long-press classifier.
++    if (mappedInput.hasTouchHardware()) {
++      int x = 0, y = 0;
++      unsigned long heldMs = 0;
++      const auto rect = catalogRefreshControlRect(renderer);
++      const auto inside = [&](int tx, int ty) {
++        return tx >= rect.x && tx < rect.x + rect.width && ty >= rect.y && ty < rect.y + rect.height;
++      };
++      if (mappedInput.isScreenTouchTapCandidate(x, y, heldMs) && inside(x, y)) {
++        if (heldMs >= LONG_PRESS_MS) {
++          mappedInput.suppressCurrentTouchContact();
++          refreshView(true);
++        }
++        return;
++      }
++      if (mappedInput.wasScreenTapped(x, y, heldMs) && inside(x, y)) {
++        refreshView(heldMs >= LONG_PRESS_MS);
++        return;
++      }
++    }
+     if (refreshTapped != 0) {
+       const bool full = refreshTapped == 2;
+       refreshTapped = 0;
 --- a/src/activities/home/HomeActivity.cpp
 +++ b/src/activities/home/HomeActivity.cpp
 @@ -1180,7 +1180,7 @@
@@ -40,7 +102,7 @@ Subject: [PATCH] BookSync: keep short refresh separate from Full refresh
  #include "BookOrbitHomeRefreshActivity.h"
  #include "orbify/HomeRefresh.h"
 +#include "activities/util/ConfirmationActivity.h"
- 
+
  #include <Arduino.h>
  #include <GfxRenderer.h>
 @@ -54,12 +55,10 @@
@@ -76,7 +138,7 @@ Subject: [PATCH] BookSync: keep short refresh separate from Full refresh
    if(!id){retryPending=true;return;}
    {RenderLock lock(*this);homeJob=id;preparing=false;networkFailed=false;networkStatus="Refreshing";state=State::Refreshing;}
 @@ -262,6 +253,26 @@
- 
+
  void BookOrbitHomeRefreshActivity::loop() {
  #if CROSSINK_TAILNET_ORBIFY_MIRROR
 +  if (offerFullRefresh) {
@@ -112,12 +174,12 @@ Subject: [PATCH] BookSync: keep short refresh separate from Full refresh
 -      : Activity("BookOrbitHomeRefresh", renderer, mappedInput), statusOnly(statusOnly) {}
 +  BookOrbitHomeRefreshActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, bool statusOnly = false, bool normalOnly = false)
 +      : Activity("BookOrbitHomeRefresh", renderer, mappedInput), statusOnly(statusOnly), normalOnly(normalOnly) {}
- 
+
    void onEnter() override;
    void onExit() override;
 @@ -80,6 +80,8 @@
  #endif
- 
+
    bool statusOnly = false;
 +  bool normalOnly = false;
 +  bool offerFullRefresh = false;
