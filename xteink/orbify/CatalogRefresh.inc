@@ -4,7 +4,8 @@
 void BookOrbitCatalogBrowserActivity::refreshView(const bool full) {
   const unsigned long began = millis();
   LOG_INF("BookOrbit", "Catalog: %s of view %d", full ? "Full refresh" : "Refresh", static_cast<int>(navLevel));
-  if (full && OrbifyMirror::busy()) {
+  if (full && (OrbifyMirror::busy() || OrbifyMirror::requested())) {
+    if (!OrbifyMirror::busy()) OrbifyMirror::resumeRequested();
     auto status = makeUniqueNoThrow<BookOrbitHomeRefreshActivity>(renderer, mappedInput, true);
     if (status) activityManager.pushActivity(std::move(status));
     return;

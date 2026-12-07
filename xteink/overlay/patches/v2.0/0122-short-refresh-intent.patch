@@ -75,16 +75,17 @@ Subject: [PATCH] BookSync: keep short refresh separate from Full refresh
        refreshTapped = 0;
 --- a/src/activities/home/HomeActivity.cpp
 +++ b/src/activities/home/HomeActivity.cpp
-@@ -1180,7 +1180,7 @@
+@@ -1180,7 +1180,8 @@
    // a hold. The restart's popup names which ("Refreshing…", "Full refresh").
    const auto startFullRefresh = [this] {
      LOG_INF("ORB", "Home: Full refresh asked for from the sync tile");
 -    if (!OrbifyMirror::recoveryPending() && (OrbifyMirror::requested() || OrbifyMirror::snapshot().active || OrbifyMirror::saved())) {
-+    if (OrbifyMirror::busy()) {
++    if (OrbifyMirror::busy() || OrbifyMirror::requested()) {
++      if (!OrbifyMirror::busy()) OrbifyMirror::resumeRequested();
        auto status = makeUniqueNoThrow<BookOrbitHomeRefreshActivity>(renderer, mappedInput, true);
        if (status) activityManager.pushActivity(std::move(status));
        return;
-@@ -1325,8 +1325,8 @@
+@@ -1325,8 +1326,8 @@
      }
      case BookOrbitHomeUi::Action::Refresh:
        LOG_INF("ORB", "Home: refresh asked for from the sync tile");
@@ -190,16 +191,17 @@ Subject: [PATCH] BookSync: keep short refresh separate from Full refresh
    bool refreshPending = false;
 --- a/src/activities/settings/BookOrbitSettingsActivity.cpp
 +++ b/src/activities/settings/BookOrbitSettingsActivity.cpp
-@@ -385,7 +385,7 @@
+@@ -385,7 +385,8 @@
    // Full refresh: the Home's own sync boot runs it, with its progress on screen.
    if (static_cast<int>(selectedIndex) == FULL_REFRESH_ROW) {
      if (!BOOKORBIT_STORE.hasCredentials()) return;
 -    if (!OrbifyMirror::recoveryPending() && (OrbifyMirror::requested() || OrbifyMirror::snapshot().active || OrbifyMirror::saved())) {
-+    if (OrbifyMirror::busy()) {
++    if (OrbifyMirror::busy() || OrbifyMirror::requested()) {
++      if (!OrbifyMirror::busy()) OrbifyMirror::resumeRequested();
        auto status = makeUniqueNoThrow<BookOrbitHomeRefreshActivity>(renderer, mappedInput, true);
        if (status) activityManager.pushActivity(std::move(status));
        return;
-@@ -466,7 +466,7 @@
+@@ -466,7 +467,7 @@
  void BookOrbitSettingsActivity::leaveHome() {
    if (UITheme::hasBookOrbitHome() && BOOKORBIT_STORE.hasCredentials() && !BookOrbitHomeStore::shelvesFollowSettings()) {
      LOG_INF("BookOrbit", "Home shelves changed: syncing the Home");

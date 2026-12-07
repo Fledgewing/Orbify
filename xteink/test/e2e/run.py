@@ -459,7 +459,7 @@ def full_refresh_reopen_active(ctx: Context, tmp: Path) -> None:
     folder.mkdir(exist_ok=True)
     (folder / "mirror.request").write_text("1\n")
     run = ctx.sim.run(card, "reopen-active", timeout_s=26,
-        script=f"3000:TAP:{sx},{sy},1300;5500:LEFT:100;6000:CONFIRM:100;8000:BACK:150;10000:TAP:{sx},{sy},1300;14000:RIGHT:100;14500:RIGHT:100;15000:CONFIRM:150;20000:QUIT",
+        script=f"3000:TAP:{sx},{sy},1300;8000:BACK:150;10000:TAP:{sx},{sy},1300;14000:RIGHT:100;14500:RIGHT:100;15000:CONFIRM:150;20000:QUIT",
         env={"ORBIFY_SIM_ROUTE_DELAY_MS": "60000"},
         screenshots={6000: "active-first-open", 13000: "active-reopen", 18000: "active-cancelled"})
     assert run.output.count("Entering activity: BookOrbitHomeRefresh") == 2, "did not reopen the status view"

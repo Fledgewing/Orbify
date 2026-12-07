@@ -160,6 +160,14 @@ int main(int argc,char** argv){
   else{c.mappedInput.pressed=full;c.mappedInput.released=!full;c.mappedInput.ms=full?1200:100;c.button();}
   assert(full?requests==1:normalRuns==1);assert(offers==0);
  }
+ if(selected<0)for(bool active:{false,true})for(bool touch:{false,true}){
+  reset();OrbifyMirror::pending=true;OrbifyMirror::running=active;
+  Home h;h.mappedInput.ms=1200;h.mappedInput.touch=touch;h.mappedInput.pressed=!touch;h.hold();
+  assert(statuses==1 && restarts==0 && requests==0 && resumes==!active);
+  reset();OrbifyMirror::pending=true;OrbifyMirror::running=active;
+  BookOrbitCatalogBrowserActivity c;c.refreshView(true);
+  assert(statuses==1 && restarts==0 && requests==0 && resumes==!active);
+ }
  if(selected<0)for(unsigned duration:{100u,600u,999u,1000u,1200u}){
   reset();BookOrbitCatalogBrowserActivity c;c.mappedInput.touch=true;c.mappedInput.ms=duration;
   c.touch();
