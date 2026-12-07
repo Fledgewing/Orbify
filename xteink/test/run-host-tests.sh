@@ -214,6 +214,7 @@ signing="$repo/shared/fixtures/release-signing"
 orbify_test registry
 orbify_test buffered_reader
 orbify_test read_handles
+orbify_test known_directories
 orbify_test cache_reply
 "${CXX:-c++}" -std=c++17 -O1 -I"$ajson" -I"$core" "$here/json_input_test.cpp" -o "$out/json_input_test"
 "$out/json_input_test"

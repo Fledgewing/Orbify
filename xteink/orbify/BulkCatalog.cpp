@@ -29,6 +29,7 @@
 #include "core/PageJournal.h"
 #include "core/BufferedSink.h"
 #include "core/ReadHandles.h"
+#include "core/KnownDirectories.h"
 #include "network/BookOrbitCatalogClient.h"
 namespace OrbifyBulk {
 namespace {
@@ -93,6 +94,8 @@ class StorageStep {
   ~StorageStep() { if(owned)OrbifyMirror::endCatalogStorage(); }
 };
 class SdFiles final:public orbify::bulk::Files {
+  orbify::bulk::KnownDirectories<2> parents;
+  bool ensureParent(const std::string& p){return parents.ensure(p,[&](const std::string& name){return checkedExists(name.c_str())||Storage.mkdir(name.c_str());});}
   uint64_t freeSnapshot=0,diskSnapshot=0,cacheSnapshot=0,fixedBytes=0;uint32_t budgetAt=0;bool haveBudget=false;
   orbify::bulk::ReadHandles<HalFile,orbify::bulk::CatalogReadHandleCount> reads;std::mutex readMutex;
  public:
@@ -112,7 +115,7 @@ class SdFiles final:public orbify::bulk::Files {
   uintptr_t thread()const override{return reinterpret_cast<uintptr_t>(xTaskGetCurrentTaskHandle());}
   void closeRead(){std::lock_guard<std::mutex> lock(readMutex);reads.clear();}
   void invalidateRead(const std::string& file){std::lock_guard<std::mutex> lock(readMutex);reads.invalidate(file);}
-  void resetBudget(){haveBudget=false;closeRead();}
+  void resetBudget(){haveBudget=false;parents.clear();closeRead();}
   bool prepareBudget(){
     if(!haveBudget&&!OrbifyHeap::roomForStorage())return false;
     const auto total=Storage.totalBytes(),taken=Storage.usedBytes();freeSnapshot=total>taken?total-taken:0;
@@ -174,7 +177,7 @@ class SdFiles final:public orbify::bulk::Files {
   // Journal reads use readRange/readRow; only small physical markers use read().
   bool readJson(const std::string&,JsonDocument&) override {return false;}
   bool readIds(const std::string&,void*,size_t) override {return false;}
-  bool put(const std::string& p,const void* data,size_t length) {
+  bool put(const std::string& p,const void* data,size_t length,bool unpublished=false) {
     REFRESH_IO();REFRESH_COUNT(writes,1);REFRESH_COUNT(writeBytes,length);REFRESH_COUNT(opens,1);
     StorageStep step("catalog write budget");
     step.stage("catalog write budget");
@@ -196,8 +199,13 @@ class SdFiles final:public orbify::bulk::Files {
     if(budget!=orbify::mirror::Stop::None){OrbifyCache::setStorageStop(budget);return false;}
     step.stage("catalog file open");
     const auto file=path(p),tmp=file+".tmp",bak=file+".bak";const auto parent=file.substr(0,file.find_last_of('/'));
-    if(!checkedExists(parent.c_str())&&!Storage.mkdir(parent.c_str()))return false;
-    const size_t old=size(p);HalFile f;if(!Storage.openFileForWrite("ORBB",tmp,f))return false;
+    if(!ensureParent(parent))return false;
+    const size_t old=unpublished?0:size(p);HalFile f;
+    auto open=[&]{
+      if(unpublished){f=Storage.open(file.c_str(),O_WRONLY|O_CREAT|O_EXCL);return bool(f);}
+      return Storage.openFileForWrite("ORBB",tmp,f);
+    };
+    if(!open()){parents.clear();if(!ensureParent(parent)||!open())return false;}
     step.stage("catalog serialization");
 #ifdef SIMULATOR
     if(p.find("/manifest/")!=std::string::npos) {
@@ -213,9 +221,15 @@ class SdFiles final:public orbify::bulk::Files {
     if(const char* ms=std::getenv("ORBIFY_SIM_SD_SYNC_MS"))delay(strtoul(ms,nullptr,10));
 #endif
     const bool written=!length||f.write(data,length)==length;
-    if(OrbifyMirror::cancelCatalogRequest()){f.close();Storage.remove(tmp.c_str());return false;}
+    if(OrbifyMirror::cancelCatalogRequest()){f.close();Storage.remove((unpublished?file:tmp).c_str());if(unpublished)invalidateInventory();return false;}
     step.stage("catalog file sync");
-    const bool ok=written&&f.sync();f.close();if(!ok){Storage.remove(tmp.c_str());return false;}
+    const bool ok=written&&f.sync();f.close();if(!ok){Storage.remove((unpublished?file:tmp).c_str());if(unpublished)invalidateInventory();return false;}
+    if(unpublished){
+#ifdef SIMULATOR
+      ++writesSinceClear;
+#endif
+      diskBytes.fetch_add(length);return true;
+    }
     step.stage("catalog file publication");
     invalidateRead(file);
     Storage.remove(bak.c_str());
@@ -228,7 +242,9 @@ class SdFiles final:public orbify::bulk::Files {
     diskBytes.fetch_add(length);diskBytes.fetch_sub(std::min<uint64_t>(diskBytes.load(),old));return true;
   }
   bool write(const std::string& p,const std::string& s) override {return writeBytes(p,s.data(),s.size());}
-  bool writeBytes(const std::string& p,const void* data,size_t length) override {
+  bool writeBytes(const std::string& p,const void* data,size_t length) override {return writePhysical(p,data,length,false);}
+  bool writeUnpublished(const std::string& p,const void* data,size_t length) override {return writePhysical(p,data,length,true);}
+  bool writePhysical(const std::string& p,const void* data,size_t length,bool unpublished) {
 #ifdef SIMULATOR
       const char marker[]="/manifest/pages/";const auto* bytes=static_cast<const char*>(data);
       if(p.find("page-journal/")==0&&length&&std::search(bytes,bytes+length,marker,marker+sizeof(marker)-1)!=bytes+length){
@@ -237,7 +253,7 @@ class SdFiles final:public orbify::bulk::Files {
         if(std::getenv("ORBIFY_SIM_BLOCK_MANIFEST_WRITE")){LOG_INF("ORB","SIMRESOURCE manifest write blocked after first HTTP page");while(!OrbifyMirror::cancelCatalogRequest())delay(10);return false;}
       }
 #endif
-    return put(p,data,length);
+    return put(p,data,length,unpublished);
   }
 
   // Logical JSON/row writes are serialized by PageJournal into one segment.
@@ -251,7 +267,7 @@ class SdFiles final:public orbify::bulk::Files {
   bool erase(const std::string& p) override {
     REFRESH_IO();
     StorageStep step("catalog cleanup");
-    closeRead();
+    parents.clear();closeRead();
     const auto file=path(p);if(!checkedExists(file.c_str()))return true;
     HalFile f=Storage.open(file.c_str());const bool directory=f.isDirectory();f.close();
     uint64_t old=0;if(!treeBytes(file,old,false)||OrbifyMirror::cancelCatalogRequest())return false;

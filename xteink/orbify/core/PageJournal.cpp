@@ -41,7 +41,7 @@ void PageJournal::reset() {
   abortBatch();
   table.clear();readSegment=readCandidate=UINT32_MAX;
   head = epoch = flatSegments = 0;
-  loaded = false;bypass=-1;disabled.store(false);
+  loaded = false;unpublishedPrepared=false;bypass=-1;disabled.store(false);
   ++revision;
 }
 int PageJournal::quarantineLevel(){
@@ -64,7 +64,7 @@ bool PageJournal::repairQuarantine(){
   // Remove the suspect head before epochs, keeping the bypass durable until
   // a new logical tombstone also hides any legacy physical catalog.
   for(const char* p:{"page-journal/head","page-journal/head.bak","page-journal/head.tmp","page-journal/a/","page-journal/b/"})if(!disk.erase(p))return false;
-  abortBatch();table.clear();head=epoch=0;loaded=true;
+  abortBatch();table.clear();head=epoch=0;loaded=true;unpublishedPrepared=false;
   // Private repair can initialize a clean journal; public reads stay bypassed.
   bypass=1;if(!beginBatch()||!erase("bulk/")||!endBatch()){bypass=2;return false;}bypass=2;
  }else{
@@ -332,9 +332,17 @@ bool PageJournal::commit() {
   if(indexMemoryFailed||!compact())return false;
   Segment h{MAGIC, records};
   memcpy(pending.data(), &h, sizeof(h));
-  if (!disk.writeBytes(segment(head,epoch), pending.data(), pending.size()) ||
-      !publishHead(head+1,epoch))
-    return false;
+  // Only indices below head are published. Remove an orphan from an earlier
+  // interrupted attempt once, then create each new immutable segment directly.
+  const auto destination=segment(head,epoch);
+  if(!unpublishedPrepared){
+    for(const auto& path:{destination,destination+".tmp",destination+".bak"})if(!disk.erase(path))return false;
+    unpublishedPrepared=true;
+  }
+  if (!disk.writeUnpublished(destination, pending.data(), pending.size()) ||
+      !publishHead(head+1,epoch)) {
+    unpublishedPrepared=false;return false;
+  }
   for (auto &item : changes)
     if (item.second.length == DELETED && item.first.back() == '/')
       prune(item.first);
@@ -443,7 +451,7 @@ bool PageJournal::consolidate(const std::function<bool()>& cancel,const std::fun
   const char* prefix=newEpoch?"page-journal/b/":"page-journal/a/";
   if(!disk.erase(prefix))return false;
   uint32_t count=0,number=0;
-  auto flush=[&]{Segment h{MAGIC,count};std::memcpy(bytes.data(),&h,sizeof(h));if(!disk.writeBytes(segment(number++,newEpoch),bytes.data(),bytes.size()))return false;bytes.resize(sizeof(h));count=0;return true;};
+  auto flush=[&]{Segment h{MAGIC,count};std::memcpy(bytes.data(),&h,sizeof(h));if(!disk.writeUnpublished(segment(number++,newEpoch),bytes.data(),bytes.size()))return false;bytes.resize(sizeof(h));count=0;return true;};
   size_t source=0;guard.unlock();
   for(;;){
     if(cancel())return false;guard.lock();
@@ -471,7 +479,7 @@ bool PageJournal::consolidate(const std::function<bool()>& cancel,const std::fun
     if(offset+n>512*1024){++destination;offset=sizeof(Segment);}
     item->second={destination,uint32_t(offset+sizeof(Header)+item->first.size()),length};offset+=n;
   }
-  head=number;const auto oldEpoch=epoch;epoch=newEpoch;flatSegments=0;readSegment=readCandidate=UINT32_MAX;++revision;
+  unpublishedPrepared=true;head=number;const auto oldEpoch=epoch;epoch=newEpoch;flatSegments=0;readSegment=readCandidate=UINT32_MAX;++revision;
   return disk.erase(oldEpoch?"page-journal/b/":"page-journal/a/");
 }
 bool PageJournal::readJson(const std::string &p, JsonDocument &out) {

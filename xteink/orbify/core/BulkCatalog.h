@@ -66,6 +66,12 @@ struct Files {
   virtual bool writeBytes(const std::string& path,const void* data,size_t length) {
     return write(path,std::string(static_cast<const char*>(data),length));
   }
+  // No committed reference may name this destination. The caller publishes
+  // its checked head only after this returns true; a failed write may leave
+  // an orphan that must be removed before retrying the same destination.
+  virtual bool writeUnpublished(const std::string& path,const void* data,size_t length) {
+    return writeBytes(path,data,length);
+  }
 };
 __attribute__((noinline)) inline bool readJsonBytes(const void* bytes,size_t length,JsonDocument& out) {
  const auto error=deserializeJson(out,static_cast<const char*>(bytes),length);

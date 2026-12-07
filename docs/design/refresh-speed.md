@@ -136,6 +136,25 @@ records; all retain the existing 256 KiB byte cap. A full engine replay reduces
 physical writes from 987 to 705; its <800-write bound fails before the wider
 bounded groups. Source fetch/head cuts and capped-memory/resume checks pass.
 
+Journal segments whose indices are not yet named by the checked head now use
+exclusive creation, one sequential write and a sync. They need no temporary
+file, backup, size probe or rename: the head remains the sole publication
+point. Reopening or retrying after a failed segment/head write removes only the
+next unpublished segment and its old sidecars once. Consolidation still prunes
+the inactive epoch first. SDK empty-file allocation anchoring remains enabled
+through `Storage.open(O_WRONLY|O_CREAT|O_EXCL)`. Byte/sector boundary cuts,
+head failure, reopen and retry preserve the previous head in the native oracle;
+the routing assertion fails against the earlier implementation.
+
+Two exact parent-directory hints avoid repeated positive FAT probes. Failed
+probes are never cached; cleanup and budget reset clear the hints. An open
+failure clears them and retries a real parent check. A 10,020-transaction
+alternating head/segment replay bounds probes to 400 instead of 20,040.
+These changes apply only to the Pro/X4 physical journal backend. They do not
+change the C3 record layout or publication path. They must not be transplanted
+as truncating writes to 0.12's shared payload file: its older committed references
+still share that file and require its existing append/padding ordering.
+
 An evaluated per-segment sequential heuristic was rejected: four sparse streams
 made it read 16,515,584 bytes to return 32,768 bytes, and the emulator's partial
 index phase exceeded the previous completed phase's read bytes. The final code
@@ -207,7 +226,7 @@ libraries, preserving ABI). FAT16/FAT32 tests compare allocation/deletion/
 truncation/reboot with independently scanned oracles: 1,500 queries go from
 95,622 sector reads to zero.
 
-The normal corrected images are 6,508,432 B (X3) and 6,492,528 B (Pro), below
+The normal corrected images are 6,508,432 B (X3) and 6,493,088 B (Pro), below
 the unchanged 6,520,832 B flash gate. Size/LTO policy covers owned catalog
 units and existing catalog activities; TLS, MicroLink and partition layouts
 are unchanged. CI builds all three reader targets.
