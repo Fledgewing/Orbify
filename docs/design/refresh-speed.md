@@ -142,7 +142,9 @@ file, backup, size probe or rename: the head remains the sole publication
 point. Reopening or retrying after a failed segment/head write removes only the
 next unpublished segment and its old sidecars once. Consolidation still prunes
 the inactive epoch first. SDK empty-file allocation anchoring remains enabled
-through `Storage.open(O_WRONLY|O_CREAT|O_EXCL)`. Byte/sector boundary cuts,
+through `Storage.open(O_WRONLY|O_CREAT|O_EXCL)`: at CrossInk
+`0695f2e1456e2cfcaa7218027f1b3b71050a8f7b`, `lib/hal/HalStorage.cpp:388-420`
+passes the writable/empty test to `HalFileWriteAnchor.h:14`. Byte/sector boundary cuts,
 head failure, reopen and retry preserve the previous head in the native oracle;
 the routing assertion fails against the earlier implementation.
 
@@ -266,7 +268,7 @@ The next fresh X3 run is recorded separately from the retained failed candidate.
 
 ## Regression and floor interpretation
 
-The 10k host replay enforces fewer than 1,000 writes, 2,000 reads, 28 MiB
+The 10k host replay enforces fewer than 800 writes, 2,000 reads, 28 MiB
 written and 200 modeled SD seconds; the original implementation fails it.
 Independent oracles cover 22,400 offline query identities/windows, contextual
 series, hidden ties, cancellation, nullable allocation and journal epochs.
