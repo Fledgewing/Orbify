@@ -1,0 +1,439 @@
+--- a/lib/hal/HalClock.cpp
++++ b/lib/hal/HalClock.cpp
+@@ -64,6 +64,13 @@
+ }
+ 
+ bool HalClock::getTime(uint8_t& hour, uint8_t& minute) const {
++  if (time(nullptr) >= 1577836800) {
++    const time_t now = time(nullptr);
++    tm utc{};
++    if (!gmtime_r(&now, &utc)) return false;
++    hour = utc.tm_hour; minute = utc.tm_min;
++    return true;
++  }
+   if (!_available) return false;
+ 
+   const unsigned long now = millis();
+@@ -97,6 +104,7 @@
+ }
+ 
+ bool HalClock::formatTime(char* buf, size_t bufSize, uint8_t utcOffsetQuarterHoursBiased, bool use12Hour) const {
++  if (time(nullptr) >= 1577836800) return formatCurrentTime(buf, bufSize, utcOffsetQuarterHoursBiased, use12Hour);
+   if (bufSize < (use12Hour ? 9u : 6u)) return false;
+   uint8_t h, m;
+   if (!getTime(h, m)) return false;
+@@ -123,6 +131,10 @@
+ }
+ 
+ bool HalClock::getDate(uint16_t& year, uint8_t& month, uint8_t& day, uint8_t& hour, uint8_t& minute) const {
++  if (time(nullptr) >= 1577836800) {
++    uint8_t second;
++    return getReadingDateTime(year, month, day, hour, minute, second);
++  }
+   if (!_available) return false;
+ 
+   const unsigned long now = millis();
+@@ -167,6 +179,7 @@
+ 
+ bool HalClock::formatDate(char* buf, size_t bufSize, uint8_t utcOffsetQuarterHoursBiased, const DateFormat dateFormat,
+                           const char numericSeparator) const {
++  if (time(nullptr) >= 1577836800) return formatCurrentDate(buf, bufSize, utcOffsetQuarterHoursBiased, dateFormat, numericSeparator);
+   if (bufSize < 13u) return false;
+ 
+   uint16_t year;
+@@ -249,15 +262,8 @@
+ 
+ bool HalClock::getReadingDateTime(uint16_t& year, uint8_t& month, uint8_t& day, uint8_t& hour, uint8_t& minute,
+                                   uint8_t& second) const {
+-  if (_available) {
+-    Rtc::DateTime dt;
+-    if (!_sdkRtc.now(dt)) return false;
+-    year = dt.year;
+-    month = dt.month;
+-    day = dt.day;
+-    hour = dt.hour;
+-    minute = dt.minute;
+-    second = dt.second;
++  if (_available && !(time(nullptr) >= 1577836800)) {
++    return readRtcDateTime(year, month, day, hour, minute, second);
+   } else {
+     const time_t now = time(nullptr);
+     if (now < 946684800) return false;
+@@ -273,6 +279,20 @@
+   return isValidDate(year, month, day) && hour < 24 && minute < 60 && second < 60;
+ }
+ 
++bool HalClock::readRtcDateTime(uint16_t& year, uint8_t& month, uint8_t& day, uint8_t& hour, uint8_t& minute,
++                                uint8_t& second) const {
++  if (!_available) return false;
++  Rtc::DateTime dt;
++  if (!_sdkRtc.now(dt)) return false;
++  year = dt.year;
++  month = dt.month;
++  day = dt.day;
++  hour = dt.hour;
++  minute = dt.minute;
++  second = dt.second;
++  return isValidDate(year, month, day) && hour < 24 && minute < 60 && second < 60;
++}
++
+ namespace {
+ constexpr time_t MIN_PLAUSIBLE_EPOCH = 1577836800;  // 2020-01-01: earlier means the clock is unset
+ bool systemClockIsSet() { return time(nullptr) >= MIN_PLAUSIBLE_EPOCH; }
+@@ -284,7 +304,7 @@
+ 
+ bool HalClock::formatCurrentTime(char* buf, const size_t bufSize, const uint8_t utcOffsetQuarterHoursBiased,
+                                  const bool use12Hour) const {
+-  if (_available) {
++  if (!systemClockIsSet() && _available) {
+     return formatTime(buf, bufSize, utcOffsetQuarterHoursBiased, use12Hour);
+   }
+   if (buf == nullptr || bufSize == 0 || !systemClockIsSet()) {
+@@ -306,7 +326,7 @@
+ 
+ bool HalClock::formatCurrentDate(char* buf, const size_t bufSize, const uint8_t utcOffsetQuarterHoursBiased,
+                                  const DateFormat dateFormat, const char numericSeparator) const {
+-  if (_available) {
++  if (!systemClockIsSet() && _available) {
+     return formatDate(buf, bufSize, utcOffsetQuarterHoursBiased, dateFormat, numericSeparator);
+   }
+   if (buf == nullptr || bufSize == 0 || !systemClockIsSet()) {
+--- a/lib/hal/HalClock.h
++++ b/lib/hal/HalClock.h
+@@ -40,31 +40,34 @@
+   // True if an RTC is present on this device
+   bool isAvailable() const { return _available; }
+ 
+-  // Get current hour (0-23) and minute (0-59).
+-  // Returns false if RTC is not available.
++  // Get preferred UTC hour (0-23) and minute (0-59).
++  // Returns false when no usable clock is available.
+   bool getTime(uint8_t& hour, uint8_t& minute) const;
+ 
+   // Format time into a caller-provided buffer.
+   // 24h mode produces "HH:MM" (needs >=6 bytes); 12h mode produces "H:MM AM"/"HH:MM PM" (needs >=9 bytes).
+   // utcOffsetQuarterHoursBiased: biased quarter-hour offset (48 = UTC+0, 0 = UTC-12, 104 = UTC+14).
+   // use12Hour: when true, format as 12-hour clock with AM/PM suffix.
+-  // Returns false if RTC is not available.
++  // Returns false when no usable clock is available.
+   bool formatTime(char* buf, size_t bufSize, uint8_t utcOffsetQuarterHoursBiased = 48, bool use12Hour = false) const;
+ 
+-  // Returns the raw RTC date/time before any user-configured timezone offset is applied.
+-  // The RTC is synced in UTC, so callers that need wall-clock local time should apply SETTINGS.clockUtcOffsetQ.
++  // Returns preferred UTC date/time before any display offset is applied.
++  // Callers that need local time apply SETTINGS.clockUtcOffsetQ once.
+   bool getDateTime(uint16_t& year, uint8_t& month, uint8_t& day, uint8_t& hour, uint8_t& minute) const {
+     return getDate(year, month, day, hour, minute);
+   }
+ 
+   // Format date into a caller-provided buffer using the requested display format.
+   // utcOffsetQuarterHoursBiased matches formatTime so the date rolls over at local midnight.
+-  // Returns false if RTC is not available or the RTC date is invalid.
++  // Returns false when no usable calendar is available.
+   bool formatDate(char* buf, size_t bufSize, uint8_t utcOffsetQuarterHoursBiased = 48,
+                   DateFormat dateFormat = MONTH_DAY_YEAR_LONG, char numericSeparator = '/') const;
+ 
+-  // Uncached UTC wall time for dated reading spans. No stale RTC fallback.
++  // Preferred UTC wall time for dated reading spans; boot uses readRtcDateTime.
+   bool getReadingDateTime(uint16_t& year, uint8_t& month, uint8_t& day, uint8_t& hour, uint8_t& minute,
++                          uint8_t& second) const;
++  // Raw RTC UTC calendar for boot seeding; never substitutes retained system time.
++  bool readRtcDateTime(uint16_t& year, uint8_t& month, uint8_t& day, uint8_t& hour, uint8_t& minute,
+                           uint8_t& second) const;
+ 
+   // Sync the RTC from an NTP server. Requires WiFi to be connected.
+--- a/src/activities/browser/bookorbit/BookOrbitCatalogBrowserActivity.cpp
++++ b/src/activities/browser/bookorbit/BookOrbitCatalogBrowserActivity.cpp
+@@ -1,3 +1,4 @@
++#include "orbify/core/ListExtent.h"
+ #ifdef SIMULATOR
+ extern "C" void orbify_sim_capture_loading();
+ #endif
+@@ -1017,6 +1018,7 @@
+   if (load != PageLoad::Prepend) {
+     facetPage = page;
+     facetHasNext = result.hasNext;
++    facetTotal = result.total;
+   }
+ 
+   if (load == PageLoad::Open) startListing(result.entries.size());
+@@ -1078,7 +1080,7 @@
+   listFreedForDownload = false;
+   listQuery = query;
+   listTitle = title;
+-  if (load != PageLoad::Prepend) listPage = page;
++  if (load != PageLoad::Prepend) { listPage = page; listHasNext = result.hasNext; }
+   booksFromFacet = fromFacet;
+   listIsLocal = false;
+ 
+@@ -1132,7 +1134,7 @@
+ 
+ bool BookOrbitCatalogBrowserActivity::hasMorePages() const {
+   if (navLevel == NavLevel::FacetList) return facetHasNext;
+-  if (navLevel == NavLevel::Books) return static_cast<long>(listPage) * listPageSize < listTotal;
++  if (navLevel == NavLevel::Books) return listTotal < 0 ? listHasNext : static_cast<long>(listPage) * listPageSize < listTotal;
+   return false;
+ }
+ 
+@@ -1549,7 +1551,8 @@
+ }
+ 
+ std::string BookOrbitCatalogBrowserActivity::headerTitle() const {
+-  if (navLevel == NavLevel::FacetList && !facetTitle.empty()) return facetTitle;
++  if (navLevel == NavLevel::FacetList && !facetTitle.empty())
++    return facetTitle + (facetTotal >= 0 ? " (" + std::to_string(facetTotal) + ")" : (hasMorePages() ? " · …" : ""));
+   if (navLevel != NavLevel::Books || listTitle.empty()) return tr(STR_BOOKORBIT_CATALOG);
+   std::string title = listTitle;
+   if (!listIsLocal && !listQuery.readStatus.empty() && listQuery.readStatus != listDefaultReadStatus) {
+@@ -1558,7 +1561,8 @@
+   }
+   // The listing's own total: a facet badge counts every format, and no badge knows the
+   // filter. Only once it is on screen; a download boot draws this header before it loads.
+-  if (state == BrowserState::BROWSING) title += " (" + std::to_string(listTotal) + ")";
++  if (state == BrowserState::BROWSING && listTotal >= 0) title += " (" + std::to_string(listTotal) + ")";
++  if (state == BrowserState::BROWSING && listTotal < 0 && hasMorePages()) title += " · …";
+   return title;
+ }
+ 
+@@ -1979,10 +1983,10 @@
+                       titleWithoutBadge(entry), /*fromFacet=*/false);
+       break;
+     case EntryType::FACET_SECTION:
+-      if (!loadFacetEntries(std::string(entry.sectionId()), std::string(entry.title()), 1, PageLoad::Open,
++      if (!loadFacetEntries(std::string(entry.sectionId()), titleWithoutBadge(entry), 1, PageLoad::Open,
+                             /*allowNetwork=*/false)) {
+         showLoadingBeforeFetch();
+-        loadFacetEntries(std::string(entry.sectionId()), std::string(entry.title()), 1);
++        loadFacetEntries(std::string(entry.sectionId()), titleWithoutBadge(entry), 1);
+       }
+       break;
+     case EntryType::LOCAL_SECTION:
+@@ -2515,11 +2519,9 @@
+                    : std::max(windowStart, scrollListBy(topIndex, 0, visibleRows, loadedEnd()));
+   }
+   props.topIndex = static_cast<uint16_t>(top - windowStart);
+-  // A nav only to measure: it makes the list skip its fixed-height clamp too.
+-  if (sections) {
+-    listMeasure.reset();
+-    props.nav = &listMeasure;
+-  }
++  // Measure the rows actually drawn, including wrapping and section headings.
++  listMeasure.reset();
++  props.nav = &listMeasure;
+ 
+   const fui::Rect listRect = screen.body();
+   screen.list(props);
+@@ -2551,17 +2553,14 @@
+   renderedFromSelection.store(renderFromSelection);
+   renderedListing.store(listingGeneration, std::memory_order_release);
+ 
+-  // A long listing keeps only a few pages in memory, so the list sized its
+-  // indicator on that window: a 500-book listing would look like it ends one swipe
+-  // away, and a window deep in it like its top. Repaint the same track against the
+-  // whole listing instead -- the server's total for books, what has been reached
+-  // for facets, which give no total. Only when the list already drew one: that is
+-  // what shrank the rows to clear the track.
+-  const int scrollTotal = navLevel == NavLevel::Books ? std::max(listTotal, loadedEnd()) : loadedEnd();
+-  if ((windowStart > 0 || scrollTotal > loadedEnd()) && static_cast<int>(entries.size()) > visibleRows) {
++  // Repaint the native window-relative track using the source's whole extent.
++  // A missing total remains a lower bound until the source says it ends.
++  const int scrollTotal = orbify::catalog::listExtent(navLevel == NavLevel::Books ? listTotal : (navLevel == NavLevel::FacetList ? facetTotal : loadedEnd()), loadedEnd(), hasMorePages(), visibleRows);
++  const int drawn = listMeasure.drawnRows;
++  if (drawn > 0 && scrollTotal > drawn) {
+     const auto& theme = screen.theme();
+     fui::drawListScrollIndicator(screen.target(), listRect, static_cast<uint32_t>(scrollTotal),
+-                                 static_cast<uint32_t>(visibleRows), static_cast<uint32_t>(top), theme.listScrollWidth,
++                                 static_cast<uint32_t>(drawn), static_cast<uint32_t>(top), theme.listScrollWidth,
+                                  theme.listScrollSide, theme.listScrollInset);
+   }
+ }
+--- a/src/activities/browser/bookorbit/BookOrbitCatalogBrowserActivity.h
++++ b/src/activities/browser/bookorbit/BookOrbitCatalogBrowserActivity.h
+@@ -266,6 +266,8 @@
+   std::string facetTitle;
+   int facetPage = 1;
+   bool facetHasNext = false;
++  int facetTotal = -1;
++  bool listHasNext = false;
+   // The facet row a book list was opened from, which Back returns to.
+   int facetSelectorIndex = 0;
+   int facetTopIndex = 0;
+--- a/src/activities/browser/bookorbit/BookOrbitCatalogListCache.cpp
++++ b/src/activities/browser/bookorbit/BookOrbitCatalogListCache.cpp
+@@ -220,6 +220,19 @@
+   outPage = BookOrbitFacetPage{};
+   outPage.page = doc["page"] | page;
+   outPage.hasNext = doc["hasNext"] | false;
++  outPage.total = doc["total"] | -1;
++  outPage.pageSize = doc["size"] | 0;
++  // Older page caches dropped totals; the cached catalog root still knows them.
++  if (outPage.total < 0) {
++    BookOrbitCatalogCounts counts;
++    if (loadCatalogCounts(counts)) {
++      if (sectionId == "libraries") outPage.total = counts.libraries;
++      else if (sectionId == "authors") outPage.total = counts.authors;
++      else if (sectionId == "series") outPage.total = counts.series;
++      else if (sectionId == "collections") outPage.total = counts.collections;
++      else if (sectionId == "smart-scopes") outPage.total = counts.smartScopes;
++    }
++  }
+   for (JsonObjectConst item : doc["items"].as<JsonArrayConst>()) {
+     BookOrbitFacetEntry entry;
+     entry.id = std::string(item["id"] | "");
+@@ -238,6 +251,7 @@
+   std::string json;
+   json.reserve(96 + pageData.entries.size() * 80);
+   json += "{\"page\":" + std::to_string(pageData.page) +
++          ",\"total\":" + std::to_string(pageData.total) + ",\"size\":" + std::to_string(pageData.pageSize) +
+           ",\"hasNext\":" + std::string(pageData.hasNext ? "true" : "false") + ",\"items\":[";
+   for (size_t i = 0; i < pageData.entries.size(); i++) {
+     if (i > 0) json += ",";
+@@ -271,7 +285,8 @@
+ 
+   outPage = BookOrbitBookPage{};
+   outPage.page = doc["page"] | page;
+-  outPage.total = doc["total"] | 0;
++  outPage.total = doc["total"] | -1;
++  outPage.hasNext = doc["hasNext"] | false;
+   outPage.pageSize = doc["size"] | BookOrbitCatalogClient::PAGE_SIZE;
+   for (JsonObjectConst item : doc["items"].as<JsonArrayConst>()) {
+     BookOrbitCatalogBook book;
+@@ -300,7 +315,7 @@
+   json += "{\"key\":";
+   appendJsonEscaped(json, booksCacheKey(query, page));
+   json += ",\"page\":" + std::to_string(pageData.page) + ",\"total\":" + std::to_string(pageData.total) +
+-          ",\"size\":" + std::to_string(pageData.pageSize) + ",\"items\":[";
++          ",\"size\":" + std::to_string(pageData.pageSize) + ",\"hasNext\":" + (pageData.hasNext ? "true" : "false") + ",\"items\":[";
+   for (size_t i = 0; i < pageData.books.size(); i++) {
+     if (i > 0) json += ",";
+     json += "{\"id\":" + std::to_string(pageData.books[i].id) + ",\"title\":";
+--- a/src/activities/home/HomeActivity.cpp
++++ b/src/activities/home/HomeActivity.cpp
+@@ -1381,6 +1381,9 @@
+ }
+ 
+ void HomeActivity::onExit() {
++#if CROSSINK_TAILNET_ORBIFY_MIRROR
++  OrbifyMirror::homeViewClosed();
++#endif
+   Activity::onExit();
+ 
+   coverGridUi.reset();
+@@ -1746,6 +1749,7 @@
+   }
+ 
+   if (bookOrbitUi && !minimalMenuOpen) {
++    if (bookOrbitUi->statusChanged()) requestUpdate();
+     loopBookOrbitHome();
+     return;
+   }
+--- a/src/components/themes/bookorbit/BookOrbitHomeUi.cpp
++++ b/src/components/themes/bookorbit/BookOrbitHomeUi.cpp
+@@ -91,7 +91,7 @@
+ 
+   bool headerChanged = false;
+ #if CROSSINK_TAILNET_ORBIFY_MIRROR
+-  const auto refreshStatus = OrbifyMirror::statusLine();
++  const auto refreshStatus = OrbifyMirror::homeStatusLine();
+   headerChanged = refreshStatus != paintedRefreshStatus;
+ #endif
+   const bool samePage = painted && !repaintRequested && paintedPage == pageIndexNow;
+@@ -183,13 +183,13 @@
+     }
+   }
+   if (refresh.active && refresh.finished && !refresh.stopped()) {
+-    const auto done = OrbifyMirror::statusLine();
++    const auto done = OrbifyMirror::homeStatusLine();
+     renderer.drawText(SMALL_FONT_ID, BookOrbitHomeLayout::kMargin, metrics.topPadding + 4, done.c_str());
+   }
+   const int pending = OrbifyMirror::pendingPercent();
+   if (pending >= 0) {
+     char text[40];
+-    if (refresh.paused) snprintf(text, sizeof(text), "%s", refresh.failures ? "Refresh paused; trying again" : OrbifyMirror::statusLine().c_str());
++    if (refresh.paused) snprintf(text, sizeof(text), "%s", refresh.failures ? "Refresh paused; trying again" : OrbifyMirror::homeStatusLine().c_str());
+     else snprintf(text, sizeof(text), "Full refresh %d%%", pending);
+     renderer.drawText(SMALL_FONT_ID, BookOrbitHomeLayout::kMargin, metrics.topPadding + 4, text);
+     static std::string logged;
+--- a/src/components/themes/bookorbit/BookOrbitHomeUi.h
++++ b/src/components/themes/bookorbit/BookOrbitHomeUi.h
+@@ -2,6 +2,7 @@
+ 
+ #include <HalDisplay.h>
+ #include <CrossInkTailnetCuts.h>
++#include "orbify/RefreshRunner.h"
+ 
+ #include <cstdint>
+ #include <string>
+@@ -43,6 +44,17 @@
+   // Paints the current page, or only moves the ring when that is all that changed.
+   void render(HalDisplay::RefreshMode refreshMode);
+ 
++  bool statusChanged() {
++#if CROSSINK_TAILNET_ORBIFY_MIRROR
++    const uint32_t now = millis();
++    if (uint32_t(now - statusCheckedAt) < 250) return false;
++    statusCheckedAt = now;
++    return paintedRefreshStatus != OrbifyMirror::homeStatusLine();
++#else
++    return false;
++#endif
++  }
++
+   // Moves through the current page's tiles, wrapping at either end.
+   void moveSelection(const int delta) { stops.moveSelection(delta); }
+   void movePage(const int delta) { stops.movePage(delta); }
+@@ -82,6 +94,7 @@
+  private:
+ #if CROSSINK_TAILNET_ORBIFY_MIRROR
+   std::string paintedRefreshStatus;
++  uint32_t statusCheckedAt = 0;
+ #endif
+   BookOrbitHomePageContext pageContext() const;
+   void paintPage(Page page);
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -2100,7 +2100,7 @@
+   // Convert the RTC's UTC calendar without depending on the display timezone.
+   uint16_t rtcYear;
+   uint8_t rtcMonth, rtcDay, rtcHour, rtcMinute, rtcSecond;
+-  if (halClock.getReadingDateTime(rtcYear, rtcMonth, rtcDay, rtcHour, rtcMinute, rtcSecond)) {
++  if (halClock.readRtcDateTime(rtcYear, rtcMonth, rtcDay, rtcHour, rtcMinute, rtcSecond)) {
+     int year = rtcYear - (rtcMonth <= 2);
+     const int era = year / 400;
+     const unsigned yoe = year - era * 400;
+--- a/src/network/BookOrbitCatalogClient.cpp
++++ b/src/network/BookOrbitCatalogClient.cpp
+@@ -1096,9 +1096,9 @@
+   const std::string url = booksUrl(query, page, fetchSize, withLetters,allFormats);
+ 
+   const auto buildFilter = [&](JsonDocument& filter) {
+-    if(compactRefresh){bookOrbitSetFilter(filter,R"({"page":true,"total":true,"size":true,"items":[{"id":true}]})");return;}
++    if(compactRefresh){bookOrbitSetFilter(filter,R"({"page":true,"total":true,"hasNext":true,"size":true,"items":[{"id":true}]})");return;}
+     bookOrbitSetFilter(filter,
+-                       R"({"page":true,"total":true,"size":true,"items":[{"id":true,"title":true,"authors":true}]})");
++                       R"({"page":true,"total":true,"hasNext":true,"size":true,"items":[{"id":true,"title":true,"authors":true}]})");
+     // Only what the sort's list sections need: a series name per row costs heap.
+     if (bySeries) filter["items"][0]["seriesName"] = true;
+     if (byDateAdded) filter["items"][0]["addedAt"] = true;
+@@ -1111,7 +1111,8 @@
+   if (!fetchJson(url, buildFilter, doc, allowNetwork,compactRefresh)) return false;
+ 
+   outPage.page = doc["page"] | page;
+-  outPage.total = doc["total"] | 0;
++  outPage.total = doc["total"] | -1;
++  outPage.hasNext = doc["hasNext"] | false;
+   outPage.pageSize = doc["size"] | fetchSize;
+ #if !CROSSINK_TAILNET_TLS_PSRAM
+   if(compactRefresh){
+--- a/src/network/BookOrbitCatalogClient.h
++++ b/src/network/BookOrbitCatalogClient.h
+@@ -106,7 +106,8 @@
+ #endif
+   std::vector<BookOrbitCatalogBook> books;
+   int page = 1;
+-  int total = 0;
++  int total = -1;
++  bool hasNext = false;
+   int pageSize = 0;
+   // The whole listing's letters, in its order: page 1 of a title or author sort only.
+   std::vector<BookOrbitLetterBucket> letters;

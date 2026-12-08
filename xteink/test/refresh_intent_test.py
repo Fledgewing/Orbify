@@ -143,10 +143,11 @@ void reset(){requests=restarts=statuses=offers=normalRuns=quickPayload=resumes=0
  using namespace OrbifyMirror;hasSaved=true;repair=pending=running=viewFlag=startFlag=false;}
 int main(int argc,char** argv){
  const int selected=argc>1?std::atoi(argv[1]):-1;
- for(bool touch:{false,true})for(bool full:{false,true}){
+ for(bool touch:{false,true})for(unsigned duration:{100u,600u,999u,1000u,1200u}){
+  const bool full=duration>=1000;
   if(selected>=0 && selected!=int(touch)*2+int(full))continue;
   // Home: execute actual hold handling, then a release/tile activation when not consumed.
-  reset();Home h;h.mappedInput.ms=full?1200:100;h.mappedInput.touch=touch;h.mappedInput.pressed=!touch;
+  reset();Home h;h.mappedInput.ms=duration;h.mappedInput.touch=touch;h.mappedInput.pressed=!touch;
   h.hold();if(!h.bookOrbitFullRefreshHeld)h.activate();
   assert(restarts==1);assert(full?requests==1:requests==0);
 
@@ -157,7 +158,7 @@ int main(int argc,char** argv){
   // Library: real touch callback or focused Confirm branches.
   reset();BookOrbitCatalogBrowserActivity c;
   if(touch){c.control({HEADER_CONTROL_REFRESH,full});c.refreshView(c.refreshTapped==2);}
-  else{c.mappedInput.pressed=full;c.mappedInput.released=!full;c.mappedInput.ms=full?1200:100;c.button();}
+  else{c.mappedInput.pressed=full;c.mappedInput.released=!full;c.mappedInput.ms=duration;c.button();}
   assert(full?requests==1:normalRuns==1);assert(offers==0);
  }
  if(selected<0)for(bool active:{false,true})for(bool touch:{false,true}){

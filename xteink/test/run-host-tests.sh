@@ -15,6 +15,11 @@ else
   trap 'rm -rf "$out"' EXIT
 fi
 
+python3 "$here/device_1108_test.py" "$up"
+python3 "$here/clock_boot_test.py" "$up"
+"${CXX:-c++}" -std=c++17 -Wall -Wextra -I"$repo/xteink/orbify/core" "$here/success_notice_test.cpp" -o "$out/success_notice_test"
+"$out/success_notice_test"
+
 # Compile the real credential decoder; use synthetic hardware/base64 shims only.
 "${CXX:-c++}" -std=c++17 -Wall -Wextra -O1 \
   -I"$here/credentials/stubs" -I"$up/lib/Serialization" \
