@@ -1,0 +1,218 @@
+--- a/src/network/BookOrbitCatalogClient.cpp
++++ b/src/network/BookOrbitCatalogClient.cpp
+@@ -1,4 +1,5 @@
+ #include "orbify/CatalogCompression.h"
++#include "orbify/core/ReplyRecord.h"
+ #include "orbify/RefreshProfile.h"
+ #include "orbify/core/BulkProjection.h"
+ #include "orbify/core/SpillReply.h"
+@@ -194,7 +195,7 @@
+ // tens of KB. Buffering them in a std::string aborts on OOM (throwing operator new with
+ // -fno-exceptions), so stream the body to a temp file on SD instead and parse it from
+ // there with a filter that keeps only the handful of fields we actually read.
+-bool fetchJson(const std::string& url, const FilterBuilder& buildFilter, JsonDocument& outDoc, const bool allowNetwork = true) {
++bool fetchJson(const std::string& url, const FilterBuilder& buildFilter, JsonDocument& outDoc, const bool allowNetwork = true,const bool compactIds=false) {
+   if(OrbifyRefreshNetwork::stopped())return false;
+   constexpr char TMP_PATH[] = "/.crosspoint/bookorbit_catalog.json";
+   CatalogRequestLock networkLock(catalogNetworkMutex, std::defer_lock);
+@@ -204,7 +205,13 @@
+   // BookSync's write-through cache (src/orbify/CacheStore.h): the saved reply when it was checked
+   // in the last minute or there is no network; else the request below, whose reply is kept, and
+   // the saved reply again if the request fails.
+-  const OrbifyCache::Lookup cached = OrbifyCache::lookup(url);
++#if !CROSSINK_TAILNET_TLS_PSRAM
++  auto cacheRead=OrbifyCache::lockForRead();
++#endif
++  OrbifyCache::Lookup cached = OrbifyCache::lookup(url);
++#if !CROSSINK_TAILNET_TLS_PSRAM
++  if(!cached.serve||cached.fetch)cacheRead.unlock();
++#endif
+ #if CROSSINK_TAILNET_ORBIFY_MIRROR
+   if(cached.bulk) {
+     JsonDocument filter(ORBIFY_CATALOG_JSON_ALLOCATOR);buildFilter(filter);
+@@ -220,8 +227,13 @@
+   // 100-row windows, and exact replies). A miss must not acquire a radio hold,
+   // connect, or enter HTTP, even if Wi-Fi is currently connected.
+   if (!allowNetwork && (!cached.serve || cached.fetch)) return false;
+-  OrbifyWifi::Hold miss(OrbifyWifi::Owner::OfflineMiss, !cached.hasEntry);
+-  if (!cached.hasEntry) OrbifyWifi::simulatorIdleOffProbe();
++#if !CROSSINK_TAILNET_TLS_PSRAM
++  const bool offlineMiss=!cached.hasEntry&&OrbifyCache::currentMode()!=orbify::cache::Mode::Full;
++#else
++  const bool offlineMiss=!cached.hasEntry;
++#endif
++  OrbifyWifi::Hold miss(OrbifyWifi::Owner::OfflineMiss,offlineMiss);
++  if(offlineMiss)OrbifyWifi::simulatorIdleOffProbe();
+   // Patch 0040: offline with nothing saved, no request (orbify::cache::readStep). The cache-first
+   // catalog (0038) runs with Wi-Fi never started; a request then panicked in lwIP (X4 Pro, .194,
+   // a list's next page). The caller connects (connectForMiss) or shows its error.
+@@ -285,7 +297,7 @@
+ #endif
+ #if !CROSSINK_TAILNET_FILTER_AFTER_TLS
+   JsonDocument filter(ORBIFY_CATALOG_JSON_ALLOCATOR);
+-  buildFilter(filter);
++  [&]{REFRESH_STAGE(filterUs);buildFilter(filter);}();
+ #endif
+ #if CROSSINK_TAILNET_ORBIFY_CACHE
+   if (parsePath == TMP_PATH) {
+@@ -437,6 +449,10 @@
+ #if CROSSINK_TAILNET_ORBIFY_CACHE
+     if (cached.hasEntry && !OrbifyMirror::catalogTask()) {
+       LOG_INF("BookOrbit", "Showing the saved reply");
++#if !CROSSINK_TAILNET_TLS_PSRAM
++      if(!cacheRead.owns_lock())cacheRead.lock();
++      cached=OrbifyCache::lookup(url);if(!cached.hasEntry)return false;
++#endif
+       OrbifyCache::markNotUpdated(cached);
+       parsePath = cached.path.c_str();
+     } else
+@@ -448,7 +464,7 @@
+ #endif
+ 
+ #if CROSSINK_TAILNET_ORBIFY_MIRROR && !CROSSINK_TAILNET_TLS_PSRAM
+-  if (OrbifyMirror::catalogTask()) BookOrbitCatalogClient::closeBootSession("C3 parse window");
++  {REFRESH_STAGE(closeUs);if (OrbifyMirror::catalogTask()) BookOrbitCatalogClient::closeBootSession("C3 parse window");}
+ #endif
+ #ifdef SIMULATOR
+   tlsWorking.reset();
+@@ -481,13 +497,24 @@
+ #else
+   size_t responseSize=file.fileSize();
+ #endif
++#if !CROSSINK_TAILNET_TLS_PSRAM && CROSSINK_TAILNET_ORBIFY_CACHE
++  const uint32_t bodyOffset=parsePath!=TMP_PATH?cached.offset:0;
++  if(parsePath!=TMP_PATH&&cached.length)responseSize=cached.length;
++  if(bodyOffset&&!file.seekSet(bodyOffset))return false;
++#else
++  constexpr uint32_t bodyOffset=0;
++#endif
+   if(OrbifyMirror::catalogTask()&&parsePath==TMP_PATH){REFRESH_COUNT(received,responseSize);}
+   uint8_t magic[2]{};
+   if(responseSize>=2){
+     if(responseMemory)std::memcpy(magic,responseMemory,2);
+-    else if(file.read(magic,2)!=2||!file.seekSet(0))return false;
++    else if(file.read(magic,2)!=2||!file.seekSet(bodyOffset))return false;
++  }
++  if(OrbifyMirror::catalogTask()&&parsePath==TMP_PATH){
++    if(magic[0]==31&&magic[1]==139){REFRESH_COUNT(gzipReplies,1);}else {REFRESH_COUNT(identityReplies,1);}
+   }
+   if(magic[0]==31&&magic[1]==139){
++    REFRESH_STAGE(inflateUs);
+     size_t jsonSize=0;
+     if(!OrbifyCompression::decode(file,responseMemory,responseSize,decodedMemory,jsonSize,TMP_PATH)){
+       BookOrbitCatalogClient::lastFetchBadResponse=true;
+@@ -497,32 +524,49 @@
+   }
+ #if CROSSINK_TAILNET_ORBIFY_MIRROR && !CROSSINK_TAILNET_TLS_PSRAM
+   if(responseMemory==wireMemory.get()&&wireMemory){
+-    // Identity replies use SD before the loan returns to the JSON allocator.
+-    file.close();FsFile plain;
+-    if(!Storage.openFileForWrite("BookOrbit",TMP_PATH,plain)||plain.write(responseMemory,responseSize)!=responseSize||!plain.sync())return false;
+-    plain.close();if(!Storage.openFileForRead("BookOrbit",TMP_PATH,file))return false;
+-    responseMemory=nullptr;
++    constexpr unsigned caps=MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT;
++    if(orbify::identityCopyFits(responseSize,heap_caps_get_free_size(caps),heap_caps_get_largest_free_block(caps)))
++      decodedMemory.reset(static_cast<uint8_t*>(heap_caps_malloc(responseSize,caps)));
++    if(decodedMemory){
++      std::memcpy(decodedMemory.get(),responseMemory,responseSize);responseMemory=decodedMemory.get();
++#ifdef SIMULATOR
++      if(std::getenv("ORBIFY_SIM_EXPECT_MEMORY_IDENTITY"))LOG_INF("ORB","C3 small identity reply retained without SD");
++#endif
++    }else {
++      file.close();FsFile plain;
++      if(!Storage.openFileForWrite("BookOrbit",TMP_PATH,plain)||plain.write(responseMemory,responseSize)!=responseSize||!plain.sync())return false;
++      plain.close();if(!Storage.openFileForRead("BookOrbit",TMP_PATH,file))return false;
++      responseMemory=nullptr;
++    }
+   }
+   wireMemory.reset();
+-  if(decodedMemory&&!OrbifyCompression::project(decodedMemory.get(),responseSize,url))return false;
++  bool preparedIds=false;
++  if(decodedMemory){
++    REFRESH_STAGE(projectUs);
++    if(!OrbifyCompression::project(decodedMemory.get(),responseSize,url,compactIds?&outDoc:nullptr))return false;
++    preparedIds=compactIds&&outDoc.is<JsonObject>()&&!outDoc.overflowed();
++    if(preparedIds){REFRESH_COUNT(fastIds,1);}
++  }
++#else
++  constexpr bool preparedIds=false;
+ #endif
+ #if CROSSINK_TAILNET_FILTER_AFTER_TLS
+   // Built only now: the request's TLS session is gone, so the filter's nodes never share
+   // the heap with its handshake.
+   JsonDocument filter(ORBIFY_CATALOG_JSON_ALLOCATOR);
+-  buildFilter(filter);
++  if(!preparedIds)[&]{REFRESH_STAGE(filterUs);buildFilter(filter);}();
+ #endif
+   char smallReadBuffer[256];
+ #if !CROSSINK_TAILNET_TLS_PSRAM
+-  orbify::HashingFile<FsFile> hashed(file);
+-  orbify::BufferedReader<orbify::HashingFile<FsFile>> reader(hashed,
++  orbify::cache::record::Slice<FsFile> logical{file,bodyOffset,uint32_t(responseSize)};
++  orbify::BufferedReader<decltype(logical)> reader(logical,
+ #else
+   orbify::BufferedReader<FsFile> reader(file,
+ #endif
+       responseMemory?reinterpret_cast<char*>(const_cast<uint8_t*>(responseMemory)):
+           options.bodyBuffer?reinterpret_cast<char*>(options.bodyBuffer):smallReadBuffer,
+       responseMemory?responseSize:options.bodyBuffer?options.bodyBufferSize:sizeof(smallReadBuffer),responseMemory!=nullptr);
+-  const DeserializationError error = deserializeJson(outDoc, reader, DeserializationOption::Filter(filter));
++  const DeserializationError error = preparedIds?DeserializationError(DeserializationError::Ok):[&]{REFRESH_STAGE(parseUs);return deserializeJson(outDoc, reader, DeserializationOption::Filter(filter));}();
+ 
+   // ArduinoJson's lenient mode parses an HTML page as a bare string and returns Ok,
+   // so a parse "success" alone doesn't prove we got the catalog API: every catalog
+@@ -539,27 +583,33 @@
+             error ? error.c_str() : "not an object",HttpDownloader::lastHttpStatus,unsigned(responseSize));
+   }
+ 
++#if CROSSINK_TAILNET_TLS_PSRAM
+   file.close();
++#endif
+   const bool parsed = !error && !wrongShape;
+ #if CROSSINK_TAILNET_ORBIFY_CACHE
+   if (parsePath != TMP_PATH) {
++    file.close();
+     // A saved reply that no longer parses is dropped: the next read asks the server.
+     if (parsed) OrbifyCache::markUsed(cached);
+     else Storage.remove(parsePath);
+     return parsed;
+   }
+   if (parsed && cached.cacheable) {
++    REFRESH_STAGE(storeUs);
+ #if !CROSSINK_TAILNET_TLS_PSRAM
+-    uint32_t hash=hashed.hash;
+-    if(decodedMemory&&!OrbifyCompression::persist(decodedMemory.get(),responseSize,url,outDoc,TMP_PATH,hash,options.bodyBuffer?options.bodyBuffer:reinterpret_cast<uint8_t*>(smallReadBuffer),options.bodyBuffer?options.bodyBufferSize:sizeof(smallReadBuffer)))return false;
+-    OrbifyCache::storeReply(cached,url,TMP_PATH,&outDoc,hash);
++    auto* buffer=options.bodyBuffer?options.bodyBuffer:reinterpret_cast<uint8_t*>(smallReadBuffer);
++    const auto capacity=options.bodyBuffer?options.bodyBufferSize:sizeof(smallReadBuffer);
++    const bool kept=responseMemory?OrbifyCache::storeMemory(cached,url,responseMemory,responseSize,outDoc,buffer,capacity):
++        OrbifyCache::storeStream(cached,url,file,responseSize,outDoc,buffer,capacity);
++    file.close();Storage.remove(TMP_PATH);if(!kept)return false;
+ #else
+     OrbifyCache::storeReply(cached, url, TMP_PATH);
+ #endif
+     return OrbifyCache::storageStop() == orbify::mirror::Stop::None;
+   }
+ #endif
+-  Storage.remove(TMP_PATH);
++  file.close();Storage.remove(TMP_PATH);
+   return parsed;
+ }
+ 
+@@ -1057,7 +1107,7 @@
+     }
+   };
+   JsonDocument doc(ORBIFY_CATALOG_JSON_ALLOCATOR);
+-  if (!fetchJson(url, buildFilter, doc, allowNetwork)) return false;
++  if (!fetchJson(url, buildFilter, doc, allowNetwork,compactRefresh)) return false;
+ 
+   outPage.page = doc["page"] | page;
+   outPage.total = doc["total"] | 0;
+@@ -1155,6 +1205,7 @@
+   };
+   JsonDocument doc(ORBIFY_CATALOG_JSON_ALLOCATOR);
+   if (!fetchJson(url, buildFilter, doc)) return false;
++  REFRESH_STAGE(detailUs);
+ #if CROSSINK_TAILNET_ORBIFY_FINISH
+   if(!OrbifyRefreshAdmission::active())OrbifyFinish::storeCard(doc.as<JsonObjectConst>());
+ #endif

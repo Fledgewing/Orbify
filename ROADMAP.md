@@ -1,5 +1,7 @@
 # Roadmap
 
+- Refresh a 10,020-book catalog within 15 guest minutes on X4 Pro and 30 on X3, approaching measured network/SD limits; retain exact offline views and safe publication (0.11 repair building; X4 shares the Pro path; Android companion unchanged; 0.12 port planned; maintainer-requested 2026-12-05).
+
 - Make the 0.11 10k-book firmware Full refresh show step progress, batch catalog writes and recover idle connections/transient memory pressure (X4 Pro/X4; shared transport on X3; Android unchanged; building, device-test repair requested 2026-12-04).
 
 - Reserve Full refresh memory before networking on X4 Pro, X4 Classic and X3, with a single persisted clean-heap restart and an explicit memory failure (building; user-approved design 2026-12-03; Android companion unchanged).
@@ -18,6 +20,7 @@ CrossInk 2.x only; 1.6 is retired).
 
 | Outcome | Platforms | Status | Design |
 |---|---|---|---|
+| Accurate firmware list extents, one UTC clock source and transient Full refresh success notes (device build 1108). | X4 Pro, X4, X3; Android unchanged | building (maintainer-requested repair, 2026-12-06); optional Pacific-mode design pending | [device 1108](docs/design/device-1108-time.md) |
 | Full refresh waits for server route and heap, exposes retries/completion, and cached catalog screens reopen promptly. | X4 Pro, X4; Android unchanged; X3 has no bulk mirror | building (maintainer-requested repair of shipped refresh) | [X4-801 repair](docs/design/XTEINK-BUILD-NOTES.md#x4-pro-build-801-refresh-repair) |
 | Withdraw broken releases through a signed Android feed and require reader opening flows before publication. | Android | building (W35 implementation requested) | [release safety](docs/design/release-safety.md) |
 | Caller-verified companion commands and one tested plugin–companion contract, with file operations confined to BookSync data. | Android | building (approved design; caller checks merged) | [security](docs/design/security.md), [contract](android/docs/INTERFACE.md) |
@@ -91,6 +94,7 @@ and any UI mockups still need approval before implementation.
 
 | # | Outcome | Platforms | Status | Design |
 |---|---|---|---|---|
+| 17 | **Jump to**: traverse very long lists quickly with letters or a position jump; design and mockups first. Requested 2026-12-06. | Android, X4 Pro, X4, X3 | idea | |
 | 7 | **Smarter cache**: BookOrbit's UI stays current with local state and syncs in the background, covering USB-added files, books finished while auto-sync is off, and linking BookSync downloads. | Android | idea | |
 | 8b | **BookSync plugin hooks the BookOrbit board** (widget registry, `loadBookDetail`, `Activity`, `StateManager`) and replaces KOReader's menus with cleaner ones. 8a (the plugin replaces the user patch) shipped in 0.8.0. | Android | idea | [orbit-plugin](docs/design/orbit-plugin.md) |
 | 9 | **No visible app switches**: KOReader stays in front and the companion runs as a background service. | Android | idea | |

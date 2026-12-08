@@ -6,6 +6,8 @@
 #endif
 #include <cassert>
 #include <chrono>
+#include <ctime>
+#include <array>
 #include <cstdio>
 #include <cstdlib>
 #include <map>
@@ -49,18 +51,18 @@ struct Heap : ArduinoJson::Allocator {
 };
 struct SD : Files {
   std::map<std::string, std::string> data;
-  uint64_t writes = 0, reads = 0, lookups = 0, bytes = 0, budgets = 0;
+  uint64_t writes = 0, reads = 0, lookups = 0, bytes = 0, budgets = 0, readBytes=0, opens=0;
   double ms = 0, lastBudget = -30000;
   std::string opened;
   bool failHead = false, modern = false, derivationTiming = false, deriving=false;
   uint64_t deriveHeads=0;
   bool read(const std::string &p, std::string &out) override {
-    ++reads;
+    ++reads;++opens;
     ms += 1;
     auto it = data.find(p);
     if (it == data.end())
       return false;
-    out = it->second;
+    out = it->second;readBytes+=out.size();
     ms += out.size() / 512.0;
     return true;
   }
@@ -69,9 +71,10 @@ struct SD : Files {
       override
 #endif
   {
-    ++reads;
+    ++reads;readBytes+=n;
     if(derivationTiming)ms+=20; // calibrated random SD range/seek seam, not a whole-run bound
     if (opened != p) {
+      ++opens;
       opened = p;
       ms += 2;
     }
@@ -92,7 +95,7 @@ struct SD : Files {
       ms += 300;
       lastBudget = ms;
     }
-    ++writes;
+    ++writes;++opens;
     if(deriving&&p=="page-journal/head")++deriveHeads;
     bytes += body.size();
     ms += 20 + 2 + body.size() / 512.0;
@@ -205,6 +208,19 @@ int main(int argc, char **argv) {
   Files &files = disk;
 #endif
   uint64_t requests = 0, manifestRequests = 0, manifestProgress = 0;
+  struct Sample {double cpu=0,sd=0;uint64_t requests=0,received=0,reads=0,readBytes=0,writes=0,writeBytes=0,opens=0;};
+  std::array<Sample,7> phases{};
+  unsigned currentPhase=0;Sample previous;uint64_t received=0;
+  auto phase=[&](unsigned next){
+    Sample now{double(std::clock())/CLOCKS_PER_SEC,disk.ms/1000,requests,received,disk.reads,disk.readBytes,disk.writes,disk.bytes,disk.opens};
+    auto& p=phases[currentPhase];
+    p.cpu+=now.cpu-previous.cpu;p.sd+=now.sd-previous.sd;
+    p.requests+=now.requests-previous.requests;p.received+=now.received-previous.received;
+    p.reads+=now.reads-previous.reads;p.readBytes+=now.readBytes-previous.readBytes;
+    p.writes+=now.writes-previous.writes;p.writeBytes+=now.writeBytes-previous.writeBytes;p.opens+=now.opens-previous.opens;
+    previous=now;currentPhase=next;
+  };
+  phase(0);phases[0]={};
   size_t lastRows = 0;
   unsigned shown = 0;
   auto fetch = [&](const std::string &path, JsonDocument &out) {
@@ -247,6 +263,7 @@ int main(int argc, char **argv) {
       if (offset + size < count)
         out["nextCursor"] = std::to_string(offset + size);
     }
+    received+=measureJson(out);
     return true;
   };
 #ifdef BOOKSYNC_PAGE_JOURNAL
@@ -309,6 +326,7 @@ int main(int argc, char **argv) {
     catalog.observe = [&](const Stats &stats) {
       if(derivation)disk.derivationTiming=stats.phase==Stats::Index&&shown>=72&&shown<75;
       if(memberBatches)disk.deriving=stats.phase==Stats::Index&&shown>=72&&shown<75;
+      phase(1+unsigned(stats.phase));
       if (stats.rows != lastRows) {
         if(checkProgress)assert(stats.booksSaved==stats.rows);
         ++manifestProgress;
@@ -338,6 +356,7 @@ int main(int argc, char **argv) {
     assert(reply["items"].size() == 20);
   }
 #ifdef BOOKSYNC_PAGE_JOURNAL
+  phase(6);
   assert(journal.consolidate([] { return false; }, [](size_t, size_t) {}));
   {
     // Reopen after releasing the prior index, as a real boot would.
@@ -350,6 +369,10 @@ int main(int argc, char **argv) {
     assert(doc["items"].size() == 20);
   }
 #endif
+  phase(6);
+  for(unsigned i=0;i<phases.size();++i){const auto& p=phases[i];
+    std::printf("phase=%u cpuSeconds=%.6f sdModelSeconds=%.3f requests=%llu received=%llu reads=%llu readBytes=%llu writes=%llu writeBytes=%llu opens=%llu\n",i,p.cpu,p.sd,(unsigned long long)p.requests,(unsigned long long)p.received,(unsigned long long)p.reads,(unsigned long long)p.readBytes,(unsigned long long)p.writes,(unsigned long long)p.writeBytes,(unsigned long long)p.opens);
+  }
   const double cpu =
       std::chrono::duration<double>(std::chrono::steady_clock::now() - began)
           .count();
@@ -369,5 +392,14 @@ int main(int argc, char **argv) {
   assert(distinct||heap.peak < 6 * 1024 * 1024);
   assert(derivation||cpu + disk.ms / 1000 < 600);
   assert(manifestProgress > 40);
+  if(!distinct&&total==10020){
+    // Deterministic work/latency gate: the old engine uses 3,495 writes,
+    // 56,057 reads and 217.7 modeled SD seconds on this identical replay.
+    std::fflush(stdout);
+    assert(disk.writes<800);
+    assert(disk.reads<2000);
+    assert(disk.bytes<28*1024*1024);
+    assert(cpu+disk.ms/1000<200);
+  }
 #endif
 }

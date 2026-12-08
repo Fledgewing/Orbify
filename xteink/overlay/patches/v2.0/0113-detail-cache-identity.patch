@@ -1,0 +1,33 @@
+--- a/src/network/BookOrbitCatalogClient.h
++++ b/src/network/BookOrbitCatalogClient.h
+@@ -244,6 +244,7 @@
+   static bool fetchSectionEntries(const std::string& sectionId, int page, BookOrbitFacetPage& outPage, bool allowNetwork = true);
+
+   /** Fetch full detail (including downloadable files) for one book. */
++  static std::string bookDetailPath(int64_t bookId);
+   static bool fetchBookDetail(int64_t bookId, BookOrbitBookDetail& outDetail);
+
+   /**
+--- a/src/network/BookOrbitCatalogClient.cpp
++++ b/src/network/BookOrbitCatalogClient.cpp
+@@ -1096,6 +1096,10 @@
+   return true;
+ }
+
++std::string BookOrbitCatalogClient::bookDetailPath(int64_t bookId){
++  return "/plugin/catalog/books/"+std::to_string(bookId)+"?deviceId="+BookOrbitSyncClient::deviceId();
++}
++
+ bool BookOrbitCatalogClient::fetchBookDetail(const int64_t bookId, BookOrbitBookDetail& outDetail) {
+   outDetail = BookOrbitBookDetail{};
+   if (!BOOKORBIT_STORE.hasCredentials()) return false;
+@@ -1103,8 +1107,7 @@
+   // BookOrbit's own KOReader plugin always sends a deviceId with detail requests
+   // (the server uses it for per-device read state); mirror that with the same
+   // per-reader id BookOrbitSyncClient reports as device_id in progress updates.
+-  const std::string url = BOOKORBIT_STORE.getBaseUrl() + "/plugin/catalog/books/" + std::to_string(bookId) +
+-                          "?deviceId=" + BookOrbitSyncClient::deviceId();
++  const std::string url = BOOKORBIT_STORE.getBaseUrl() + bookDetailPath(bookId);
+   const auto buildFilter = [&](JsonDocument& filter) {
+   bookOrbitSetFilter(filter,
+                      R"({"id":true,"title":true,"authors":true,"files":[{"id":true,"format":true,"sizeBytes":true,)"

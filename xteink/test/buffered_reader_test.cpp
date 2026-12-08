@@ -23,6 +23,10 @@ int main() {
   CHECK(doc["items"].size()==200);CHECK(doc["items"][199]["id"]==199);
   std::printf("catalog JSON: bytes=%zu SD calls=%zu\n",card.bytes.size(),card.calls);
   CHECK(card.calls<50);
+  Card source{card.bytes};orbify::HashingFile<Card> hashed(source);orbify::BufferedReader<orbify::HashingFile<Card>> hashReader(hashed,buffer,sizeof(buffer));
+  JsonDocument same;CHECK(!deserializeJson(same,hashReader));uint32_t expectedHash=2166136261u;
+  for(unsigned char c:card.bytes)expectedHash=(expectedHash^c)*16777619u;
+  CHECK(hashed.hash==expectedHash&&source.calls<50);CHECK(same.as<JsonVariantConst>()==doc.as<JsonVariantConst>());
   for(size_t chunk:{size_t(1),size_t(17),size_t(2048)}) {
     Card partial{std::string("a\0b\xff",4)};partial.shortRead=chunk;
     orbify::BufferedReader<Card> stream(partial,buffer,sizeof(buffer));

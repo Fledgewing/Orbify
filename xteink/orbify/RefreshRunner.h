@@ -27,6 +27,8 @@ void freshRequest();
 void resumeRequested();
 void cancel();
 std::string statusLine();
+std::string homeStatusLine();
+void homeViewClosed();
 // Returns true when the bulk worker owns this normal refresh (including recovery).
 bool requestIncremental();
 bool recoveryPending();

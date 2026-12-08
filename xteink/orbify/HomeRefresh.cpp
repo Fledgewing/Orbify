@@ -5,6 +5,7 @@
 #include "RefreshNetwork.h"
 #include "CacheStore.h"
 #include "CopyRefresh.h"
+#include "Mirror.h"
 #include "SleepScreen.h"
 #include <Arduino.h>
 #include <WiFi.h>
@@ -51,6 +52,9 @@ void run(){
     progress(nullptr,0,BookOrbitHomeSnapshot::SHELVES+3,0,0);
     ok=BookOrbitCatalogClient::fetchRootSections(root)&&!stop();
     if(ok)ok=BookOrbitHomeStore::refresh(stop,coverSizes,[](void*,size_t done,size_t total,size_t books,size_t covers){progress(nullptr,done+1,total+1,books,covers);},nullptr)&&!stop();
+#if CROSSINK_TAILNET_ORBIFY_MIRROR
+    if(ok){OrbifyMirror::refreshChanged(stop);ok=!stop();}
+#endif
     if(ok){summary=BookOrbitDeviceScan::run(stop,&scanning);ok=!stop();}
 #if CROSSINK_TAILNET_ORBIFY_COPY_REFRESH
     if(ok){OrbifyCopyRefresh::detect(stop);if(!stop())OrbifyCopyRefresh::run(stop,120000UL,"Home");ok=!stop();}

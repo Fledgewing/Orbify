@@ -66,6 +66,12 @@ struct Files {
   virtual bool writeBytes(const std::string& path,const void* data,size_t length) {
     return write(path,std::string(static_cast<const char*>(data),length));
   }
+  // No committed reference may name this destination. The caller publishes
+  // its checked head only after this returns true; a failed write may leave
+  // an orphan that must be removed before retrying the same destination.
+  virtual bool writeUnpublished(const std::string& path,const void* data,size_t length) {
+    return writeBytes(path,data,length);
+  }
 };
 __attribute__((noinline)) inline bool readJsonBytes(const void* bytes,size_t length,JsonDocument& out) {
  const auto error=deserializeJson(out,static_cast<const char*>(bytes),length);
@@ -101,6 +107,8 @@ class Catalog {
   // Called between row/page work units, including when the percentage has not changed.
   std::function<void(const Stats&)> observe;
   Stats stats;
+  // Valid only during Fetch: complete hydration permits ID-only global ranks.
+  bool ranksOnlyRequest=false;
   std::string error;
  private:
   Files& fs;
@@ -128,7 +136,7 @@ class Catalog {
   std::string indexedGeneration,previousIndexedGeneration;
   bool manifestBook(int64_t id,JsonDocument& out,const std::string& gen="");
   bool sameManifest(int64_t id);
-  bool ask(const std::string& path, JsonDocument& out);
+  bool ask(const std::string& path, JsonDocument& out, bool ranksOnly=false);
   bool save(const std::string& path, JsonVariantConst value);
   bool load(const std::string& path, JsonDocument& out);
   bool readIds(const std::string& path, Ids& out);

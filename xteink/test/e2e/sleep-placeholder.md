@@ -40,7 +40,7 @@ Apply the overlay to a checkout at the lock's CrossInk commit, then:
 
 ```sh
 pio run -e x4-pro-simulator
-python3 /path/to/Orbify/xteink/test/e2e/sleep_placeholder.py \
+python3 /path/to/BookSync/xteink/test/e2e/sleep_placeholder.py \
   --checkout . --profile x4-pro --out /tmp/sleep-placeholder
 ```
 

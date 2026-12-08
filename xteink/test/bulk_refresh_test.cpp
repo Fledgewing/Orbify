@@ -130,7 +130,19 @@ int main(int argc, char** argv) {
   };
   const auto started=disk.clock;
   std::vector<unsigned> shown;
-  CHECK(catalog.refresh("account-device-variant",fetch,[]{return false;},[&](unsigned p){shown.push_back(p);disk.clock=started+300;if(p>=85){baseReady=true;orbify::bulk::Catalog offline(disk);JsonDocument base;CHECK(offline.reply("/plugin/catalog/books?sort=title&size=100",base));CHECK(base["items"].size()==8);}}));
+  unsigned rankPages=0;
+  CHECK(catalog.refresh("account-device-variant",[&](const std::string& path,JsonDocument& out){
+    const bool ok=fetch(path,out);
+    if(catalog.ranksOnlyRequest){
+      ++rankPages;CHECK(path.find("sort=")!=std::string::npos);CHECK(path.find("readStatus=")==std::string::npos);
+      for(JsonObject row:out["items"].as<JsonArray>()){const auto id=row["id"].as<int64_t>();row.clear();row["id"]=id;}
+    }
+    return ok;
+  },[]{return false;},[&](unsigned p){shown.push_back(p);disk.clock=started+300;if(p>=85)baseReady=true;
+    if(p>=85&&p<100)CHECK(!disk.exists("bulk/active"));
+    if(p==100){orbify::bulk::Catalog offline(disk);JsonDocument base;CHECK(offline.reply("/plugin/catalog/books?sort=title&size=100",base));CHECK(base["items"].size()==8);}
+  }));
+  CHECK(rankPages>0);
   if(!catalog.error.empty())std::printf("engine error: %s\n",catalog.error.c_str());
   CHECK(catalog.stats.seriesRequests==2);
   CHECK(disk.looseRows==0);
@@ -243,6 +255,12 @@ int main(int argc, char** argv) {
   JsonDocument patched;CHECK(catalog.reply("/plugin/catalog/books?ids=2&readStatus=unread&size=100",patched));CHECK(patched["items"].size()==1);
   CHECK(catalog.refresh("account-device-variant",fetch,[]{return false;},[](unsigned){}));
   std::string published;CHECK(disk.read("bulk/active",published));
+  {
+    MemoryFiles interrupted=disk;orbify::bulk::Catalog next(interrupted);bool lateCancel=false;
+    CHECK(!next.refresh("account-device-variant",fetch,[&]{return lateCancel;},[&](unsigned p){if(p>=89)lateCancel=true;}));
+    std::string retained;CHECK(interrupted.read("bulk/active",retained)&&retained==published);
+    orbify::bulk::Catalog old(interrupted);JsonDocument reply;CHECK(old.reply("/plugin/catalog/books?sort=title&size=100",reply));CHECK(reply["items"].size()==8);
+  }
   bool cancel=false;
   CHECK(!catalog.refresh("account-device-variant",[&](const std::string& path,JsonDocument& out){const bool ok=fetch(path,out);if(path.find("/manifest?")!=std::string::npos)cancel=true;return ok;},[&]{return cancel;},[](unsigned){}));
   std::string still;CHECK(disk.read("bulk/active",still)&&still==published);

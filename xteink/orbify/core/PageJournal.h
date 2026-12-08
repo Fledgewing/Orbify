@@ -24,7 +24,7 @@ class PageJournal final : public Files {
   Table changes;
   uint32_t head = 0, records = 0, epoch = 0, flatSegments = 0;
   uint64_t revision = 0;
-  bool loaded = false, batching = false;
+  bool loaded = false, batching = false, unpublishedPrepared = false;
   int bypass=-1;std::atomic<bool> disabled{false};
   int quarantineLevel();
   bool hidden(const std::string&);

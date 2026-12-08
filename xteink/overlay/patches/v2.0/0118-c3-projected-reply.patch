@@ -1,0 +1,22 @@
+--- a/src/network/BookOrbitCatalogClient.cpp
++++ b/src/network/BookOrbitCatalogClient.cpp
+@@ -482,7 +482,7 @@
+     size_t jsonSize=0;
+     if(!OrbifyCompression::decode(file,responseMemory,responseSize,decodedMemory,jsonSize,TMP_PATH)){
+       BookOrbitCatalogClient::lastFetchBadResponse=true;
+-      LOG_ERR("ORB","Catalog gzip response failed validation");return false;
++      LOG_ERR("ORB","Bad catalog gzip");return false;
+     }
+     responseMemory=decodedMemory.get();responseSize=jsonSize;
+   }
+@@ -538,7 +538,9 @@
+   }
+   if (parsed && cached.cacheable) {
+ #if !CROSSINK_TAILNET_TLS_PSRAM
+-    OrbifyCache::storeReply(cached,url,TMP_PATH,&outDoc,hashed.hash);
++    uint32_t hash=hashed.hash;
++    if(decodedMemory&&!OrbifyCompression::persist(decodedMemory.get(),responseSize,url,outDoc,TMP_PATH,hash))return false;
++    OrbifyCache::storeReply(cached,url,TMP_PATH,&outDoc,hash);
+ #else
+     OrbifyCache::storeReply(cached, url, TMP_PATH);
+ #endif

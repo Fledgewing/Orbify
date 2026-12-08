@@ -8,9 +8,9 @@ struct Disk : orbify::bulk::Files {
   std::map<std::string, std::string> data;
   bool fail = false, refuseBatch = false;
   uintptr_t owner = 1;
-  size_t writes = 0, opens=0,readBytes=0;std::string opened;
+  size_t writes = 0, opens=0,reads=0,readBytes=0;std::string opened;
   bool readRange(const std::string& p,void* out,size_t offset,size_t n)override {
-    readBytes+=n;
+    ++reads;readBytes+=n;
     if(opened!=p){opened=p;++opens;}
     return Files::readRange(p,out,offset,n);
   }
@@ -43,6 +43,55 @@ struct Disk : orbify::bulk::Files {
   }
 };
 int main() {
+  {
+    struct UnpublishedDisk:Disk {
+      size_t atomicSegments=0,direct=0,cut=SIZE_MAX;
+      bool write(const std::string& p,const std::string& value)override{
+        if(p.find("/segments/")!=std::string::npos)++atomicSegments;
+        return Disk::write(p,value);
+      }
+      bool writeUnpublished(const std::string& p,const void* bytes,size_t length)override{
+        ++direct;if(data.count(p))return false;const auto kept=std::min(cut,length);
+        if(!Disk::write(p,std::string(static_cast<const char*>(bytes),kept)))return false;
+        return kept==length;
+      }
+    } disk;
+    orbify::bulk::PageJournal journal(disk,nullptr);std::string value;
+    CHECK(journal.write("old","published"));
+    CHECK(disk.atomicSegments==0&&disk.direct==1);
+    const auto stable=disk.data;
+    for(size_t cut:{size_t(0),size_t(1),size_t(7),size_t(8),size_t(511),size_t(512),size_t(1023)}){
+      disk.data=stable;disk.cut=cut;
+      orbify::bulk::PageJournal interrupted(disk,nullptr);
+      CHECK(!interrupted.write("new",std::string(2048,'n')));
+      orbify::bulk::PageJournal reopened(disk,nullptr);
+      CHECK(reopened.read("old",value)&&value=="published");CHECK(!reopened.exists("new"));
+      disk.cut=SIZE_MAX;CHECK(reopened.write("new",std::string(2048,'n')));
+      CHECK(reopened.read("new",value)&&value==std::string(2048,'n'));
+    }
+    disk.data=stable;disk.cut=1;
+    {orbify::bulk::PageJournal retry(disk,nullptr);CHECK(!retry.write("new","partial"));
+      disk.cut=SIZE_MAX;CHECK(retry.write("new","same-instance"));CHECK(retry.read("new",value)&&value=="same-instance");}
+    disk.data=stable;disk.cut=SIZE_MAX;disk.fail=true;
+    {orbify::bulk::PageJournal failedHead(disk,nullptr);CHECK(!failedHead.write("new","unpublished"));}
+    disk.fail=false;
+    {orbify::bulk::PageJournal resumed(disk,nullptr);CHECK(resumed.read("old",value)&&value=="published");CHECK(!resumed.exists("new"));CHECK(resumed.write("new","committed"));
+      CHECK(resumed.consolidate([]{return false;},[](size_t,size_t){}));}
+    CHECK(disk.atomicSegments==0);
+    std::puts("unpublished segment routing and byte/sector/head cuts preserve old head and retry");
+  }
+  {
+    Disk disk;orbify::bulk::PageJournal journal(disk,nullptr);
+    for(const char* key:{"a","b","c","d"})CHECK(journal.write(key,std::string(256*1024,*key)));
+    disk.reads=disk.readBytes=0;
+    char value[128];
+    for(unsigned row=0;row<64;++row)for(const char* key:{"a","b","c","d"}){
+      CHECK(journal.readRange(key,value,row*2048,sizeof(value)));
+      CHECK(std::string(value,sizeof(value))==std::string(sizeof(value),*key));
+    }
+    std::printf("journal interleaved sparse reads: physical=%zu returned=%zu\n",disk.readBytes,64*4*sizeof(value));
+    CHECK(disk.readBytes<=4*64*4*sizeof(value));
+  }
   {
     Disk disk;orbify::bulk::PageJournal journal(disk,nullptr);std::string value;
     CHECK(journal.beginBatch());CHECK(journal.write("random/a",std::string(512,'a')));
@@ -105,6 +154,21 @@ int main() {
     orbify::bulk::indexMemoryFailed=false;disk.allow=true;
     CHECK(journal.write("after-reserve","retained"));
     std::printf("journal buffer admission: large checks=%zu for 32 publications; retained reserve refusal precedes IO\n",size_t(large));
+  }
+  {
+    Disk disk;
+    {orbify::bulk::PageJournal journal(disk,nullptr);CHECK(journal.beginBatch());
+      for(unsigned n=0;n<1000;++n)CHECK(journal.write("rows/"+std::to_string(n),"retained"));
+      CHECK(journal.endBatch());}
+    disk.reads=0;orbify::bulk::PageJournal reopened(disk,nullptr);std::string value;
+    for(unsigned n=0;n<1000;++n)CHECK(reopened.read("rows/"+std::to_string(n),value)&&value=="retained");
+    CHECK(disk.reads<=4); // boot headers/keys and row reads share a bounded block
+    CHECK(reopened.consolidate([]{return false;},[](size_t,size_t){}));
+    CHECK(reopened.read("rows/999",value)&&value=="retained");
+    reopened.reset();CHECK(reopened.read("rows/999",value)&&value=="retained");
+    CHECK(reopened.quarantine(true));CHECK(reopened.repairQuarantine());
+    CHECK(reopened.write("rows/999","replacement"));
+    CHECK(reopened.read("rows/999",value)&&value=="replacement");
   }
   {
     struct FatDisk : Disk {
