@@ -34,6 +34,8 @@ orbify::mirror::Due dueNow();
 // Cheap recent-items validation, only on the sleep sync's existing Wi-Fi
 // session.
 void refreshChanged(bool (*cancelled)());
+// Empty when quick refresh can run; otherwise reader-facing reason for offering Full refresh.
+std::string normalRefreshProblem();
 
 struct Progress {
   void* context = nullptr;

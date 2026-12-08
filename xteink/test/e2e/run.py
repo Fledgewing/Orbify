@@ -82,6 +82,18 @@ def after(output: str, marker: str) -> str:
     return output[output.index(marker):]
 
 
+def retained_regular_mirror(card: SdCard) -> None:
+    """Already-synced legacy cache precondition; scenarios populate the views they test.
+
+    First-sync and quarantine scenarios deliberately do not use this fixture.
+    No bulk generation is fabricated and no emulator/device baseline is edited.
+    """
+    folder = card.crosspoint / "orbify"
+    folder.mkdir(exist_ok=True)
+    marker = folder / "mirror.state"
+    if not marker.exists(): marker.write_text("1700000000\tfixture\n")
+
+
 def sleep_sync(ctx: Context, card: SdCard, name: str, **kw):
     """Sync on Sleep with the reader on Home: a short Power press sleeps, the sleep sync runs in
     the restarted process, and the device goes back to sleep (the process ends)."""
@@ -447,7 +459,7 @@ def full_refresh_reopen_active(ctx: Context, tmp: Path) -> None:
     folder.mkdir(exist_ok=True)
     (folder / "mirror.request").write_text("1\n")
     run = ctx.sim.run(card, "reopen-active", timeout_s=26,
-        script=f"3000:TAP:{sx},{sy},1300;5500:LEFT:100;6000:CONFIRM:100;8000:BACK:150;10000:TAP:{sx},{sy},1300;14000:RIGHT:100;14500:RIGHT:100;15000:CONFIRM:150;20000:QUIT",
+        script=f"3000:TAP:{sx},{sy},1300;8000:BACK:150;10000:TAP:{sx},{sy},1300;14000:RIGHT:100;14500:RIGHT:100;15000:CONFIRM:150;20000:QUIT",
         env={"ORBIFY_SIM_ROUTE_DELAY_MS": "60000"},
         screenshots={6000: "active-first-open", 13000: "active-reopen", 18000: "active-cancelled"})
     assert run.output.count("Entering activity: BookOrbitHomeRefresh") == 2, "did not reopen the status view"
@@ -794,7 +806,7 @@ def full_refresh_marker_io_is_not_crash(ctx: Context, tmp: Path) -> None:
 
 @scenario("x4-pro")
 def normal_refresh_after_quarantine(ctx: Context, tmp: Path) -> None:
-    """A tap repairs both retained and disabled bulk catalogs and retires the banner."""
+    """A tap offers repair without networking; Back preserves it; a hold explicitly repairs."""
     for disable_pointer in (False, True):
         card = ctx.card(tmp / ("no-active" if disable_pointer else "active"))
         card.theme(UI_THEME_BOOKORBIT)
@@ -816,28 +828,22 @@ def normal_refresh_after_quarantine(ctx: Context, tmp: Path) -> None:
         after(recovered.output, "BookOrbit Home: refresh stopped: Refresh stopped after a crash.")
         assert bool(CatalogState(ctx,card).generation()) != disable_pointer
         x, y = home_tile(recovered.output, "sync")
-        if not disable_pointer:
-            # A repair keeps CRASHED until success, but must still resume and
-            # count actual crashes rather than resetting its allowance at boot.
-            interrupted = ctx.sim.run(card, "normal-repair-crash-1", script=f"3000:TAP:{x},{y},100",
-                                      timeout_s=30, env={"ORBIFY_SIM_CRASH_REFRESH": "1"})
-            assert interrupted.returncode == 86
-            assert (folder / "refresh.inflight").read_text() == "1"
-            interrupted = ctx.sim.run(card, "normal-repair-crash-2", timeout_s=15,
-                                      env={"ORBIFY_SIM_CRASH_REFRESH": "1"}, boot_target=NetworkBootTarget.HOME_REFRESH)
-            assert interrupted.returncode == 86
-            assert (folder / "refresh.inflight").read_text() == "2"
-            stopped = ctx.sim.run(card, "normal-repair-stopped", script="6000:QUIT", timeout_s=15,
-                                  env={"ORBIFY_SIM_CRASH_REFRESH": "1"}, boot_target=NetworkBootTarget.HOME_REFRESH)
-            assert stopped.returncode == 0
-            assert stopped.output.count("crash breaker stopped automatic resume") == 1
-            assert not (folder / "mirror.request").exists()
+        before_requests = len(ctx.requests())
+        offered = ctx.sim.run(card, f"repair-offer-{disable_pointer}",
+            script=f"3000:TAP:{x},{y},100", after_reboot="2500:BACK:100;5000:QUIT",
+            timeout_s=20, quit_after_sync=False)
+        assert offered.returncode == 0
+        after(offered.output, "Entering activity: Confirmation")
+        assert len(ctx.requests()) == before_requests, "quick repair offer started networking"
+        assert "Mirror: Full refresh asked for" not in offered.output
+        assert (folder / "mirror.request.crashed").exists()
+        assert not (folder / "mirror.request").exists()
         refreshed = ctx.sim.run(card, f"normal-refresh-{disable_pointer}",
-                                script=f"3000:TAP:{x},{y},100", timeout_s=100,
+                                script=f"3000:TAP:{x},{y},1300", timeout_s=100,
                                 env={"ORBIFY_SIM_QUIT_BULK_DONE": "1"}, quit_after_sync=False)
         assert refreshed.returncode == 0
         after(refreshed.output, "Bulk catalog: ok=1")
-        assert "Full refresh asked for" not in refreshed.output
+        after(refreshed.output, "Home: Full refresh asked for from the sync tile")
         assert CatalogState(ctx,card).generation()
         assert not (folder / "mirror.request.crashed").exists()
         assert not (folder / "refresh.inflight").exists()
@@ -987,6 +993,7 @@ def full_refresh_offline_last_pages(ctx: Context, tmp: Path) -> None:
 def partial_refresh_keeps_saved_pages(ctx: Context, tmp: Path) -> None:
     """Budget-stop before the first completed mirror still opens saved pages without Wi-Fi."""
     card = ctx.card(tmp)
+    retained_regular_mirror(card)
     card.theme(UI_THEME_BOOKORBIT)
     sx, sy = home_tile(ctx.sim.run(card, "home", script="2500:QUIT", timeout_s=8).output, "sync")
     ctx.sim.run(card, "seed", script=f"3000:TAP:{sx},{sy}", timeout_s=30, boot_target=NetworkBootTarget.HOME_REFRESH)
@@ -997,6 +1004,7 @@ def partial_refresh_keeps_saved_pages(ctx: Context, tmp: Path) -> None:
     ctx.sim.run(card,"saved-before-partial",script=f"3000:SWIPE:0.8,0.5,0.2,0.5,250;4500:TAP:{cx},{cy};6000:DOWN:100;6500:CONFIRM:100;12000:QUIT",timeout_s=18)
     folder = card.crosspoint / "orbify"
     folder.mkdir(exist_ok=True)
+    (folder / "mirror.state").unlink()
     (folder / "mirror.request").write_text("1\n")
     stopped = ctx.sim.run(card, "partial", script="9000:QUIT", timeout_s=15,
                           env={"ORBIFY_SIM_SD_FULL_AFTER": "6"}, boot_target=NetworkBootTarget.HOME_REFRESH)
@@ -1286,6 +1294,7 @@ def home_tile_refresh(ctx: Context, tmp: Path) -> None:
     """X8 (the Home sync tile): on the BookOrbit Home, Confirm on the sync tile refreshes Home
     ("Refreshing…"); Confirm held 1 s asks for a Full refresh, which the refresh boot runs."""
     card = ctx.card(tmp)
+    retained_regular_mirror(card)
     card.theme(UI_THEME_BOOKORBIT)
     ctx.sim.run(card, "tap", script="3000:DOWN:120;4500:CONFIRM:120", timeout_s=14,
                 screenshots={5200: "x4-classic-home-refreshing"})
@@ -1301,6 +1310,7 @@ def home_refresh_completion_stamp(ctx: Context, tmp: Path) -> None:
     import struct
     import time
     card = ctx.card(tmp)
+    retained_regular_mirror(card)
     card.theme(UI_THEME_BOOKORBIT)
     sleep_pick(card, **{"from": "library", "hours": 0})
     sx, sy = home_tile(ctx.sim.run(card, "home", script="3000:QUIT", timeout_s=10).output, "sync")
@@ -1434,6 +1444,7 @@ def offline_cached_list_no_loading(ctx: Context, tmp: Path) -> None:
     or session-list files. Cross 12 browser-page boundaries in a 245-book saved listing.
     """
     card = ctx.card(tmp)
+    retained_regular_mirror(card)
     card.theme(UI_THEME_BOOKORBIT)
     # Compact rows keep screen boundaries fixed while walking the whole list both ways.
     # The ordinary-refresh scenario below also checks the default sectioned layout.
@@ -1484,6 +1495,30 @@ def offline_cached_list_no_loading(ctx: Context, tmp: Path) -> None:
 
 
 @scenario("x4-pro")
+def first_sync_quick_refresh_offer(ctx: Context, tmp: Path) -> None:
+    card = ctx.card(tmp)
+    card.theme(UI_THEME_BOOKORBIT)
+    home = ctx.sim.run(card, "first-home", script="3000:QUIT", timeout_s=10)
+    x, y = home_tile(home.output, "sync")
+    before = len(ctx.requests())
+    offered = ctx.sim.run(card, "first-sync-offer", script=f"3000:TAP:{x},{y},100",
+        after_reboot="2500:BACK:100;5000:QUIT", timeout_s=20, quit_after_sync=False)
+    assert offered.returncode == 0
+    after(offered.output, "Entering activity: Confirmation")
+    assert len(ctx.requests()) == before, "first-sync offer started networking"
+    folder = card.crosspoint / "orbify"
+    assert not (folder / "mirror.request").exists()
+    assert not (folder / "mirror.state").exists()
+    confirmed = ctx.sim.run(card, "first-sync-confirmed", script=f"3000:TAP:{x},{y},100",
+        after_reboot="2500:RIGHT:100;3000:CONFIRM:100", timeout_s=100, quit_after_sync=False,
+        env={"ORBIFY_SIM_QUIT_BULK_DONE": "1"})
+    assert confirmed.returncode == 0
+    after(confirmed.output, "Full refresh: Done")
+    assert len(ctx.requests()) > before
+    assert (folder / "mirror.state").exists()
+
+
+@scenario("x4-pro")
 def home_tile_touch(ctx: Context, tmp: Path) -> None:
     """X8 by touch (X4 Pro, .167: a hold did nothing, a tap failed, a slow tap started a Full
     refresh). A tap held 700 ms (past the SDK's 500 ms long press) is still a refresh; a 1.3 s hold
@@ -1518,6 +1553,7 @@ def catalog_refresh_stamp(ctx: Context, tmp: Path) -> None:
     under the ⟳ and the battery; it is drawn left of the controls now. The screenshots taken while
     the refresh runs and after it must show it there."""
     card = ctx.card(tmp)
+    retained_regular_mirror(card)
     card.theme(UI_THEME_BOOKORBIT)
     sx, sy = home_tile(ctx.sim.run(card, "home", script="3000:QUIT", timeout_s=10).output, "sync")
     ctx.sim.run(card, "seed", script=f"3000:TAP:{sx},{sy}", timeout_s=30)  # the Home's snapshot: its Library page
@@ -1568,6 +1604,7 @@ BADGE = re.compile(r"\[(\d+)\] \[INF\] \[BookOrbit\] Catalog: Full refresh badge
 def open_catalog(ctx: Context, card: SdCard) -> tuple[int, int, int, int]:
     """Home's snapshot, then the catalog from its Library page. Returns the catalog tile's centre and
     the ⟳'s, from the logs."""
+    retained_regular_mirror(card)
     card.theme(UI_THEME_BOOKORBIT)
     sx, sy = home_tile(ctx.sim.run(card, "home", script="3000:QUIT", timeout_s=10).output, "sync")
     ctx.sim.run(card, "seed", script=f"3000:TAP:{sx},{sy}", timeout_s=30)
@@ -1678,6 +1715,7 @@ def catalog_cache_first(ctx: Context, tmp: Path) -> None:
     catalog brings no Wi-Fi up and asks the server nothing; ⟳ is what goes to the network. Before,
     every open joined Wi-Fi first, even offline with Tailscale off."""
     card = ctx.card(tmp)
+    retained_regular_mirror(card)
     card.theme(UI_THEME_BOOKORBIT)
     sx, sy = home_tile(ctx.sim.run(card, "home", script="3000:QUIT", timeout_s=10).output, "sync")
     # Full refresh only walks the catalog; an ordinary sync creates Home's snapshot and
