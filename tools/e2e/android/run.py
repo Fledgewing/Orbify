@@ -51,12 +51,24 @@ class Emulator:
         # next. Wait for that lifecycle boundary without replaying any UI action.
         deadline=time.monotonic()+timeout
         while True:
+            remaining=deadline-time.monotonic()
+            if remaining<=0:raise TimeoutError('plugin did not load after native navigation')
             try:
-                self.command('return true')
+                self.command('return true',timeout=remaining)
                 return
             except RuntimeError as error:
                 if not str(error).endswith('plugin not loaded'):raise
-                if time.monotonic()>=deadline:raise TimeoutError('plugin did not load after native navigation') from error
+                time.sleep(.2)
+
+    def wait_companion_file(self,timeout=30):
+        deadline=time.monotonic()+timeout
+        while True:
+            try:
+                self.shell('test','-s','/sdcard/koreader/settings/orbit-companion.json')
+                return
+            except subprocess.CalledProcessError:
+                if time.monotonic()>=deadline:
+                    raise TimeoutError('companion first status file was not published')
                 time.sleep(.2)
 
     def wait_companion(self,timeout=20):
@@ -113,8 +125,13 @@ def setup(device, apk, koreader, apksigner, *, release=False):
     device.shell("appops","set","org.koreader.launcher","MANAGE_EXTERNAL_STORAGE","allow")
     for permission in ("READ_EXTERNAL_STORAGE","WRITE_EXTERNAL_STORAGE"):
         device.shell("pm","grant",PACKAGE,"android.permission."+permission)
+    # StatusFile writes only inside an existing KOReader installation. Publish
+    # before the plugin can memoize a missing version for its 30-second cache.
+    device.shell("mkdir","-p","/sdcard/koreader/plugins","/sdcard/koreader/settings")
+    device.shell("rm","-f","/sdcard/koreader/settings/orbit-companion.json")
     # A fresh APK has not run its first-launch initialization/status publication yet.
     device.shell("am","start","-W","-n",PACKAGE+"/.LauncherActivity")
+    device.wait_companion_file(30)
     device.shell("am","force-stop","org.koreader.launcher")
     with tempfile.TemporaryDirectory() as directory:
         work=Path(directory)
@@ -149,7 +166,11 @@ def setup(device, apk, koreader, apksigner, *, release=False):
         device.push(work/"Books","/sdcard/")
     device.push(Path(__file__).with_name("driver.lua"),"/sdcard/koreader/patches/2-booksync-e2e.lua")
     device.shell("settings","put","secure","immersive_mode_confirmations","confirmed")
-    device.shell("am","start","-n","org.koreader.launcher/.MainActivity")
+    # Release composes the upstream connector after setup, then starts KOReader
+    # once. Starting here races that caller's force-stop against first-run asset
+    # extraction and patch loading; a half-started native process has no driver.
+    if not release:
+        device.shell("am","start","-n","org.koreader.launcher/.MainActivity")
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
