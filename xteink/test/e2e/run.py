@@ -1048,7 +1048,8 @@ def full_refresh_while_reading(ctx: Context, tmp: Path) -> None:
     renders = [int(t) for t in re.findall(r"Page render ms: .* total=(\d+)", reader)]
     assert len(renders) >= 3 and max(renders) < 100, f"reader page renders during refresh: {renders}"
     assert "Full refresh popup" not in reader and "Entering activity: BookOrbitCatalogBrowser" not in reader
-    loops = [int(n) for n in re.findall(r"New max loop duration: (\d+) ms", reader)]
+    after(reader, "Reader loop monitor armed")
+    loops = [int(n) for n in re.findall(r"(?:New max loop|Reader loop) duration: (\d+) ms", reader)]
     assert not loops or max(loops) < 100, f"main-loop stalls while refreshing: {loops}"
 
 

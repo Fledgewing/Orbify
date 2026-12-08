@@ -46,7 +46,7 @@ The owned simulator-package adapter now provides the same opt-in durability
 latency at those two boundaries. The existing reading scenario enables 150 ms
 latency, retaining its original 100 ms limits and real refresh completion. The
 fixture also runs on Pro; X3 keeps its existing RAM-driven refresh pause policy.
-No device access or simulator/upstream repository changes are required.
+A simulator-only per-dispatch reader monitor prevents an earlier boot maximum from hiding smaller later stalls. The scenario requires that monitor and checks every reported reader dispatch; the 100 ms bound is unchanged. No device access or simulator/upstream repository changes are required.
 
 Regression commands after applying the complete overlay:
 

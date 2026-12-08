@@ -67,3 +67,23 @@ Subject: [PATCH] Keep reader entry and deferred intervals free of redundant SD s
      if (!hexId(document.c_str())) {
        LOG_ERR("SessionStats", "Cannot identify session book");
        return false;
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -3053,6 +3053,17 @@
+ #endif
+ 
+   const unsigned long loopDuration = millis() - loopStartTime;
++#ifdef SIMULATOR
++  // Lifetime maxima can hide a reader stall behind a slower boot. Record each
++  // slow reader dispatch for the foreground responsiveness regression.
++  static bool readerLoopMonitorActive = false;
++  const bool readerLoopActive = activityManager.isReaderActivity();
++  if (readerLoopActive && !readerLoopMonitorActive) LOG_DBG("LOOP", "Reader loop monitor armed");
++  readerLoopMonitorActive = readerLoopActive;
++  if (readerLoopActive && loopDuration > 50) {
++    LOG_DBG("LOOP", "Reader loop duration: %lu ms (activity: %lu ms)", loopDuration, activityDuration);
++  }
++#endif
+   if (loopDuration > maxLoopDuration) {
+     maxLoopDuration = loopDuration;
+     if (maxLoopDuration > 50) {

@@ -8,7 +8,7 @@ from pathlib import Path
 
 p = argparse.ArgumentParser()
 p.add_argument('checkout', type=Path)
-p.add_argument('--only', choices=('state', 'identity'))
+p.add_argument('--only', choices=('state', 'identity', 'loop'))
 a = p.parse_args()
 
 
@@ -117,6 +117,38 @@ bool BookSyncFile::write(const std::string&,const BookSyncFile&){++writes;return
     journal = (a.checkout / 'src/activities/reader/ReadingSessionJournal.cpp').read_text()
     assert 'BookSyncFile::documentId(bookPath, /*persistSyncState=*/false)' in journal
     print('PASS reader interval journal uses the non-publishing identity path')
+
+
+if a.only in (None, 'loop'):
+    source = (a.checkout / 'src/main.cpp').read_text()
+    start = source.index('  const unsigned long loopDuration = millis() - loopStartTime;')
+    end = source.index('  // Add delay at the end of the loop', start)
+    code = r"""
+#define SIMULATOR 1
+#include <cassert>
+#include <cstdarg>
+#include <cstring>
+#include <vector>
+std::vector<unsigned long> slow;int armed=0;unsigned long now=0;bool reader=false;
+unsigned long millis(){return now;}
+struct Manager {bool isReaderActivity(){return reader;}} activityManager;
+void log(const char*,const char* format,...){
+ if(std::strstr(format,"Reader loop monitor armed"))++armed;
+ if(std::strstr(format,"Reader loop duration:")){va_list a;va_start(a,format);slow.push_back(va_arg(a,unsigned long));va_end(a);}
+}
+#define LOG_DBG(...) log(__VA_ARGS__)
+void dispatch(bool reading,unsigned long duration){
+ reader=reading;now=duration;unsigned long maxLoopDuration=500,loopStartTime=0,activityDuration=duration-1;
+""" + source[start:end] + r"""
+}
+int main(){
+ dispatch(true,150);assert(slow.size()==1&&slow[0]==150&&armed==1);
+ dispatch(true,100);assert(slow.size()==2&&slow[1]==100);
+ dispatch(true,50);assert(slow.size()==2);
+ dispatch(false,250);assert(slow.size()==2);
+}
+"""
+    check('reader dispatch stalls remain visible below a larger boot maximum', code)
 
 if a.only is None:
     import importlib.util
