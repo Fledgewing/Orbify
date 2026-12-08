@@ -1040,7 +1040,8 @@ def full_refresh_while_reading(ctx: Context, tmp: Path) -> None:
     card.theme(0)
     run = ctx.sim.run(card, "reading",
         script="3000:BACK:100;5000:BACK:100;7000:RIGHT:100;9000:RIGHT:100;90000:QUIT",
-        timeout_s=105, boot_target=NetworkBootTarget.HOME_REFRESH)
+        timeout_s=105, boot_target=NetworkBootTarget.HOME_REFRESH,
+        env={"ORBIFY_SIM_READER_SYNC_DELAY_MS": "150"})
     reader = after(run.output, "Entering activity: EpubReader")
     after(reader, "Full refresh: Done")
     assert "Wi-Fi off:" not in reader[:reader.index("Full refresh: Done")], "reader-open refresh lost its radio hold"

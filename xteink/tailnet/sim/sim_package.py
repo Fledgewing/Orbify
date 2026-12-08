@@ -140,6 +140,30 @@ def patch_storage(src_dir):
     return changed
 
 
+
+def patch_reader_storage(src_dir):
+    """Model a slow durability boundary without delaying reads or page drawing."""
+    changed = []
+    anchor = "  return fsync(impl->fd) == 0;"
+    def transform(text):
+        if text.count(anchor) != 1:
+            return text
+        text = text.replace('#include "HalStorage.h"\n',
+                            '#include "HalStorage.h"\n#include <chrono>\n#include <thread>\n', 1)
+        fault = '''  // BookSync: deterministic coverage for reader-path durability stalls.
+  const char* slow = std::getenv("ORBIFY_SIM_READER_SYNC_DELAY_MS");
+  if (slow && (impl->path.find("/.crosspoint/state.json.tmp") != std::string::npos ||
+               impl->path.find("/.crosspoint/sync_ids.bin.tmp") != std::string::npos)) {
+    const auto ms = std::strtoul(slow, nullptr, 10);
+    if (ms && ms <= 1000) std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+  }
+'''
+        return text.replace(anchor, fault + anchor, 1)
+    _edit(Path(src_dir) / "HalStorage.cpp", "ORBIFY_SIM_READER_SYNC_DELAY_MS", transform,
+          changed, "reader durability latency fixture")
+    return changed
+
+
 def patch_loading_capture(src_dir):
     """Capture the real Loading frame on SDL's main thread before blocking HTTP."""
     changed = []
@@ -473,7 +497,7 @@ def refresh_scripted_heap(heap):
 def patch(src_dir):
     """Patch the package sources in src_dir (.pio/libdeps/<env>/simulator/src). Returns what changed."""
     heap = Path(src_dir) / "esp_heap_caps.h"
-    changed = patch_input(src_dir) + patch_flash(src_dir) + patch_storage(src_dir) + patch_loading_capture(src_dir) + patch_lifecycle(src_dir) + patch_sleep_capture(src_dir)
+    changed = patch_input(src_dir) + patch_flash(src_dir) + patch_storage(src_dir) + patch_reader_storage(src_dir) + patch_loading_capture(src_dir) + patch_lifecycle(src_dir) + patch_sleep_capture(src_dir)
     clock = Path(src_dir) / WIFI_CLOCK_HEADER
     if not clock.exists() or clock.read_text() != WIFI_CLOCK:
         clock.write_text(WIFI_CLOCK)
