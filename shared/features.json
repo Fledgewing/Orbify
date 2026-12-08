@@ -343,7 +343,7 @@
       "platforms": {
         "android": {
           "status": "supported",
-          "note": "Companion worker",
+          "note": "Companion worker; its persistence remains outside the reader UI thread",
           "reason": null,
           "evidence": [
             {
@@ -355,35 +355,47 @@
         },
         "x4_pro": {
           "status": "supported",
-          "note": "Separate refresh task",
+          "note": "Separate refresh task; reopening unchanged reader state avoids a redundant sync, and page-interval identity lookup does not publish position metadata",
           "reason": null,
           "evidence": [
             {
               "path": "xteink/orbify/RefreshRunner.cpp",
               "line": 38
+            },
+            {
+              "path": "xteink/overlay/patches/v2.0/0128-reader-refresh-storage.patch",
+              "line": 1
             }
           ],
           "version": "xteink-v2.0.0.373+bookorbit.1-rc3"
         },
         "x4": {
           "status": "supported",
-          "note": "Separate refresh task",
+          "note": "Separate refresh task; reopening unchanged reader state avoids a redundant sync, and page-interval identity lookup does not publish position metadata",
           "reason": null,
           "evidence": [
             {
               "path": "xteink/orbify/RefreshRunner.cpp",
               "line": 38
+            },
+            {
+              "path": "xteink/overlay/patches/v2.0/0128-reader-refresh-storage.patch",
+              "line": 1
             }
           ],
           "version": "xteink-v2.0.0.373+bookorbit.1-rc3"
         },
         "x3": {
           "status": "partial",
-          "note": "Back pauses the C3 refresh and retains its checkpoint; reopening resumes it",
+          "note": "Back pauses the C3 refresh and retains its checkpoint; reopening resumes it. Reader state and interval identity use the same redundant-write protections",
           "reason": "hardware: without PSRAM the tailnet and reader framebuffer cannot share working RAM; S3 boards continue in the background",
           "evidence": [
             {
               "path": "xteink/orbify/SmallCatalog.inc",
+              "line": 1
+            },
+            {
+              "path": "xteink/overlay/patches/v2.0/0128-reader-refresh-storage.patch",
               "line": 1
             }
           ],
