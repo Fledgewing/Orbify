@@ -16,6 +16,8 @@ class SyncOwnerTest {
         val unknown=mutableSetOf<String>()
         var unknownAt="match"
         val incompatible=mutableSetOf<String>()
+        /** Remote book state that can be written only into a closed book's sidecar. */
+        val stateForClosedBook=mutableSetOf<String>()
         var directions=PositionDirections()
         override fun positionDirections()=directions
         var remote: Map<String,Any?> = emptyMap()
@@ -33,7 +35,9 @@ class SyncOwnerTest {
         override fun lifecyclePhase(entry: LifecycleQueue.Entry,phase: String,checkpoint: ByteArray,openPath: String?): SyncPhaseResult {
             if(phase==unknownAt && entry.document in unknown) throw ServerFailure("missing")
             if(phase=="annotations" && entry.document in incompatible) throw ServerFailure("incompatible")
-            phases+=phase; leases+=openPath; return SyncPhaseResult(checkpoint)
+            phases+=phase; leases+=openPath
+            if(phase=="state" && entry.document in stateForClosedBook && openPath!=null) return SyncPhaseResult(checkpoint,false,awaitingClose=true)
+            return SyncPhaseResult(checkpoint)
         }
     }
     private fun args(fraction: Double=.4,at: Long=1000,moment: String="open",online: Boolean=true) = mapOf<String,Any?>(
@@ -131,6 +135,26 @@ class SyncOwnerTest {
         restarted.command(a,"sync.pull",args())
         assertEquals(true,restarted.command(a,"sync.answer",mapped+mapOf("yes" to true))["stale"])
         assertEquals(900L,q.record(a.id,a.account,"urn:toy:book")["declinedAt"])
+    }
+    @Test fun aDeclinedPlaceRedatedByTheOtherReaderIsNotAskedAgainButANewPlaceIs() = fixture { _,_,owner,a ->
+        // The other reader re-sends the same place with a new time (a sync without reading on):
+        // it is still the place the reader said No to (emulated-release-tests: position-superseded).
+        a.remote=mapOf("percentage" to .8,"position" to "remote:240","timestamp" to 900L)
+        val snapshot=owner.command(a,"sync.capture",args())["snapshot"] as Map<*, *>
+        val mapped=mapOf("document" to "urn:toy:book","token" to snapshot["token"],"page" to 120,"remote_page" to 240,"moment" to "reading")
+        assertEquals("take",owner.command(a,"sync.decide",mapped)["decision"])
+        owner.command(a,"sync.answer",mapped+mapOf("yes" to false))
+        a.remote=a.remote+("timestamp" to 1100L)
+        val redated=owner.command(a,"sync.pull",args())["snapshot"] as Map<*, *>
+        assertEquals("stay",owner.command(a,"sync.decide",mapped+("token" to redated["token"]))["decision"])
+        a.remote=mapOf("percentage" to .9,"position" to "remote:270","timestamp" to 1300L)
+        val moved=owner.command(a,"sync.pull",args())["snapshot"] as Map<*, *>
+        val ahead=owner.command(a,"sync.decide",mapped+mapOf("token" to moved["token"],"remote_page" to 270))
+        assertEquals("take",ahead["decision"]);assertEquals("ask",ahead["applied"])
+        // Going back to the declined place later is a new place: the decline was for one visit.
+        a.remote=mapOf("percentage" to .8,"position" to "remote:240","timestamp" to 1500L)
+        val back=owner.command(a,"sync.pull",args())["snapshot"] as Map<*, *>
+        assertEquals("take",owner.command(a,"sync.decide",mapped+("token" to back["token"]))["decision"])
     }
     @Test fun overrideGoesBeforeOlderSnapshotsAndIsConsumedOnce() = fixture { _,q,owner,a ->
         a.remote=mapOf("percentage" to .8,"position" to "remote:240","timestamp" to 900L)
@@ -236,6 +260,19 @@ class SyncOwnerTest {
         val drained=owner.command(a,"sync.drain",emptyMap<Any,Any>())
         assertNull(drained["error"]); assertEquals(0,drained["remaining"])
         assertEquals(listOf(.3,.6),a.writes.map { it["percentage"] })
+        assertEquals(0,q.pending(a.id,a.account))
+    }
+    @Test fun anOpenBookWaitingOnlyToApplyRemoteStateIsDeliveredNotPending() = fixture { _,q,owner,a ->
+        // Manual Sync in the reader: everything reached the server; only the server's book
+        // state waits to be written into the sidecar once the book closes.
+        a.stateForClosedBook+=a.document
+        owner.command(a,"sync.capture",args(.3,online=false))
+        val drained=owner.command(a,"sync.drain",emptyMap<Any,Any>())
+        assertNull(drained["error"]); assertEquals(0,drained["remaining"])
+        assertEquals(listOf(.3),a.writes.map { it["percentage"] })
+        assertEquals(1,q.pending(a.id,a.account))
+        // Still queued: the application runs once the book is closed.
+        owner.command(a,"sync.drain",mapOf("closed_path" to "/fixture/book.epub"))
         assertEquals(0,q.pending(a.id,a.account))
     }
     @Test fun ownerSwitchNeverSendsAnotherAccountsQueueAndPreviewHasNoTransport() = fixture { _,q,owner,a ->

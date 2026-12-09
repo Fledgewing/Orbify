@@ -122,7 +122,7 @@ internal class BookOrbitSync(private val settings: File,
     fun phase(entry: LifecycleQueue.Entry, phase: String, encoded: ByteArray, openPath: String?): SyncPhaseResult {
         val snap=map(LuaValue.parse(entry.payload)); val checkpoint=map(LuaValue.parse(encoded)).toMutableMap()
         val book=file(snap); val isOpen=snap["file"]==openPath
-        fun done(complete: Boolean=true) = SyncPhaseResult(LuaValue.encode(checkpoint),complete)
+        fun done(complete: Boolean=true,awaitingClose: Boolean=false) = SyncPhaseResult(LuaValue.encode(checkpoint),complete,awaitingClose)
         when(phase) {
             "match" -> {
                 // A delivery the server never hashed (audioless) is linked only by the file it came from.
@@ -171,6 +171,8 @@ internal class BookOrbitSync(private val settings: File,
                 val enabled=map(checkpoint["legacy"])["annotation_sync"]!=false && snap["annotation_sync"]!=false
                 if(!enabled && pending["annotations"]==null && pending["bookmarks"]==null) return done()
                 var incomplete=false
+                // Work left besides writing the answer into the open book (more chunks, no book file).
+                var outstanding=false
                 if(!isOpen && book!=null && book.isFile) cleanVerified(entry.owner,entry.document,book)
                 for ((kind,bookmark) in listOf("annotations" to false,"bookmarks" to true)) {
                     val key="exchange_$kind"
@@ -178,7 +180,7 @@ internal class BookOrbitSync(private val settings: File,
                     if(progress["done"]==true && pending[kind]==null) continue
                     val existing=map(pending[kind])
                     if(existing.isNotEmpty()) {
-                        if(book==null || !book.isFile || isOpen) { incomplete=true; continue }
+                        if(book==null || !book.isFile || isOpen) { incomplete=true; if(book==null || !book.isFile) outstanding=true; continue }
                         val ack=applyRemote(entry,book,kind,map(existing["to_apply"]))
                         request("/koreader/plugin/$kind/exchange-ack",device(mapOf("books" to listOf(mapOf("hash" to entry.document)+ack))))
                         pending.remove(kind)
@@ -199,16 +201,16 @@ internal class BookOrbitSync(private val settings: File,
                     val toApply=map(response["toApply"])
                     if(toApply.values.any { list(it).isNotEmpty() }) {
                         pending[kind]=mapOf("to_apply" to toApply,"more" to response["more"])
-                        incomplete=true
+                        incomplete=true; if(!isOpen) outstanding=true
                     }
                     progress["cursor"]=cursor+chunk.size
                     progress["done"]=cursor+chunk.size>=changes.size && response["more"]!=true
-                    if(progress["done"]!=true) incomplete=true
+                    if(progress["done"]!=true) { incomplete=true; outstanding=true }
                     checkpoint[key]=progress
                 }
                 checkpoint["remote_pending"]=pending
                 if(enabled && !incomplete && !isOpen && book!=null && book.isFile) writeSidecar(book,readSidecar(book)+("booksync_sync_known" to true))
-                return done(!incomplete)
+                return done(!incomplete,awaitingClose=incomplete && !outstanding && isOpen)
             }
             "state" -> {
                 val pending=map(checkpoint["remote_pending"]).toMutableMap()
@@ -235,7 +237,7 @@ internal class BookOrbitSync(private val settings: File,
                         "ratingSyncedKnown" to state["rating_known"],"ratingSynced" to state["rating"],"reviewSyncedKnown" to state["review_known"],"reviewSyncedNote" to state["review_note"])))
                     pending["state"]=state; checkpoint["remote_pending"]=pending
                 }
-                if(book==null || !book.isFile || isOpen) return done(false)
+                if(book==null || !book.isFile || isOpen) return done(false,awaitingClose=isOpen && book!=null && book.isFile)
                 val data=readSidecar(book); val summary=map(data["summary"]).toMutableMap()
                 // A late application from an older capture cannot replace a newer explicit mark/Undo.
                 if(state["status_known"]==true && snap["manual_status_pending"]!=true && data["booksync_status_token"]==snap["native_status_token"]) {

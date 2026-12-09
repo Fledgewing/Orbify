@@ -109,4 +109,6 @@ class LifecycleQueue(val sql: Sql) {
 }
 
 /** Opaque adapter checkpoint returned after one phase. A deferred phase remains unacknowledged. */
-data class SyncPhaseResult(val checkpoint: ByteArray, val complete: Boolean = true)
+/** awaitingClose: the server exchange is done; only applying its answer to the open book's
+ * sidecar waits for the book to close. Such an entry stays queued but is not pending delivery. */
+data class SyncPhaseResult(val checkpoint: ByteArray, val complete: Boolean = true, val awaitingClose: Boolean = false)

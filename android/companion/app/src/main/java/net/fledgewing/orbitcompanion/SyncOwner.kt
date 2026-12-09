@@ -116,7 +116,7 @@ class SyncOwner(private val journal: LifecycleQueue, private val settings: File,
                 "sync.capture", "sync.override" -> {
                     requireNotNull(capture)
                     rec["local"]=local
-                    if (op=="sync.override") { rec["override"]=local; rec.remove("declinedAt"); rec.remove("declinedReset") }
+                    if (op=="sync.override") { rec["override"]=local; rec.remove("declinedAt"); rec.remove("declinedReset"); rec.remove("declinedPosition") }
                     // Durable before any transport, also while offline. Sidecar work is done by the adapter.
                     journal.enqueue(a.id,owner,document,capture.second)
                     save(a,document,rec)
@@ -134,6 +134,7 @@ class SyncOwner(private val journal: LifecycleQueue, private val settings: File,
                     } else {
                         rec["allowPush"]=false; rec["policyToken"]=rec["token"]
                         rec["declinedAt"]=remote["at"]; rec["declinedReset"]=remote["reset"]==true
+                        if (remote["position"]!=null) rec["declinedPosition"]=remote["position"] else rec.remove("declinedPosition")
                         rec.remove("pending")
                     }
                     save(a,document,rec)
@@ -149,6 +150,8 @@ class SyncOwner(private val journal: LifecycleQueue, private val settings: File,
         val remote=mapOf("percentage" to reply["percentage"],"position" to reply["position"],"at" to reply["timestamp"],
             "reset" to (reply["reset"]==true),"web" to (reply["web"]==true),"label" to reply["label"]).filterValues { it!=null }
         if (remote["reset"]!=true) rec.remove("declinedReset")
+        // A redate keeps the declined place; any other place ends it (a return later is new).
+        if (remote["position"]==null || remote["position"]!=rec["declinedPosition"]) rec.remove("declinedPosition")
         if (map(rec["remote"])!=remote) rec["token"]=java.util.UUID.randomUUID().toString()
         rec["remote"]=remote
         save(a,document,rec)
@@ -174,7 +177,8 @@ class SyncOwner(private val journal: LifecycleQueue, private val settings: File,
             val newer=if(turn>0) time(remote["at"])>turn || there>here && rec["compared"]!=true else there>here
             val strategy=map(rec["directions"])[if(newer) "ahead" else "behind"] ?: if(newer) "ask" else "keep"
             if(strategy=="keep") return PositionPolicy.Decision(if(newer) "hold" else "push","custom-keep")
-            if(time(rec["declinedAt"])!=0L && rec["declinedAt"]==remote["at"]) return PositionPolicy.Decision(if(newer) "stay" else "push","custom-declined")
+            val declined=declinedAt(rec,remote)
+            if(declined!=0L && declined==time(remote["at"])) return PositionPolicy.Decision(if(newer) "stay" else "push","custom-declined")
             return PositionPolicy.Decision(if(newer) "take" else "follow","custom-$strategy")
         }
         return PositionPolicy.decide(PositionPolicy.Input(number(args["page"]) ?: 0.0,number(args["remote_page"]),
@@ -183,8 +187,17 @@ class SyncOwner(private val journal: LifecycleQueue, private val settings: File,
             time(args["turn_at"] ?: local["turnAt"]),remote["reset"]==true,
             remote["web"]==true && args["same_chapter"]==true && (number(args["remote_page"]) ?: 0.0)-(number(args["marker_page"]) ?: 0.0)<=1,
             args["finished"]==true,args["released"]==true,
-            if (remote["reset"]==true && rec["declinedReset"]==true) time(remote["at"]) else time(rec["declinedAt"]),
+            declinedAt(rec,remote),
             map(rec["override"])["at"]?.let(::time),percentOnly))
+    }
+    /** The declined remote time the policy compares with. The place the reader said No to stays
+     * declined when the other side only re-dates it: a reset re-sent, or the same position re-sent
+     * with a new time (ruling 1: never asked again for that place). */
+    private fun declinedAt(rec: Map<String,Any?>, remote: Map<String,Any?>): Long = when {
+        time(rec["declinedAt"])==0L -> 0L
+        remote["reset"]==true && rec["declinedReset"]==true -> time(remote["at"])
+        rec["declinedPosition"]!=null && rec["declinedPosition"]==remote["position"] -> time(remote["at"])
+        else -> time(rec["declinedAt"])
     }
     private fun presentation(rec: Map<String,Any?>, args: Map<*, *>, out: PositionPolicy.Decision, moment: String): String {
         if((args["automatic"] ?: rec["automatic"])==false && out.rule.startsWith("custom-")) {
@@ -220,10 +233,12 @@ class SyncOwner(private val journal: LifecycleQueue, private val settings: File,
     private fun drainWindow(a: ServerAdapter, started: Long): Map<String,Any?> {
         ensure(); val owner=scope(a)
         var error: String?=null
+        var awaitingClose=0
         val defaultAutomatic=a.positionDirections().automatic
         entries@ for (entry in journal.window(a.id,owner)) {
             if (entry.source!=null && !entry.retired) continue
             var checkpoint=entry.checkpoint
+            var localOnly=true
             try { pull(a,entry.document,record(a,entry.document).toMutableMap()) }
             catch(e: ServerFailure) { error=e.kind; break }
             for (phase in LifecycleQueue.PHASES) {
@@ -272,6 +287,7 @@ class SyncOwner(private val journal: LifecycleQueue, private val settings: File,
                         val result=a.lifecyclePhase(entry,phase,checkpoint,openPath)
                         checkpoint=result.checkpoint
                         if (result.complete) journal.acknowledge(entry.id,phase,checkpoint) else journal.checkpoint(entry.id,checkpoint)
+                        if (!result.complete && !result.awaitingClose) localOnly=false
                     }
                 } catch (e: ServerFailure) {
                     // Like the upstream plugin's unmatched book (main.lua finishEntry): a document no
@@ -288,7 +304,10 @@ class SyncOwner(private val journal: LifecycleQueue, private val settings: File,
             if (error!=null) break
             val current=journal.window(a.id,owner).firstOrNull { it.id==entry.id }
             if (current!=null && current.acknowledged.size==LifecycleQueue.PHASES.size && a.lifecycleComplete(current.checkpoint)) journal.finish(entry.id)
+            else if (current!=null && localOnly) awaitingClose++
         }
-        return mapOf("remaining" to journal.pending(a.id,owner),"error" to error)
+        // Delivered means the server has it. Writing the server's answer into the open book's
+        // sidecar waits for the book to close and never holds back a Sync result.
+        return mapOf("remaining" to journal.pending(a.id,owner)-awaitingClose,"error" to error)
     }
 }

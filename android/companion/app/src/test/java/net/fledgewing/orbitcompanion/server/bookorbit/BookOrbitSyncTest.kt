@@ -155,6 +155,8 @@ class BookOrbitSyncTest {
         val job=k.job(mapOf("status" to "reading"))
         val held=k.sync.phase(job,"state",job.checkpoint,k.book.path)
         assertFalse(held.complete); assertArrayEquals(original,k.sidecar.readBytes())
+        // Exchanged; only the sidecar write waits for the book to close (not pending delivery).
+        assertTrue(held.awaitingClose)
         k.sync.phase(job,"state",held.checkpoint,null)
         val summary=LegacyLifecycleImport.literal(k.sidecar)!!["summary"] as Map<*, *>
         assertEquals("complete",summary["status"]); assertEquals(4L,summary["rating"])
