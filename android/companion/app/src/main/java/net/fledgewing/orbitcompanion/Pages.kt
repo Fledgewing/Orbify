@@ -1039,15 +1039,16 @@ class SetupActivity : EinkActivity(), ChecklistUi.Actions {
                 "recommendations" -> "Choose here. KOReader applies the saved choices on first start."
                 else -> Checklist.summaryLine(summary)
             }
+            val top = root.childCount
             root.addView(ChecklistUi.summaryCard(this, summary, line = line, onButton = ::summaryButton))
             if (inline.surface == null) root.addView(ChecklistUi.section(this, "Steps"))
             if (inline.surface != null) {
                 val selected = if (inline.surface == "account") "server_account" else "recommended"
-                val anchor = root.childCount
                 items.firstOrNull { it.id == selected }?.let { item -> root.addView(ChecklistUi.itemRow(this, item, locked, null, null)) }
                 inline.draw(root)
-                // The surface replaces the steps the user scrolled through: open it in view.
-                if (inline.surface != shownSurface && anchor < root.childCount) reveal(root.getChildAt(anchor))
+                // The surface replaces the steps the user scrolled through: open it from its
+                // summary (with Stop) instead of the old scroll position, above the screen.
+                if (inline.surface != shownSurface) reveal(root.getChildAt(top))
             } else session.ids.forEachIndexed { n, id ->
                 val c = (if (id == "battery") checks.firstOrNull { it.battery != null && !it.done } ?: checks.firstOrNull { it.battery != null }
                     else checks.firstOrNull { it.id == id }) ?: return@forEachIndexed

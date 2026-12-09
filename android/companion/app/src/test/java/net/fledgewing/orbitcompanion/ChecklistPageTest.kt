@@ -270,9 +270,16 @@ class ChecklistPageTest {
         val now = scroller(a.window.decorView)!!
         fun field(v: View): View? = if (v is TextView && v.hint?.toString() == "Server address") v
             else (v as? ViewGroup)?.let { g -> (0 until g.childCount).firstNotNullOfOrNull { field(g.getChildAt(it)) } }
-        val y = topIn(field(now)!!, now.getChildAt(0))
-        assertTrue("Server address at $y must be inside the visible ${now.scrollY}..${now.scrollY + now.height}",
-            y >= now.scrollY && y < now.scrollY + now.height)
+        fun visible(v: View, what: String) {
+            val y = topIn(v, now.getChildAt(0))
+            assertTrue("$what at $y must be inside the visible ${now.scrollY}..${now.scrollY + now.height}",
+                y >= now.scrollY && y + v.height <= now.scrollY + now.height)
+        }
+        visible(field(now)!!, "Server address")
+        // The walk's Stop stays in view with the form: setup keeps navigation.
+        fun stop(v: View): View? = if (v is TextView && v.text.toString() == "Stop" && v.hasOnClickListeners()) v
+            else (v as? ViewGroup)?.let { g -> (0 until g.childCount).firstNotNullOfOrNull { stop(g.getChildAt(it)) } }
+        visible(stop(now) ?: error("no Stop: ${texts(now)}"), "Stop")
     }
 
     @Test
