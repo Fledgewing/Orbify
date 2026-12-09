@@ -20,7 +20,20 @@ function BookSyncUI.new(scale)
     K.black,K.white,K.gray,K.light=BB.COLOR_BLACK,BB.COLOR_WHITE,BB.Color8(0x55),BB.Color8(0xcf)
     K.tile,K.rule=BB.Color8(0xec),K.black
     function K.px(n) return math.floor(n*K.scale+.5) end
-    function K.canvas(w,h) return Overlap:new{dimen=Geom:new{w=w,h=h},allow_mirroring=false} end
+    -- OverlapGroup paints children first to last (the last is on top) but KOReader's
+    -- WidgetContainer offers input first to last, so a scrim or sheet placed over
+    -- controls received taps after the controls beneath it, and a full-screen blocker
+    -- placed under a sheet swallowed every tap meant for the sheet. Canvases offer
+    -- input in z-order: the topmost child sees it first.
+    local Layered=Overlap:extend{}
+    function Layered:propagateEvent(event)
+        for i=#self,1,-1 do
+            local child=self[i]
+            if child and child:handleEvent(event) then return true end
+        end
+        return false
+    end
+    function K.canvas(w,h) return Layered:new{dimen=Geom:new{w=w,h=h},allow_mirroring=false} end
     function K.put(c,child,x,y) child.overlap_offset={math.floor(x),math.floor(y)};c[#c+1]=child;return child end
     function K.text(o)
         local size=type(o.size)=="number" and o.size or K.tokens.type[o.size or "body"]
