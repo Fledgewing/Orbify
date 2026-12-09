@@ -215,8 +215,19 @@ class ReleaseTest(unittest.TestCase):
         self.assertNotIn('networkSecurityConfig',(root/'main/AndroidManifest.xml').read_text())
 
     def test_release_tag_selects_every_required_scenario(self):
-        self.assertEqual({'sign-in','full-refresh-contention','stored-search','resume','leave-return','network-drop','legacy-upgrade'},set(SCENARIOS))
+        self.assertEqual({'sign-in-touch','sign-in','full-refresh-contention','stored-search','resume','leave-return','network-drop','legacy-upgrade'},set(SCENARIOS))
         self.assertTrue(all('release' in tags for tags in SCENARIOS.values()))
+
+    def test_account_touch_uses_android_input_and_only_observes_the_native_control(self):
+        run=object.__new__(Release);run.device=Mock()
+        run.call=Mock(return_value='123,456')
+        run.tap_account('done',editor=True)
+        run.device.shell.assert_called_once_with('input','tap','123','456')
+        code=run.call.call_args.args[0]
+        self.assertIn('b.dimen',code)
+        self.assertIn('k:isVisible() and top()==k',code)
+        for bypass in ('callback','onKitTap','handleEvent','enter_callback'):
+            self.assertNotIn(bypass,code)
 
     def test_physical_serial_never_reaches_adb(self):
         with patch('subprocess.check_output') as adb:
