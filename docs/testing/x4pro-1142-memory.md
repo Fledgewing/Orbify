@@ -17,24 +17,32 @@ hardware-dependent pressure or a different TLS allocation sequence.
 
 ## Findings and changes
 
-* **Consolidation kept two 512 KiB journal pages live.**
-  `core/PageJournal.cpp::commit` clears the append page's length but retains
-  its capacity. `consolidate` then allocated a separate 512 KiB output page
-  and charged admission for it. The measured local QEMU run passed, but PSRAM
-  reached 1,261,708 bytes as consolidation began (first observed at guest
-  second 776.163), only about 213 KiB above the 1 MiB floor. A modest additional
-  hardware/firmware allocation can therefore turn this passing emulator case
-  into a controlled memory pause. This is the strongest measured explanation
-  for a device-only failure near the end of downloading; the device has no
-  post-reset phase trace to prove its failure occurred here.
-  Consolidation now takes the idle append page under its journal lock and
-  charges only genuinely new allocations. Both vectors retain the PSRAM
-  allocator. A later or concurrent writer still gets its own correctly charged
-  page, and the existing revision check protects publication. The borrowed
-  page is released when consolidation exits, including failure/cancellation.
-  No segment size or memory floor changes. A 12,000-record regression admits
-  only pointer-index/read-ahead growth and rejects the former second page;
-  existing interruption, tombstone, reopen and concurrent-write cases remain.
+* **Two late-refresh RAM windows left little PSRAM headroom.** The local
+  real-catalog control completed, but its PSRAM minimum-free metadata reached
+  1,261,708 bytes, only 213,132 bytes (about 208 KiB) above the 1 MiB floor.
+  Reusing the consolidation page alone still completed with a minimum of
+  1,260,608 bytes. This rules out treating consolidation as the only peak.
+  Full refresh also retained an optional 512 KiB HTTP response window while
+  constructing JSON beside the growing catalog index. It now uses at most
+  128 KiB, retaining the **same 2.5 MiB admission threshold** so heaps below the original
+  threshold still allocate no optional window. Replies
+  larger than the window use the existing exact-prefix SD spill path. This
+  returns 384 KiB to JSON/index growth whenever that optional window is used.
+
+  Separately, `core/PageJournal.cpp::commit` clears the append page's length
+  but retains its 512 KiB capacity. `consolidate` formerly allocated a second
+  512 KiB output page and charged admission for it. It now takes the idle page
+  under its lock and charges only genuinely new allocations. Both vectors
+  retain the PSRAM allocator; a later/concurrent writer gets its own correctly
+  charged page and the existing revision check protects publication. The
+  borrowed page is released on exit, including failure/cancellation. A
+  12,000-record regression permits only pointer-index/read-ahead growth and
+  rejects the former second page, retaining interruption, tombstone, reopen
+  and concurrent-write coverage. Segment sizes and memory floors do not change.
+
+  These avoidable overlaps are the strongest software memory-pressure
+  mechanisms found for a device-only pause despite an emulator pass. The
+  missing physical trace prevents attributing its exact failing allocation.
 
 * **Logging is enabled on the refresh boot.** The notice being suppressed is
   the screen popup, not serial output (patch 0042, `restartWithSilentToken`).

@@ -4,6 +4,13 @@
 #include <cstdint>
 #include <cstring>
 namespace orbify {
+// Preserve the old admission point, but leave another 384 KiB for the JSON
+// document and growing catalog index beside the optional response window.
+constexpr size_t BULK_REPLY_BYTES=128*1024;
+constexpr size_t BULK_REPLY_MIN_FREE=512*1024+2*1024*1024;
+inline size_t bulkReplyCapacity(bool bulk,size_t free){
+  return bulk&&free>=BULK_REPLY_MIN_FREE?BULK_REPLY_BYTES:0;
+}
 // The borrowed response buffer must return to JSON before parsing. A tiny
 // ordinary allocation can retain identity replies without an SD round trip.
 inline bool identityCopyFits(size_t bytes,size_t free,size_t block){

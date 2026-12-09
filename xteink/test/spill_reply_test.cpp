@@ -11,7 +11,13 @@ int main(){
   assert(!orbify::identityCopyFits(1901,65536,65536));
   assert(!orbify::identityCopyFits(0,65536,65536));
 
- std::vector<uint8_t> memory(512*1024);orbify::SpillReply reply;
+ // A heap that previously skipped the optional window must still skip it.
+ assert(orbify::bulkReplyCapacity(false,SIZE_MAX)==0);
+ assert(orbify::bulkReplyCapacity(true,512*1024+2*1024*1024-1)==0);
+ const auto capacity=orbify::bulkReplyCapacity(true,512*1024+2*1024*1024);
+ assert(capacity==128*1024);
+ assert((512*1024+2*1024*1024-capacity)>=2*1024*1024+384*1024);
+ std::vector<uint8_t> memory(capacity);orbify::SpillReply reply;
  std::string payload(84301,'x'),disk;unsigned calls=0;
  auto write=[&](const uint8_t* p,size_t n){++calls;disk.append(reinterpret_cast<const char*>(p),n);return true;};
  reply.reset(memory.data(),memory.size());
