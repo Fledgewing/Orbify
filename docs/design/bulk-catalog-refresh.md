@@ -314,7 +314,9 @@ sensitive-endpoint guard throttles only endpoints carrying that metadata
 above are at pinned commit `c1dd6b4f1947ff50843a155e12e70f1e7d15f0c7`.
 
 Execution uses at most sixteen concurrent bounded raw transport tasks, reduced
-when heap admission cannot reserve their worst-case buffers and one decoded body. They inherit
+when heap admission cannot reserve their worst-case buffers and one decoded body. Ordering
+sequences use at most four: each ordered page is a full-catalog server sort, so a wider window
+adds load without throughput and stalled the reader's main loop past 100 ms in stage 3. They inherit
 the existing background thread priority and reading checkpoints. Only the owner
 thread decodes a page, accesses SQLite, publishes status, services queued UI work or advances
 checkpoints. Once a source's first page establishes its total, subsequent pages
@@ -369,8 +371,8 @@ The release-tagged `catalog-full-performance` and
 budgets are 120 seconds (headroom under the three-minute goal) and 60 seconds
 (the 30-second goal is measured on an ARM64 AVD; the shared CI runner is server-bound
 at ~31 seconds for the same ~2,200 verification requests).
-The existing contention scenario retains its two-minute reader overlap with a
-7.5-second injected per-request delay to account for the new request concurrency.
+The existing contention scenario retains its two-minute reader overlap through the 10k
+corpus's delayed, sequential manifest pages; other requests stay undelayed.
 Measurements and CI acceptance belong in the PR; host JVM timings are not device
 acceptance, and emulator results are not physical-reader measurements.
 

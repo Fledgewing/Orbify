@@ -432,7 +432,7 @@ class FastCatalogRefresh(
         var cachedStorageBytes = 0L
     }
 
-    private fun pageSources(sources: List<PageSource>) {
+    private fun pageSources(sources: List<PageSource>, maxWidth: Int = 16) {
         if (sources.isEmpty()) return
         val queue = java.util.ArrayDeque<PageSource>()
         for (source in sources.distinctBy { path(it.endpoint, it.query) to it.g }) {
@@ -441,7 +441,7 @@ class FastCatalogRefresh(
             source.known = savedTotal != null
             queue.add(source)
         }
-        val width = parallelism.coerceIn(1, 16)
+        val width = minOf(parallelism, maxWidth).coerceIn(1, 16)
         val pool = java.util.concurrent.Executors.newFixedThreadPool(width) { task -> threadFactory(task) }
         data class Page(val source: PageSource, val request: String, val number: Int,
             val discovery: Boolean, val wireRequest: String, val answer: java.util.concurrent.Future<PageReply>)
@@ -684,13 +684,21 @@ class FastCatalogRefresh(
             work(completedUnits + ids.size, null)
         }
     }
+    companion object {
+        /** Concurrent ordered-page requests; see [ordering]. */
+        const val ORDERING_WIDTH = 4
+    }
     private fun ordering() {
         // These sort keys are not projected by manifest/list rows (author sortName,
         // publication date, status-updated tie breaker). Retain both directions: ties
         // and NULLS LAST mean descending is not reverse(ascending).
+        // Every ordered page is a full-catalog sort on the server (CI: 27 req/s at
+        // sixteen wide versus 103 for membership pages), so a wider window adds server
+        // and device load, not throughput. Sixteen stalled the reader's main loop
+        // 142-165 ms during this stage in stage 3; the budget is 100 ms.
         pageSources(listOf("title", "author", "published", "recently_read", "series").flatMap { sort ->
             listOf("asc", "desc").map { direction -> source(sort, direction) }
-        })
+        }, maxWidth = ORDERING_WIDTH)
     }
     /** The API has no complete delta token. Reuse derived data only after the
      * complete current inputs (including hidden server ranks and scope memberships)

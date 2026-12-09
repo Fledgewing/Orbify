@@ -199,6 +199,31 @@ class FastCatalogTest {
         } finally { root.deleteRecursively() }
     }
 
+    @Test fun orderedPagesStayWithinTheOrderingWidthWhileOtherStagesUseSixteen() {
+        val root = Files.createTempDirectory("bulk-ordering-width").toFile()
+        val ordered = Regex("[?&]sort=(title|author|published|recently_read|series)(&|$)")
+        val orderedActive = java.util.concurrent.atomic.AtomicInteger()
+        val orderedPeak = java.util.concurrent.atomic.AtomicInteger()
+        val otherActive = java.util.concurrent.atomic.AtomicInteger()
+        val otherPeak = java.util.concurrent.atomic.AtomicInteger()
+        try {
+            CacheStore(root, {}, ::JdbcSql).use { store ->
+                assertEquals("finished", FastCatalogRefresh(store, plan("full"), { error("raw transport required") },
+                    {}, {false}, {1000}, {}, {}, parallelism=16, prefetch={ request ->
+                        val (active, peak) = if (ordered.containsMatchIn(request)) orderedActive to orderedPeak else otherActive to otherPeak
+                        val count = active.incrementAndGet()
+                        peak.updateAndGet { maxOf(it, count) }
+                        try { Thread.sleep(20) } finally { active.decrementAndGet() }
+                        FastCatalogRefresh.PageReply(4096) { CatalogPageDecoder.decode(request, JSONObject(reply(request)).toString())!! }
+                    }).run())
+                assertTrue("ordered pages still overlap", orderedPeak.get() > 1)
+                assertTrue("ordered pages bounded by ${FastCatalogRefresh.ORDERING_WIDTH}: ${orderedPeak.get()}",
+                    orderedPeak.get() <= FastCatalogRefresh.ORDERING_WIDTH)
+                assertTrue("other stages keep the wider window: ${otherPeak.get()}", otherPeak.get() > FastCatalogRefresh.ORDERING_WIDTH)
+            }
+        } finally { root.deleteRecursively() }
+    }
+
     @Test fun rawRepliesOverlapButDecodeOnlyOnTheOwnerWithinHeapReservation() {
         val root = Files.createTempDirectory("bulk-raw-window").toFile()
         val owner = Thread.currentThread()
