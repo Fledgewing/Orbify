@@ -9,7 +9,7 @@ import tempfile
 from pathlib import Path
 import xml.etree.ElementTree as ET
 from unittest.mock import patch, Mock
-from release import assert_clean, assert_no_pauses, Release, SCENARIOS, refresh_delays
+from release import assert_clean, assert_no_pauses, Release, SCENARIOS, refresh_delays, finish_reader_setup
 from run import Emulator, PACKAGE
 from snapshot import is_avd, wait_stopped
 from patch_emulator import patch as patch_emulator, NEEDLE, REPLACEMENT, HELPER
@@ -43,6 +43,25 @@ class ReleaseTest(unittest.TestCase):
         self.assertFalse(run.responsiveness_catalog_ready)
         run.device.push.assert_called_once()
         run.call.assert_called_once()
+
+    def test_owned_cold_launch_is_not_force_stopped_after_setup(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source=Path(directory);owned=source/'android/koreader/orbit.koplugin/ko/library.lua'
+            owned.parent.mkdir(parents=True);owned.write_text('-- owned')
+            device=Mock()
+            device.shell('am','start','-n','org.koreader.launcher/.MainActivity')
+            finish_reader_setup(device,source,source/'upstream')
+            device.shell.assert_called_once_with('am','start','-n','org.koreader.launcher/.MainActivity')
+            device.push.assert_not_called()
+
+    def test_legacy_connector_install_stays_between_stop_and_restart(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source=Path(directory);device=Mock()
+            finish_reader_setup(device,source,source/'upstream')
+            self.assertEqual([('am','force-stop','org.koreader.launcher'),
+                              ('am','start','-n','org.koreader.launcher/.MainActivity')],
+                             [call.args for call in device.shell.call_args_list])
+            device.push.assert_called_once_with(source/'upstream/koreader-plugin/bookorbit.koplugin','/sdcard/koreader/plugins/')
 
     def test_pinned_action_wait_checks_services_before_unlocking(self):
         with tempfile.TemporaryDirectory() as directory:

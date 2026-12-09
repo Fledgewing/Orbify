@@ -52,6 +52,15 @@ def assert_no_pauses(log):
     assert not re.search(r'bulk: paused|mirror: Refresh paused',log), 'unexpected paused retry during Full refresh'
 
 
+def finish_reader_setup(device, source, upstream):
+    # setup() already started the owned client. Let that cold launch complete;
+    # stopping it here can interrupt extraction or retire the queued driver call.
+    if (source/'android/koreader/orbit.koplugin/ko/library.lua').exists(): return
+    device.shell('am', 'force-stop', 'org.koreader.launcher')
+    device.push(upstream/'koreader-plugin/bookorbit.koplugin', '/sdcard/koreader/plugins/')
+    device.shell('am', 'start', '-n', 'org.koreader.launcher/.MainActivity')
+
+
 class Release:
     def __init__(self, device, out):
         self.device, self.out = device, out
@@ -493,11 +502,7 @@ def main():
         reset_profile(device)
         if 'package:'+PACKAGE in device.shell('pm','list','packages').splitlines(): device.adb('uninstall',PACKAGE)
     setup(device, args.apk, args.koreader, args.apksigner, release=True)
-    device.shell('am', 'force-stop', 'org.koreader.launcher')
-    # Main uses the pinned upstream plugin; 0.12 owns the client and retires it.
-    if not (ROOT/'android/koreader/orbit.koplugin/ko/library.lua').exists():
-        device.push(args.upstream/'koreader-plugin/bookorbit.koplugin', '/sdcard/koreader/plugins/')
-    device.shell('am', 'start', '-n', 'org.koreader.launcher/.MainActivity')
+    finish_reader_setup(device, ROOT, args.upstream)
     run = Release(device, args.out);run.proxy=proxy;run.delays=delays;run.args=args;run.contention_delay_ms=contention_ms;run.large_catalog=large_catalog
     with (args.out/'logcat.txt').open('w') as log:
         capture = subprocess.Popen(['adb', '-s', device.serial, 'logcat', '-v', 'threadtime'], stdout=log, stderr=subprocess.STDOUT)
