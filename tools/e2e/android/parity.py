@@ -147,6 +147,31 @@ def wait(run, code, message, timeout=30):
 
 
 def tap(run, *, id=None, text=None):
+    point=locate(run, id=id, text=text)
+    # Readiness polling emits no input. There is exactly one native tap.
+    run.device.shell('input', 'tap', str(point['x']), str(point['y']))
+    delivered(run, point['input'], 'tap')
+
+
+def tap_open_book(run, text, message, timeout=30):
+    # A book tap retires Home before KOReader's reader coroutine has a document,
+    # so for that moment no plugin owner exists and the driver answers
+    # "plugin not loaded" (driver.lua:34). That state means the reader is still
+    # loading; any other driver failure is real. One native tap, no retry.
+    point=locate(run, text=text)
+    run.device.shell('input', 'tap', str(point['x']), str(point['y']))
+    deadline=time.monotonic()+timeout
+    while True:
+        try:
+            if call(run, 'local u=liveUI();return u and u.document and "ready" or "pending"')=='ready':break
+        except RuntimeError as error:
+            if not str(error).endswith('plugin not loaded'):raise
+        if time.monotonic()>=deadline:raise AssertionError(message)
+        time.sleep(.2)
+    delivered(run, point['input'], 'tap')
+
+
+def locate(run, *, id=None, text=None):
     deadline=time.monotonic()+15
     while True:
         try:
@@ -158,9 +183,7 @@ def tap(run, *, id=None, text=None):
             if time.monotonic()>=deadline:
                 raise AssertionError('painted control did not become available') from None
             time.sleep(.2)
-    # Readiness polling emits no input. There is exactly one native tap.
-    run.device.shell('input', 'tap', str(point['x']), str(point['y']))
-    delivered(run, point['input'], 'tap')
+    return point
 
 
 def delivered(run, before, what):
@@ -507,8 +530,7 @@ def book_open_touch(run):
     call(run, 'HomeHost.active:showList("On device","on-device",{sort="title"});return true')
     run.device.wait_projection()
     call(run, 'local found=false;for _,r in ipairs(HomeHost.active.list_result.items or {}) do if r.title=='+quoted(target)+' and r.local_path then found=true end end;assert(found,"On device lost the acquired book");return true')
-    tap(run, text=target)
-    wait(run, 'local u=liveUI();return u and u.document and "ready" or "pending"', 'book card tap did not open EPUB')
+    tap_open_book(run, target, 'book card tap did not open EPUB')
     call(run, 'assert(UI:getTopmostVisibleWidget()==liveUI(),"book tap left a covering screen");liveUI():onClose();ReleaseE2e.home();return true')
     home(run)
 

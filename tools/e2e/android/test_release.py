@@ -109,6 +109,15 @@ class ReleaseTest(unittest.TestCase):
         run.call.side_effect=RuntimeError('ambiguous painted control')
         with self.assertRaisesRegex(RuntimeError,'ambiguous'):parity.tap(run,id='done')
 
+    def test_book_tap_waits_through_the_reader_load_gap_with_one_tap(self):
+        run=Mock()
+        run.call.side_effect=['{"x":12,"y":34,"input":5}',RuntimeError('2-booksync-e2e.lua:34: plugin not loaded'),'pending','ready','ready']
+        with patch('time.sleep'):parity.tap_open_book(run,'Standalone 100','book card tap did not open EPUB')
+        run.device.shell.assert_called_once_with('input','tap','12','34')
+        self.assertEqual('return ReleaseE2e.settled(5)',run.call.call_args_list[-1].args[0])
+        run.call.side_effect=['{"x":12,"y":34,"input":5}',RuntimeError('broken renderer')]
+        with self.assertRaisesRegex(RuntimeError,'broken renderer'):parity.tap_open_book(run,'Standalone 100','x')
+
     def test_undelivered_input_fails_instead_of_racing_the_next_assertion(self):
         run=Mock()
         run.call.side_effect=lambda code:'3' if code=='return ReleaseE2e.input.count' else 'pending'
