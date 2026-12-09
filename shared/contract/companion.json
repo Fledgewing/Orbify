@@ -378,8 +378,17 @@
       "ORBIT",
       "SERVICE",
       "CLICK",
-      "SETTINGS"
-    ]
+      "SETTINGS",
+      "EVENTS",
+      "LIBRARY"
+    ],
+    "library": {
+      "owner_bytes": 256,
+      "request_bytes": 8192,
+      "snapshot_bytes": 16384,
+      "encoding": "hex byte fields; owner request body",
+      "delivery_window": 4
+    }
   },
   "status": [
     "version",
@@ -517,9 +526,9 @@
     {
       "path": "koreader/settings/orbit-cache/events-batch.lua",
       "writer": "companion",
-      "reader": "plugin",
+      "reader": "companion",
       "format": "lua",
-      "what": "bounded event mailbox: id and at most eight events; PATCH acknowledges id"
+      "what": "durable bounded event batch replayed on authenticated channel; plugin acknowledges after dispatch"
     },
     {
       "path": "koreader/settings/orbit-cache/events-batch-names.lua",

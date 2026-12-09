@@ -118,6 +118,7 @@ class FastCatalogRefresh(
         val ix = BulkCatalog.indexParts(context?.get("seriesIndex"))
         db.exec("INSERT OR REPLACE INTO bulk_members VALUES (?,?,?,?,?,?,?,?)", g, kind, CacheStore.u(value), id,
             context?.let(LuaValue::encode), *ix.toTypedArray())
+        IndexedLibrary.putMember(db,g,kind,value,id,context)
     }
     private fun rich(row: Map<*, *>) {
         val id = (row["id"] as? Number)?.toLong() ?: error("book id missing")
@@ -396,6 +397,7 @@ class FastCatalogRefresh(
             val searches = batch.map { it["id"] to CacheStore.searchText(it) }
             check(dataRoom(searches.sumOf { it.second.toByteArray(Charsets.UTF_8).size.toLong() } * 2 + 16384)) { "storage limit" }
             store.transaction {
+                for (book in batch) IndexedLibrary.put(db,generation,plan.owner,book)
                 for ((id, text) in searches) {
                     db.exec("INSERT OR IGNORE INTO books(id) VALUES (?)", id)
                     db.exec("UPDATE books SET search=? WHERE id=?", text, id)

@@ -119,6 +119,25 @@ class ServerAdapterTest {
             assertEquals(2, reads)
         } } finally { root.deleteRecursively() }
     }
+    @Test fun streamDeliversCommittedBoundedViewsEvenWhenDurableValueIsUnchanged() {
+        val root=Files.createTempDirectory("adapter-stream").toFile()
+        try { Store(root).use { store ->
+            val replies=mutableListOf<ByteArray>()
+            val request=String(LuaValue.encode(mapOf("op" to "book","key" to "opaque","limit" to 1,"bytes" to 512)),Charsets.ISO_8859_1)
+            val model=LibraryReadModel(store,log={},adapter=FakeAdapter(),changedEvent={},deliver={ owner, key, body ->
+                assertEquals("fixture",owner);assertEquals(request,key)
+                assertTrue(body.size<=512)
+                assertArrayEquals(body,store.db().query("SELECT body FROM library_views WHERE owner=? AND request=?",owner,key) { it.bytes(0)!! }.single())
+                replies.add(body)
+            })
+            assertTrue(model.publish("fixture",listOf(request)))
+            assertFalse(model.publish("fixture",listOf(request)))
+            assertEquals(2,replies.size)
+            assertArrayEquals(replies[0],replies[1])
+            assertFalse(model.publish("other-owner",listOf(request)))
+            assertEquals(2,replies.size)
+        } } finally { root.deleteRecursively() }
+    }
     @Test fun publisherEnforcesCallerBudgetAgainstAnOversizedAdapter() {
         val root = Files.createTempDirectory("adapter-budget").toFile()
         try { Store(root).use { store ->

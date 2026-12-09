@@ -193,7 +193,7 @@ function CatalogUI.library(host)
     end
     K.pager(c,{w=w,h=h,offset=settings.offset or 0,limit=limit,total=result.total,forwardEnabled=result.next~=nil,
         previous=function() host:listPage(-1) end,next=function() host:listPage(1) end})
-    CatalogUI.install(host,K,c,paint:flush());CatalogUI.refresh(host,result.pending)
+    CatalogUI.install(host,K,c,paint:flush())
 end
 function CatalogUI.storage(page)
     local K=CatalogUI.kit();local p=K.px;local w,h=page.dimen.w,page.dimen.h

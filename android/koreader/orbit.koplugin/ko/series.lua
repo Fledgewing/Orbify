@@ -50,7 +50,7 @@ function SeriesUI.paint(host)
         K.pager(c,{w=w,h=h,offset=host.series_offset or 0,limit=count,total=result.total,forwardEnabled=result.next~=nil,
             previous=function() SeriesUI.page(host,-1) end,next=function() SeriesUI.page(host,1) end})
     end
-    CatalogUI.install(host,K,c,paint:flush());CatalogUI.refresh(host,result.pending)
+    CatalogUI.install(host,K,c,paint:flush())
 end
 function SeriesUI.page(host,delta)
     local result=host.series_result or {}
@@ -100,7 +100,7 @@ function SeriesUI.groups(host)
     end
     K.pager(c,{w=w,h=h,offset=settings.offset or 0,limit=result.group_limit or count,total=result.group_total,page=1+#(host.group_offsets or {}),forwardEnabled=result.next~=nil,
         previous=function() host:listPage(-1) end,next=function() host:listPage(1) end})
-    CatalogUI.install(host,K,c,paint:flush());CatalogUI.refresh(host,result.pending)
+    CatalogUI.install(host,K,c,paint:flush())
 end
 -- Group pages consume variable numbers of preview rows; retain actual cursors for Back.
 function SeriesUI.groupPage(host,delta)

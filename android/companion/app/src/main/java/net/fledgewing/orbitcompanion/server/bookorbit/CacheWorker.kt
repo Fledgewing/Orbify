@@ -932,7 +932,9 @@ class CacheWorker(
     fun publishCatalogState() {
         val owner=store.meta("owner") ?: return
         val request=String(LuaValue.encode(mapOf("op" to "catalog.state","limit" to 1L,"bytes" to 16384L)),Charsets.ISO_8859_1)
-        publishLibrary(owner,listOf(request))
+        // The stream delivers this durable view directly to the progress observer.
+        // Do not spool a generic library invalidation and repaint every Home widget.
+        libraryReadModel().publish(owner,listOf(request),notify=false)
     }
 
     /** The run's counts, from the jobs table; the % never goes down and is 100 only at the end. */

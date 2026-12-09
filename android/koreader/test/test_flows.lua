@@ -1699,7 +1699,8 @@ test("clicker: one path; the service's clicks arrive over /clicks, no double pag
     local wait = require("ffi/input_android").waitForEvent
     table.insert(inbox, "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\r\nORBIT p1\nSERVICE on\n")
     local okw = wait()
-    ok(okw == false, "no click yet: the stock result")
+    ok(okw == true, "buffered channel records wake UIManager for bounded continuation")
+    run(0)
     -- The service is on: a key that still reaches KOReader is not turned into a second page turn.
     local Input = require("device/input")
     W.stock_keys = 0
@@ -2054,8 +2055,9 @@ test("update: the menu's check asks BookSync Companion; the plugin fetches nothi
     run(5)
     UE.Companion.workerProblem = real
     ok(updateBroadcasts() == 1, "one UPDATE: " .. updateBroadcasts())
-    local b = W.broadcasts[#W.broadcasts]
-    ok(b.package == "net.fledgewing.orbitcompanion" and b.extras.reason == "menu", "to the companion, with the reason")
+    local b
+    for _,sent in ipairs(W.broadcasts) do if sent.action==RE.Companion.ACTION.UPDATE then b=sent end end
+    ok(b and b.package == "net.fledgewing.orbitcompanion" and b.extras.reason == "menu", "to the companion, with the reason")
     ok(b.extras.userkey == nil and b.extras.server == nil, "no login with it")
     ok(count(W.fetched, function(u) return u:find("github", 1, true) ~= nil end) == 0, "no GitHub request")
     ok(#W.children == children, "no background process")
@@ -3815,7 +3817,7 @@ test("library command results: catalog and sync state never replace account iden
     ok(success,err)
 end)
 
-test("reader surface: cold bounded SQLite snapshots work without allowing background reading IO", function()
+test("reader surface: bounded stream snapshots work without any foreground storage IO", function()
     local dir,st=fixtureStore()
     st:run("CREATE TABLE library_views(owner TEXT,request TEXT,body BLOB,at INTEGER,PRIMARY KEY(owner,request))")
     local owner,reading,decode=RE.LibraryAdapter.owner,RE.reading,RE.Cache.decode
@@ -3829,6 +3831,7 @@ test("reader surface: cold bounded SQLite snapshots work without allowing backgr
         RE.Cache.decode=function(raw) decoded=decoded+#raw;return decode(raw) end
         eq(RE.LibraryAdapter.read(request,"reader",#body-1,"reader-top-panel"),nil)
         eq(decoded,0,"explicit reader access retains the caller's pre-decode byte allowance")
+        RE.Library.receiveSnapshot(DBFX.owner,request,body)
         local p=RE.Library.paint("reader-top-panel")
         local row=p:widget("reader-progress"):read("reader",{path="/books/cold.epub",limit=1})
         eq(row.items[1].title,"Cold reader");eq(p.metrics.bytes,#body);eq(p.metrics.rows,1)
@@ -3838,7 +3841,7 @@ test("reader surface: cold bounded SQLite snapshots work without allowing backgr
     st:close();os.execute("rm -rf '"..dir.."'");ok(success,err)
 end)
 
-test("library ready model: real SQLite reads stay bounded and batch once", function()
+test("library ready model: streamed snapshots stay bounded and batch once", function()
     local dir, st = fixtureStore()
     st:run("CREATE TABLE library_views(owner TEXT,request TEXT,body BLOB,at INTEGER,PRIMARY KEY(owner,request))")
     local owner, send, problem = RE.LibraryAdapter.owner, RE.Companion.send, RE.Companion.workerProblem
@@ -3848,23 +3851,24 @@ test("library ready model: real SQLite reads stay bounded and batch once", funct
     RE.Companion.send = function(action, extras)
         eq(action, RE.Companion.ACTION.PATCH)
         trips=trips+1; batch=RE.Cache.decode(extras.library_batch)
+        return true
     end
     local success, err=pcall(function() withStore(dir,function()
         local p=RE.Library.paint("home")
         eq(p:widget("booklist"):window("reading",{},0,2).pending,true)
         p:widget("library"):counts(); p:flush(); eq(trips,1); eq(#batch,2)
         local body=RE.Cache.encode({items={{key="opaque",title="Ready"}},freshness={saved=true}})
-        st:run("INSERT INTO library_views VALUES(?,?,?,1)",DBFX.owner,batch[1],body)
+        RE.Library.receiveSnapshot(DBFX.owner,batch[1],body)
         local decoded, decode=0,RE.Cache.decode
         RE.Cache.decode=function(value) decoded=decoded+#value; return decode(value) end
         local q=RE.Library.paint("home")
         eq(q:widget("booklist"):window("reading",{},0,2).items[1].title,"Ready")
         eq(decoded,#body); q:flush(); eq(trips,1,"repeat paint is coalesced")
-        st:run("UPDATE library_views SET body=?",string.rep("x",16385))
+        eq(RE.Library.receiveSnapshot(DBFX.owner,batch[1],string.rep("x",16385)),false)
         decoded=0
         local r=RE.Library.paint("home")
-        eq(r:widget("booklist"):window("reading",{},0,2).pending,true)
-        eq(decoded,0,"oversized snapshot never decoded")
+        eq(r:widget("booklist"):window("reading",{},0,2).items[1].title,"Ready")
+        eq(decoded,0,"oversized snapshot rejected; bounded decoded memory reused")
         RE.Cache.decode=decode
     end) end)
     RE.LibraryAdapter.owner,RE.Companion.send,RE.Companion.workerProblem=owner,send,problem

@@ -134,7 +134,7 @@ function HomeHost.create()
         self.dimen=Geom:new{w=Device.screen:getWidth(),h=Device.screen:getHeight()}
         self.ges_events={HomeSwipe={GestureRange:new{ges="swipe",range=self.dimen}}}
         self.key_events={Close={{"Back"}},Next={{"PgFwd"}},Previous={{"PgBack"}}}
-        self.unsubscribe=Library.subscribe(function(ev) self:invalidate(ev) end)
+        self.unsubscribe=Library.subscribe(function(ev) if ev.kind~="catalog-progress" then self:invalidate(ev) end end)
         self:rebuild()
     end
     function Host:rebuild(onlyChanged)
@@ -143,7 +143,7 @@ function HomeHost.create()
         if self.series_key then return SeriesUI.paint(self) end
         if self.list_layout and self.filter.model.query.group~="none" and self.filter.model.query.group~=nil then return SeriesUI.groups(self) end
         if self.list_layout then return CatalogUI.library(self) end
-        local refreshDelay,pendingSnapshot
+        local refreshDelay
         local paint=Library.paint("home")
         local ready,caps=pcall(paint.capabilities,paint)
         caps=ready and caps or {}
@@ -200,7 +200,6 @@ function HomeHost.create()
                 return data
             end)
             result=ok and result or {error="Unavailable"}
-            if result.pending then pendingSnapshot=true end
             local signature=UIUtil.encode(result)
             self.signatures[p.instance]=signature
             if previous[p.instance] ~= signature then self.changed_rects[#self.changed_rects+1]=rect end
@@ -277,12 +276,8 @@ function HomeHost.create()
             arrow(left+px(52)+total*cell,1,self.index<total)
         end
         self.metrics=paint:flush()
-        -- A ready event can race a busy read or the first cold request. Recover
-        -- locally while visible, without an unbounded missing-worker loop.
-        if pendingSnapshot then
-            self.pendingRetries=(self.pendingRetries or 0)+1
-            if self.pendingRetries<=20 then refreshDelay=math.min(refreshDelay or 1,1) end
-        else self.pendingRetries=nil end
+        -- Cold publications arrive through the authenticated event channel. A miss
+        -- stays pending until that event; repaint timers would only repeat the miss.
         if refreshDelay then
             self.widgetRefresh=function()
                 if HomeHost.active~=self then self.widgetRefresh=nil; return end

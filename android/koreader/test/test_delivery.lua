@@ -6,7 +6,7 @@ return function(test,eq,ok,here,Cache)
         local h={time=0,q={},results={},sent={},polls=0,changed=0,reading=false,visible=true,
             current={owner="A",signedIn=true},status={pending=true},leases=0}
         local function schedule(_,delay,fn) h.q[#h.q+1]={at=h.time+delay,fn=fn} end
-        local e=setmetatable({Cache=Cache,now_s=function() return h.time end,log=function() end,
+        local e=setmetatable({_ = function(s) return s end,Cache=Cache,now_s=function() return h.time end,log=function() end,
             reading=function() return h.reading end,liveUI=function() return h.ui end,
             S={keep_copies_current=false,sleep_cap=20},Store={now=function() return h.time end},
             Companion={AUTHORITY="fixture",PACKAGE="fixture",workerProblem=function() return h.problem end},
@@ -41,6 +41,9 @@ return function(test,eq,ok,here,Cache)
             table.sort(self.q,function(a,b) return a.at<b.at end)
             local item=table.remove(self.q,1);ok(item,"expected scheduled work")
             self.time=math.max(self.time,item.at);item.fn();return item.fn
+        end
+        function h:publish()
+            for callback in pairs(e.Library.observers) do callback({kind="library"}) end
         end
         function h:ready(value,id) self.results[id or tostring(#self.sent)]=value end
         function h:owner(owner)
@@ -216,7 +219,7 @@ return function(test,eq,ok,here,Cache)
         L.refreshCatalog("resume",false);h:ready({run="wanted"});h:step()
         for i=1,6 do L.refreshCatalog("resume",false);eq(#h.sent,1);eq(starts,0) end
         h.status={run="wanted",running=false,why="failed",pause_label="Refresh paused: database or worker error; retrying",beat=h.time}
-        h:step();eq(#finishes,1);eq(finishes[1],h.status.pause_label);eq(h.leases,0)
+        h:publish();eq(#finishes,1);eq(finishes[1],h.status.pause_label);eq(h.leases,0)
     end)
     test("badge: refresh notices contain reader words and a whole-refresh estimate",function()
         local env=setmetatable({_ = function(s) return s end,UIUtil={count=tostring,now=function() return 0 end},UIManager={scheduleIn=function() end}}, {__index=_G})
@@ -241,19 +244,28 @@ return function(test,eq,ok,here,Cache)
         for _,screen in ipairs({"library","settings","home"}) do
             h.top={name=screen}
             h.status={run="wanted",running=true,pct=85,beat=h.time}
-            h:step()
+            h:publish()
             L.refreshCatalog("resume",false)
             eq(L.catalog_generation,generation);eq(#h.sent,1);eq(h.leases,1)
         end
-        h.status={run="wanted",running=false,pct=100,why="finished",beat=h.time};h:step()
+        h.status={run="wanted",running=false,pct=100,why="finished",beat=h.time};h:publish()
         eq(h.leases,0);eq(#h.sent,1);eq(#h.q,0)
+    end)
+    test("delivery: completion while reading retires the memo badge without showing UI",function()
+        local h=harness();local L=h.e.Library;local finished=0
+        h.current.catalog={canRefresh=true}
+        h.reading=true;h.e.Badge.running=true
+        h.e.Badge.finish=function() finished=finished+1;h.e.Badge.running=nil end
+        L.refreshCatalog("resume",false);h:ready({run="wanted"});h:step()
+        h.status={run="wanted",running=false,pct=100,why="finished",beat=h.time};h:publish()
+        eq(finished,1);eq(h.e.Badge.running,nil);eq(h.leases,0);eq(#h.q,0);eq(h.reading,true)
     end)
     test("delivery: catalog ignores another run and retains a healthy long run",function()
         local h=harness();local L=h.e.Library;h.e.Badge.running=true
         L.refreshCatalog("full",true);h:ready({run="wanted"});h:step()
-        h.status={run="other",running=false};h:step();eq(h.updates,nil);eq(h.leases,1)
-        h.time=121;h.status={run="wanted",running=true,beat=121};h:step();eq(h.updates,1);eq(h.leases,1)
-        h.status={run="wanted",running=false,beat=121};h:step();eq(h.leases,0);eq(#h.q,0)
+        h.status={run="other",running=false};h:publish();eq(h.updates,nil);eq(h.leases,1)
+        h.time=121;h.status={run="wanted",running=true,beat=121};h:publish();eq(h.updates,1);eq(h.leases,1)
+        h.status={run="wanted",running=false,beat=121};h:publish();eq(h.leases,0);eq(#h.q,0)
     end)
     for _,depart in ipairs({"owner","closed","replaced"}) do
         test("delivery: end-sheet download cannot open after "..depart, function()

@@ -4,6 +4,25 @@ Status: building (SQLite, one database, WAL selected by the writer; the companio
 only writer, no backwards compatibility).
 Platforms: KOReader-Android. The progress display's rule maps to the Xteink too (last section).
 
+## 0.12.1 responsiveness update
+
+The production Library paint path no longer opens this shared-storage database. The
+companion publishes a bounded view over the authenticated local channel; KOReader
+retains at most 64 view bodies in memory and checks each caller's byte allowance
+before decoding. A cold miss enqueues one batched worker request. Requested views
+are delivered even when their durable values are unchanged, allowing a restarted
+reader to refill memory without a synchronous storage fallback.
+
+Durable event batches use the same channel, with persistence before delivery,
+acknowledgement after dispatch, and replay on reconnect. Idle screens do not poll
+the mailbox or repaint pending views. The existing SQLite helpers remain for
+diagnostics and compatibility tests, outside production paints. The companion's
+derived catalog index owns neutral filters, sort keys, membership and bounded
+page selection, so ordinary list/search windows decode only their display rows.
+
+This supersedes the synchronous KOReader-read portions of the original design
+below. Database ownership, durable reader intent and the reading gate are unchanged.
+
 ## Why
 
 The offline cache is spread over thousands of small files and one big one:

@@ -95,6 +95,7 @@ object ClickChannel {
             return
         }
         clients += s
+        io.execute { EventMailbox.replay(java.io.File(SleepScreen.dir().parentFile, "orbit-cache")) }
         OLog.i("clicks: patch ${patchVersion ?: "?"} listening (service ${if (ClickerService.connected) "on" else "off"})")
         thread(name = "orbit-clicks-peer", isDaemon = true) {
             try {
@@ -118,6 +119,18 @@ object ClickChannel {
         return true
     }
 
+    /** A bounded durable batch; persistence precedes delivery, acknowledgement follows dispatch. */
+    fun eventBatch(bytes: ByteArray) {
+        if (clients.isEmpty() || bytes.size > EventMailbox.MAX_BATCH_BYTES) return
+        val hex = CharArray(bytes.size * 2)
+        val digits = "0123456789abcdef"
+        bytes.forEachIndexed { i, b ->
+            val n = b.toInt() and 255
+            hex[i * 2] = digits[n ushr 4]; hex[i * 2 + 1] = digits[n and 15]
+        }
+        write("EVENTS " + String(hex) + "\n")
+    }
+
     /** A setting changed here: the plugin reads /status now (docs/design/companion-settings.md §4.5). */
     fun settings(at: Long) {
         if (clients.isNotEmpty()) write(ClickRoute.settingsLine(at))
@@ -126,6 +139,23 @@ object ClickChannel {
     /** The service came or went: the patch turns its own key path off or on. */
     fun service(on: Boolean) {
         if (clients.isNotEmpty()) write(ClickRoute.serviceLine(on))
+    }
+
+    /** Worker-published bounded views. KOReader never opens shared storage to paint. */
+    fun library(owner: String, request: String, body: ByteArray) {
+        if (clients.isEmpty()) return
+        val ownerBytes = owner.toByteArray(Charsets.UTF_8)
+        val requestBytes = request.toByteArray(Charsets.ISO_8859_1)
+        require(ownerBytes.size in 1..256 && requestBytes.size in 1..8192 && body.size <= 16384)
+        // Hex makes embedded Lua newlines unambiguous without parsing on the socket thread.
+        fun hex(bytes: ByteArray): String {
+            val digits = "0123456789abcdef"
+            return buildString(bytes.size * 2) { for (b in bytes) {
+                val n = b.toInt() and 255
+                append(digits[n ushr 4]); append(digits[n and 15])
+            } }
+        }
+        write("LIBRARY ${hex(ownerBytes)} ${hex(requestBytes)} ${hex(body)}\n")
     }
 
     private fun write(line: String) {

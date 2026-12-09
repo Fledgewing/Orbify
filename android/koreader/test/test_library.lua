@@ -358,18 +358,62 @@ return function(test, eq, ok, here, Cache)
         a.changed({kind="checked",owner="fixture"}); eq(next(a.sent),nil)
         a.watch(false); eq(a.watching,false)
     end)
-    test("library: ownership lookup never constructs a client or loads its ledger", function()
-        local reads=0
-        local e=setmetatable({Cache=Cache,Library={},Budgets={MAX_SNAPSHOT=16384},
+    test("library: bounded stream snapshots paint from memory without storage or polling", function()
+        local timers,changed,decoded=0,0,0
+        local jobs={}
+        local e=setmetatable({Cache={encode=Cache.encode,decode=function(body) decoded=decoded+1;return Cache.decode(body) end},
+            Library={},reading=function() return false end,
+            UIManager={nextTick=function(_,fn) jobs[#jobs+1]=fn end,scheduleIn=function() timers=timers+1 end},
             serverPlugin=function() error("render accessed a server plugin") end,
-            Store={library=function(owner,request) reads=reads+1; ok(owner=="opaque-owner" or owner=="device-local"); eq(request,"bounded"); return {items={}},32 end}}, {__index=_G})
+            Store={library=function() error("paint opened shared storage") end}}, {__index=_G})
+        setfenv(assert(loadfile(root.."logic/budgets.lua")),e)()
         setfenv(assert(loadfile(root.."ko/library.lua")),e)()
-        e.LibraryAdapter.managed_owner="opaque-owner"
-        eq(e.LibraryAdapter.owner(),"opaque-owner")
-        local r,bytes=e.LibraryAdapter.read("bounded"); eq(#r.items,0);eq(bytes,32);eq(reads,1)
-        e.LibraryAdapter.managed_owner=nil
-        eq(e.LibraryAdapter.owner(),"device-local"); ok(e.LibraryAdapter.read("bounded")); eq(reads,2)
-
+        local a=e.LibraryAdapter
+        e.Library.changed=function() changed=changed+1 end
+        a.managed_owner="opaque-owner"
+        local body=Cache.encode({items={{title="fixture"}}})
+        eq(a.read("bounded"),nil)
+        eq(e.Library.receiveSnapshot("other-owner","bounded",body),false)
+        eq(e.Library.receiveSnapshot("opaque-owner","bounded",body),true)
+        eq(decoded,0)
+        eq(a.read("bounded",nil,#body-1),nil);eq(decoded,0)
+        local r,bytes=a.read("bounded");eq(r.items[1].title,"fixture");eq(bytes,#body);eq(decoded,1)
+        for _=1,1000 do eq(a.read("bounded"),r) end
+        eq(decoded,1);eq(timers,0);eq(#jobs,1);jobs[1]();eq(changed,1)
+        eq(e.Library.receiveSnapshot("opaque-owner","bounded",body),false);eq(#jobs,1)
+        eq(e.Library.receiveSnapshot("opaque-owner","too-big",string.rep("x",16385)),false)
+        a.managed_owner=nil;eq(a.owner(),"device-local");eq(a.read("bounded"),nil)
+        eq(e.Library.receiveSnapshot("device-local","bounded",body),true);ok(a.read("bounded"))
+        for i=1,100 do a.receive("device-local","window"..i,body) end
+        eq(#a.snapshot_order,64);eq(a.read("bounded"),nil)
+    end)
+    test("library: streamed eviction permits exactly one fresh request on revisit",function()
+        local sends=0
+        local e=setmetatable({Cache=Cache,Library={},now_s=function() return 1 end,
+            UIManager={nextTick=function() end},Channel={up=true},
+            Companion={workerProblem=function() end,ACTION={PATCH="patch"},send=function() sends=sends+1;return true end}}, {__index=_G})
+        setfenv(assert(loadfile(root.."logic/budgets.lua")),e)()
+        setfenv(assert(loadfile(root.."ko/library.lua")),e)()
+        local a=e.LibraryAdapter;local owner=a.owner();local request="bounded"
+        a.request({request});eq(sends,1)
+        a.receive(owner,request,"{}");a.ready[owner..request]=true
+        for i=1,64 do a.receive(owner,"window"..i,"{}") end
+        eq(a.sent[owner..request],nil);eq(a.ready[owner..request],nil);eq(a.read(request),nil)
+        eq(#a.order,0)
+        a.request({request});a.request({request});eq(sends,2);eq(#a.order,1)
+    end)
+    test("library: streamed progress updates only its live progress observer",function()
+        local jobs,paints,progress={},0,0
+        local e=setmetatable({Cache=Cache,reading=function() return false end,
+            UIManager={nextTick=function(_,fn) jobs[#jobs+1]=fn end}}, {__index=_G})
+        setfenv(assert(loadfile(root.."logic/budgets.lua")),e)()
+        setfenv(assert(loadfile(root.."ko/library.lua")),e)()
+        e.Library.listener=function() paints=paints+1 end
+        e.Library.catalogUpdate=function() progress=progress+1 end
+        e.Library.receiveSnapshot("device-local",Cache.encode({op="catalog.state",limit=1,bytes=16384}),Cache.encode({pct=42}))
+        eq(#jobs,1);jobs[1]();eq(progress,1);eq(paints,0)
+        e.Library.receiveSnapshot("device-local","book-window",Cache.encode({items={}}))
+        jobs[2]();eq(paints,1)
     end)
     test("storage: local IO and directory providers work without a backend", function()
         eq(Cache.normalize,nil); eq(Cache.listWindow,nil); eq(Cache.key,nil)
@@ -487,7 +531,7 @@ return function(test, eq, ok, here, Cache)
         owner="opaque";status={row_count=1,running=true,pct=0,beat=1}
         local e=setmetatable({S={keep_copies_current=false},Cache=Cache,now_s=function() return 1 end,log=function() end,reading=function() return false end,
             Store={now=function() return 1 end},Wifi={acquire=function() end,release=function() released=released+1 end},
-            UIManager={unschedule=function() end,scheduleIn=function(_,delay,fn) eq(delay,3);nextPoll=fn end},
+            UIManager={unschedule=function() end,scheduleIn=function(_,delay,fn) eq(delay,90);nextPoll=fn end},
             Badge={start=function() started=started+1 end,expand=function() expanded=expanded+1 end,update=function() end,finish=function() finished=finished+1 end},
             Companion={workerProblem=function() end},
             LibraryAdapter={owner=function() return owner end,fullRefresh=function() return true end,reset=function() end,
@@ -503,7 +547,7 @@ return function(test, eq, ok, here, Cache)
         e.Badge.running=true
         e.Library.refreshCatalog("full",true);eq(commands,1);eq(expanded,1)
         status={row_count=1,running=false,pct=100,beat=1}
-        nextPoll();eq(released,1);eq(finished,1);eq(e.Library.catalog_active,nil)
+        e.Library.changed({kind="library"});eq(released,1);eq(finished,1);eq(e.Library.catalog_active,nil)
     end)
     test("catalog: a departed account cannot apply a queued refresh result",function()
         local callback,owner,released,starts
@@ -517,19 +561,75 @@ return function(test, eq, ok, here, Cache)
         e.Library.refreshCatalog("full",true);owner="second";callback({running=true})
         eq(released,1);eq(starts,0);eq(e.Library.catalog_active,nil)
     end)
-    test("catalog: durable event batches dispatch once and retry a lost acknowledgement",function()
-        local now,reads,acks,changes,reading=1,0,0,0,false
-        local body=Cache.encode({id="durable",events={{kind="library",owner="opaque"}}})
-        local e=setmetatable({Cache=Cache,now_s=function() return now end,log=function() end,
-            reading=function() return reading end,Store={dir=function() return "/fixture" end,readFile=function(_,limit) eq(limit,65537);reads=reads+1;return body end},
-            UIManager={unschedule=function() end,scheduleIn=function() end},
+    test("channel: buffered bursts yield after four records without requiring another socket wake",function()
+        local queued,counts,reads={}, {},0
+        local e=setmetatable({Channel={buf="",proven=true},has_android=false,
+            UIManager={nextTick=function(_,fn) queued[#queued+1]=fn end},Library={},log=function() end}, {__index=_G})
+        setfenv(assert(loadfile(root.."ko/clicks_channel.lua")),e)()
+        e.Channel.sock={receive=function() reads=reads+1;return nil,"timeout","" end}
+        e.Channel.onLine=function(line) counts[#counts+1]=line;return true end
+        for i=1,10 do e.Channel.buf=e.Channel.buf.."record "..i.."\n" end
+        eq(e.Channel.drain(),true);eq(#counts,4);eq(#queued,1);eq(reads,0)
+        queued[1]();eq(#counts,8);eq(#queued,2);eq(reads,0)
+        queued[2]();eq(#counts,10);eq(#queued,2);eq(reads,0);eq(e.Channel.buf,"")
+        for i=1,10 do eq(counts[i],"record "..i) end
+        e.Channel.drain();eq(reads,1);eq(#queued,2)
+    end)
+    test("channel: fragmented large records complete and unterminated frames stay bounded",function()
+        local queued,closed,received={},0,{}
+        local e=setmetatable({Channel={buf="",proven=true},has_android=false,
+            UIManager={nextTick=function(_,fn) queued[#queued+1]=fn end},Library={},log=function() end}, {__index=_G})
+        setfenv(assert(loadfile(root.."ko/clicks_channel.lua")),e)()
+        local wire=string.rep("a",131072).."\n"
+        local sock={close=function() closed=closed+1 end,receive=function(_,n)
+            local chunk=wire:sub(1,n);wire=wire:sub(n+1)
+            if #chunk==n then return chunk end
+            return nil,"timeout",chunk
+        end}
+        e.Channel.sock=sock
+        e.Channel.onLine=function(line) received[#received+1]=#line;return true end
+        eq(e.Channel.drain(),false);ok(#e.Channel.buf<=65536)
+        eq(e.Channel.drain(),false);eq(#e.Channel.buf,131072)
+        eq(e.Channel.drain(),true);eq(received[1],131072);eq(closed,0);eq(#queued,0)
+        e.Channel.buf="";wire=string.rep("x",150000)
+        e.Channel.drain();e.Channel.drain();e.Channel.drain()
+        eq(closed,1);eq(e.Channel.sock,nil);eq(e.Channel.buf,"")
+    end)
+    test("catalog: event channel authenticates and bounds each delivery",function()
+        local deliveries,queued={},{}
+        local e=setmetatable({Channel={proof="fixture",proven=false},
+            UIManager={nextTick=function(_,fn) queued[#queued+1]=fn end},
+            Library={receiveEvents=function(body) deliveries[#deliveries+1]=body end},
+            Clicks={parseLine=function() end}}, {__index=_G})
+        setfenv(assert(loadfile(root.."ko/clicks_channel.lua")),e)()
+        local body=Cache.encode({id="fixture",events={}})
+        local hex=body:gsub(".",function(c) return string.format("%02x",c:byte()) end)
+        eq(e.Channel.onLine("EVENTS "..hex),false);eq(#queued,0)
+        eq(e.Channel.onLine("ORBIT fixture"),true);eq(#queued,1);queued[1]()
+        eq(e.Channel.onLine("EVENTS "..hex),true);eq(#queued,2);eq(#deliveries,0)
+        queued[2]();eq(deliveries[1],body)
+        e.Channel.onLine("EVENTS "..string.rep("a",131074));eq(#queued,2)
+        e.Channel.onLine("EVENTS a");eq(#queued,2)
+    end)
+    test("catalog: durable channel delivery is idle with no store reads and replays lost acknowledgements",function()
+        local acks,changes,reading,timers=0,0,false,0
+        local e=setmetatable({Cache=Cache,log=function() end,
+            reading=function() return reading end,Store={readFile=function() error("event dispatch must never read a file") end},
+            UIManager={scheduleIn=function() timers=timers+1 end},Channel={connect=function() end},
             Companion={ACTION={PATCH="patch"},workerProblem=function() end,send=function(_,args) eq(args.events_ack,"durable");acks=acks+1 end},
             LibraryAdapter={changed=function() changes=changes+1 end}}, {__index=_G})
         setfenv(assert(loadfile(root.."ko/library.lua")),e)()
-        e.Library.pollEvents();e.Library.pollEvents();eq(reads,2);eq(acks,1);eq(changes,1)
-        now=12;e.Library.pollEvents();eq(acks,2);eq(changes,1)
-        reading=true;e.Library.pollEvents();eq(reads,3)
-        reading=false;body=string.rep("x",65537);e.Library.pollEvents();eq(acks,2);eq(changes,1)
+        local body=Cache.encode({id="durable",events={{kind="library",owner="opaque"}}})
+        e.Library.watchEvents();for _=1,100 do e.Library.pollEvents() end
+        eq(timers,0);eq(acks,0);eq(changes,0)
+        reading=true;eq(e.Library.receiveEvents(body),true);eq(changes,0);eq(acks,0)
+        reading=false;e.Library.pollEvents();eq(acks,1);eq(changes,1)
+        -- A reconnect replays the durable batch after a lost acknowledgement.
+        e.Library.receiveEvents(body);eq(acks,2);eq(changes,1)
+        eq(e.Library.receiveEvents(string.rep("x",65537)),false);eq(acks,2)
+        eq(e.Library.receiveEvents(Cache.encode({id="bad",events={{},{},{},{},{},{},{},{},{}}})),false)
+        for _=1,100 do e.Library.pollEvents() end
+        eq(timers,0);eq(acks,2);eq(changes,1)
     end)
 
 
