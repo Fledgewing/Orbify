@@ -9,10 +9,11 @@ import tempfile
 from pathlib import Path
 import xml.etree.ElementTree as ET
 from unittest.mock import patch, Mock
-from release import assert_clean, assert_no_pauses, Release, SCENARIOS, refresh_delays, finish_reader_setup
+from release import assert_clean, assert_no_pauses, Release, SCENARIOS, refresh_delays, finish_reader_setup, safe_error, redact_evidence
 from run import Emulator, PACKAGE
 from snapshot import is_avd, wait_stopped
 from patch_emulator import patch as patch_emulator, NEEDLE, REPLACEMENT, HELPER
+import parity
 
 class ReleaseTest(unittest.TestCase):
     def test_large_catalog_delay_preserves_contention_without_delaying_memberships(self):
@@ -62,6 +63,141 @@ class ReleaseTest(unittest.TestCase):
                               ('am','start','-n','org.koreader.launcher/.MainActivity')],
                              [call.args for call in device.shell.call_args_list])
             device.push.assert_called_once_with(source/'upstream/koreader-plugin/bookorbit.koplugin','/sdcard/koreader/plugins/')
+
+    def test_uploaded_evidence_redacts_fields_without_renaming_scenarios(self):
+        import json
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory)
+            (root/'results.json').write_text(json.dumps({'scenario':'reader-restart',
+                'account':{'username':'synthetic-user','server':'https://example.test/private','device_id':'private-id'},
+                'error':'synthetic-password'}))
+            (root/'logcat.txt').write_text('as synthetic-user https://example.test/private emulator-5554 synthetic-password')
+            with patch.dict('release.kit.ENV',{'E2E_USER':'synthetic-user','E2E_PASSWORD':'synthetic-password'},clear=True):
+                redact_evidence(root)
+            data=json.loads((root/'results.json').read_text())
+            self.assertEqual('reader-restart',data['scenario'])
+            for path in root.iterdir():
+                for secret in ('synthetic-user','synthetic-password','example.test','private-id','emulator-5554'):
+                    self.assertNotIn(secret,path.read_text())
+
+    def test_subprocess_errors_never_echo_typed_fields_or_target(self):
+        error=subprocess.CalledProcessError(1,['adb','-s','synthetic-target','shell','input','text','private-field'])
+        for private in ('private-field','synthetic-target','input'):
+            self.assertNotIn(private,safe_error(error))
+        self.assertNotIn('example.test',safe_error(RuntimeError('failed at https://example.test/private')))
+
+    def test_touch_uses_painted_bounds_and_android_input(self):
+        run=Mock()
+        run.call.return_value='{"x":123,"y":456}'
+        parity.tap(run,id='done')
+        run.device.shell.assert_called_once_with('input','tap','123','456')
+        run.call.assert_called_once_with('return ReleaseE2e.control("done",nil)')
+
+    def test_touch_waits_for_geometry_and_injects_only_one_event(self):
+        run=Mock()
+        run.call.side_effect=[RuntimeError('missing painted control'),'{"x":123,"y":456}']
+        with patch('time.sleep'):parity.tap(run,id='done')
+        self.assertEqual(2,run.call.call_count)
+        run.device.shell.assert_called_once_with('input','tap','123','456')
+        run.call.side_effect=RuntimeError('ambiguous painted control')
+        with self.assertRaisesRegex(RuntimeError,'ambiguous'):parity.tap(run,id='done')
+
+    def test_unicode_control_labels_are_lua_51_source_not_json_escapes(self):
+        run=Mock()
+        run.call.return_value='{"x":123,"y":456}'
+        parity.tap(run,text='⋯')
+        run.call.assert_called_once_with('return ReleaseE2e.control(nil,"⋯")')
+        self.assertNotIn('\\u',run.call.call_args.args[0])
+
+    def test_storage_fault_transport_keeps_commands_off_the_full_data_volume(self):
+        device=object.__new__(Emulator)
+        device.command_dir='/dev/booksync-e2e'
+        device.push=Mock()
+        device.shell=Mock(side_effect=['','OK aa\ntrue'])
+        with patch('run.uuid.uuid4',return_value=Mock(hex='aa')):
+            self.assertEqual('true',device.command('return true'))
+        self.assertEqual('/dev/booksync-e2e/e2e-pending.lua',device.push.call_args.args[1])
+        self.assertEqual([
+            ('mv','/dev/booksync-e2e/e2e-pending.lua','/dev/booksync-e2e/e2e-command.lua'),
+            ('cat','/dev/booksync-e2e/e2e-result')],
+            [call.args for call in device.shell.call_args_list])
+
+    def test_setup_scroll_uses_the_observed_viewport_instead_of_androids_edge(self):
+        from setup_flow import Walk
+        with tempfile.TemporaryDirectory() as directory:
+            device=Mock();walk=Walk(device,Path(directory))
+            tree=ET.fromstring('<hierarchy><node scrollable="true" bounds="[100,100][1100,1700]" /></hierarchy>')
+            self.assertTrue(walk.scroll(tree=tree))
+            device.shell.assert_called_once_with('input','swipe','600','1380','600','420','350')
+
+    def test_every_case_runs_once_and_failure_stays_fatal(self):
+        run=object.__new__(Release)
+        run.rows=[];run.delays=[{'ms':1800}];run.proxy=Mock()
+        run.run=Mock(side_effect=[AssertionError('product failed'),None,None])
+        cases={name:{'release'} for name in ('full-refresh-contention','home-touch','signout-touch')}
+        with patch('release.SCENARIOS',cases),self.assertRaisesRegex(AssertionError,'scenarios failed'):
+            run.run_all()
+        self.assertEqual(list(cases),[c.args[0] for c in run.run.call_args_list])
+
+    def test_failure_context_keeps_the_original_verdict_and_only_small_state(self):
+        with tempfile.TemporaryDirectory() as directory:
+            run=Release(Mock(),Path(directory))
+            run.status=Mock(return_value={'finishes':0})
+            run.call=Mock(return_value='{"settings":"settings-reading","reader":false,"sync_safe":false}')
+            try:
+                with patch.dict(parity.SCENARIOS,{'home-touch':Mock(side_effect=AssertionError('destination failed'))}):
+                    with self.assertRaisesRegex(AssertionError,'destination failed'):run.run('home-touch')
+                row=run.rows[0]
+                self.assertEqual('FAIL',row['verdict'])
+                self.assertEqual('destination failed',row['error'])
+                self.assertEqual({'settings':'settings-reading','reader':False,'sync_safe':False},row['context'])
+                self.assertNotIn('document.file',run.call.call_args.args[0])
+            finally:
+                run.events.close()
+
+    def test_fresh_install_does_not_require_a_surviving_reader_owner(self):
+        with tempfile.TemporaryDirectory() as directory:
+            run=Release(Mock(),Path(directory));run.status=Mock(side_effect=RuntimeError('retired owner'))
+            run.logs=Mock(return_value='')
+            try:
+                with patch.dict(parity.SCENARIOS,{'fresh-setup-install':Mock()}):run.run('fresh-setup-install')
+                run.status.assert_not_called()
+                self.assertEqual('PASS',run.rows[0]['verdict'])
+            finally:run.events.close()
+
+    def test_missing_owner_cleanup_restarts_once_without_replaying_the_failed_case(self):
+        run=object.__new__(Release)
+        run.rows=[{'scenario':'home-touch','verdict':'FAIL'}]
+        run.delays=[{'ms':150}];run.proxy=Mock();run.device=Mock();run.call=Mock()
+        run.device.wait_driver.side_effect=[TimeoutError('retired owner'),None]
+        run.run=Mock(side_effect=AssertionError('original failure'));run.track_apps=Mock();run.attach=Mock()
+        with patch('release.SCENARIOS',{'home-touch':{'release'}}):
+            with self.assertRaisesRegex(AssertionError,'scenarios failed'):run.run_all()
+        run.run.assert_called_once_with('home-touch');run.attach.assert_called_once()
+        self.assertEqual(1,sum(c.args==('am','force-stop','org.koreader.launcher') for c in run.device.shell.call_args_list))
+        self.assertEqual('FAIL',run.rows[0]['verdict'])
+
+    def test_status_failure_is_recorded_even_before_scenario_dispatch(self):
+        with tempfile.TemporaryDirectory() as directory:
+            run=Release(Mock(),Path(directory))
+            run.status=Mock(side_effect=RuntimeError('reader crashed'))
+            try:
+                with self.assertRaisesRegex(RuntimeError,'reader crashed'):run.run('home-touch')
+                self.assertEqual([('home-touch','FAIL')],[(r['scenario'],r['verdict']) for r in run.rows])
+                self.assertIn('reader crashed',(Path(directory)/'results.json').read_text())
+            finally:
+                run.events.close()
+
+    def test_stage_zero_fixture_exit_is_a_recorded_case_failure(self):
+        with tempfile.TemporaryDirectory() as directory:
+            run=Release(Mock(),Path(directory))
+            run.status=Mock(return_value={'finishes':0})
+            try:
+                with patch.dict(parity.SCENARIOS,{'home-touch':Mock(side_effect=SystemExit('fixture failed'))}):
+                    with self.assertRaisesRegex(RuntimeError,'fixture failed'):run.run('home-touch')
+                self.assertEqual('FAIL',run.rows[0]['verdict'])
+            finally:
+                run.events.close()
 
     def test_pinned_action_wait_checks_services_before_unlocking(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -263,8 +399,12 @@ class ReleaseTest(unittest.TestCase):
         self.assertNotIn('networkSecurityConfig',(root/'main/AndroidManifest.xml').read_text())
 
     def test_release_tag_selects_every_required_scenario(self):
-        self.assertEqual({'sign-in-touch','sign-in','full-refresh-contention','stored-search','resume','leave-return','network-drop','legacy-upgrade',
-            'ui-home','ui-all','ui-authors','ui-series','ui-collections','ui-search','ui-details','ui-idle'},set(SCENARIOS))
+        self.assertTrue({'sign-in-touch','sign-in','stored-search','legacy-upgrade',
+            'full-refresh-contention','resume','leave-return','network-drop',
+            'ui-home','ui-all','ui-authors','ui-series','ui-collections','ui-search','ui-details','ui-idle',
+            'connect-library','normal-refresh','cache-first','offline-library','home-touch',
+            'settings-touch','update-channels','reader-restart','refresh-reading','signout-touch'} <= set(SCENARIOS))
+        self.assertEqual('legacy-upgrade',[n for n,t in SCENARIOS.items() if t=={'release'} and not n.startswith('ui-')][-1])
         self.assertTrue(all('release' in tags for tags in SCENARIOS.values()))
 
     def test_account_touch_uses_android_input_and_only_observes_the_native_control(self):

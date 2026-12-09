@@ -19,8 +19,9 @@ import xml.etree.ElementTree as ET
 from run import Emulator, PACKAGE
 
 class Walk:
-    def __init__(self,device,out):
+    def __init__(self,device,out,*,record_native=True):
         self.d=device;self.out=out;out.mkdir(parents=True,exist_ok=True)
+        self.record_native=record_native
         self.frames=[];self.contexts=[];self.stop=threading.Event();self.error=None;self.lock=threading.Lock();self.passed=False
     def context(self):
         state=self.d.shell('dumpsys','window')
@@ -57,7 +58,8 @@ class Walk:
         return self.wait(lambda:self.sample()==expected,'Expected '+expected)
     def capture(self,label):
         tree=self.ui();texts=self.texts(tree)
-        assert not any('BookOrbit' in text for text in texts),texts
+        assert not any('BookOrbit' in text for text in texts),'backend name exposed in setup'
+        if not self.record_native:return tree
         name=f'{len(self.frames):02d}-{re.sub("[^a-z0-9]+","-",label.lower()).strip("-")}.png'
         self.d.shot(self.out/name)
         assert struct.unpack('>II', (self.out/name).read_bytes()[16:24])==(1404,1872)
@@ -68,6 +70,21 @@ class Walk:
         x,y,r,b=map(int,re.findall(r'\d+',node.get('bounds')))
         assert r>x and b>y
         self.d.shell('input','tap',str((x+r)//2),str((y+b)//2))
+    def scroll(self,up=False,tree=None):
+        # Android's gesture-navigation edge can consume x=20 swipes. Use the
+        # observed scrolling viewport, with both endpoints inside its bounds.
+        containers=[]
+        for n in (tree if tree is not None else self.ui()).iter('node'):
+            if n.get('scrollable')!='true':continue
+            bounds=list(map(int,re.findall(r'\d+',n.get('bounds',''))))
+            if len(bounds)==4 and bounds[2]-bounds[0]>200 and bounds[3]-bounds[1]>200:
+                containers.append(bounds)
+        if not containers:return False
+        x,y,r,b=max(containers,key=lambda d:(d[2]-d[0])*(d[3]-d[1]))
+        center=(x+r)//2; low=y+(b-y)*4//5; high=y+(b-y)//5
+        start,end=(high,low) if up else (low,high)
+        self.d.shell('input','swipe',str(center),str(start),str(center),str(end),'350')
+        return True
     def find(self,label,scroll=True):
         for _ in range(24 if scroll else 1):
             tree=self.ui()
@@ -76,11 +93,13 @@ class Walk:
             nodes=[n for n in tree.iter('node') if n.get('text')==label and n.get('enabled')=='true' and n.get('package')==active]
             if nodes:return nodes[-1]
             if not scroll:break
-            self.d.shell('input','swipe','20','1500','20','950','450')
-        raise AssertionError(f'No visible {label!r}: {self.texts(tree)}')
+            if not self.scroll(tree=tree):break
+        raise AssertionError(f'No visible {label!r}')
     def tap(self,label,scroll=True):self.tap_node(self.find(label,scroll))
     def top(self):
-        for _ in range(5):self.d.shell('input','swipe','20','420','20','1600','150')
+        tree=self.ui()
+        for _ in range(5):
+            if not self.scroll(up=True,tree=tree):break
     def row_action(self,label):
         self.top()
         node=self.find(label)
@@ -118,8 +137,8 @@ class Walk:
         (self.out/'index.html').write_text('<!doctype html><meta charset="utf-8"><title>BookSync 0.12.1 · Setup</title><style>body{font:16px system-ui;margin:32px;background:#eee;color:#111}main{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:24px}figure{margin:0}img{width:100%;border:1px solid #999}figcaption{padding:12px}</style><h1>BookSync 0.12.1 · Setup</h1><p>Native emulator captures · 1404 × 1872 / 300 dpi · '+str(receipt['context_switches'])+' observed context switches, including deliberate reader launch and return. <a href="checks.json">Flow receipt and context ledger</a></p><p>'+html.escape(receipt['fixture'])+'</p><main>'+cards+'</main>')
 
 
-def review(d,apk,out):
-    w=Walk(d,out)
+def review(d,apk,out,*,record_native=True):
+    w=Walk(d,out,record_native=record_native)
     d.shell('wm','size','1404x1872');d.shell('wm','density','300')
     d.shell('settings','put','system','screen_off_timeout','2147483647');d.shell('svc','power','stayon','true')
     d.shell('cmd','overlay','enable-exclusive','--category','com.android.internal.systemui.navbar.gestural')
@@ -139,7 +158,7 @@ def review(d,apk,out):
     w.capture('Whole plan · first screen')
     for part in range(1,7):
         if 'Details' in w.texts():break
-        w.d.shell('input','swipe','20','1550','20','480','250');w.capture('Whole plan · part '+str(part+1))
+        w.scroll();w.capture('Whole plan · part '+str(part+1))
     # Measure from the numbered checklist, excluding the preceding mode-choice return.
     w.contexts.clear();assert w.sample()=='Setup'
     w.thread=threading.Thread(target=w.monitor,daemon=True);w.thread.start()
@@ -180,7 +199,7 @@ def review(d,apk,out):
         w.tap('Keep mine')
         for part in range(1,12):
             if 'Save choices' in w.texts():break
-            d.shell('input','swipe','20','1550','20','480','250');w.capture('Recommendation choices · part '+str(part+1))
+            w.scroll();w.capture('Recommendation choices · part '+str(part+1))
         w.tap('Save choices');w.capture('Checklist · choices prepared, not applied')
         w.row_action('Home app');w.wait(lambda:(w.sample() or '').startswith('Android:'),'Home settings')
         w.capture('Android · choose Home');w.tap('BookSync Companion')

@@ -3,13 +3,14 @@
 -- methods; never replaces an adapter, database, network transport or clock.
 local E={starts=0,finishes=0,browses=0}
 local json=require('json')
+local events_path=(e2e_root or '/sdcard/koreader')..'/release-events.jsonl'
 -- Companion Lua snapshots carry byte strings. Emit ASCII JSON so native labels
 -- containing a middle dot cannot corrupt the host's UTF-8 command envelope.
 local function encode(v)
     return json.encode(v):gsub('[\128-\255]',function(c) return string.format('\\u%04x',string.byte(c)) end)
 end
 local function event(kind,value)
-    local f=assert(io.open('/sdcard/koreader/release-events.jsonl','a'))
+    local f=assert(io.open(events_path,'a'))
     f:write(encode({kind=kind,value=value,at=os.time()}),'\n');f:close()
 end
 -- Observe the production UI boundary in memory. The owned client no longer
@@ -28,6 +29,79 @@ reader[read_name]=function(...)
     return result,bytes
 end
 function E.mark(name) event('mark',name) end
+E.sleep_count=0
+if Sleep and Sleep.landed then
+    local landed=Sleep.landed
+    Sleep.landed=function(ev)
+        E.sleep_count=E.sleep_count+1
+        event('sleep.completed',{items=ev.items,error=ev.err,scopes_only=ev.scopes_only})
+        return landed(ev)
+    end
+end
+E.sync_completed=0
+if Library and Library.syncCurrent then
+    local sync=Library.syncCurrent
+    Library.syncCurrent=function(done)
+        return sync(function(ok,...)
+            E.sync_completed=E.sync_completed+1;E.sync_ok=ok==true
+            event('sync.completed',{ok=E.sync_ok})
+            if done then return done(ok,...) end
+        end)
+    end
+end
+-- Read painted geometry only. The host injects Android input; this driver never
+-- invokes a control callback to stand in for hit testing or keyboard delivery.
+function E.control(id,text)
+    UI:forceRePaint()
+    local root=topWidget and topWidget() or UI:getTopmostVisibleWidget()
+    assert(root,'missing painted control')
+    local found={}
+    local seen={}
+    local function visit(w)
+        if type(w)~='table' or seen[w] then return end
+        seen[w]=true
+        if w.callback and w.enabled~=false and ((id and w.id==id) or (text and w.text==text)) then found[#found+1]=w end
+        for _,child in ipairs(w) do visit(child) end
+    end
+    if id=='home-refresh' and HomeHost and root==HomeHost.active and root.refresh_button then
+        found={root.refresh_button}
+    elseif id and root.getButtonById then
+        local w=root:getButtonById(id)
+        if w and w.enabled~=false then found={w} end
+    end
+    if #found==0 then visit(root) end
+    assert(#found>0,'missing painted control')
+    assert(#found==1,'ambiguous painted control')
+    local d=assert(found[1].dimen,'control has not painted')
+    assert(d.w>0 and d.h>0 and d.x>=0 and d.y>=0 and
+        d.x+d.w<=Device.screen:getWidth() and d.y+d.h<=Device.screen:getHeight(),'control outside screen')
+    return encode({x=math.floor(d.x+d.w/2),y=math.floor(d.y+d.h/2)})
+end
+function E.context()
+    local u=liveUI()
+    local w=topWidget and topWidget() or UI:getTopmostVisibleWidget()
+    local title=w and type(w.title)=='string' and w.title or ''
+    local a=E.acquisition
+    local job=a and Library.downloadState(a.key) or {}
+    local errors={unsupported=true,unavailable=true,unauthorized=true,forbidden=true,missing=true,invalid=true,offline=true}
+    return encode({settings=SettingsView.active and SettingsView.active.screen,
+        storage=StorageUI.active and StorageUI.active.mode,windows=#UI._window_stack,
+        home=UI:getTopmostVisibleWidget()==HomeHost.active,reader=not not (u and u.document),
+        reader_foreground=u and UI:getTopmostVisibleWidget()==u,
+        sync_ready=ReadingSync and ReadingSync.ready,sync_safe=SyncRetirement and SyncRetirement.safe,
+        download_chooser=title:find('Download',1,true)==1,
+        missing_download_login=title=="No OPDS login, so it can't download",
+        acquisition=a and {available=a.available,login=a.login,local_file=a.local_file,
+            state=job.state,error=job.error and (errors[job.error] and job.error or 'other')} or nil})
+end
+function E.list()
+    local h=assert(HomeHost.active)
+    local r=h.list_result or {}
+    local keys={}
+    for _,row in ipairs(r.items or {}) do keys[#keys+1]=row.key end
+    return encode({pending=r.pending==true,total=r.total,keys=keys,next=r.next,
+        offset=h.list_layout and h.list_layout.pages[1].placements[1].settings.offset})
+end
 function E.cacheOnly(enabled)
     -- Legacy UI already uses this shipping guard for cached-only navigation.
     -- The companion's HTTP executor remains online throughout the stress run.

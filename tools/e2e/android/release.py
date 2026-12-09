@@ -19,16 +19,63 @@ sys.path.insert(0, str(ROOT / 'tools/e2e'))
 import kit
 import bofault
 import responsiveness
+import parity
 
 HARNESS_ROOT = ROOT
 
-SCENARIOS = {name: {'release'} for name in ('sign-in-touch', 'sign-in', 'full-refresh-contention', 'stored-search', 'resume', 'leave-return', 'network-drop', 'legacy-upgrade')}
+# Base contract cases (sign-in, Search, upgrade) keep their order. legacy-upgrade
+# replaces the install with v0.11.4-rc.4, so it runs after every parity case;
+# the responsiveness cases keep their place after it.
+SCENARIOS = {name: {'release'} for name in (
+    'sign-in-touch', 'sign-in', 'full-refresh-contention', 'stored-search', 'resume',
+    'leave-return', 'network-drop', *parity.SCENARIOS, 'legacy-upgrade')}
 SCENARIOS.update(responsiveness.SCENARIOS)
+SCENARIOS['first-run'].add('pre-auth')
+SCENARIOS['fresh-setup-install'].add('setup-fixture')
 LOCK = re.compile(r'SQLITE_BUSY|database (?:is )?locked|SQLiteDatabaseLockedException', re.I)
 APP_PACKAGES = (PACKAGE, 'org.koreader.launcher')
 THREADTIME = re.compile(r'^\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}\.\d+\s+(\d+)\s+\d+\s+[VDIWEF]\s+')
 
 
+def safe_error(error):
+    # subprocess exceptions include their argv, which may contain typed fields.
+    if isinstance(error, subprocess.CalledProcessError):
+        return f'command failed (exit {error.returncode}); inspect sanitized native evidence'
+    if isinstance(error, subprocess.TimeoutExpired):
+        return 'command deadline expired'
+    return re.sub(r'https?://[^\s"\x27]+', '[address]', str(error))
+
+
+def redact_evidence(out):
+    """Keep synthetic account fields and target identifiers out of uploaded text."""
+    sensitive={'server','server_url','username','user','password','token','userkey',
+               'device_id','deviceId','serial'}
+    passwords={value for key,value in kit.ENV.items() if 'PASSWORD' in key and value}
+    passwords.add('fixture')  # Existing setup-flow acquisition fixture.
+    users={value for key,value in kit.ENV.items() if key.endswith('_USER') and value}
+    users.add('reader')
+    def string(value,plain=False):
+        value=re.sub(r'https?://[^\s"\x27<>]+','[address]',value)
+        value=re.sub(r'\bemulator-\d+\b','[target]',value)
+        for password in passwords:value=value.replace(password,'[private]')
+        for user in users:
+            if plain:value=re.sub(r'\b'+re.escape(user)+r'\b','[private]',value)
+            elif value==user:value='[private]'
+            else:value=value.replace('as '+user,'as [private]')
+        return value
+    def clean(value):
+        if isinstance(value,dict):return {k:'[private]' if k in sensitive else clean(v) for k,v in value.items()}
+        if isinstance(value,list):return [clean(v) for v in value]
+        return string(value) if isinstance(value,str) else value
+    for path in out.rglob('*'):
+        if not path.is_file() or path.suffix not in ('.json','.jsonl','.txt','.log','.xml','.html'):continue
+        raw=path.read_text(errors='replace')
+        try:
+            if path.suffix=='.json':redacted=json.dumps(clean(json.loads(raw)),indent=2)+'\n'
+            elif path.suffix=='.jsonl':redacted=''.join(json.dumps(clean(json.loads(line)))+'\n' for line in raw.splitlines() if line)
+            else:redacted=string(raw,plain=True)
+        except (ValueError,TypeError):redacted=string(raw,plain=True)
+        path.write_text(redacted)
 def refresh_delays(large_catalog=False):
     # At 10k, 51 real manifest pages retain >=120s contention without delaying
     # thousands of scope/order requests. The ordinary fixture keeps its old fault.
@@ -36,6 +83,8 @@ def refresh_delays(large_catalog=False):
             r"^/api/v1/koreader/plugin/catalog(?!/books/[^/]+/thumbnail)")
     measured_ms = 2500 if large_catalog else 1800
     return [{"match": {"path": path}, "action": "delay", "ms": measured_ms}], measured_ms
+
+
 
 
 def assert_no_locks(log):
@@ -366,10 +415,14 @@ class Release:
             return self.contract_case(name)
         self.name = name
         started = time.monotonic()
-        before = self.status()
-        self.before_finishes = before['finishes']
-        metric = None
+        row = {'scenario': name, 'tags': ['release']}
         try:
+            # The fresh-install fixture replaces both apps itself. It must not
+            # depend on a surviving plugin owner from an earlier failed case.
+            fixture='setup-fixture' in SCENARIOS.get(name,set())
+            if not fixture: self.ensure_attached()
+            before = {'finishes':0} if fixture else self.status()
+            self.before_finishes = before['finishes']
             if name in responsiveness.SCENARIOS:
                 if not getattr(self, 'responsiveness_attached', False):
                     responsiveness.attach(self)
@@ -378,85 +431,109 @@ class Release:
                     self.proxy.state.set_rules([])
                     self.start();self.done(timeout=900)
                     self.responsiveness_catalog_ready = True
-                metric = responsiveness.run_scenario(self, name)
-                assert_clean(self.logs(), self.app_pids)
-                self.rows.append({'scenario': name, 'tags': ['release'], 'verdict': 'PASS',
-                                  'seconds': round(time.monotonic()-started, 1), 'metrics': metric})
-                return
-            if name == 'full-refresh-contention':
-                # An installed reader already has cached Home/catalog rows. Warm
-                # those through the real worker before measuring the next refresh.
-                self.delays[0]['ms']=150;self.proxy.state.set_rules(self.delays)
-                self.start();self.done(timeout=self.refresh_timeout(120))
-                before=self.status();self.before_finishes=before['finishes']
-                self.delays[0]['ms']=getattr(self, 'contention_delay_ms', 1800);self.proxy.state.set_rules(self.delays)
-                self.call('ReleaseE2e.cacheOnly(true);ReleaseE2e.mark("measured-contention");return true')
-                responsiveness.monitor_start(self)
-                measured_at=time.monotonic()
-            s = self.start()
-            if name == 'full-refresh-contention':
-                self.done(timeout=self.refresh_timeout(240),browse=True)
-                metric=responsiveness.monitor_end(self)
-                assert_no_pauses(self.logs())
-                assert self.status()['browses']-before['browses'] >= 30, 'insufficient concurrent Home/catalog reads'
-                assert time.monotonic()-measured_at >= 120, 'stress run must overlap readers for at least two minutes'
-                native=[json.loads(line) for line in self.device.shell('cat','/sdcard/koreader/release-events.jsonl').splitlines()]
-                marker=max(i for i,e in enumerate(native) if e['kind']=='mark' and e['value']=='measured-contention')
-                assert sum(e['kind']=='cache.read' for e in native[marker+1:])>=30, 'concurrent browse did not read populated cache rows'
-                self.call('ReleaseE2e.cacheOnly(false);return true')
-            elif name == 'resume':
-                checkpoint = self.wait(lambda s: 15 <= (s.get('pct') or 0) < 85, browse=True)
-                manifests_before=sum(e['path'].endswith('/manifest') for e in self.proxy.state.entries)
-                resumes_before=self.logs().count('bulk: start op=resume')
-                self.events.write(json.dumps({'event':'kill-companion','checkpoint':checkpoint})+'\n');self.events.flush()
-                # Keep KOReader alive: retiring its in-memory admission would mask
-                # the very cross-process recovery path this scenario must exercise.
-                self.stop_companion()
-                self.device.shell('am', 'start', '-W', '-n', PACKAGE+'/.LauncherActivity')
-                self.track_apps()
-                self.device.shell('am', 'start', '-n', 'org.koreader.launcher/.MainActivity')
-                self.track_apps()
-                self.device.wait_driver(30)
-                # Let the real liveness poll retire the dead admission before the
-                # explicit retry. Do not clear plugin flags or restart KOReader.
-                self.wait(lambda s: not s.get('active'), 105, allow_pause=True)
-                self.call('ReleaseE2e.home();ReleaseE2e.full();return true')
-                resumed = self.wait(lambda s: s.get('run') != checkpoint['run'] and s.get('running') and (s.get('pct') or 0) >= checkpoint['pct'], 30, allow_pause=True)
-                assert resumed['pct'] > 0, 'saved progress was discarded'
-                self.done(timeout=self.refresh_timeout(240),browse=True)
-                assert self.logs().count('bulk: start op=resume') > resumes_before, 'worker did not resume durable checkpoint'
-                assert sum(e['path'].endswith('/manifest') for e in self.proxy.state.entries)==manifests_before, 'resume fetched the saved manifest again'
-            elif name == 'leave-return':
-                self.device.shell('input', 'keyevent', 'KEYCODE_HOME')
-                time.sleep(3)
-                self.device.shell('am', 'start', '-n', 'org.koreader.launcher/.MainActivity')
-                self.track_apps()
-                self.device.wait_driver()
-                self.call('ReleaseE2e.home();return true')
-                current = self.status()
-                assert current['run'] == s['run'], 'return started a second run'
-                assert current['starts'] == s['starts'], 'return re-showed starting notice'
-                end = self.done(timeout=self.refresh_timeout(240),browse=True)
-                assert end['run'] == s['run'], 'run identity changed while away'
-                assert self.status()['starts'] == s['starts'], 'starting notice re-shown'
+                row['metrics'] = responsiveness.run_scenario(self, name)
+            elif name in parity.SCENARIOS:
+                parity.SCENARIOS[name](self)
             else:
-                self.wait(lambda s: (s.get('pct') or 0) >= 15, browse=True)
-                fault_at=len(self.proxy.state.entries)
-                self.proxy.state.set_rules([{'match': {'path': '^/api/v1/koreader/plugin/catalog'}, 'action': 'drop'}])
-                paused = self.wait(lambda s: s.get('pause_label') and s.get('retry_at'), 45, allow_pause=True)
-                assert any(e['action']=='drop' for e in self.proxy.state.entries[fault_at:]), 'network fault did not reach a real request'
-                assert paused['retry_at'] > time.time(), 'pause has no future retry time'
-                assert "can't reach" in paused['pause_label'], 'pause omitted network reason'
-                self.proxy.state.set_rules(self.delays)
-                self.done(timeout=self.refresh_timeout(180), announce=False, browse=True, allow_pause=True)
+                metric = self.refresh(name, before)
+                if metric: row['metrics'] = metric
             assert_clean(self.logs(), self.app_pids)
-            self.rows.append({'scenario': name, 'tags': ['release'], 'verdict': 'PASS', 'seconds': round(time.monotonic()-started, 1), **({'metrics': metric} if metric else {})})
-        except Exception as error:
-            self.rows.append({'scenario': name, 'tags': ['release'], 'verdict': 'FAIL', 'error': str(error), 'seconds': round(time.monotonic()-started, 1)})
+            row['verdict'] = 'PASS'
+        except (Exception, SystemExit) as error:
+            row.update(verdict='FAIL', error=safe_error(error))
+            # Small, identifier-free state distinguishes a missed destination,
+            # stale owner and unavailable sync handshake without dumping UI text.
+            try:
+                row['context']=json.loads(self.call('return ReleaseE2e.context()'))
+            except Exception:
+                pass  # The original failure remains the verdict if the driver is gone.
+            if isinstance(error, SystemExit):
+                raise RuntimeError(safe_error(error)) from None
             raise
         finally:
+            row['seconds'] = round(time.monotonic()-started, 1)
+            self.rows.append(row)
             (self.out/'results.json').write_text(json.dumps(self.rows, indent=2)+'\n')
-            self.device.adb('pull', '/sdcard/koreader/release-events.jsonl', self.out/'native-events.jsonl')
+            print(f"{name}: {row.get('verdict','INTERRUPTED')} ({row['seconds']} s)",flush=True)
+            root=getattr(self.device,'command_dir',None)
+            root=root if isinstance(root,str) else '/sdcard/koreader'
+            self.device.adb('pull', root+'/release-events.jsonl', self.out/f'native-events-{name}.jsonl')
+
+    def refresh(self, name, before):
+        metric = None
+        if name == 'full-refresh-contention':
+            # An installed reader already has cached Home/catalog rows. Warm
+            # those through the real worker before measuring the next refresh.
+            self.delays[0]['ms']=150;self.proxy.state.set_rules(self.delays)
+            self.start();self.done(timeout=self.refresh_timeout(120))
+            before=self.status();self.before_finishes=before['finishes']
+            self.delays[0]['ms']=getattr(self, 'contention_delay_ms', 1800);self.proxy.state.set_rules(self.delays)
+            self.call('ReleaseE2e.cacheOnly(true);ReleaseE2e.mark("measured-contention");return true')
+            responsiveness.monitor_start(self)
+            measured_at=time.monotonic()
+        s = self.start()
+        if name == 'full-refresh-contention':
+            self.done(timeout=self.refresh_timeout(240),browse=True)
+            metric=responsiveness.monitor_end(self)
+            assert_no_pauses(self.logs())
+            assert self.status()['browses']-before['browses'] >= 30, 'insufficient concurrent Home/catalog reads'
+            assert time.monotonic()-measured_at >= 120, 'stress run must overlap readers for at least two minutes'
+            native=[json.loads(line) for line in self.device.shell('cat','/sdcard/koreader/release-events.jsonl').splitlines()]
+            marker=max(i for i,e in enumerate(native) if e['kind']=='mark' and e['value']=='measured-contention')
+            assert sum(e['kind']=='cache.read' for e in native[marker+1:])>=30, 'concurrent browse did not read populated cache rows'
+            self.call('ReleaseE2e.cacheOnly(false);return true')
+        elif name == 'resume':
+            checkpoint = self.wait(lambda s: 15 <= (s.get('pct') or 0) < 85, browse=True)
+            manifests_before=sum(e['path'].endswith('/manifest') for e in self.proxy.state.entries)
+            resumes_before=self.logs().count('bulk: start op=resume')
+            self.events.write(json.dumps({'event':'kill-companion','checkpoint':checkpoint})+'\n');self.events.flush()
+            # Keep KOReader alive: retiring its in-memory admission would mask
+            # the very cross-process recovery path this scenario must exercise.
+            self.stop_companion()
+            self.device.shell('am', 'start', '-W', '-n', PACKAGE+'/.LauncherActivity')
+            self.track_apps()
+            self.device.shell('am', 'start', '-n', 'org.koreader.launcher/.MainActivity')
+            self.track_apps()
+            self.device.wait_driver(30)
+            # Let the real liveness poll retire the dead admission before the
+            # explicit retry. Do not clear plugin flags or restart KOReader.
+            self.wait(lambda s: not s.get('active'), 105, allow_pause=True)
+            self.call('ReleaseE2e.home();ReleaseE2e.full();return true')
+            resumed = self.wait(lambda s: s.get('run') != checkpoint['run'] and s.get('running') and (s.get('pct') or 0) >= checkpoint['pct'], 30, allow_pause=True)
+            assert resumed['pct'] > 0, 'saved progress was discarded'
+            self.done(timeout=self.refresh_timeout(240),browse=True)
+            assert self.logs().count('bulk: start op=resume') > resumes_before, 'worker did not resume durable checkpoint'
+            assert sum(e['path'].endswith('/manifest') for e in self.proxy.state.entries)==manifests_before, 'resume fetched the saved manifest again'
+        elif name == 'leave-return':
+            self.device.shell('input', 'keyevent', 'KEYCODE_HOME')
+            time.sleep(3)
+            self.device.shell('am', 'start', '-n', 'org.koreader.launcher/.MainActivity')
+            self.track_apps()
+            self.device.wait_driver()
+            self.call('ReleaseE2e.home();return true')
+            current = self.status()
+            assert current['run'] == s['run'], 'return started a second run'
+            assert current['starts'] == s['starts'], 'return re-showed starting notice'
+            end = self.done(timeout=self.refresh_timeout(240),browse=True)
+            assert end['run'] == s['run'], 'run identity changed while away'
+            assert self.status()['starts'] == s['starts'], 'starting notice re-shown'
+        else:
+            self.wait(lambda s: (s.get('pct') or 0) >= 15, browse=True)
+            fault_at=len(self.proxy.state.entries)
+            self.proxy.state.set_rules([{'match': {'path': '^/api/v1/koreader/plugin/catalog'}, 'action': 'drop'}])
+            paused = self.wait(lambda s: s.get('pause_label') and s.get('retry_at'), 45, allow_pause=True)
+            assert any(e['action']=='drop' for e in self.proxy.state.entries[fault_at:]), 'network fault did not reach a real request'
+            assert paused['retry_at'] > time.time(), 'pause has no future retry time'
+            assert "can't reach" in paused['pause_label'], 'pause omitted network reason'
+            self.proxy.state.set_rules(self.delays)
+            self.done(timeout=self.refresh_timeout(180), announce=False, browse=True, allow_pause=True)
+        return metric
+
+    def ensure_attached(self):
+        # A restarted KOReader process keeps the command transport but loses the
+        # release driver; load it again so the next case starts from its own state.
+        if self.call('return ReleaseE2e and "attached" or "missing"')!='attached':
+            self.attach()
 
     def attach(self):
         # Upgrade replaces the native plugin lifetime. Host-side flags must not
@@ -465,6 +542,47 @@ class Release:
         self.responsiveness_catalog_ready = False
         self.device.push(Path(__file__).with_name('release_driver.lua'), '/sdcard/koreader/release-driver.lua')
         self.call("local f=assert(loadfile('/sdcard/koreader/release-driver.lua'));setfenv(f,getfenv(1));return f()")
+
+    def run_all(self, selected=None, *, phase=None):
+        failed = any(row['verdict'] == 'FAIL' for row in self.rows)
+        for name, tags in SCENARIOS.items():
+            scenario_phase = next((tag for tag in tags if tag != 'release'), None)
+            if 'release' not in tags or scenario_phase != phase or selected and name != selected:
+                continue
+            if name != 'full-refresh-contention':
+                self.delays[0]['ms'] = 150
+            self.proxy.state.set_rules(self.delays)
+            try:
+                self.run(name)
+            except Exception:
+                # Run each remaining case once, retaining every failed verdict.
+                # This is not a retry and cannot turn the suite green.
+                failed = True
+                # A failed native surface may have left Android Settings in front.
+                # Restore the harness's foreground, without replaying that case.
+                try:
+                    self.device.shell('am', 'start', '-n', 'org.koreader.launcher/.MainActivity')
+                    try:
+                        self.device.wait_driver(30)
+                    except TimeoutError:
+                        # A failed native-owner transition can leave no Reader,
+                        # FileManager or Home for this transport. Restart once to
+                        # arrange the next case; never re-execute the failed case.
+                        self.device.shell('am','force-stop','org.koreader.launcher')
+                        self.device.shell('am','start','-n','org.koreader.launcher/.MainActivity')
+                        self.device.wait_driver(45);self.device.wait_companion(30)
+                        self.track_apps();self.attach()
+                        if self.rows:self.rows[-1]['cleanup']='reader restarted after missing owner'
+                    # A failed download/confirmation may leave a native dialog
+                    # above the owner. Dismiss that failed case's overlays once;
+                    # otherwise later page-tap cases would test its stale modal.
+                    self.call('local u=liveUI();local count=0;local w=UI:getTopmostVisibleWidget();while w and w~=u and w~=HomeHost.active and count<16 do UI:close(w);count=count+1;w=UI:getTopmostVisibleWidget() end;assert(count<16,"failed-case overlay cleanup exceeded its bound");return true')
+                except Exception as error:
+                    if self.rows:
+                        self.rows[-1]['cleanup_error'] = type(error).__name__
+                        (self.out/'results.json').write_text(json.dumps(self.rows, indent=2)+'\n')
+        if failed:
+            raise AssertionError('release scenarios failed; see results.json')
 
 
 def main():
@@ -504,11 +622,17 @@ def main():
     setup(device, args.apk, args.koreader, args.apksigner, release=True)
     finish_reader_setup(device, ROOT, args.upstream)
     run = Release(device, args.out);run.proxy=proxy;run.delays=delays;run.args=args;run.contention_delay_ms=contention_ms;run.large_catalog=large_catalog
+    run.koreader=args.koreader;run.apksigner=args.apksigner
     with (args.out/'logcat.txt').open('w') as log:
         capture = subprocess.Popen(['adb', '-s', device.serial, 'logcat', '-v', 'threadtime'], stdout=log, stderr=subprocess.STDOUT)
         try:
             run.track_apps()
             device.wait_driver(45);device.wait_companion(30)
+            run.attach()
+            try:
+                run.run_all(args.scenario, phase='pre-auth')
+            except AssertionError:
+                pass  # Recorded failure stays fatal after the remaining cases run once.
             run.name='setup'
             if (ROOT/'android/koreader/orbit.koplugin/ko/library.lua').exists() and args.scenario and args.scenario not in ('sign-in-touch','sign-in','legacy-upgrade'):
                 run.call('Library.companion.setupLater();AccountView.open("account");return true')
@@ -523,14 +647,17 @@ def main():
                 import hashlib
                 key=hashlib.md5(kit.ENV['E2E_KOSYNC_PASSWORD'].encode()).hexdigest()
                 run.call('local p=assert(bookorbit(liveUI()));p.settings.server_url='+json.dumps(('http://localhost:'+kit.ENV['BOFAULT_PORT'])+'/api/v1')+';p.settings.username='+json.dumps(kit.ENV['E2E_KOSYNC_USER'])+';p.settings.userkey='+json.dumps(key)+';G_reader_settings:saveSetting("bookorbit",p.settings);G_reader_settings:flush();p:openCatalogBrowser(true);return true')
-            run.attach()
-            for name, tags in SCENARIOS.items():
-                if name!='full-refresh-contention':
-                    delays[0]['ms']=150;proxy.state.set_rules(delays)
-                if args.tag in tags and (not args.scenario or args.scenario==name): run.run(name)
+            try:
+                run.run_all(args.scenario)
+            finally:
+                run.run_all(args.scenario, phase='setup-fixture')
         finally:
             capture.terminate();capture.wait(timeout=10)
             run.logs();run.events.close();proxy.shutdown()
+            redact_evidence(args.out)
 
 if __name__ == '__main__':
-    main()
+    try:
+        main()
+    except Exception as error:
+        raise SystemExit(safe_error(error)) from None

@@ -19,6 +19,7 @@ ROOT = Path(__file__).resolve().parents[3]
 PACKAGE = "net.fledgewing.orbitcompanion"
 
 class Emulator:
+    command_dir = '/sdcard/koreader'
     def __init__(self, serial):
         if not re.fullmatch(r"emulator-\d+", serial):
             raise ValueError("an explicit emulator-N serial is required")
@@ -91,11 +92,11 @@ class Emulator:
         request_id=uuid.uuid4().hex
         with tempfile.TemporaryDirectory() as directory:
             path=Path(directory)/"command.lua";path.write_text("-- booksync-request:"+request_id+"\n"+code)
-            self.push(path,"/sdcard/koreader/e2e-pending.lua")
-            self.shell("mv","/sdcard/koreader/e2e-pending.lua","/sdcard/koreader/e2e-command.lua")
+            self.push(path,self.command_dir+"/e2e-pending.lua")
+            self.shell("mv",self.command_dir+"/e2e-pending.lua",self.command_dir+"/e2e-command.lua")
         deadline=time.monotonic()+timeout
         while time.monotonic()<deadline:
-            try: result=self.shell("cat","/sdcard/koreader/e2e-result")
+            try: result=self.shell("cat",self.command_dir+"/e2e-result")
             except subprocess.CalledProcessError: result=""
             if result.startswith("FAIL "+request_id+"\n"):
                 raise RuntimeError(result.split("\n",1)[1])

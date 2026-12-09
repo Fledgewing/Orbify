@@ -514,7 +514,7 @@ network-security overlay permits HTTP to the two loopback names through ADB reve
 network policy retains its existing defaults.
 
 The existing `run.py` Emulator and `driver.lua` transport drive real native entry
-points. `release.py --tag release` selects seven scenarios: concurrent Full
+points. `release.py --tag release` selects the registered scenarios, including concurrent Full
 refresh/Home/catalog browsing, killed-companion checkpoint resume, departure and
 return, fault-proxy network drop/recovery, native sign-in including a congested
 worker deadline, stored-catalog Search with no idle queries, and upgrade from the
@@ -531,8 +531,17 @@ scheduler drives browsing and records populated cache reads, including forked le
 readers. Legacy browsing uses its existing cached-only navigation guard while the
 companion remains online; UI revalidation traffic cannot starve the bulk executor.
 Proxy latency supplies overlap without holding an artificial SQLite transaction.
-The later scenarios use lower latency; the whole stage targets fifteen minutes
-(20-minute hard job timeout includes cold dependency/image setup).
+The later scenarios use lower latency. The refresh core targets fifteen minutes;
+the expanded parity job has a 45-minute hard timeout including cold setup.
+Each selected case runs once. All failures remain fatal after the other cases
+have had one attempt; the job summary retains the per-scenario verdict table.
+
+The driver resolves owned Home through `Library.controller()` after native-owner
+retirement. At the pinned KOReader commit `9192014d8bd82a91dc1012473be0f238dedfdb54`,
+`frontend/apps/reader/readerui.lua:864` and
+`frontend/apps/filemanager/filemanager.lua:819` finalize the plugin registry on
+close. A current native Reader resolves its own module first; the Home fallback
+is exercised by `test_driver_owner.lua`.
 
 Verdicts come from JSONL status/badge events and continuous logcat/KOReader logs,
 never pixel comparisons. Any `SQLITE_BUSY`, database-locked line, unexpected pause,
@@ -540,3 +549,230 @@ repeated completion or lost checkpoint fails. Network loss must publish a reason
 and a future retry time. Logs, native events, proxy requests and results are retained
 as `e2e-android-emulator`; failed scenarios are never retried into green.
 Physical serials are rejected before any setup, with a second QEMU property check.
+
+
+## 10. Android scenario parity inventory (2026-12-09)
+
+Inventory first, before implementation. “Today” is the preview-83 base, not a claim
+that a proposed scenario already passes. New scenarios reuse `release.py`,
+`release_driver.lua`, `driver.lua`, the guarded `run.py` Emulator and Stage 0;
+fixture galleries are references, not substitutes for production-adapter checks.
+User actions require `adb input tap` at painted control bounds, with destination
+and persistence assertions. No callback-only touch proof, retries or skip lists.
+
+Sources: this ref's `xteink/test/e2e/run.py` (all 42 decorated checks), existing
+`tools/e2e/android/*.py`, and read-only `Fledgewing/booksync-firmware` commit
+`06e66e2fd95ea2be5d3dc6e419067233e1431135`, `test/simulator/` account, catalog,
+activation, upgrade_notice, settings/reader surfaces and
+`scripts/x4pro_local/scenarios.py`. Firmware host protocol tests are supporting
+coverage, not emulator acceptance.
+
+| Xteink check | Android scenario (existing file / new) | release-tagged today? | action |
+|---|---|---|---|
+| `update_channels` | update-channels (new; addon.py reference) | no | Add channel persistence and update-settings taps |
+| `sync_through_proxy` | connect-library (new; signin.py reference) | no | Real Stage-0 account and populated library |
+| `mirror_urls` | normal-refresh (new) | no | Real adapter refresh; endpoint spelling remains adapter-owned |
+| `full_refresh_offline_last_pages` | offline-library (new) | no | Keep cached last page while proxy is offline |
+| `partial_refresh_keeps_saved_pages` | partial-refresh-saved-pages (new) | no | Compare saved catalog across incremental refresh |
+| `full_refresh_while_reading` | refresh-reading (new) | no | Two real page turns and quiet focus; Android bulk policy pauses transfers, then the original refresh must finish after close |
+| `full_refresh_sd_full` | storage-full (new; downloads.py reference) | no | Exercise ENOSPC on disposable emulator storage |
+| `copy_refresh_sleep_sync` | copy-sleep-sync (new) | no | Refresh replacement and durable sleep intent |
+| `copy_refresh_tight_heap` | n/a: ESP32 heap admission | n/a | Hardware-specific allocation floor |
+| `sleep_sync_device_heap` | n/a: ESP32 TLS/PSRAM allocation | n/a | Hardware-specific allocation floor |
+| `heap_floor_waits` | n/a: ESP32 heap admission | n/a | Hardware-specific allocation floor |
+| `next_cover_heap_floor` | n/a: ESP32 cover heap floor | n/a | Hardware-specific allocation floor |
+| `eob_page_finish` | end-of-book (new; local_completion.py reference) | no | Touch finish/Undo and verify durable progress |
+| `eob_series_home_swipe` | end-of-book (new), home-touch (new) | no | Touch Series card and Home navigation |
+| `sleep_sync_power_wake` | sleep-sync (new) | no | Persist position across suspend/resume |
+| `sleep_sync_quick_wake` | sleep-sync-quick-wake (new) | no | Immediate wake must preserve reading intent |
+| `sleep_sync_budget` | sleep-sync (new) | no | Bounded completion; firmware power timer is n/a |
+| `home_tile_refresh` | home-touch (new) | no | Tap actual refresh tile bounds |
+| `home_tile_touch` | home-touch (new) | no | Tap Home controls; assert destination |
+| `catalog_refresh_stamp` | normal-refresh (new) | no | Assert publication stamp advances |
+| `catalog_full_refresh_percent` | full-refresh-contention (release.py) | yes | Keep progress and completed publication assertions |
+| `home_full_refresh_percent` | full-refresh-contention (release.py) | yes | Keep Home/catalog concurrent reads |
+| `tailscale_layout` | settings-touch (new; reader_companion.py reference) | no | Touch connection/settings; Android owns VPN |
+| `catalog_cache_first` | cache-first (new) | no | Cached list opens before delayed network |
+| `menu_home_swipe` | home-touch (new) | no | Real swipe and settings return |
+| `ota_returns_to_update` | update-channels (new; addon.py reference) | no | Android update return/settings; firmware flash is n/a |
+| `sleep_picker_in_place` | sleep-picker (new; storage_pickers.py reference) | no | Touch choices without losing current page |
+| `catalog_incremental_silent` | normal-refresh (new) | no | No blocking progress UI for background refresh |
+| `offline_sleep_sync` | sleep-sync-offline (new) | no | Queue reading intent offline, deliver on reconnect |
+| `sleep_pick_batch` | sleep-cover-pool (new) | no | Projected selection and batched acquisition |
+| `sleep_pick_offline` | sleep-cover-pool (new) | no | Offline keeps existing downloaded choice |
+| `sleep_pick_library` | sleep-picker / sleep-cover-pool (new) | no | Choose from connected library |
+| `sleep_sources_regular_sync` | sleep-picker (new) | no | Persist selected source and refresh normally |
+| `catalog_wifi_holds` | network-drop (release.py), offline-library (new) | yes | Retain network/recovery assertions; Android VPN differs |
+| `orbismart_wake_yes` | position-accept (new; review.py reference) | no | Accept remote-ahead position through real touch |
+| `orbismart_wake_no` | position-decline (new; review.py reference) | no | Decline and retain local position |
+| `orbismart_prerender` | position-reading-gate (new) | no | No unsolicited sheet before first visible reader paint |
+| `orbismart_override_offline` | position-offline (new) | no | Persist local decision without connectivity |
+| `orbismart_sleep_pending` | position-offline (new) | no | Checkpoint pending decision before suspend |
+| `orbismart_override_superseded` | position-superseded (new) | no | Newer remote position supersedes pending decision |
+| `orbismart_override_redated` | position-superseded (new) | no | Redated same position does not replay consent |
+| `orbismart_sleep_prefetch` | position-reading-gate (new) | no | Prefetch never interrupts reading |
+| 0.12 first-run setup / activation | first-run / fresh-setup-install (setup_flow.py) | no | Production Start/Stop plus existing acquisition fixture for full installation |
+| 0.12 connect server / sign-in and invalid credentials | signin.py / new sign-in regression | no | covered by the sign-in fix PR |
+| 0.12 upgrade from previous release | upgrade.py / v0.11.4-rc.4 migration regression | no | covered by the sign-in fix PR |
+| 0.12 stored catalog search | home_edit.py / search regression | no | covered by the sign-in fix PR |
+| 0.12 sign-out / cancel / downloaded books retained | signout-touch (new; settings_v4.py reference) | no | Real confirmation taps; retain local books |
+| 0.12 refresh / catalog / list opening latency | cache-first, normal-refresh (new; catalog_ui.py reference) | no | Record host open times; assert bounded populated windows |
+| 0.12 settings stress and restart persistence | settings-touch / update-channels (new; settings_v4.py reference) | no | Touch each settings group/page; change and reopen setting |
+| real-firmware home-readiness | home-touch (new; home.py reference) | no | Assert populated Home and native input destinations |
+| real-firmware epub-open-page-turn / restart-persistence | reader-restart (new; reader_navigation.py reference) | no | Open EPUB, real page tap, restart and verify saved position |
+| real-firmware settings-change | settings-touch / update-channels (new) | no | Persist changed setting through restart |
+| real-firmware language-hyphenation-install-from-sd | n/a: CrossInk SD asset installer; KOReader owns language/hyphenation | n/a | No BookSync equivalent; settings navigation remains applicable |
+| Android interruption recovery | resume, leave-return (release.py) | yes | Keep durable manifest/run/notification assertions |
+
+
+### Parity execution status
+
+`release.py` registers the following additional production-adapter cases from
+`parity.py`: `first-run`, `connect-library`, `normal-refresh`, `cache-first`,
+`offline-library`, `home-touch`, `settings-touch`, `update-channels`,
+`reader-restart`, `refresh-reading`, `sync-progress`, `sleep-sync`,
+`sleep-sync-offline`, `sleep-sync-quick-wake`, `sleep-picker`, `end-of-book`, `position-accept`,
+`position-decline`, `position-reading-gate`, `position-superseded`,
+`position-offline`, `copy-sleep-sync`, `partial-refresh-saved-pages`,
+`home-editor-touch`, `book-open-touch`, `storage-full`, `sleep-cover-pool`,
+`signout-touch`, and `fresh-setup-install`.
+`first-run` runs before account bootstrap and uses `setup_flow.py`'s native
+checklist reader, with the production APK and preinstalled pinned KOReader.
+It checks Start/Stop and retained setup navigation; it does not prove a fresh
+network acquisition/install. Existing fixture galleries remain supporting checks,
+not automatically portable production-adapter release scenarios.
+
+`fresh-setup-install` release-tags the existing `setup_flow.py` walk, using
+`setup_build.py`'s existing disposable acquisition fixture after production-adapter
+cases finish. It exercises the actual permission, package installer, account worker,
+recommendation handoff and first reader report. Acquisition bytes and a connected
+VPN precondition are deterministic; it is not live Internet download/VPN acceptance.
+Release evidence disables account-field screenshots and XML dumps. Subprocess
+failures omit their argv so typed fields and target identifiers cannot leak.
+
+`storage-full` runs only on the already QEMU-verified disposable AVD. It rechecks
+QEMU after restarting adbd as root, moves the existing command transport to the
+existing RAM filesystem under `/dev/booksync-e2e`, fills only the data volume until observed ENOSPC, and
+requires a bounded storage error plus retained catalog. It restores free space,
+the ordinary driver and adbd/SELinux state in cleanup. The separate RAM filesystem and host
+space are asserted preconditions; unavailable infrastructure is a failed case,
+never a passing skip. Sleep-cover acceptance checks the actual companion's bounded
+24-cover publication, one membership-page walk and offline pool retention.
+
+Exhaustive touches on every optional widget/editor leaf remain beyond these user-path
+cases. Existing per-feature fixture galleries remain supporting evidence. The
+three sign-in/upgrade/search regressions belong to the separate sign-in fix PR;
+they must be retained when merging its `SCENARIOS` addition.
+
+
+### 0.12 firmware simulator inventory
+
+The read-only firmware snapshot above also contains lower-level HAL/policy probes
+and per-feature presentation fixtures, not just the 42 overlay end-to-end checks.
+This lists every `test/simulator/*.py` entry point so those checks cannot disappear
+behind the shorter user-path mapping. Stage-2 equivalents are supporting component
+coverage; a fixture marked as a remaining release port is not claimed as Stage-3
+acceptance.
+
+| Xteink check | Android scenario (existing file / new) | release-tagged today? | action |
+|---|---|---|---|
+| 0.12 `account.py` | signin.py / upgrade.py; signout-touch | no | covered by the sign-in fix PR; retain sign-out and account-isolation assertions |
+| 0.12 `account_forms.py` | signin.py / upgrade.py; signout-touch | no | covered by the sign-in fix PR; retain sign-out and account-isolation assertions |
+| 0.12 `account_surface.py` | signin.py / upgrade.py; signout-touch | no | covered by the sign-in fix PR; retain sign-out and account-isolation assertions |
+| 0.12 `achievement_source.py` | achievements.py | no | existing native fixture; not yet registered in production-adapter Stage 3 |
+| 0.12 `achievements_widget.py` | achievements.py | no | existing native fixture; not yet registered in production-adapter Stage 3 |
+| 0.12 `acquisition_source.py` | downloads.py / series_downloads.py; sleep-cover-pool | no | existing transfer fixtures; production sleep acquisition is release-gated; full transfer-gallery port remains |
+| 0.12 `activation.py` | first-run / fresh-setup-install / book-open-touch / reader-restart | no | native activation and offline reader entry; supporting retirement/JVM checks stay required |
+| 0.12 `admission.py` | sync-progress / sleep-sync / sleep-sync-offline / reader-restart / position cases; SyncOwnerTest.kt | no | native lifecycle smoke plus Stage-2 durable phase/fault matrices; Android ownership differs from firmware HAL |
+| 0.12 `battery_source.py` | battery_observations.py / battery_page.py / home_stats.py | no | existing native battery fixtures; not yet registered in production-adapter Stage 3 |
+| 0.12 `battery_widget.py` | battery_observations.py / battery_page.py / home_stats.py | no | existing native battery fixtures; not yet registered in production-adapter Stage 3 |
+| 0.12 `booklist_cancel.py` | catalog_ui.py / library_roots.py / grouped_pages.py / home-touch / book-open-touch | no | real list/card destinations are release-gated; optional presentation fixtures remain supporting coverage |
+| 0.12 `booklist_projection.py` | catalog_ui.py / library_roots.py / grouped_pages.py / home-touch / book-open-touch | no | real list/card destinations are release-gated; optional presentation fixtures remain supporting coverage |
+| 0.12 `booklist_widget.py` | catalog_ui.py / library_roots.py / grouped_pages.py / home-touch / book-open-touch | no | real list/card destinations are release-gated; optional presentation fixtures remain supporting coverage |
+| 0.12 `booksync_offline_boot.py` | first-run / fresh-setup-install / book-open-touch / reader-restart | no | native activation and offline reader entry; supporting retirement/JVM checks stay required |
+| 0.12 `boot.py` | first-run / fresh-setup-install / book-open-touch / reader-restart | no | native activation and offline reader entry; supporting retirement/JVM checks stay required |
+| 0.12 `buddy_widget.py` | home.py / home_stats.py / local_decor.py / quick_controls.py / retained_metrics.py | no | existing independent widget fixtures; not yet registered in production-adapter Stage 3 |
+| 0.12 `calendar_widgets.py` | home.py / home_stats.py / local_decor.py / quick_controls.py / retained_metrics.py | no | existing independent widget fixtures; not yet registered in production-adapter Stage 3 |
+| 0.12 `catalog.py` | normal-refresh / partial-refresh-saved-pages / cache-first / offline-library / four original refresh cases | no | production adapter and saved generation; protocol fault matrices also run in Stage 2 |
+| 0.12 `catalog_gallery.py` | normal-refresh / partial-refresh-saved-pages / cache-first / offline-library / four original refresh cases | no | production adapter and saved generation; protocol fault matrices also run in Stage 2 |
+| 0.12 `catalog_geometry.py` | normal-refresh / partial-refresh-saved-pages / cache-first / offline-library / four original refresh cases | no | production adapter and saved generation; protocol fault matrices also run in Stage 2 |
+| 0.12 `catalog_jobs.py` | normal-refresh / partial-refresh-saved-pages / cache-first / offline-library / four original refresh cases | no | production adapter and saved generation; protocol fault matrices also run in Stage 2 |
+| 0.12 `catalog_surface.py` | normal-refresh / partial-refresh-saved-pages / cache-first / offline-library / four original refresh cases | no | production adapter and saved generation; protocol fault matrices also run in Stage 2 |
+| 0.12 `clock_provenance.py` | reminders.py / reminders_settings.py | no | existing native time/storage fixture; not yet registered in production-adapter Stage 3 |
+| 0.12 `collection_cards.py` | catalog_ui.py / library_roots.py / grouped_pages.py / home-touch / book-open-touch | no | real list/card destinations are release-gated; optional presentation fixtures remain supporting coverage |
+| 0.12 `collection_widgets_projection.py` | catalog_ui.py / library_roots.py / grouped_pages.py / home-touch / book-open-touch | no | real list/card destinations are release-gated; optional presentation fixtures remain supporting coverage |
+| 0.12 `compact_viewport.py` | home_edit.py / home-editor-touch / settings-touch / ui_kit.py | no | real picker, selection, move, resize, Done/Back and input ownership; optional component galleries remain supporting fixtures |
+| 0.12 `continue_widget.py` | home.py / book-open-touch | no | native book entry is release-gated; independent widget states remain supporting fixtures |
+| 0.12 `copy_jobs.py` | copy-sleep-sync / storage-full | no | real replacement and preserved reading position; supporting atomic-publication JVM tests |
+| 0.12 `copy_sync.py` | copy-sleep-sync / storage-full | no | real replacement and preserved reading position; supporting atomic-publication JVM tests |
+| 0.12 `cover_jobs.py` | downloads.py / series_downloads.py; sleep-cover-pool | no | existing transfer fixtures; production sleep acquisition is release-gated; full transfer-gallery port remains |
+| 0.12 `credentials.py` | signin.py / upgrade.py; signout-touch | no | covered by the sign-in fix PR; retain sign-out and account-isolation assertions |
+| 0.12 `daily_widgets.py` | home.py / home_stats.py / local_decor.py / quick_controls.py / retained_metrics.py | no | existing independent widget fixtures; not yet registered in production-adapter Stage 3 |
+| 0.12 `dated_history.py` | pick_back_up.py / next_stop.py / local_decor.py / retained_metrics.py / home.py | no | existing personal-reading fixtures plus Stage-2 provider tests; fixture release port remains |
+| 0.12 `delivery.py` | sync-progress / sleep-sync / sleep-sync-offline / reader-restart / position cases; SyncOwnerTest.kt | no | native lifecycle smoke plus Stage-2 durable phase/fault matrices; Android ownership differs from firmware HAL |
+| 0.12 `device_bridge.py` | sync-progress / sleep-sync / sleep-sync-offline / reader-restart / position cases; SyncOwnerTest.kt | no | native lifecycle smoke plus Stage-2 durable phase/fault matrices; Android ownership differs from firmware HAL |
+| 0.12 `device_index.py` | sync-progress / sleep-sync / sleep-sync-offline / reader-restart / position cases; SyncOwnerTest.kt | no | native lifecycle smoke plus Stage-2 durable phase/fault matrices; Android ownership differs from firmware HAL |
+| 0.12 `device_widgets.py` | home.py / home_stats.py / local_decor.py / quick_controls.py / retained_metrics.py | no | existing independent widget fixtures; not yet registered in production-adapter Stage 3 |
+| 0.12 `download_jobs.py` | downloads.py / series_downloads.py; sleep-cover-pool | no | existing transfer fixtures; production sleep acquisition is release-gated; full transfer-gallery port remains |
+| 0.12 `dust_provider.py` | downloads.py / series_downloads.py; sleep-cover-pool | no | existing transfer fixtures; production sleep acquisition is release-gated; full transfer-gallery port remains |
+| 0.12 `dust_widget.py` | pick_back_up.py / next_stop.py / local_decor.py / retained_metrics.py / home.py | no | existing personal-reading fixtures plus Stage-2 provider tests; fixture release port remains |
+| 0.12 `editor.py` | home_edit.py / home-editor-touch / settings-touch / ui_kit.py | no | real picker, selection, move, resize, Done/Back and input ownership; optional component galleries remain supporting fixtures |
+| 0.12 `file_publish.py` | copy-sleep-sync / storage-full | no | real replacement and preserved reading position; supporting atomic-publication JVM tests |
+| 0.12 `finish.py` | end-of-book / local_completion.py | no | native finish/Undo/Series; local-goal and restart-replay fixture remains supporting coverage |
+| 0.12 `fk_gallery.py` | n/a: evidence/fixture generation helpers | n/a | not a reader check; the actual renderer/Series checks are mapped above |
+| 0.12 `generate_series_jackets.py` | n/a: evidence/fixture generation helpers | n/a | not a reader check; the actual renderer/Series checks are mapped above |
+| 0.12 `geometry.py` | home_edit.py / home-editor-touch / settings-touch / ui_kit.py | no | real picker, selection, move, resize, Done/Back and input ownership; optional component galleries remain supporting fixtures |
+| 0.12 `glyph_widget.py` | home.py / home_stats.py / local_decor.py / quick_controls.py / retained_metrics.py | no | existing independent widget fixtures; not yet registered in production-adapter Stage 3 |
+| 0.12 `goal_widgets.py` | home.py / home_stats.py / local_decor.py / quick_controls.py / retained_metrics.py | no | existing independent widget fixtures; not yet registered in production-adapter Stage 3 |
+| 0.12 `highlight_widget.py` | home.py / home_stats.py / local_decor.py / quick_controls.py / retained_metrics.py | no | existing independent widget fixtures; not yet registered in production-adapter Stage 3 |
+| 0.12 `home.py` | first-run / fresh-setup-install / book-open-touch / reader-restart | no | native activation and offline reader entry; supporting retirement/JVM checks stay required |
+| 0.12 `identity_import.py` | signin.py / upgrade.py; signout-touch | no | covered by the sign-in fix PR; retain sign-out and account-isolation assertions |
+| 0.12 `layout.py` | home_edit.py / home-editor-touch / settings-touch / ui_kit.py | no | real picker, selection, move, resize, Done/Back and input ownership; optional component galleries remain supporting fixtures |
+| 0.12 `library_sync.py` | normal-refresh / partial-refresh-saved-pages / cache-first / offline-library / four original refresh cases | no | production adapter and saved generation; protocol fault matrices also run in Stage 2 |
+| 0.12 `lifecycle_annotations.py` | sync-progress / sleep-sync / sleep-sync-offline / reader-restart / position cases; SyncOwnerTest.kt | no | native lifecycle smoke plus Stage-2 durable phase/fault matrices; Android ownership differs from firmware HAL |
+| 0.12 `lifecycle_journal.py` | sync-progress / sleep-sync / sleep-sync-offline / reader-restart / position cases; SyncOwnerTest.kt | no | native lifecycle smoke plus Stage-2 durable phase/fault matrices; Android ownership differs from firmware HAL |
+| 0.12 `lifecycle_match.py` | sync-progress / sleep-sync / sleep-sync-offline / reader-restart / position cases; SyncOwnerTest.kt | no | native lifecycle smoke plus Stage-2 durable phase/fault matrices; Android ownership differs from firmware HAL |
+| 0.12 `lifecycle_progress.py` | sync-progress / sleep-sync / sleep-sync-offline / reader-restart / position cases; SyncOwnerTest.kt | no | native lifecycle smoke plus Stage-2 durable phase/fault matrices; Android ownership differs from firmware HAL |
+| 0.12 `lifecycle_state.py` | sync-progress / sleep-sync / sleep-sync-offline / reader-restart / position cases; SyncOwnerTest.kt | no | native lifecycle smoke plus Stage-2 durable phase/fault matrices; Android ownership differs from firmware HAL |
+| 0.12 `lifecycle_stats.py` | sync-progress / sleep-sync / sleep-sync-offline / reader-restart / position cases; SyncOwnerTest.kt | no | native lifecycle smoke plus Stage-2 durable phase/fault matrices; Android ownership differs from firmware HAL |
+| 0.12 `live_adapter.py` | normal-refresh / partial-refresh-saved-pages / cache-first / offline-library / four original refresh cases | no | production adapter and saved generation; protocol fault matrices also run in Stage 2 |
+| 0.12 `locator.py` | sync-progress / sleep-sync / sleep-sync-offline / reader-restart / position cases; SyncOwnerTest.kt | no | native lifecycle smoke plus Stage-2 durable phase/fault matrices; Android ownership differs from firmware HAL |
+| 0.12 `lookup_capture.py` | pick_back_up.py / next_stop.py / local_decor.py / retained_metrics.py / home.py | no | existing personal-reading fixtures plus Stage-2 provider tests; fixture release port remains |
+| 0.12 `lookup_pool.py` | pick_back_up.py / next_stop.py / local_decor.py / retained_metrics.py / home.py | no | existing personal-reading fixtures plus Stage-2 provider tests; fixture release port remains |
+| 0.12 `native_application.py` | sync-progress / sleep-sync / sleep-sync-offline / reader-restart / position cases; SyncOwnerTest.kt | no | native lifecycle smoke plus Stage-2 durable phase/fault matrices; Android ownership differs from firmware HAL |
+| 0.12 `native_evidence.py` | sync-progress / sleep-sync / sleep-sync-offline / reader-restart / position cases; SyncOwnerTest.kt | no | native lifecycle smoke plus Stage-2 durable phase/fault matrices; Android ownership differs from firmware HAL |
+| 0.12 `native_personal.py` | pick_back_up.py / next_stop.py / local_decor.py / retained_metrics.py / home.py | no | existing personal-reading fixtures plus Stage-2 provider tests; fixture release port remains |
+| 0.12 `native_trust.py` | sync-progress / sleep-sync / sleep-sync-offline / reader-restart / position cases; SyncOwnerTest.kt | no | native lifecycle smoke plus Stage-2 durable phase/fault matrices; Android ownership differs from firmware HAL |
+| 0.12 `native_writers_retired.py` | first-run / fresh-setup-install / book-open-touch / reader-restart | no | native activation and offline reader entry; supporting retirement/JVM checks stay required |
+| 0.12 `next_stop.py` | pick_back_up.py / next_stop.py / local_decor.py / retained_metrics.py / home.py | no | existing personal-reading fixtures plus Stage-2 provider tests; fixture release port remains |
+| 0.12 `pages.py` | home_edit.py / home-editor-touch / settings-touch / ui_kit.py | no | real picker, selection, move, resize, Done/Back and input ownership; optional component galleries remain supporting fixtures |
+| 0.12 `personal_cards.py` | pick_back_up.py / next_stop.py / local_decor.py / retained_metrics.py / home.py | no | existing personal-reading fixtures plus Stage-2 provider tests; fixture release port remains |
+| 0.12 `personal_reading.py` | pick_back_up.py / next_stop.py / local_decor.py / retained_metrics.py / home.py | no | existing personal-reading fixtures plus Stage-2 provider tests; fixture release port remains |
+| 0.12 `personal_widgets_projection.py` | pick_back_up.py / next_stop.py / local_decor.py / retained_metrics.py / home.py | no | existing personal-reading fixtures plus Stage-2 provider tests; fixture release port remains |
+| 0.12 `phase_http.py` | normal-refresh / partial-refresh-saved-pages / cache-first / offline-library / four original refresh cases | no | production adapter and saved generation; protocol fault matrices also run in Stage 2 |
+| 0.12 `position_policy.py` | position-accept / position-decline / position-offline / position-superseded / position-reading-gate | no | real consent taps, durable offline intent, redating/newer place and late-result gate |
+| 0.12 `presentation_kit.py` | home_edit.py / home-editor-touch / settings-touch / ui_kit.py | no | real picker, selection, move, resize, Done/Back and input ownership; optional component galleries remain supporting fixtures |
+| 0.12 `queries.py` | normal-refresh / partial-refresh-saved-pages / cache-first / offline-library / four original refresh cases | no | production adapter and saved generation; protocol fault matrices also run in Stage 2 |
+| 0.12 `reader_baseline.py` | sleep-sync / sleep-sync-offline / reader-restart / reader_navigation.py | no | native wake, saved locators and reader controls; full navigation-gallery port remains |
+| 0.12 `reader_capture.py` | sync-progress / sleep-sync / sleep-sync-offline / reader-restart / position cases; SyncOwnerTest.kt | no | native lifecycle smoke plus Stage-2 durable phase/fault matrices; Android ownership differs from firmware HAL |
+| 0.12 `records_widgets.py` | home.py / home_stats.py / local_decor.py / quick_controls.py / retained_metrics.py | no | existing independent widget fixtures; not yet registered in production-adapter Stage 3 |
+| 0.12 `reminder_ui.py` | reminders.py / reminders_settings.py | no | existing native time/storage fixture; not yet registered in production-adapter Stage 3 |
+| 0.12 `reminders.py` | reminders.py / reminders_settings.py | no | existing native time/storage fixture; not yet registered in production-adapter Stage 3 |
+| 0.12 `series_plan.py` | series_downloads.py / end-of-book / grouped_pages.py | no | native Series destination is release-gated; detailed queue/Series fixtures remain supporting coverage |
+| 0.12 `series_presentation_checks.py` | series_downloads.py / end-of-book / grouped_pages.py | no | native Series destination is release-gated; detailed queue/Series fixtures remain supporting coverage |
+| 0.12 `series_queue.py` | series_downloads.py / end-of-book / grouped_pages.py | no | native Series destination is release-gated; detailed queue/Series fixtures remain supporting coverage |
+| 0.12 `series_surfaces.py` | series_downloads.py / end-of-book / grouped_pages.py | no | native Series destination is release-gated; detailed queue/Series fixtures remain supporting coverage |
+| 0.12 `size_gate.py` | reader-restart / sync-progress; Android Stage-2 budget checks | no | Native read/capture/restart applies; only the ESP32 memory/stack admission is n/a |
+| 0.12 `sleep.py` | sleep-sync / sleep-sync-offline / reader-restart / reader_navigation.py | no | native wake, saved locators and reader controls; full navigation-gallery port remains |
+| 0.12 `stats_widgets.py` | home.py / home_stats.py / local_decor.py / quick_controls.py / retained_metrics.py | no | existing independent widget fixtures; not yet registered in production-adapter Stage 3 |
+| 0.12 `sync_owner.py` | sync-progress / sleep-sync / sleep-sync-offline / reader-restart / position cases; SyncOwnerTest.kt | no | native lifecycle smoke plus Stage-2 durable phase/fault matrices; Android ownership differs from firmware HAL |
+| 0.12 `sync_widget.py` | home.py / home_stats.py / local_decor.py / quick_controls.py / retained_metrics.py | no | existing independent widget fixtures; not yet registered in production-adapter Stage 3 |
+| 0.12 `tailnet.py` | network-drop / offline-library / reader_companion.py | no | Android owns VPN and radios; companion-helper fixture remains supporting coverage |
+| 0.12 `time_widgets.py` | home.py / home_stats.py / local_decor.py / quick_controls.py / retained_metrics.py | no | existing independent widget fixtures; not yet registered in production-adapter Stage 3 |
+| 0.12 `update.py` | update-channels / fresh-setup-install; addon.py | no | native channel/installer return plus Stage-2 signed-feed/install policy; BookSync self-update fixture remains |
+| 0.12 `update_install.py` | update-channels / fresh-setup-install; addon.py | no | native channel/installer return plus Stage-2 signed-feed/install policy; BookSync self-update fixture remains |
+| 0.12 `upgrade_notice.py` | signin.py / upgrade.py; signout-touch | no | covered by the sign-in fix PR; retain sign-out and account-isolation assertions |
+| 0.12 `version.py` | signin.py / upgrade.py; signout-touch | no | covered by the sign-in fix PR; retain sign-out and account-isolation assertions |
+| 0.12 `widgets.py` | home.py / home_stats.py / local_decor.py / quick_controls.py / retained_metrics.py | no | existing independent widget fixtures; not yet registered in production-adapter Stage 3 |
+| 0.12 `word_widget.py` | home.py / home_stats.py / local_decor.py / quick_controls.py / retained_metrics.py | no | existing independent widget fixtures; not yet registered in production-adapter Stage 3 |
+| 0.12 `year_ago_widget.py` | home.py / home_stats.py / local_decor.py / quick_controls.py / retained_metrics.py | no | existing independent widget fixtures; not yet registered in production-adapter Stage 3 |
