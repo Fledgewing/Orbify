@@ -100,7 +100,9 @@ function SettingsPage.new(o)
         for _,child in ipairs(c) do fitted[#fitted+1]=child end
         c=fitted
     end
-    local Input=require("ui/widget/container/inputcontainer"):extend{name="booksync_settings_page",covers_fullscreen=not o.modal,modal=o.modal}
+    -- VirtualKeyboard is a separate top-level window. Like native InputDialog,
+    -- keep receiving unconsumed input so placed controls and InputText remain touchable.
+    local Input=require("ui/widget/container/inputcontainer"):extend{name="booksync_settings_page",is_always_active=true,covers_fullscreen=not o.modal,modal=o.modal}
     function Input:onClose() if o.onBack then o.onBack() end;return true end
     function Input:getButtonById(id) return widgets[id] end
     function Input:moveFocusTo(x,y) self.focus={x,y} end
