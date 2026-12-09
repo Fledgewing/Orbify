@@ -450,6 +450,10 @@ class Release:
             self.device.adb('pull', '/sdcard/koreader/release-events.jsonl', self.out/'native-events.jsonl')
 
     def attach(self):
+        # Upgrade replaces the native plugin lifetime. Host-side flags must not
+        # claim its previous observer or catalog preparation survived that restart.
+        self.responsiveness_attached = False
+        self.responsiveness_catalog_ready = False
         self.device.push(Path(__file__).with_name('release_driver.lua'), '/sdcard/koreader/release-driver.lua')
         self.call("local f=assert(loadfile('/sdcard/koreader/release-driver.lua'));setfenv(f,getfenv(1));return f()")
 

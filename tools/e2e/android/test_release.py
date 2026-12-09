@@ -35,6 +35,15 @@ class ReleaseTest(unittest.TestCase):
         run.large_catalog=True
         for ordinary in (120,180,240): self.assertEqual(900,run.refresh_timeout(ordinary))
 
+    def test_restarted_native_driver_retires_responsiveness_lifetime(self):
+        run=object.__new__(Release);run.device=Mock();run.call=Mock()
+        run.responsiveness_attached=True;run.responsiveness_catalog_ready=True
+        run.attach()
+        self.assertFalse(run.responsiveness_attached)
+        self.assertFalse(run.responsiveness_catalog_ready)
+        run.device.push.assert_called_once()
+        run.call.assert_called_once()
+
     def test_pinned_action_wait_checks_services_before_unlocking(self):
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory);(root/'lib').mkdir()
