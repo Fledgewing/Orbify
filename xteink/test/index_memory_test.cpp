@@ -10,7 +10,8 @@ struct Heap:ArduinoJson::Allocator{
  void* reallocate(void*,size_t)override{assert(false);return nullptr;}
 };
 struct Disk:orbify::bulk::Files{
- std::map<std::string,std::string> data;
+ std::map<std::string,std::string> data;size_t roomLimit=SIZE_MAX;
+ bool room(size_t n)override{return n<=roomLimit;}
  bool read(const std::string& p,std::string& s)override{auto i=data.find(p);if(i==data.end())return false;s=i->second;return true;}
  bool write(const std::string& p,const std::string& s)override{data[p]=s;return true;}
  bool exists(const std::string& p)override{return data.count(p);}
@@ -32,8 +33,8 @@ int main(){
  }
  assert(heap.live==0);
  // A full catalog retains its journal index and append buffer. Consolidation
- // may add one pointer per entry and one output page, without a second table
- // of destination positions. Include multiple output segments and tombstones.
+ // may add one pointer per entry and optional read-ahead, reusing the append
+ // page rather than allocating a second 512 KiB page or destination table. Include multiple output segments and tombstones.
  {Heap bounded;Disk card;
   {PageJournal journal(card,&bounded);constexpr size_t count=12000;
    const auto payload=[](size_t i){return std::to_string(i)+std::string(128,char('a'+i%26));};
@@ -41,10 +42,16 @@ int main(){
     for(size_t i=first;i<std::min(count,first+256);++i)assert(journal.write("record/"+std::to_string(i),payload(i)));
     assert(journal.endBatch());}
    assert(journal.erase("absent/"));assert(journal.write("absent/kept","retained"));
-   bounded.limit=bounded.live+(count+2)*sizeof(void*)+512*1024+64*1024;
+   card.roomLimit=(count+2)*sizeof(void*)+64*1024;
+   bounded.limit=bounded.live+card.roomLimit;
    indexMemoryFailed=false;assert(journal.consolidate([]{return false;},[](size_t,size_t){}));assert(!indexMemoryFailed);
    for(size_t i=0;i<count;++i){std::string out;assert(journal.read("record/"+std::to_string(i),out)&&out==payload(i));}
-   bounded.limit=SIZE_MAX;journal.reset();PageJournal reopened(card,&bounded);std::string out;
+   // The moved-from append vector must retain its PSRAM allocator. A later
+   // batch must be charged to the same heap, not fall back to ordinary malloc.
+   card.roomLimit=SIZE_MAX;bounded.limit=SIZE_MAX;const auto before=bounded.live;
+   assert(journal.beginBatch());assert(bounded.live>=before+512*1024);
+   journal.abortBatch();
+   journal.reset();PageJournal reopened(card,&bounded);std::string out;
    assert(reopened.read("absent/kept",out)&&out=="retained");assert(!reopened.exists("absent/missing"));
    for(size_t i=0;i<count;++i)assert(reopened.read("record/"+std::to_string(i),out)&&out==payload(i));
   }assert(bounded.live==0);

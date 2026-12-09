@@ -425,9 +425,16 @@ bool PageJournal::readRow(const std::string &p, uint32_t offset,
 bool PageJournal::consolidate(const std::function<bool()>& cancel,const std::function<void(size_t,size_t)>& progress){
   std::unique_lock<std::recursive_mutex> guard(mutex);
   if(!initialize()||batching)return false;
+  // No batch is active: reuse its retained page instead of keeping two
+  // 512 KiB pages live at the tightest point of a full catalog. Both empty
+  // vectors keep the same allocator, including a concurrent/new batch.
+  Buffer bytes{IndexAllocator<uint8_t>(allocator)};
+  bytes.swap(pending);
+  bytes.clear();
+  const size_t pageNeeded=bytes.capacity()<512*1024?512*1024:0;
   using Record=Table::value_type;
   IndexVector<Record*> order{IndexAllocator<Record*>(allocator)};
-  if(table.size()>(SIZE_MAX-512*1024)/sizeof(Record*)||!disk.room(table.size()*sizeof(Record*)+512*1024))return memoryFailure();
+  if(table.size()>(SIZE_MAX-pageNeeded)/sizeof(Record*)||!disk.room(table.size()*sizeof(Record*)+pageNeeded))return memoryFailure();
   if(!order.reserve(table.size()))return false;
   for(auto& item:table)if(!order.push_back(&item))return false;
   // Logical keys are sharded by book ID, so key order repeatedly reopened old
@@ -445,7 +452,6 @@ bool PageJournal::consolidate(const std::function<bool()>& cancel,const std::fun
     if(a->second.segment!=b->second.segment)return a->second.segment<b->second.segment?-1:1;
     return a->second.offset<b->second.offset?-1:a->second.offset>b->second.offset?1:0;
   });
-  Buffer bytes{IndexAllocator<uint8_t>(allocator)};
   if(!bytes.reserve(512*1024)||!bytes.resize(sizeof(Segment)))return false;
   const auto version=revision;const auto total=table.size();const auto newEpoch=epoch^1;
   const char* prefix=newEpoch?"page-journal/b/":"page-journal/a/";

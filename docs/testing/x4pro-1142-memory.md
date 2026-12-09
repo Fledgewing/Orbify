@@ -17,6 +17,25 @@ hardware-dependent pressure or a different TLS allocation sequence.
 
 ## Findings and changes
 
+* **Consolidation kept two 512 KiB journal pages live.**
+  `core/PageJournal.cpp::commit` clears the append page's length but retains
+  its capacity. `consolidate` then allocated a separate 512 KiB output page
+  and charged admission for it. The measured local QEMU run passed, but PSRAM
+  reached 1,261,708 bytes as consolidation began (first observed at guest
+  second 776.163), only about 213 KiB above the 1 MiB floor. A modest additional
+  hardware/firmware allocation can therefore turn this passing emulator case
+  into a controlled memory pause. This is the strongest measured explanation
+  for a device-only failure near the end of downloading; the device has no
+  post-reset phase trace to prove its failure occurred here.
+  Consolidation now takes the idle append page under its journal lock and
+  charges only genuinely new allocations. Both vectors retain the PSRAM
+  allocator. A later or concurrent writer still gets its own correctly charged
+  page, and the existing revision check protects publication. The borrowed
+  page is released when consolidation exits, including failure/cancellation.
+  No segment size or memory floor changes. A 12,000-record regression admits
+  only pointer-index/read-ahead growth and rejects the former second page;
+  existing interruption, tombstone, reopen and concurrent-write cases remain.
+
 * **Logging is enabled on the refresh boot.** The notice being suppressed is
   the screen popup, not serial output (patch 0042, `restartWithSilentToken`).
   Setup always initializes serial; there is no refresh-specific log-level
@@ -35,7 +54,7 @@ hardware-dependent pressure or a different TLS allocation sequence.
   pool as strict, including the 64 KiB S3 pool. An allocation that did not fit
   returned null and set transport failure 9 (Memory), even with available
   PSRAM. Normal refresh does not bind its TLS allocations to the Full-refresh
-  task's pool. This is a concrete Full-only failure mechanism and a candidate
+  task's pool. This is another concrete Full-only failure mechanism and a candidate
   for the reported OOM, not a measured attribution. Patch 0129 permits S3
   overflow through the previous allocator, installed by
   `HeapFloor.cpp::installTlsPsram` before `initBootHooks`; it remains strictly
