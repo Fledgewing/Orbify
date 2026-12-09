@@ -274,10 +274,20 @@ jobs:
         run: test "$READER_RESULT" = success
 
   android-emulator:
-    name: stage 3 android emulator
+    name: stage 3 android emulator (${{ matrix.group }})
     if: (inputs.platform || 'all') != 'xteink'
     needs: kit
     runs-on: ubuntu-24.04
+    # core: 10k-catalog responsiveness and contention gates; parity: Xteink
+    # user-path parity cases on the ordinary catalog. Each job runs its cases once.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - group: core
+            catalog: --performance
+          - group: parity
+            catalog: ''
     # Expanded user-path acceptance runs every case once and retains all failures.
     timeout-minutes: 60
     steps:
@@ -310,8 +320,8 @@ jobs:
         run: |
           set -euo pipefail
           python3 tools/e2e/android/fetch.py --out "$RUNNER_TEMP/android-inputs"
-      - name: Stage-0 synthetic 10k catalog with 1500+ authors and 800+ series and collections
-        run: python3 tools/e2e/android/prepare.py --performance </dev/null
+      - name: Stage-0 synthetic catalog (10k with 1500+ authors and 800+ series and collections for core)
+        run: python3 tools/e2e/android/prepare.py ${{ matrix.catalog }} </dev/null
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -368,7 +378,7 @@ jobs:
           force-avd-creation: false
           disable-animations: true
           emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
-          script: python3 tools/e2e/android/release.py --serial emulator-5554 --apk android/companion/app/build/outputs/apk/debug/app-debug.apk --koreader "$RUNNER_TEMP/android-inputs/koreader.apk" --upstream "$RUNNER_TEMP/android-inputs/bookorbit" --apksigner "$ANDROID_HOME/build-tools/34.0.0/apksigner" --legacy-source upstream/upgrade-011 --legacy-apk upstream/upgrade-011/android/companion/app/build/outputs/apk/debug/app-debug.apk --tag release --out "$RUNNER_TEMP/android-e2e"
+          script: python3 tools/e2e/android/release.py --serial emulator-5554 --apk android/companion/app/build/outputs/apk/debug/app-debug.apk --koreader "$RUNNER_TEMP/android-inputs/koreader.apk" --upstream "$RUNNER_TEMP/android-inputs/bookorbit" --apksigner "$ANDROID_HOME/build-tools/34.0.0/apksigner" --legacy-source upstream/upgrade-011 --legacy-apk upstream/upgrade-011/android/companion/app/build/outputs/apk/debug/app-debug.apk --tag release --group ${{ matrix.group }} --out "$RUNNER_TEMP/android-e2e"
       - name: Per-scenario Android results
         if: always()
         run: |
@@ -386,7 +396,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: e2e-android-emulator
+          name: e2e-android-emulator-${{ matrix.group }}
           path: ${{ runner.temp }}/android-e2e
           if-no-files-found: warn
       - name: Stop the disposable server kit

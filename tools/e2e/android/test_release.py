@@ -481,6 +481,22 @@ class ReleaseTest(unittest.TestCase):
             self.assertEqual(1,adb.call_count)
             self.assertEqual(['adb','-s','emulator-5554','shell','getprop','ro.kernel.qemu'],adb.call_args.args[0])
 
+class GroupTest(unittest.TestCase):
+    def test_groups_split_parity_from_core_and_cover_every_release_case(self):
+        import parity
+        from release import GROUPS, SCENARIOS
+        self.assertEqual(set(SCENARIOS), set(GROUPS))
+        self.assertEqual({n for n,g in GROUPS.items() if g=='parity'}, set(parity.SCENARIOS))
+        self.assertTrue({'sign-in','full-refresh-contention','legacy-upgrade'} <= {n for n,g in GROUPS.items() if g=='core'})
+
+    def test_group_filter_runs_only_that_group(self):
+        from release import Release, GROUPS
+        run=Release.__new__(Release);run.rows=[];run.delays=[{'ms':0}];run.proxy=Mock();run.group='parity'
+        ran=[];run.run=lambda name:ran.append(name)
+        run.run_all()
+        self.assertTrue(ran);self.assertTrue(all(GROUPS[n]=='parity' for n in ran))
+
+
 class LogcatCaptureTest(unittest.TestCase):
     def test_adbd_restart_resumes_without_losing_or_doubling_lines(self):
         import io, threading

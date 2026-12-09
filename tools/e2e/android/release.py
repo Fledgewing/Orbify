@@ -33,6 +33,10 @@ SCENARIOS = {name: {'release'} for name in (
 SCENARIOS.update(responsiveness.SCENARIOS)
 SCENARIOS['first-run'].add('pre-auth')
 SCENARIOS['fresh-setup-install'].add('setup-fixture')
+# Stage 3 runs as two emulator jobs so the whole set fits the job timeout:
+# 'core' holds the ten-thousand-book responsiveness/contention gates, 'parity'
+# the Xteink user-path parity cases on the ordinary catalog (prepare.py).
+GROUPS = {name: 'parity' if name in parity.SCENARIOS else 'core' for name in SCENARIOS}
 LOCK = re.compile(r'SQLITE_BUSY|database (?:is )?locked|SQLiteDatabaseLockedException', re.I)
 APP_PACKAGES = (PACKAGE, 'org.koreader.launcher')
 LOGCAT_TIME = re.compile(r'^(\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}\.\d+)\s')
@@ -119,6 +123,7 @@ def finish_reader_setup(device, source, upstream):
 
 
 class Release:
+    group = None  # stage-3 job group; None runs every group
     def __init__(self, device, out):
         self.device, self.out = device, out
         out.mkdir(parents=True, exist_ok=True)
@@ -557,6 +562,8 @@ class Release:
             scenario_phase = next((tag for tag in tags if tag != 'release'), None)
             if 'release' not in tags or scenario_phase != phase or selected and name != selected:
                 continue
+            if self.group and GROUPS[name] != self.group:
+                continue
             if name != 'full-refresh-contention':
                 self.delays[0]['ms'] = 150
             self.proxy.state.set_rules(self.delays)
@@ -652,6 +659,7 @@ def main():
         p.add_argument('--'+arg, type=Path, required=True)
     p.add_argument('--tag', choices=['release'], default='release')
     p.add_argument('--scenario', choices=SCENARIOS)
+    p.add_argument('--group', choices=sorted(set(GROUPS.values())), help='run only this stage-3 job group')
     p.add_argument('--source',type=Path,default=ROOT,help='candidate source matching --apk; permits baseline regression proof')
     p.add_argument('--legacy-source',type=Path)
     p.add_argument('--legacy-apk',type=Path)
@@ -680,7 +688,7 @@ def main():
     setup(device, args.apk, args.koreader, args.apksigner, release=True)
     finish_reader_setup(device, ROOT, args.upstream)
     run = Release(device, args.out);run.proxy=proxy;run.delays=delays;run.args=args;run.contention_delay_ms=contention_ms;run.large_catalog=large_catalog
-    run.koreader=args.koreader;run.apksigner=args.apksigner
+    run.koreader=args.koreader;run.apksigner=args.apksigner;run.group=args.group
     with (args.out/'logcat.txt').open('w') as log:
         capture = LogcatCapture(device.serial, log)
         try:
@@ -692,7 +700,10 @@ def main():
             except AssertionError:
                 pass  # Recorded failure stays fatal after the remaining cases run once.
             run.name='setup'
-            if (ROOT/'android/koreader/orbit.koplugin/ko/library.lua').exists() and args.scenario and args.scenario not in ('sign-in-touch','sign-in','legacy-upgrade'):
+            # Without the sign-in cases in this run, sign in once through the reader's form.
+            signs_in = (args.scenario in ('sign-in-touch','sign-in','legacy-upgrade') if args.scenario
+                        else (args.group or 'core') == 'core')
+            if (ROOT/'android/koreader/orbit.koplugin/ko/library.lua').exists() and not signs_in:
                 run.call('Library.companion.setupLater();AccountView.open("account");return true')
                 # These are stage-0 disposable credentials, never an account token.
                 run.call('AccountView.active:command("account.signIn",{server='+json.dumps(('http://localhost:'+kit.ENV['BOFAULT_PORT']))+',username='+json.dumps(kit.ENV['E2E_USER'])+',password='+json.dumps(kit.ENV['E2E_PASSWORD'])+'});return true')
