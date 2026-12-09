@@ -86,6 +86,67 @@ hardware-dependent pressure or a different TLS allocation sequence.
   These two reproducible lifecycle bugs explain possible pause/stall paths on
   a second attempt; the device trace cannot distinguish which was encountered.
 
+## Root cause: the second Full refresh (saved catalog)
+
+Every emulator gate started from a snapshot with no saved catalog, so it only
+ever ran a *first* Full refresh. The user's X4 Pro already had a published
+catalog (a normal refresh had just succeeded). Reproducing that, a Full
+refresh over a saved 10,020-book catalog stops at about row 9,600 with:
+
+    [ERR] [MEM] Refresh memory stop: catalog scratch allocation/floor internal=67920 largest=31732 psram=2196680 psramLargest=1933300
+
+which the runner shows as `Paused: not enough working memory. Start over to
+retry` (`RefreshRunner.cpp` `MEMORY_PAUSE`). A retry repeats it, matching the
+second attempt that "just paused".
+
+Why: `core/PageJournal` keeps one in-memory index entry for every committed
+key (about 100-140 bytes of PSRAM each on the device). `Catalog::refresh`
+(`core/BulkCatalog.cpp`) writes the new generation (a/b flip) while the
+published generation stays live until publication erases it, so both
+generations' indexes are resident at once. A saved real-size catalog's
+generation is not 10k keys but about 36k: books 10,020, members 7,196,
+series-ranks 5,920, sections 4,223, section-pos 4,223, pages 1,785, named
+1,481, rich.pages 102, plus about 150 manifest and rank keys (counted from a
+journal dump of the emulator's saved catalog). The manifest `room()` check
+(`orbify/BulkCatalog.cpp`, 1 MiB PSRAM floor plus index scratch) then fails
+part-way through the second refresh.
+
+Fix: Full refresh sets `Catalog::shelvePrevious`, which calls
+`PageJournal::shelve()` on the previous generation's `books/`, `members/`,
+`named/`, `sections/`, `section-pos/`, `section-ranks/`, `series-ranks/`,
+`pages/` and `rich.pages/`. Shelved paths read as absent and their index
+entries are freed. The manifest, `entries/` and `secondary/` stay resident
+because refresh reads them; `book()` already falls back to the manifest row
+when a record is absent. Trade-off: series reuse (`named/` + `members/`) now
+misses, so those series are fetched again, as on a first refresh. A stopped
+refresh calls `unshelve()`, which replays only the shelved prefixes, so the
+published catalog is intact; `consolidate()` unshelves first; after
+publication the shelf is erased with the old generation. No floor is lowered.
+Covered by `page_journal` tests and a `bulk_refresh_test` block (publish drops
+the shelf; a stopped refresh restores the published catalog).
+
+Host benchmark (`catalog_10k_benchmark 10020 second`, now in
+`run-host-tests.sh`): second-refresh peak 5,252,758 bytes before, 3,726,523
+after (first refresh 3,119,549); the test fails if a second refresh needs
+1 MiB more than the first.
+
+## Why the emulator missed it, and the gap closed
+
+Every emulator gate started from a snapshot with no saved catalog, so it only
+ran a first Full refresh, and the gate checked only internal RAM, never the
+PSRAM low-water mark. Closed in `tools/emu-loop` (PR #327): a PSRAM floor
+check (`--min-psram`, default 1536 KiB on x4pro) and a `full-refresh-repeat`
+scenario that runs Full refresh twice on the real-size catalog; the console
+audit keeps the named memory-stop line. On 1142 it now fails: pass 1 fails the
+1536 KiB floor (psramMin 1,260,732), and a second refresh over its saved catalog ends
+`Insufficient memory` with the stop line above.
+
+Emulator, fixed build (X4 Pro, real-size catalog, `--min-psram 1`):
+pass 1 psramMin 1,260,832, internalMin 56,100; pass 2 psramMin 1,240,108,
+internalMin 55,316, internalLargest 31,732; both Done. Pass 1 is unchanged by
+this fix and sits about 208 KiB above the firmware's 1 MiB floor, below the
+gate's 1536 KiB default: the first-refresh margin remains open.
+
 ## Memory accounting and screen text
 
 `TailnetPacketMemory.c::requestedBytes` only increments successful allocation
