@@ -83,6 +83,11 @@ function E.context()
     local title=w and type(w.title)=='string' and w.title or ''
     local a=E.acquisition
     local job=a and Library.downloadState(a.key) or {}
+    -- Counts only: whether a tap had a page to turn to, and a Home page to swipe to.
+    local ok_pages,reader_page=pcall(function() return u and u.document and
+        {current=u.document:getCurrentPage(),count=u.document:getPageCount()} or nil end)
+    local ok_home,home_pages=pcall(function() local h=HomeHost.active;if not h or h.list_layout then return nil end
+        return #HomeHostPlan.resolve(HomeHost.document(),HomeHost.installed(),h.caps).pages end)
     local errors={unsupported=true,unavailable=true,unauthorized=true,forbidden=true,missing=true,invalid=true,offline=true}
     return encode({settings=SettingsView.active and SettingsView.active.screen,
         storage=StorageUI.active and StorageUI.active.mode,windows=#UI._window_stack,
@@ -90,6 +95,7 @@ function E.context()
         reader_foreground=u and UI:getTopmostVisibleWidget()==u,
         sync_ready=ReadingSync and ReadingSync.ready,sync_safe=SyncRetirement and SyncRetirement.safe,
         download_chooser=title:find('Download',1,true)==1,
+        reader_page=ok_pages and reader_page or nil,home_pages=ok_home and home_pages or nil,
         missing_download_login=title=="No OPDS login, so it can't download",
         acquisition=a and {available=a.available,login=a.login,local_file=a.local_file,
             state=job.state,error=job.error and (errors[job.error] and job.error or 'other')} or nil})
