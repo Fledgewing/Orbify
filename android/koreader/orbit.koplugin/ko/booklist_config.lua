@@ -52,8 +52,11 @@ function BookListConfig:paint(attempt)
     local focus=1
     if self.sources then
         if not self.unobserve then
-            self.unobserve=Library.observe(function()
+            self.unobserve=Library.observe(function(event)
                 if not self.alive or not self.sources or self.eventPaint then return end
+                -- Reconnect wakes visible consumers only; a hidden picker must
+                -- not create a recurring wait behind the reader's book.
+                if event.kind=="library_source" and (reading() or not self.dialog or topWidget()~=self.dialog) then return end
                 self.eventPaint=function()
                     if not self.alive or not self.sources then self.eventPaint=nil;return end
                     if self.dialog and topWidget()==self.dialog and not reading() then

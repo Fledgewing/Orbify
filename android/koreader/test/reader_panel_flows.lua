@@ -279,6 +279,25 @@ return function(here, test, ok, eq, audit)
         eq(#W.reads,reads,"dismissed panels stop observing publications")
         eq(W.timers or 0,timers)
     end)
+    test("reader panel: reconnect recovers a visible cold panel while reading stays gated",function()
+        local W,E=world();local resets=0
+        E.reading=function() return true end
+        E.LibraryAdapter.reset=function() resets=resets+1 end
+        E.LibraryAdapter.owner=function() return "fixture" end
+        W.missing=true;E.ReaderPanel.show(W.ui,"book-info")
+        local sheet=E.ReaderPanel.sheet;local trips=W.trips;local timers=W.timers or 0
+        E.Library.transportOpened();W.poll()
+        eq(resets,1);eq(W.trips,trips+1);eq(E.ReaderPanel.sheet,sheet)
+        eq(W.timers or 0,timers,"reconnect uses no retry timer")
+        W.missing=false;E.Library.changed({kind="library"});W.poll()
+        ok(row(E,"1 h 01 m"));eq(E.ReaderPanel.sheet,sheet)
+        E.ReaderPanel.show(W.ui,"book-info");W.missing=true
+        E.ReaderPanel.show(W.ui,"book-info");sheet=E.ReaderPanel.sheet
+        W.top={name="book"};trips=W.trips
+        E.Library.transportOpened();W.poll()
+        eq(W.trips,trips,"hidden panels never issue background reads on reconnect")
+        E.ReaderPanel.close();E.Library.transportOpened();eq(W.trips,trips)
+    end)
     test("reader panel: native escape, close lifecycle and enforced surface/widget budgets",function()
         local W,E=world()
         eq(W.ui.menu:onShowMenu(nil,true),"native")

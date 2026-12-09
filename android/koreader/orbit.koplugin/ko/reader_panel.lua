@@ -328,7 +328,7 @@ function ReaderPanel.show(ui, screen, key, reuse)
                 and (not ui or ui.document==document) then ReaderPanel.show(ui,screen,key,sheet) end
         end
         sheet.unobserve=Library.observe(function(event)
-            if event.kind~="library" then return end
+            if event.kind~="library" and event.kind~="library_source" then return end
             sheet.publicationInvalid=true;sheet:queuePublication()
         end)
     end

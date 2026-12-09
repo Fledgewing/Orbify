@@ -424,6 +424,21 @@ return function(test, eq, ok, here, Cache)
         eq(#sends,3)
         a.request({clock});eq(#sends,4);eq(sends[4][1],clock)
     end)
+    test("library: proof invalidation requests a cold view dropped before channel admission",function()
+        local sent=0
+        local e=setmetatable({Cache=Cache,now_s=function() return 1 end,reading=function() return false end,
+            UIManager={nextTick=function() end},Channel={up=true},
+            Companion={workerProblem=function() end,ACTION={PATCH="patch"},send=function() sent=sent+1;return true end}}, {__index=_G})
+        setfenv(assert(loadfile(root.."logic/budgets.lua")),e)()
+        setfenv(assert(loadfile(root.."ko/library.lua")),e)()
+        local a=e.LibraryAdapter;local request=Cache.encode({op="window",limit=1,bytes=16384})
+        a.request({request});eq(sent,1)
+        -- The companion saved its result before clients += socket, so no body
+        -- reached this process. Proof must permit a request for that saved view.
+        e.Library.listener=function(event) eq(event.kind,"library_source");a.request({request}) end
+        e.Library.transportOpened();eq(sent,2);eq(a.read(request),nil)
+        a.request({request});eq(sent,2,"ordinary idle paints remain coalesced")
+    end)
     test("library: streamed eviction permits exactly one fresh request on revisit",function()
         local sends=0
         local e=setmetatable({Cache=Cache,Library={},now_s=function() return 1 end,

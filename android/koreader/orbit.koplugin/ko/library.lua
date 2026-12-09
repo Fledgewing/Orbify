@@ -322,7 +322,12 @@ Library = rawget(getfenv(1),"Library") or {}
 function Library.receiveSnapshot(owner,request,body) return LibraryAdapter.receive(owner,request,body) end
 function Library.transportClosed() LibraryAdapter.reset() end
 function Library.transportOpened()
-    if not reading() then Library.changed({kind="library_source",owner=LibraryAdapter.owner()}) end
+    -- A first request can finish before the socket's proof is received. Clear
+    -- its sent marker so a cold visible surface requests that saved view again.
+    -- Consumers gate their own lifetime; an explicit reader panel may refresh
+    -- its bounded snapshot while the surrounding reading gate remains engaged.
+    LibraryAdapter.reset()
+    Library.changed({kind="library_source",owner=LibraryAdapter.owner()})
 end
 if Library.bindLifecycle then Library.bindLifecycle() end
 -- Explicit user command; the existing adapter/worker owns the full-refresh job.
@@ -494,7 +499,7 @@ function Library:flush(local_only)
     return self.metrics
 end
 
--- Owned read-model notifications. The adapter uses the existing companion event poll.
+-- Owned read-model notifications from the authenticated event stream and memory snapshots.
 function Library:lists(limit) return self:read("lists", {limit=limit}) end
 function Library.subscribe(callback)
     Library.listener = callback

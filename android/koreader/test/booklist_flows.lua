@@ -41,6 +41,11 @@ return function(test,eq,ok,E,W,Widget,withHost)
             local opened,openErr=pcall(view.paint,view);E.Library.catalog_active=active;ok(opened,openErr)
             eq(W.shown[#W.shown],view.dialog,'explicit editor controls stay available during catalog refresh')
             if view.retry then E.UIManager:unschedule(view.retry);view.retry=nil end
+            W.shown={};E.Library.changed({kind='library_source'})
+            eq(view.eventPaint,nil,'hidden reconnect does not create a polling wait')
+            W.shown={view.dialog};local reading=E.reading;E.reading=function() return true end
+            E.Library.changed({kind='library_source'});eq(view.eventPaint,nil,'reading reconnect does not create a polling wait')
+            E.reading=reading
             ready=true;E.Library.changed({kind='library'})
             ok(view.eventPaint,'late ready events must survive the bounded polling window')
             eq(E.Library.listener,listener)

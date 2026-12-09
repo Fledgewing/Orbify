@@ -23,6 +23,23 @@ Companion.send=function(action,...)
 end
 count('lookups',OC,'lookup')
 count('probes',OC,'probe')
+-- Attribute socket/hex and event dispatch work too; paint spans alone cannot
+-- explain a scheduler gap. These wrappers preserve the single return value and
+-- record scalars only while a measurement is active, with no logging or file IO.
+local function timeCall(name,object,key)
+    if not object or type(object[key])~='function' then return end
+    local original=object[key]
+    object[key]=function(...)
+        if not P.active then return original(...) end
+        local s=P.active;local began=now_s()
+        local result=original(...)
+        s[name]=math.max(s[name] or 0,(now_s()-began)*1000)
+        return result
+    end
+end
+timeCall('max_channel_drain_ms',Channel,'drain')
+timeCall('max_event_dispatch_ms',Library,'receiveEvents')
+timeCall('max_snapshot_delivery_ms',Library,'receiveSnapshot')
 local function homeReady()
     local h=HomeHost.active
     if not h or topWidget()~=h then return false end
@@ -47,6 +64,8 @@ local function breadcrumb(now,s)
     return {phase=e.phase,action=e.last_action,browse=e.browses,
         action_ms=e.action_ms,action_age_ms=e.action_at and (now-e.action_at)*1000,
         last_draw_ms=s.last_draw_ms,max_draw_ms=s.max_draw_ms,
+        max_channel_drain_ms=s.max_channel_drain_ms,max_event_dispatch_ms=s.max_event_dispatch_ms,
+        max_snapshot_delivery_ms=s.max_snapshot_delivery_ms,
         surface=ReaderPanel and ReaderPanel.sheet and "details" or StorageUI and StorageUI.active and "collections"
             or h and (h.series_key and "series" or h.list_layout and "list" or "home") or "other"}
 end
