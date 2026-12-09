@@ -21,7 +21,7 @@ import bofault
 
 HARNESS_ROOT = ROOT
 
-SCENARIOS = {name: {'release'} for name in ('sign-in', 'full-refresh-contention', 'stored-search', 'resume', 'leave-return', 'network-drop', 'legacy-upgrade')}
+SCENARIOS = {name: {'release'} for name in ('sign-in-touch', 'sign-in', 'full-refresh-contention', 'stored-search', 'resume', 'leave-return', 'network-drop', 'legacy-upgrade')}
 LOCK = re.compile(r'SQLITE_BUSY|database (?:is )?locked|SQLiteDatabaseLockedException', re.I)
 APP_PACKAGES = (PACKAGE, 'org.koreader.launcher')
 THREADTIME = re.compile(r'^\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}\.\d+\s+(\d+)\s+\d+\s+[VDIWEF]\s+')
@@ -144,6 +144,72 @@ class Release:
         self.call('Library.companion.setupLater();AccountView.open("account");local v=AccountView.active;v.server='+json.dumps('http://localhost:'+kit.ENV['BOFAULT_PORT'])+';v.username='+json.dumps(kit.ENV['E2E_USER'])+';v.password='+json.dumps(password)+';v:paint();v.dialog:getButtonById("save").callback();return true')
         self.account_done()
 
+    def wait_ui(self, predicate, message, timeout=10):
+        # Poll observations only. Never replay a tap or invoke its callback.
+        deadline=time.monotonic()+timeout
+        while self.call('return ('+predicate+') and "ready" or "pending"')!='ready':
+            if time.monotonic()>=deadline: raise AssertionError(message)
+            time.sleep(.2)
+
+    def tap_account(self, control, editor=False):
+        host='assert(AccountView.active.editor)' if editor else 'assert(AccountView.active.dialog)'
+        point=self.call('local d='+host+';local b=assert(d:getButtonById('+json.dumps(control)+'));'
+            'local r=assert(b.dimen);assert(r.w>0 and r.h>0);'
+            'local x,y=math.floor(r.x+r.w/2),math.floor(r.y+r.h/2);'
+            'if d._input_widget then local k=d._input_widget.keyboard;'
+            'assert(k:isVisible() and top()==k,"keyboard must be above the form");'
+            'assert(y<k.dimen.y,"control is covered by keyboard") end;return x..","..y')
+        x,y=point.split(',')
+        self.device.shell('input','tap',x,y)
+
+    def touch_editor(self, field, text):
+        self.tap_account(field)
+        self.wait_ui('AccountView.active.editor~=nil', 'touch did not open account editor')
+        # Populate only disposable kit values through native InputText. All actions
+        # under test go through Android input, never onKitTap/enter_callback/Done.
+        self.call('local i=AccountView.active.editor._input_widget;i:setText('+json.dumps(text)+');i:goToEndOfLine();return true')
+        self.wait_ui('AccountView.active.editor._input_widget.keyboard:isVisible() and top()==AccountView.active.editor._input_widget.keyboard',
+            'native keyboard did not open above account editor')
+
+    def sign_in_touch(self):
+        self.call('Library.companion.setupLater();AccountView.open("account");AccountView.active:command("account.signOut",{});return true')
+        self.account_done()
+        self.call('local v=AccountView.active;assert(not v.state.signedIn);v:form("account");'
+            'v.username="touch-original";v.edited.username=true;v:paint();return true')
+        self.touch_editor('username','touch cursor draft')
+        before=int(self.call('return AccountView.active.editor._input_widget.charpos'))
+        assert before>1, 'cursor must start at end of native text'
+        point=self.call('local i=AccountView.active.editor._input_widget;local r=assert(i.dimen);'
+            'assert(r.y+r.h< i.keyboard.dimen.y,"field is covered by keyboard");'
+            'return math.floor(r.x+1)..","..math.floor(r.y+r.h/2)')
+        x,y=point.split(',')
+        self.device.shell('input','tap',x,y)
+        self.wait_ui('AccountView.active.editor._input_widget.charpos<'+str(before),
+            'touch field tap did not move native cursor')
+        after=int(self.call('return AccountView.active.editor._input_widget.charpos'))
+        self.tap_account('cancel',editor=True)
+        self.wait_ui('AccountView.active.editor==nil', 'touch Cancel did not close account editor')
+        self.call('assert(AccountView.active.username=="touch-original","Cancel committed draft");return true')
+        # Commit every field with a real Done tap while the native keyboard is up.
+        for field,text in (('server','http://localhost:'+kit.ENV['BOFAULT_PORT']),
+                           ('username',kit.ENV['E2E_USER']),('password',kit.ENV['E2E_PASSWORD'])):
+            self.touch_editor(field,text)
+            self.tap_account('done',editor=True)
+            self.wait_ui('AccountView.active.editor==nil', 'touch Done did not close account editor')
+            self.call('assert(AccountView.active['+json.dumps(field)+']=='+json.dumps(text)+',"Done did not commit field");return true')
+        # The form's Sign in action must dispatch to the real companion/server.
+        logins=sum(e['path'].endswith('/auth/login') for e in self.proxy.state.entries)
+        self.call('assert(not AccountView.active.state.signedIn);return true')
+        self.tap_account('save')
+        self.account_done()
+        self.call('assert(AccountView.active.state.signedIn,"touch form did not sign in");'
+            'assert(AccountView.active.page=="result");AccountView.active:close();HomeHost.show();return true')
+        requests=[e for e in self.proxy.state.entries if e['path'].endswith('/auth/login')][logins:]
+        assert any(e['status']==200 for e in requests), 'touch sign-in did not authenticate against stage 0'
+        (self.out/'sign-in-touch.json').write_text(json.dumps({'keyboard_above_form':True,
+            'cursor_before':before,'cursor_after':after,'cancel_closed_without_commit':True,
+            'done_committed_fields':3,'authenticated_against_stage0':True},indent=2)+'\n')
+
     def stored_search(self, query, timeout=30):
         self.call('if AccountView.active then AccountView.active:close() end;HomeHost.show();HomeHost.active:showList("Search","search",{q='+json.dumps(query)+',sort="match"});return true')
         self.device.wait_projection(timeout)
@@ -158,7 +224,9 @@ class Release:
     def contract_case(self, name):
         self.name=name;started=time.monotonic()
         try:
-            if name=='sign-in':
+            if name=='sign-in-touch':
+                self.sign_in_touch()
+            elif name=='sign-in':
                 self.call('Library.companion.setupLater();AccountView.open("account");return true')
                 # Sign-out intentionally preserves independent logins. Remove those
                 # explicitly so this case really starts signed out of all three.
@@ -270,7 +338,7 @@ class Release:
         self.call('assert(HomeHost.active.list_result.total==10020,"account sign-in discarded the upgraded catalog");return true')
 
     def run(self, name):
-        if name in ('sign-in','stored-search','legacy-upgrade'):
+        if name in ('sign-in-touch','sign-in','stored-search','legacy-upgrade'):
             return self.contract_case(name)
         self.name = name
         started = time.monotonic()
@@ -383,7 +451,7 @@ def main():
     device.adb('logcat', '-c')
     device.shell('wm', 'size', '1404x1872')
     device.shell('wm', 'density', '300')
-    if not args.scenario or args.scenario in ('sign-in','stored-search','legacy-upgrade'):
+    if not args.scenario or args.scenario in ('sign-in-touch','sign-in','stored-search','legacy-upgrade'):
         from upgrade import reset_profile
         reset_profile(device)
         if 'package:'+PACKAGE in device.shell('pm','list','packages').splitlines(): device.adb('uninstall',PACKAGE)
@@ -400,7 +468,7 @@ def main():
             run.track_apps()
             device.wait_driver(45);device.wait_companion(30)
             run.name='setup'
-            if (ROOT/'android/koreader/orbit.koplugin/ko/library.lua').exists() and args.scenario and args.scenario not in ('sign-in','legacy-upgrade'):
+            if (ROOT/'android/koreader/orbit.koplugin/ko/library.lua').exists() and args.scenario and args.scenario not in ('sign-in-touch','sign-in','legacy-upgrade'):
                 run.call('Library.companion.setupLater();AccountView.open("account");return true')
                 # These are stage-0 disposable credentials, never an account token.
                 run.call('AccountView.active:command("account.signIn",{server='+json.dumps(('http://localhost:'+kit.ENV['BOFAULT_PORT']))+',username='+json.dumps(kit.ENV['E2E_USER'])+',password='+json.dumps(kit.ENV['E2E_PASSWORD'])+'});return true')
