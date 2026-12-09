@@ -230,6 +230,52 @@ class ChecklistPageTest {
     }
 
     @Test
+    fun walkingChecklistSignInOpensTheInlineAccountForm() {
+        Prefs(activity).mode = OrbitMode.FULL
+        // The numbered walk is under way (the user tapped Start earlier).
+        SetupSession(activity).start()
+        val a = Robolectric.buildActivity(SetupActivity::class.java).setup().get()
+        fun settle() {
+            repeat(4) {
+                a.preflightTask?.get(10, java.util.concurrent.TimeUnit.SECONDS)
+                shadowOf(Looper.getMainLooper()).idle()
+            }
+        }
+        fun hints(v: View): List<String> = when (v) {
+            is TextView -> listOfNotNull(v.hint?.toString())
+            is ViewGroup -> (0 until v.childCount).flatMap { hints(v.getChildAt(it)) }
+            else -> emptyList()
+        }
+        settle()
+        val root = a.window.decorView
+        val label = findText(root, "Server account") ?: error("no Server account row: ${texts(root)}")
+        var row: View = label
+        while (row.parent is View && !(row is ViewGroup && buttons(row).contains("Sign in"))) row = row.parent as View
+        val signIn = (row as ViewGroup).let { r ->
+            fun find(v: View): View? = if (v is TextView && v.text.toString() == "Sign in" && v.hasOnClickListeners()) v
+                else if (v is ViewGroup) (0 until v.childCount).firstNotNullOfOrNull { find(v.getChildAt(it)) } else null
+            find(r)!!
+        }
+        // The user scrolled down to reach the row (a narrow screen holds only part of the steps).
+        fun scroller(v: View): android.widget.ScrollView? = v as? android.widget.ScrollView
+            ?: (v as? ViewGroup)?.let { g -> (0 until g.childCount).firstNotNullOfOrNull { scroller(g.getChildAt(it)) } }
+        fun topIn(v: View, ancestor: View): Int { var y = 0; var c: View = v; while (c !== ancestor) { y += c.top; c = c.parent as View }; return y }
+        val scroll = scroller(a.window.decorView) ?: error("setup page does not scroll")
+        val content = scroll.getChildAt(0)
+        scroll.scrollTo(0, topIn(row, content)); settle()
+        assertTrue("the steps must be taller than the screen for this test", scroll.scrollY > 0)
+        signIn.performClick(); settle()
+        assertTrue("inline account form after Sign in: ${texts(a.window.decorView)}", hints(a.window.decorView).contains("Server address"))
+        // The form opens in view: the user sees it without scrolling back up.
+        val now = scroller(a.window.decorView)!!
+        fun field(v: View): View? = if (v is TextView && v.hint?.toString() == "Server address") v
+            else (v as? ViewGroup)?.let { g -> (0 until g.childCount).firstNotNullOfOrNull { field(g.getChildAt(it)) } }
+        val y = topIn(field(now)!!, now.getChildAt(0))
+        assertTrue("Server address at $y must be inside the visible ${now.scrollY}..${now.scrollY + now.height}",
+            y >= now.scrollY && y < now.scrollY + now.height)
+    }
+
+    @Test
     fun detailsPageHasCopyForSupport() {
         val a = Robolectric.buildActivity(SetupDetailsActivity::class.java).setup().get()
         // Details publishes asynchronously. A second Library callback is a FIFO barrier
