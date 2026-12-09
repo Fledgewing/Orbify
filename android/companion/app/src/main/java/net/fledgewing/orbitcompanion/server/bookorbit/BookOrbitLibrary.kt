@@ -48,6 +48,9 @@ object BookOrbitLibrary {
         }.toMap()
     }
     fun namespace(owner: String): String = "bo:" + MessageDigest.getInstance("SHA-256").digest(owner.toByteArray()).take(12).joinToString("") { "%02x".format(it) }
+    /** [namespace] as a file or folder name. Shared storage (FAT, sdcardfs, Android 11+ FUSE)
+     * refuses ':', so every on-disk name uses this; [namespace] stays the key and database scope. */
+    fun storageName(owner: String): String = namespace(owner).replace(':', '-')
     fun key(owner: String, kind: String, id: Any) = "${namespace(owner)}:$kind:$id"
     fun id(owner: String, kind: String, key: Any?): Long? {
         val prefix = "${namespace(owner)}:$kind:"

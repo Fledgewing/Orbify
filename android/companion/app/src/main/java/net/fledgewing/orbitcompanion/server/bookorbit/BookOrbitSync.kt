@@ -12,7 +12,7 @@ internal class BookOrbitSync(private val settings: File,
     private val request: (String,Map<String,Any?>)->Map<*, *>,
     private val journal: Sql,
     private val openSql: (File)->Sql = { AndroidSql(it,readOnly=true) },
-    private val allowed: (File)->Boolean = { Places.inside(it,Places.roots())!=null }) {
+    private val allowed: (File)->Boolean = { Places.inside(it,Places.books())!=null }) {
     private fun map(value: Any?) = (value as? Map<*, *>)?.entries?.associate { it.key.toString() to it.value }.orEmpty()
     private fun list(value: Any?) = value as? List<*> ?: emptyList<Any>()
     private fun text(value: Any?) = value as? String
@@ -65,7 +65,7 @@ internal class BookOrbitSync(private val settings: File,
         var nativeToken=args["native_status_token"] ?: data["booksync_status_token"]
         var manualStatusPending=false
         (args["catalog_owner"] as? String)?.let { owner ->
-            val state=CatalogWorkflow.load(File(settings,"orbit-cache/workflows/${BookOrbitLibrary.namespace(owner)}.lua"))
+            val state=CatalogWorkflow.load(CatalogWorkflow.stateFile(File(settings,"orbit-cache"),owner))
             val manual=(state["finishes"] as? Map<*,*>).orEmpty().values.mapNotNull { it as? Map<*,*> }
                 .firstOrNull { it["hash"]==digest && it["manual_status"]!=null }
             if(manual!=null) {

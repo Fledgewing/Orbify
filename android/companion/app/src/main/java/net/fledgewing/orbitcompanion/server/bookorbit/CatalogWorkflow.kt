@@ -16,8 +16,9 @@ internal class CatalogWorkflow(private val worker: CacheWorker, private val cred
     private val retainPartial:()->Boolean = { false }, private val staging:String?=null,
     private val localIntent: (String,String,Boolean,String?,Long)->Unit = { document,token,complete,undo,order -> LibraryLocalReading.catalogIntent(worker.root.parentFile!!,document,token,complete,undo,order) }) {
     private val store get()=worker.store
-    private val file=File(worker.root,"workflows/${BookOrbitLibrary.namespace(owner)}.lua")
-    private val state=load(file).toMutableMap()
+    private val file=File(worker.root,"workflows/${BookOrbitLibrary.storageName(owner)}.lua")
+    private val legacyFile=File(worker.root,"workflows/${BookOrbitLibrary.namespace(owner)}.lua")
+    private val state=load(stateFile(worker.root,owner)).toMutableMap()
     private val jobs=(state["finishes"] as? Map<*,*>).orEmpty().entries.associate { it.key.toString() to (it.value as Map<*,*>).toMutableMap() }.toMutableMap()
     private val copies=(state["copies"] as? List<*>).orEmpty().mapNotNull { it as? Map<*,*> }.toMutableList()
     private val downloads=(state["downloads"] as? Map<*,*>).orEmpty().toMutableMap()
@@ -28,6 +29,8 @@ internal class CatalogWorkflow(private val worker: CacheWorker, private val cred
         file.parentFile?.mkdirs(); val tmp=File(file.path+".new")
         tmp.outputStream().use { it.write(LuaValue.encode(state)); it.fd.sync() }
         check(); check(tmp.renameTo(file))
+        // The state now lives under the portable name; the pre-0.12.1 file is superseded.
+        if(legacyFile.exists()) legacyFile.delete()
     }
     private fun yearPending(book:Long?,date:String?) {
         if(book==null) return
@@ -530,8 +533,17 @@ internal class CatalogWorkflow(private val worker: CacheWorker, private val cred
         }
     }
     companion object {
+        /** The account's workflow state under [root] (orbit-cache). Before 0.12.1 the name held
+         * [BookOrbitLibrary.namespace]'s ':', which shared storage refuses; such a file is still
+         * read until the sole writer saves the state under [BookOrbitLibrary.storageName]. */
+        internal fun stateFile(root:File,owner:String):File {
+            val file=File(root,"workflows/${BookOrbitLibrary.storageName(owner)}.lua")
+            if(file.exists()) return file
+            val legacy=File(root,"workflows/${BookOrbitLibrary.namespace(owner)}.lua")
+            return if(legacy.isFile) legacy else file
+        }
         internal fun statusOverrides(store:CacheStore,owner:String):Map<Long,CatalogStatusOverride> {
-            val state=load(File(store.root,"workflows/${BookOrbitLibrary.namespace(owner)}.lua"))
+            val state=load(stateFile(store.root,owner))
             val generation=store.meta("bulk_active")
             val out=mutableMapOf<Long,CatalogStatusOverride>()
             for((id,raw) in (state["status_undo"] as? Map<*,*>).orEmpty()) {

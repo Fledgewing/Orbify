@@ -120,6 +120,15 @@ class CatalogControlTest {
         assertEquals(false,capabilities(false)["collections"])
         assertEquals(true,capabilities(true)["collections"])
     }
+    @Test fun anAccountLoginWithSyncOffersTheReaderSyncAction() = store { cache ->
+        // An account sign-in fills a sync login but is not an adopted key, so no cached detail.
+        fun progress(sync: Boolean) = BookOrbitProjection(cache, accountState={
+            mapOf("owner" to owner,"signedIn" to true,"sync" to mapOf("available" to sync),"catalog" to mapOf("cachedDetail" to false))
+        }).project(owner,mapOf("op" to "capabilities"))["progress"] as Map<*,*>
+        assertEquals(true,progress(true)["write"])
+        assertEquals(true,progress(true)["syncCurrent"])
+        assertEquals(false,progress(false)["syncCurrent"])
+    }
     @Test fun refreshPolicyResumesWithoutResettingAndDoesNotLoopUnderStoragePressure() {
         val state=mapOf("op" to "full","left" to 58L,"done" to 42L,"limit_note" to mapOf("limit" to 100L))
         assertNull(CatalogPlan.operation("incremental",state,100L,false,2000,0))

@@ -42,7 +42,7 @@ class CatalogWorkflowTest {
             worker.store.putDetail(7,detail(),100)
         }
         fun run(action:String,args:Map<String,Any?> = emptyMap())=CatalogWorkflow(worker,creds,owner,transport,{reading},{current},now={clock},localIntent={d,t,c,u,_ -> localIntents.add(listOf(d,t,c,u))}).command(action,args)
-        fun state()=CatalogWorkflow.load(File(root,"workflows/${BookOrbitLibrary.namespace(owner)}.lua"))
+        fun state()=CatalogWorkflow.load(CatalogWorkflow.stateFile(root,owner))
         fun jobs()=(state()["finishes"] as? Map<*,*>).orEmpty()
         fun copies()=state()["copies"] as List<*>
         fun events()=File(root,"events").listFiles().orEmpty().filter { it.extension=="lua" }.mapNotNull { LuaValue.parse(it.readBytes()) as? Map<*,*> }
@@ -294,6 +294,23 @@ class CatalogWorkflowTest {
         assertArrayEquals(before,w.old.readBytes());assertEquals(1,w.copies().size)
         w.downloadOk=true;w.run("copies.check");assertArrayEquals(w.replacement,w.old.readBytes())
     }
+    /** Shared storage (FAT, sdcardfs, Android 11+ FUSE) refuses these characters in a name. */
+    private fun fatName(name:String)=name.none { it in ":*?\"<>|\\" || it.code<32 }
+    @Test fun workflowStateUsesANameSharedStorageAccepts()=World().use { w ->
+        w.run("initialize")
+        val names=File(w.root,"workflows").list().orEmpty().toList()
+        assertTrue(names.toString(),names.isNotEmpty() && names.all(::fatName))
+        assertEquals(BookOrbitLibrary.storageName(w.owner)+".lua",CatalogWorkflow.stateFile(w.root,w.owner).name)
+    }
+    @Test fun aPre0121WorkflowFileIsReadThenSavedUnderThePortableName()=World().use { w ->
+        val legacy=File(w.root,"workflows/${BookOrbitLibrary.namespace(w.owner)}.lua").apply { parentFile!!.mkdirs() }
+        legacy.writeBytes(LuaValue.encode(mapOf("migrated" to true,"copies" to listOf(mapOf("path" to w.old.path,"book_id" to 7L,"phase" to "check")))))
+        assertEquals(legacy,CatalogWorkflow.stateFile(w.root,w.owner))
+        w.run("initialize")
+        assertFalse("legacy file superseded",legacy.exists())
+        assertEquals(BookOrbitLibrary.storageName(w.owner)+".lua",CatalogWorkflow.stateFile(w.root,w.owner).name)
+        assertEquals(1,w.copies().size)
+    }
     @Test fun replacementNeverRunsWhileReadingOrForTheOpenBook()=World().use { w ->
         w.reading=true;w.run("copies.check");assertTrue(w.calls.isEmpty())
         w.reading=false;w.run("copies.check",mapOf("open_path" to w.old.path));assertTrue(w.calls.isEmpty());assertEquals(1,w.copies().size)
@@ -302,7 +319,7 @@ class CatalogWorkflowTest {
     @Test fun restartAfterRenameFinishesIdentityBeforeRetiringTheJob()=World().use { w ->
         val before=CatalogWorkflow.partial(w.old)
         w.run("initialize")
-        val dest=File(w.root,"workflows/${BookOrbitLibrary.namespace(w.owner)}.lua")
+        val dest=CatalogWorkflow.stateFile(w.root,w.owner)
         dest.writeBytes(LuaValue.encode(w.state()+mapOf("copies" to listOf(mapOf("path" to w.old.path,"book_id" to 7L,"file_id" to 70L,"old" to before,"new" to w.hash,"phase" to "transfer","token" to "recovered")))))
         w.old.writeBytes(w.replacement);w.run("copies.check")
         assertTrue(w.calls.isEmpty());assertEquals("recovered",w.events().single { it["kind"]=="copy.identity" }["token"])
