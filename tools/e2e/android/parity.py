@@ -768,6 +768,7 @@ def storage_full(run):
     tail = '/data/user/0/net.fledgewing.orbitcompanion/cache/enospc-tail'
     enforcing = None
     rooted = False
+    reverses = []
     try:
         # The existing Emulator has already rejected physical serials and checked
         # QEMU. Recheck after adbd changes before any privileged mutation.
@@ -842,6 +843,7 @@ def storage_full(run):
             device.shell('rm','-rf',cache)
             if enforcing=='Enforcing':device.shell('setenforce','1')
             device.adb('unroot');device.adb('wait-for-device')
+            restore_reverse(device,reverses)
             assert device.shell('getprop','ro.kernel.qemu')=='1', 'lost QEMU after storage cleanup'
             device.shell('am','start','-n','org.koreader.launcher/.MainActivity')
             device.wait_driver(45);device.wait_companion(30);run.track_apps();run.attach()

@@ -154,18 +154,23 @@ class ReleaseTest(unittest.TestCase):
             [call.args for call in device.shell.call_args_list])
 
     def test_storage_fault_keeps_the_local_server_reachable_after_adb_root(self):
-        # adb root restarts adbd and drops adb reverse; later scenarios then could
-        # not reach the local server. The fault restores every listed mapping.
+        # adb root and unroot restart adbd and drop adb reverse; later scenarios then
+        # could not reach the local server. The fault restores every listed mapping.
         run=Mock()
         listing=b'synthetic-target tcp:4242 tcp:4242\nsynthetic-target tcp:5000 tcp:6000\n'
         run.device.adb.side_effect=lambda *a:listing if a==('reverse','--list') else b''
-        run.device.shell.side_effect=AssertionError('stop after adbd restart')
-        with self.assertRaisesRegex(AssertionError,'stop after adbd restart'):parity.storage_full(run)
+        qemu=iter(['0','1'])
+        def shell(*a):
+            return next(qemu) if a[0]=='getprop' else ''
+        run.device.shell.side_effect=shell
+        with self.assertRaisesRegex(AssertionError,'storage fault requires QEMU'):parity.storage_full(run)
         calls=[c.args for c in run.device.adb.call_args_list]
-        root=calls.index(('root',))
+        root,unroot=calls.index(('root',)),calls.index(('unroot',))
         self.assertLess(calls.index(('reverse','--list')),root)
-        self.assertEqual([('reverse','tcp:4242','tcp:4242'),('reverse','tcp:5000','tcp:6000')],
-                         [c for c in calls[root:] if c[0]=='reverse'])
+        mappings=[('reverse','tcp:4242','tcp:4242'),('reverse','tcp:5000','tcp:6000')]
+        # Both adbd restarts (root, then unroot in cleanup) are followed by a restore.
+        self.assertEqual(mappings,[c for c in calls[root:unroot] if c[0]=='reverse'])
+        self.assertEqual(mappings,[c for c in calls[unroot:] if c[0]=='reverse'])
         self.assertNotIn('synthetic-target',repr(calls[root:]))
 
     def test_setup_scroll_uses_the_observed_viewport_instead_of_androids_edge(self):
