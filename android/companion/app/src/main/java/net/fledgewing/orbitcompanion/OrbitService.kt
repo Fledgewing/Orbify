@@ -23,13 +23,6 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
-import java.io.BufferedReader
-import java.io.InputStreamReader
-import java.net.InetAddress
-import java.net.InetSocketAddress
-import java.net.ServerSocket
-import java.net.Socket
-import kotlin.concurrent.thread
 
 /**
  * The system's broadcasts (boot, this app replaced) and the companion's own alarms. Not exported:
@@ -145,7 +138,6 @@ class OrbitService : Service() {
     private var netUpWantsTailscale = false
     private var offAtScreenOffUntil = 0L
     private val sleepLimiter = RateLimiter(5_000)
-    private var statusServer: ServerSocket? = null
     private var lastNotificationText = ""
 
     private val tailscaleCheck = Runnable {
@@ -273,7 +265,7 @@ class OrbitService : Service() {
             addAction(Intent.ACTION_SCREEN_OFF)
             addAction(Intent.ACTION_SCREEN_ON)
         })
-        startStatusServer()
+        runCatching { ClickChannel.ensureBound(this) }.onFailure { OLog.w("library channel unavailable",it) }
         // "Setup needs you": after an update and on every start (no timers).
         Attention.onStart(this)
         main.postDelayed({ Attention.evaluate(this, "service start") }, 5_000)
@@ -296,7 +288,6 @@ class OrbitService : Service() {
         } catch (e: Exception) {
             OLog.w("service teardown", e)
         }
-        statusServer?.close()
         current = null
         releaseWakeLock("service stopped")
         OLog.i("service stopped")
@@ -725,57 +716,4 @@ class OrbitService : Service() {
         return body
     }
 
-    private fun startStatusServer() {
-        thread(name = "orbit-status", isDaemon = true) {
-            try {
-                val ss = ServerSocket()
-                ss.reuseAddress = true
-                ss.bind(InetSocketAddress(InetAddress.getByName("127.0.0.1"), Contract.STATUS_PORT), 8)
-                statusServer = ss
-                OLog.i("status endpoint on 127.0.0.1:${Contract.STATUS_PORT}")
-                while (!ss.isClosed) {
-                    val c = try {
-                        ss.accept()
-                    } catch (e: Exception) {
-                        break
-                    }
-                    serve(c)
-                }
-            } catch (e: Exception) {
-                OLog.w("status endpoint unavailable", e)
-            }
-        }
-    }
-
-    private fun serve(c: Socket) {
-        val t0 = SystemClock.elapsedRealtime()
-        try {
-            c.soTimeout = 2_000
-            val reader = BufferedReader(InputStreamReader(c.getInputStream(), Charsets.ISO_8859_1))
-            val requestLine = reader.readLine() ?: return c.close()
-            while (true) {
-                val h = reader.readLine() ?: break
-                if (h.isEmpty()) break
-            }
-            val parts = requestLine.split(' ')
-            // GET /clicks?key=K: the plugin's kept-open click channel (ClickChannel), not closed here;
-            // only with a key it got through the caller-checked call.
-            val proof = if (parts.size >= 2 && parts[0] == "GET" && parts[1].substringBefore('?') == "/clicks")
-                ClickChannel.accept(Regex("[?&]key=([0-9a-f]+)").find(parts[1])?.groupValues?.get(1)) else null
-            if (proof != null) {
-                prefs.patchSeenAt = System.currentTimeMillis()
-                prefs.patchSeenVia = "clicks"
-                return ClickChannel.add(c, Regex("[?&]patch_version=([0-9A-Za-z.+-]+)").find(parts[1])?.groupValues?.get(1), proof)
-            }
-            c.use { s ->
-                val bytes = "{\"error\":\"not found\"}".toByteArray(Charsets.UTF_8)
-                val head = "HTTP/1.1 404 Not Found\r\nContent-Type: application/json\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n\r\n"
-                s.getOutputStream().apply { write(head.toByteArray(Charsets.ISO_8859_1)); write(bytes); flush() }
-                OLog.i("loopback request ${parts.getOrNull(1)?.substringBefore('?')} -> 404 in ${OLog.since(t0)} ms")
-            }
-        } catch (e: Exception) {
-            OLog.w("status request failed", e)
-            runCatching { c.close() }
-        }
-    }
 }

@@ -141,6 +141,7 @@ class CommandProvider : ContentProvider() {
                 return answer(ok)
             }
             if (method == CLICKS) {
+                try {ClickChannel.ensureBound(ctx)} catch(_:Exception) {return answer(false,"unavailable")}
                 val (key, proof) = ClickChannel.newKey()
                 return answer(true).apply { putString("key", key); putString("proof", proof) }
             }

@@ -320,6 +320,11 @@ The plugin first asks for a key: the caller-checked call with method
 `net.fledgewing.orbitcompanion.call.CLICKS` answers `key` and `proof` (random, 128 bits each, good
 once within a minute). It then opens `GET /clicks?patch_version=X&key=K` on the loopback port
 47913 (the only request the port answers; without a valid key it answers 404) and keeps it open.
+The process-owned library runtime binds this listener before `CLICKS` returns its
+key. It works in Full and Add-on modes even when every optional helper is off;
+stopping or restarting the optional foreground service does not close it. Opening
+the channel starts no service or notification. Request headers are limited to
+8 KiB, 64 fields and a two-second read timeout before authentication.
 After an HTTP 200 header, the companion's first line is `ORBIT <proof>`; the plugin ignores every
 line before it and closes a channel whose proof is wrong or missing, so another app listening on
 the port can't pose as the companion. Then one line per event:

@@ -152,12 +152,24 @@ function wrapWait()
     return true
 end
 
+function Channel.unavailable(reason,why)
+    if Channel.blocked~=reason then
+        Channel.blocked=reason
+        log("clicks: no channel ("..tostring(why).."): "..reason)
+    end
+    return false
+end
 function Channel.connect(why)
-    if Channel.up or not (Companion.has("clicker") or Companion.has("settings2")) then return Channel.up end
+    if Channel.up then return true end
+    -- Library publications are mandatory transport, independent of optional
+    -- clicker/settings capabilities or whether their cold metadata has arrived.
+    -- Package trust and the caller-checked key/proof still authenticate the peer.
+    if Companion.state()~="ok" then return Channel.unavailable("trusted companion unavailable",why) end
     local lp = looper()
-    if not lp or not wrapWait() then return false end
+    if not lp then return Channel.unavailable("Android event loop unavailable",why) end
+    if not wrapWait() then return Channel.unavailable("Android input hook unavailable",why) end
     local oks, socket = pcall(require, "socket")
-    if not oks or type(socket.tcp) ~= "function" then return false end
+    if not oks or type(socket.tcp) ~= "function" then return Channel.unavailable("local socket unavailable",why) end
     -- The key opens the channel; the proof, the channel's first line, shows it is the companion.
     local keys = Jni.call(Companion.AUTHORITY, Companion.CLICKS, {})
     if not keys or keys.ok ~= "1" or not keys.key or not keys.proof then
@@ -183,6 +195,7 @@ function Channel.connect(why)
     sock:settimeout(0)
     Channel.sock, Channel.fd, Channel.up, Channel.buf = sock, fd, true, ""
     Channel.proof, Channel.proven = keys.proof, false
+    Channel.blocked=nil
     log("clicks: channel open (" .. why .. ")")
     return true
 end

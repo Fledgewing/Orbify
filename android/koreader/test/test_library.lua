@@ -598,6 +598,37 @@ return function(test, eq, ok, here, Cache)
         e.Library.refreshCatalog("full",true);owner="second";callback({running=true})
         eq(released,1);eq(starts,0);eq(e.Library.catalog_active,nil)
     end)
+    test("channel: mandatory library transport connects with cold optional capabilities",function()
+        local state,keys,sockets,waits="ok",0,0,0
+        local input={waitForEvent=function() waits=waits+1;return false end}
+        local sock={settimeout=function() end,connect=function() return true end,getfd=function() return 42 end,
+            send=function() end,close=function() end,receive=function() return nil,"timeout","" end}
+        local logs={}
+        local e=setmetatable({Channel={},has_android=true,PATCH_VERSION="fixture",ffi={cdef=function() end},
+            android={app={looper={}},lib={ALooper_addFd=function() return 1 end,ALooper_removeFd=function() end}},
+            Companion={state=function() return state end,has=function() error("mandatory transport queried optional caps") end,
+                AUTHORITY="fixture",CLICKS="fixture"},
+            Jni={call=function() keys=keys+1;return {ok="1",key="fixture",proof="fixture"} end},
+            log=function(line) logs[#logs+1]=line end,
+            require=function(name)
+                if name=="ffi/input_android" then return input end
+                if name=="socket" then return {tcp=function() sockets=sockets+1;return sock end} end
+                error(name)
+            end}, {__index=_G})
+        setfenv(assert(loadfile(root.."ko/clicks_channel.lua")),e)()
+        eq(e.Channel.connect("cold-library"),true);eq(keys,1);eq(sockets,1)
+        eq(e.Channel.proven,false);eq(e.Channel.proof,"fixture")
+        eq(e.Channel.connect("already-open"),true);eq(keys,1)
+        e.Channel.close("test")
+        for _,untrusted in ipairs({"missing","frozen","untrusted"}) do
+            state=untrusted;eq(e.Channel.connect("unavailable"),false)
+        end
+        eq(keys,1);eq(sockets,1,"untrusted packages cannot receive channel credentials")
+        state="ok";e.android.app=nil
+        eq(e.Channel.connect("no-looper"),false);local count=#logs
+        eq(e.Channel.connect("no-looper"),false);eq(#logs,count,"failure diagnostics do not poll or repeat")
+        eq(keys,1)
+    end)
     test("channel: buffered bursts yield after four records without requiring another socket wake",function()
         local queued,counts,reads={}, {},0
         local e=setmetatable({Channel={buf="",proven=true},has_android=false,
