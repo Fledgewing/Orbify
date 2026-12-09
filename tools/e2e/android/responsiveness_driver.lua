@@ -42,15 +42,28 @@ local function ready(op)
     if op=='collections' then return StorageUI.active and StorageUI.active.data and not StorageUI.active.data.pending end
     return homeReady()
 end
+local function breadcrumb(now,s)
+    local e=ReleaseE2e or {};local h=HomeHost and HomeHost.active
+    return {phase=e.phase,action=e.last_action,browse=e.browses,
+        action_ms=e.action_ms,action_age_ms=e.action_at and (now-e.action_at)*1000,
+        last_draw_ms=s.last_draw_ms,max_draw_ms=s.max_draw_ms,
+        surface=ReaderPanel and ReaderPanel.sheet and "details" or StorageUI and StorageUI.active and "collections"
+            or h and (h.series_key and "series" or h.list_layout and "list" or "home") or "other"}
+end
 function P.begin(op)
     assert(not P.active,'measurement already active')
-    local s={operation=op,started=now_s(),max_stall_ms=0,reads=0,sqlite_reads=0,store_reads=0,lookups=0,probes=0,paints=0,store_file_reads=0,patches=0}
+    local s={operation=op,started=now_s(),max_stall_ms=0,reads=0,sqlite_reads=0,store_reads=0,lookups=0,probes=0,paints=0,store_file_reads=0,patches=0,max_draw_ms=0}
     P.active=s;P.result=nil
     local expected=s.started+.01
     local function pulse()
         if P.active~=s then return end
         local now=now_s()
-        s.max_stall_ms=math.max(s.max_stall_ms,(now-expected)*1000)
+        local lag=(now-expected)*1000
+        if lag>s.max_stall_ms then
+            s.max_stall_ms=lag;s.max_stall_elapsed_ms=(now-s.started)*1000
+            s.max_stall_wall_ms=time and time.realtime and time.to_s(time.realtime())*1000 or os.time()*1000
+            s.max_stall_context=breadcrumb(now,s)
+        end
         if s.finished or (op=='idle' and now-s.started>=5) or (op~='idle' and op~='refresh' and s.paints>0 and ready(op)) then
             s.elapsed_ms=(now-s.started)*1000;s.started=nil
             if s.target then s.target.paintTo=s.original_paint;s.target=nil;s.original_paint=nil end
@@ -75,12 +88,21 @@ function P.begin(op)
         local row=assert(h.list_result and h.list_result.items and h.list_result.items[1],'open a populated list before Details')
         ReaderPanel.details(assert(row.key))
     elseif op~='idle' and op~='refresh' then error('unknown responsiveness operation') end
-    if op~='idle' and op~='refresh' then
+    if op~='idle' then
         local target=op=='details' and ReaderPanel.sheet or op=='collections' and StorageUI.active or HomeHost.active
         s.target=assert(target);s.original_paint=assert(target.paintTo)
+        local draw=s.original_paint
         target.paintTo=function(self,...)
-            local result=s.original_paint(self,...)
-            if P.active==s then s.paints=s.paints+1 end
+            local began=now_s()
+            local result=draw(self,...)
+            local ended=now_s()
+            if P.active==s then
+                s.paints=s.paints+1;s.last_draw_ms=(ended-began)*1000
+                if s.last_draw_ms>s.max_draw_ms then
+                    s.max_draw_ms=s.last_draw_ms;s.max_draw_elapsed_ms=(ended-s.started)*1000
+                    s.max_draw_context=breadcrumb(ended,s)
+                end
+            end
             return result
         end
     end

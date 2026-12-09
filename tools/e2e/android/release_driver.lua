@@ -12,15 +12,18 @@ local function event(kind,value)
     local f=assert(io.open('/sdcard/koreader/release-events.jsonl','a'))
     f:write(encode({kind=kind,value=value,at=os.time()}),'\n');f:close()
 end
--- Observe completed cache reads after their production transaction has ended.
--- Legacy catalog reads may run in forked children, so record them in JSONL too.
-local read_name=Store.library and 'library' or 'read'
-local read=Store[read_name]
-Store[read_name]=function(...)
+-- Observe the production UI boundary in memory. The owned client no longer
+-- reads Store at all. The legacy source still exposes its cached Store read.
+-- Journal only once after a browse; observing a row never performs file IO.
+E.cache_reads,E.cache_rows=0,0
+local reader=LibraryAdapter and LibraryAdapter.read and LibraryAdapter or Store
+local read_name=reader==LibraryAdapter and 'read' or Store.library and 'library' or 'read'
+local read=reader[read_name]
+reader[read_name]=function(...)
     local result,bytes=read(...)
     local body=type(result)=='table' and (result.body or result)
-    if body and type(body.items)=='table' and #body.items>0 then
-        event('cache.read',{rows=#body.items})
+    if type(body)=='table' and type(body.items)=='table' and #body.items>0 then
+        E.cache_reads=E.cache_reads+1;E.cache_rows=E.cache_rows+#body.items
     end
     return result,bytes
 end
@@ -51,7 +54,8 @@ function E.status()
     for _,k in ipairs({'run','running','op','pct','done','total','left','why','phase','phase_done','beat','failures','retry_at','pause_label','notice_label'}) do v[k]=s[k] end
     if Mirror then v.retry_at=Mirror.retry_at;v.pause_label=Mirror.retry_text end
     v.active=(Library and Library.catalog_active or Mirror and Mirror.busy)==true
-    v.starts=E.starts;v.finishes=E.finishes;v.browses=E.browses
+    E.phase=s.phase
+    v.starts=E.starts;v.finishes=E.finishes;v.browses=E.browses;v.cache_reads=E.cache_reads
     event('status',v)
     return encode(v)
 end
@@ -66,15 +70,28 @@ function E.home()
     event('home',true)
 end
 function E.browse(n)
+    local before,rows=E.cache_reads,E.cache_rows
+    E.action_at=now_s();E.last_action="browse"
     if HomeHost then
         local h=assert(HomeHost.active)
-        if n%3==0 then if h.list_layout then h:onClose() else h:turn(1) end elseif not h.list_layout then h:showList('All books','all',{sort='title'}) else h:listPage(n%2==0 and -1 or 1) end
+        if n%3==0 then
+            E.last_action=h.list_layout and "leave-list" or "turn-home"
+            if h.list_layout then h:onClose() else h:turn(1) end
+        elseif not h.list_layout then
+            E.last_action="open-all";h:showList('All books','all',{sort='title'})
+        else
+            E.last_action="page-list";h:listPage(n%2==0 and -1 or 1)
+        end
     else
         local cat=assert(Mirror.catalog())
-        if n%3==0 then cat:loadDashboardRoot()
-        else cat:loadBooks({sort='title',order='asc',page=1+n%4,size=25},'All books',false) end
+        if n%3==0 then E.last_action="legacy-home";cat:loadDashboardRoot()
+        else E.last_action="legacy-list";cat:loadBooks({sort='title',order='asc',page=1+n%4,size=25},'All books',false) end
     end
-    E.browses=E.browses+1;event('browse',E.browses)
+    E.action_ms=(now_s()-E.action_at)*1000
+    E.browses=E.browses+1
+    if E.cache_reads>before then
+        event('cache.read',{browse=E.browses,reads=E.cache_reads-before,rows=E.cache_rows-rows})
+    else event('browse',E.browses) end
 end
 function E.loop(enabled)
     E.cacheOnly(enabled)
