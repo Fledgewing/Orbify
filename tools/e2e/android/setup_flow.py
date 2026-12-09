@@ -96,6 +96,10 @@ class Walk:
             if not self.scroll(tree=tree):break
         raise AssertionError(f'No visible {label!r}')
     def tap(self,label,scroll=True):self.tap_node(self.find(label,scroll))
+    def present(self,label):
+        # The inline surface may be painted below the fold of a long checklist.
+        try:self.find(label);return True
+        except AssertionError:return False
     def top(self):
         tree=self.ui()
         for _ in range(5):
@@ -116,7 +120,7 @@ class Walk:
             buttons=[n for n in row.iter('node') if n.get('clickable')=='true' and n.get('text') and n is not target and n.get('enabled')=='true']
             seen.append([n.get('text') for n in buttons])
             if len(buttons)==1:
-                self.tap_node(buttons[0]);return True
+                self.last_action=buttons[0].get('text');self.tap_node(buttons[0]);return True
         # Checklist labels only (no field values): which row shape was painted instead.
         if required:raise AssertionError(f'{label!r} row has no single action; rows {len(targets)}, actions {seen}')
         return False
@@ -187,7 +191,7 @@ def review(d,apk,out,*,record_native=True):
         w.row_action('BookSync plugin')
         w.wait(lambda:'installed v' in d.shell('run-as',PACKAGE,'cat','shared_prefs/orbit.xml'),'Matching plugin worker')
         w.capture('Checklist · both plugins installed without reader launch')
-        w.row_action('Server account');w.wait(lambda:'Server address' in w.texts(),'Inline account form')
+        w.row_action('Server account');w.wait(lambda:w.present('Server address'),f'Inline account form after {w.last_action!r}',60)
         assert 'Stop' in w.texts() and 'Start' not in w.texts(),'Inline account must keep setup navigation ownership'
         w.capture('Checklist · one optional account form')
         for hint,value in [('Server address','https://fixture.example.test'),('Username','reader'),('Password','fixture')]:
