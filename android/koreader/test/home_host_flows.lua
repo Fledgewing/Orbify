@@ -91,6 +91,25 @@ return function(test,eq,ok,E,W,Widget)
         E.Device.screen.getHeight=saved.height;E.Device.screen.getWidth=saved.width
         ok(success,err)
     end
+    test("list boundary navigation keeps the painted scene and makes no reads",function()
+        withHost(function(_,reads)
+            E.HomeHost.show();local host=E.HomeHost.active
+            host:showList("Library","all",{sort="title"})
+            local frame,n=host[1],#reads
+            host:listPage(-1);eq(host[1],frame);eq(#reads,n)
+            host:listPage(1);eq(host[1],frame);eq(#reads,n)
+        end)
+    end)
+    test("navigation consumes a queued publication and retires its stale callback",function()
+        withHost(function(_,reads)
+            E.HomeHost.show();local host=E.HomeHost.active
+            host:invalidate();local pending=host.redraw;ok(pending)
+            host:showList("Library","all",{sort="title"})
+            local frame,n=host[1],#reads
+            eq(host.redraw,nil);eq(host.invalid,nil)
+            pending();eq(host[1],frame);eq(#reads,n)
+        end)
+    end)
     test("Search waits for publication without a half-second paint timer",function()
         withHost(function(_,reads)
             E.HomeHost.show();local host=E.HomeHost.active
@@ -151,6 +170,40 @@ return function(test,eq,ok,E,W,Widget)
             E.Badge.headerText=original
         end)
     end)
+    for _,surface in ipairs({"library","groups","series"}) do
+        test(surface.." progress updates retain the tree and read no library data",function()
+            withHost(function(_,reads)
+                local original,reading,setDirty=E.Badge.headerText,E.reading,E.UIManager.setDirty
+                local text="Full refresh · Saving lists · 15%"
+                E.Badge.headerText=function() return text end
+                local success,err=pcall(function()
+                    E.HomeHost.show();local host=E.HomeHost.active
+                    if surface=="series" then host:showSeries("fixture-series")
+                    else host:showList("Library","all",surface=="groups" and {group="series"} or nil) end
+                    W.shown={host}
+                    local first,header,count=host[1],host.catalog_header,#reads
+                    ok(header and header.label);eq(header.label.text,text)
+                    local dirty={}
+                    E.UIManager.setDirty=function(_,widget,mode,rect)
+                        eq(widget,host);eq(mode,"ui");dirty[#dirty+1]=rect
+                    end
+                    text="Full refresh · Saving lists · 16%";host:refreshHeader()
+                    eq(host[1],first);eq(host.catalog_header,header);eq(#reads,count)
+                    eq(header.label.text,text);eq(#dirty,1);ok(dirty[1].h<=28)
+                    host:refreshHeader();eq(#dirty,1,"unchanged progress has no dirty work")
+                    W.shown={};text="Full refresh · Saving lists · 17%";host:refreshHeader()
+                    eq(#dirty,1);ok(header.label.text~=text,"covered lists stay untouched")
+                    W.shown={host};E.reading=function() return true end;host:refreshHeader()
+                    eq(#dirty,1,"reading keeps the notification gate engaged")
+                    E.reading=reading;host:refreshHeader();eq(header.label.text,text);eq(#dirty,2)
+                    text=nil;host:refreshHeader();eq(header.label.text,header.fallback)
+                    eq(#reads,count);eq(host[1],first);eq(host.redraw,nil)
+                end)
+                E.Badge.headerText,E.reading,E.UIManager.setDirty=original,reading,setDirty
+                ok(success,err)
+            end)
+        end)
+    end
     test("owned card status: Undo and dismiss release one intent and stale replies never show",function() withHost(function()
         local status,leave=E.Library.cardStatus,E.Library.cardStatusLeave
         local pending,released,undo

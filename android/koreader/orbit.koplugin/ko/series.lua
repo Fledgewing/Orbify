@@ -13,10 +13,11 @@ function SeriesUI.paint(host)
     else result=paint:series(host.series_key,host.series_offset,count+4) end
     host.series_result,host.series_limit=result,count
     local c=K.canvas(w,h);local edge=p(24)
-    K.header(c,{w=w,title="Series",backText="‹ Back",back=function() host:onClose() end,search=function() host:search() end})
     local state,label=SeriesPlan.state(result);host.catalog_state=state
+    CatalogUI.header(host,K,c,{w=w,title="Series",titleY=18,subtitleY=42,
+        subtitle=(state=="ready" or state=="offline-with-data") and label or "",backText="‹ Back",
+        back=function() host:onClose() end,search=function() host:search() end})
     if state=="ready" or state=="offline-with-data" then
-        if label then K.label(c,label,p(110),p(42),w-p(240),"caption",{muted=true}) end
         K.label(c,result.title or "Series",edge,p(78),w-2*edge,28,{serif=true,bold=true})
         K.label(c,result.subtitle or "",edge,p(120),w-2*edge,"small",{muted=true})
         local dots=result.dots or {};local n=math.min(#dots,24)
@@ -68,7 +69,7 @@ function SeriesUI.groups(host)
     local result=paint:groups(settings.source,settings.query,settings.offset,24,settings.exclude_current,covers,count)
     host.list_result,host.list_limit=result,#(result.items or {})
     local c=K.canvas(w,h);local edge=p(24);local f=host.filter:header(result.total)
-    K.header(c,{w=w,title=host.list_title,subtitle=f.subtitle,back=function() host:onClose() end,search=function() host:search() end,filter=f.callback,filterActive=f.active})
+    CatalogUI.header(host,K,c,{w=w,title=host.list_title,subtitle=f.subtitle,back=function() host:onClose() end,search=function() host:search() end,filter=f.callback,filterActive=f.active})
     local x=edge
     for _,chip in ipairs(f.chips) do
         local width=K.text{text=chip.label,w=w-2*edge,size="small",bold=true}:getSize().w+p(52)

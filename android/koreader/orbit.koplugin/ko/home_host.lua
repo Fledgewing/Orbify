@@ -138,6 +138,10 @@ function HomeHost.create()
         self:rebuild()
     end
     function Host:rebuild(onlyChanged)
+        -- Navigation consumes the latest memory snapshot itself. Retire an
+        -- earlier publication redraw instead of rebuilding the new scene twice.
+        if self.redraw then UIManager:unschedule(self.redraw);self.redraw=nil end
+        self.invalid=nil
         if self.widgetRefresh then UIManager:unschedule(self.widgetRefresh); self.widgetRefresh=nil end
         self.catalog_header=nil
         if self.series_key then return SeriesUI.paint(self) end
@@ -329,7 +333,12 @@ function HomeHost.create()
     function Host:refreshHeader()
         if HomeHost.active~=self or topWidget()~=self or reading() then return end
         if self.list_layout or self.series_key then
-            if self.catalog_header then self.catalog_header() end
+            local header=self.catalog_header
+            if not header then return end
+            local text=Badge.headerText() or header.fallback
+            if text==header.text then return end
+            header.text=text;header.label:setText(text)
+            UIManager:setDirty(self,"ui",Geom:new(header.rect))
             return
         end
         if not self.refresh_label then return end
@@ -343,7 +352,9 @@ function HomeHost.create()
     function Host:invalidate()
         self.invalid=true
         if self.redraw then return end
-        self.redraw=function()
+        local redraw
+        redraw=function()
+            if self.redraw~=redraw then return end
             self.redraw=nil
             -- Never show/focus Home on an event; only update an already visible Home.
             if HomeHost.active == self and topWidget() == self and not reading() then
@@ -351,6 +362,7 @@ function HomeHost.create()
                 for _,r in ipairs(self.changed_rects) do UIManager:setDirty(self,"ui",Geom:new(r)) end
             end
         end
+        self.redraw=redraw
         UIManager:nextTick(self.redraw)
     end
     function Host:paintTo(bb,x,y)
@@ -505,7 +517,9 @@ function HomeHost.create()
         local settings=self.list_layout.pages[1].placements[1].settings
         local result=self.list_result or {}
         if delta>0 and not result.next then return true end
-        settings.offset=delta>0 and result.next or math.max(0,settings.offset-(self.list_limit or 8))
+        local offset=delta>0 and result.next or math.max(0,settings.offset-(self.list_limit or 8))
+        if offset==settings.offset then return true end
+        settings.offset=offset
         self:rebuild(); UIManager:setDirty(self,"ui"); return true
     end
     function Host:search()
