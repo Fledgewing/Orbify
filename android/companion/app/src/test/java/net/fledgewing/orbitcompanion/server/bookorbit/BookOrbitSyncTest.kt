@@ -51,6 +51,31 @@ class BookOrbitSyncTest {
         k.sync.phase(job,"state",job.checkpoint,null)
         assertEquals("complete",(LegacyLifecycleImport.literal(k.sidecar)!!["summary"] as Map<*,*>)["status"])
     }
+    /** Mirrors the pinned server's PluginDeviceDto (koreader-plugin.dto.ts): a request without
+     * these fields is refused with 400 before any sync work happens. */
+    private fun assertPluginDevice(body: Map<String,Any?>) {
+        assertTrue(body.toString(),(body["deviceId"] as? String)?.matches(Regex("[A-Za-z0-9_-]{1,100}"))==true)
+        assertTrue(body.toString(),(body["deviceModel"] as? String)?.let { it.length<=100 }==true)
+        assertTrue(body.toString(),(body["pluginVersion"] as? String)?.let { it.isNotEmpty() && it.length<=20 }==true)
+        assertTrue(body.toString(),(body["deviceTime"] as? String)?.matches(Regex("\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}"))==true)
+    }
+    @Test fun everyPluginRouteCarriesTheServersRequiredDeviceFields() = fixture { k ->
+        JdbcSql(File(k.root,"statistics.sqlite3")).use { db ->
+            db.exec("CREATE TABLE book (id INTEGER PRIMARY KEY,md5 TEXT)")
+            db.exec("CREATE TABLE page_stat_data (id_book INTEGER,page INTEGER,start_time INTEGER,duration INTEGER,total_pages INTEGER)")
+            db.exec("INSERT INTO book VALUES (1,?)",k.document); db.exec("INSERT INTO page_stat_data VALUES (1,1,1000,10,400)")
+        }
+        val job=k.job(mapOf("stats_ids" to listOf(1)))
+        val cp=k.sync.phase(job,"match",job.checkpoint,null).checkpoint
+        k.sync.phase(job,"stats",cp,null)
+        assertEquals(listOf("/koreader/plugin/match-check","/koreader/plugin/page-stats"),k.calls.map { it.first })
+        k.calls.forEach { assertPluginDevice(it.second) }
+        // A test build's version is longer than the server's 20-character limit.
+        val bodies=mutableListOf<Map<String,Any?>>()
+        BookOrbitSync(k.root,{ _,body -> bodies+=body; mapOf("matches" to listOf(mapOf("hash" to k.document))) },k.sql,::JdbcSql,{true},
+            version="0.12.1-preview.48349941936").phase(job,"match",job.checkpoint,null)
+        assertPluginDevice(bodies.single()); assertEquals("0.12.1",bodies.single()["pluginVersion"])
+    }
     @Test fun phaseRequestsAreAdapterOwnedAndStatsCursorDoesNotLoseEqualTimestampRows() = fixture { k ->
         JdbcSql(File(k.root,"statistics.sqlite3")).use { db ->
             db.exec("CREATE TABLE book (id INTEGER PRIMARY KEY,md5 TEXT)")

@@ -419,7 +419,7 @@ internal class CatalogWorkflow(private val worker: CacheWorker, private val cred
         val book=id(args) ?: throw ServerFailure("missing")
         val d=(store.detail(book)?.first as? Map<*,*>) ?: if(cachedOnly) throw ServerFailure("changed") else detail(book)
         val files=(d["files"] as? List<*>).orEmpty().mapNotNull { it as? Map<*,*> }.filter {
-            CopiesLogic.pick(listOf(it),it["id"])!=null && (it["fileHash"] as? String)?.matches(Regex("[a-fA-F0-9]{32}"))==true
+            CopiesLogic.pick(listOf(it),it["id"])!=null && deliverable(it)
         }
         require(files.size<=8)
         val root=args["root"] as? String
@@ -433,17 +433,26 @@ internal class CatalogWorkflow(private val worker: CacheWorker, private val cred
         }
         return mapOf("items" to rows,"root" to LuaValue.str(downloadDirectory(root).path),"row_count" to rows.size)
     }
+    /** A file BookSync can deliver and verify: the server names its partial MD5, or it is an
+     * audioless EPUB artifact, whose hash the server leaves null (koreader-catalog.service.ts
+     * detail files) because it exists only once delivered; that hash comes from the bytes. */
+    private fun deliverable(f:Map<*,*>):Boolean = when(val hash=f["fileHash"]) {
+        is String -> Regex("[a-fA-F0-9]{32}").matches(hash)
+        null -> f["downloadVariant"]=="audioless_epub"
+        else -> false
+    }
     private fun download(book:Long,target:String?,selected:Map<*,*>?=null,deferred:Boolean=false,catalog:Boolean=false,root:String?=null):String {
         val local=BookOrbitLibrary.localPaths(store,owner)?.get(book)
         if(target==null && local!=null) return local
         val d=if(selected==null) detail(book) else null
         val f=selected ?: CopiesLogic.pick((d?.get("files") as? List<*>).orEmpty(),null) ?: throw ServerFailure("missing")
-        val expected=f["fileHash"] as? String ?: throw ServerFailure("invalid")
-        require(Regex("[a-fA-F0-9]{32}").matches(expected))
+        if(!deliverable(f)) throw ServerFailure("invalid")
+        val expected=f["fileHash"] as? String
         val destination=if(target!=null) bookFile(target) else destination(book,f,d.orEmpty(),root)
         if((target==null || catalog) && destination.isFile) {
-            if(!partial(destination).equals(expected,true)) throw ServerFailure("exists")
-            recordDownload(book,f,destination,expected,deferred,d?.get("title"))
+            val present=partial(destination)
+            if(!present.equals(expected,true)) throw ServerFailure("exists")
+            recordDownload(book,f,destination,present,deferred,d?.get("title"))
             return LuaValue.str(destination.path)
         }
         require(staging==null || staging.matches(Regex("[a-f0-9-]{36}")))
@@ -455,12 +464,13 @@ internal class CatalogWorkflow(private val worker: CacheWorker, private val cred
             val ok=transport.download(creds.server,"/koreader/plugin/catalog/files/${f["id"]}/download?"+MirrorLogic.encQuery(params),
                 mapOf("x-auth-user" to creds.user,"x-auth-key" to creds.key,"Accept" to "application/octet-stream"),part)
             if(!ok || !part.isFile) throw ServerFailure("retryable")
-            if(!partial(part).equals(expected,true)) {
+            val delivered=partial(part)
+            if(expected!=null && !delivered.equals(expected,true)) {
                 part.delete();File(part.path+".http-resume").delete();throw ServerFailure("invalid")
             }
             check(); if(reading() && target!=null) throw ServerFailure("reading")
             check(part.renameTo(destination))
-            if(target==null || catalog) recordDownload(book,f,destination,expected,deferred,d?.get("title"))
+            if(target==null || catalog) recordDownload(book,f,destination,delivered,deferred,d?.get("title"))
             return LuaValue.str(destination.path)
         } finally { if(!retainPartial() || !part.isFile) { part.delete();File(part.path+".http-resume").delete() } }
     }

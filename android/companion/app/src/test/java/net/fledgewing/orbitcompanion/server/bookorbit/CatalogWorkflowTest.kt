@@ -19,6 +19,8 @@ class CatalogWorkflowTest {
         val worker=CacheWorker(root,{_,_,_,_->error("unexpected legacy HTTP")},log={},openSql={JdbcSql(it)},bookRoots=listOf(external))
         var reading=false;var current=true;var code=200;var downloadOk=true;var readStatus="unread";var clock=100L
         var fileReference=70L
+        /** The server's detail leaves fileHash null for an audioless EPUB delivery; JSON nulls never reach the map. */
+        var serverHash=true
         val localIntents=mutableListOf<List<Any?>>()
         val calls=mutableListOf<String>()
         val writes=mutableListOf<Map<String,Any?>?>()
@@ -34,7 +36,8 @@ class CatalogWorkflowTest {
             }
         }
         fun detail()=mapOf("id" to 7L,"title" to "A synthetic book","authors" to listOf("Example writer"),"readStatus" to readStatus,
-            "files" to listOf(mapOf("id" to fileReference,"format" to "EPUB","role" to "primary","fileHash" to hash,"devicePath" to "Fiction/Next.epub","downloadVariant" to "audioless_epub","selection" to "revision")))
+            "files" to listOf(mapOf("id" to fileReference,"format" to "EPUB","role" to "primary","devicePath" to "Fiction/Next.epub","downloadVariant" to "audioless_epub","selection" to "revision")+
+                (if(serverHash) mapOf("fileHash" to hash) else emptyMap())))
         init {
             worker.store.own(owner)
             File(root.parentFile,"bookorbit_sync_state.lua").writeBytes(LuaValue.encode(mapOf("account_identity" to "https://books.example|reader",
@@ -174,6 +177,19 @@ class CatalogWorkflowTest {
             w.worker.store.putDetail(7,w.detail()+mapOf("files" to listOf(epub+mapOf("devicePath" to path))),100)
             assertThrows(IllegalArgumentException::class.java) { w.run("download.prepare",mapOf("key" to key)) }
         }
+    }
+    @Test fun anAudiolessDeliveryWithoutAServerHashIsOfferedAndRecordedByItsDeliveredHash()=World().use { w ->
+        w.serverHash=false;w.worker.store.putDetail(7,w.detail(),100)
+        val key=BookOrbitLibrary.key(w.owner,"book",7)
+        val option=(w.run("download.prepare",mapOf("key" to key))["items"] as List<*>).single() as Map<*,*>
+        val path=w.run("finish.download",mapOf("reference" to 7L,"destination" to option["destination"],"file_reference" to option["file_reference"],"variant" to option["variant"]))["local_path"] as String
+        assertArrayEquals(w.replacement,File(path).readBytes())
+        val ask=CatalogWorkflow.load(File(w.root,"copies/ask.lua"))
+        assertEquals(w.hash,((ask["books"] as List<*>).single() as Map<*,*>)["md5"])
+        // Only the audioless artifact may lack a hash: an original file must name one.
+        val original=(w.detail()["files"] as List<*>).single() as Map<*,*>
+        w.worker.store.putDetail(7,w.detail()+mapOf("files" to listOf(original+mapOf("downloadVariant" to "original"))),100)
+        assertTrue((w.run("download.prepare",mapOf("key" to key))["items"] as List<*>).isEmpty())
     }
     @Test fun selectingAMissingRevisionCannotDownloadADifferentPrimaryFile()=World().use { w ->
         try { w.run("finish.download",mapOf("reference" to 7L,"file_reference" to 999L));fail("missing revision") }

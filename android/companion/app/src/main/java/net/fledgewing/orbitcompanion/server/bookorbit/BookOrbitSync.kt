@@ -12,7 +12,11 @@ internal class BookOrbitSync(private val settings: File,
     private val request: (String,Map<String,Any?>)->Map<*, *>,
     private val journal: Sql,
     private val openSql: (File)->Sql = { AndroidSql(it,readOnly=true) },
-    private val allowed: (File)->Boolean = { Places.inside(it,Places.books())!=null }) {
+    private val allowed: (File)->Boolean = { Places.inside(it,Places.books())!=null },
+    version: String = net.fledgewing.orbitcompanion.BuildConfig.VERSION_NAME) {
+    /** The server's plugin device DTO requires `pluginVersion` (at most 20 characters) on every
+     * plugin route; BookSync reports its own version core, which always fits. */
+    private val clientVersion=Regex("\\d+\\.\\d+\\.\\d+").find(version)?.value ?: "0.0.0"
     private fun map(value: Any?) = (value as? Map<*, *>)?.entries?.associate { it.key.toString() to it.value }.orEmpty()
     private fun list(value: Any?) = value as? List<*> ?: emptyList<Any>()
     private fun text(value: Any?) = value as? String
@@ -105,7 +109,7 @@ internal class BookOrbitSync(private val settings: File,
         if (digest in list(body["positionIncompatible"])) throw ServerFailure("incompatible")
         return map(list(body["results"]).firstOrNull())
     }
-    private fun device(body: Map<String,Any?>) = body+mapOf("deviceId" to deviceId(),"deviceModel" to "BookSync",
+    private fun device(body: Map<String,Any?>) = body+mapOf("deviceId" to deviceId(),"deviceModel" to "BookSync","pluginVersion" to clientVersion,
         "deviceTime" to LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")))
     fun deviceId(): String {
         val path=File(settings,"booksync-sync-device")
