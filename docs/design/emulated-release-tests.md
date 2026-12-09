@@ -665,6 +665,12 @@ three sign-in/upgrade/search regressions and the native sign-in touch case came
 from the sign-in fix PR (7ac90332, #323) and stay in `SCENARIOS` beside the parity
 cases; `legacy-upgrade` runs last because it replaces the install.
 
+Stage 3 runs as two emulator jobs (`release.py --group`): `core` keeps the
+ten-thousand-book catalog with the contention, responsiveness, sign-in, search
+and upgrade gates; `parity` runs the cases above on the ordinary Stage-0 catalog
+and signs in through the reader's form first. Each case still runs exactly once,
+and the split keeps both jobs inside the existing 60-minute timeout.
+
 
 ### 0.12 firmware simulator inventory
 
