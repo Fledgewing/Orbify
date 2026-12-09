@@ -879,6 +879,7 @@ def telemetry(args, session, scenario, report):
     records_path = session.out / 'run.jsonl'
     records = [json.loads(x) for x in records_path.read_text().splitlines()] if records_path.exists() else []
     heaps = []
+    psram_low = psram_block = None
     for row in records:
         if row.get('step') != 'heap' or not row.get('ok'):
             continue
@@ -895,8 +896,20 @@ def telemetry(args, session, scenario, report):
                 heaps.append({'internalMin': low, 'internalLargest': block})
                 if any(h.get('corrupt', 0) for h in internal):
                     parser.errors.add('heap-corrupt')
+            external = [h for h in snap.get('heaps', []) if 'SPIRAM' in h.get('caps', [])]
+            if external:
+                # PSRAM is a separate budget: firmware floors (catalog 1 MiB) sit on it,
+                # and the device's radio/DERP buffers take more of it than the emulator's.
+                low = sum(h['infoMinFree'] for h in external)
+                block = max(h['largest'] for h in external)
+                psram_low = low if psram_low is None else min(psram_low, low)
+                psram_block = block if psram_block is None else min(psram_block, block)
+                if internal:
+                    heaps[-1].update(psramMin=low, psramLargest=block)
     if not heaps:
         parser.errors.add('heap-snapshot-missing')
+    if args.device == 'x4pro' and (psram_low is None or psram_low < args.min_psram):
+        parser.errors.add('psram-floor')
     if args.control == 'test' and scenario in ('boot', 'full-refresh'):
         parser.verdict()
     else:
@@ -922,7 +935,7 @@ def telemetry(args, session, scenario, report):
                         parser.errors.add('progress-stalled')
                     last, percent = stamp, value
     result = {'ok': not parser.errors, 'scenario': scenario, 'internalMin': parser.low,
-              'internalLargest': parser.block, 'heaps': heaps, 'allowlisted': allowed,
+              'internalLargest': parser.block, 'psramMin': psram_low, 'psramLargest': psram_block, 'heaps': heaps, 'allowlisted': allowed,
               'reasons': sorted(parser.errors), 'derivedConnectionMarkers': recovery_evidence,
               'failureDomains': {'firmwarePanic': bool(re.search(r'\[ERR\] (?:firmware )?panic', session.log())),
                                  'emulatorRebootHang': '[ERR] emulator reboot hang' in session.log()}}
@@ -1479,6 +1492,8 @@ def main():
     p.add_argument('--timeout', type=int, default=3600)
     p.add_argument('--min-internal', type=int, default=32768)
     p.add_argument('--min-block', type=int, default=16384)
+    p.add_argument('--min-psram', type=int, default=1536 * 1024,
+                   help='x4pro: lowest PSRAM minimum-free; firmware catalog floor (1 MiB) plus device-only headroom')
     p.add_argument('--jobs', type=int, default=8)
     p.add_argument('--books', type=int, default=0, help='seed-e2e: total synthetic books (0 keeps kit default)')
     p.add_argument('--test-only-captures', action='store_true', help='export explicit shots ONLY with fresh/test-only credentials')
@@ -1506,24 +1521,30 @@ def main():
             raise LoopFailure('tools/device-loop parser required; use --parser until that worker lands')
         scenario = args.items[0] if args.command == 'run' else 'boot'
         binaries = args.items[1:] if args.command == 'run' else args.items
-        if scenario not in ('boot', 'full-refresh', 'upgrade', 'screens', 'settings-stress'):
+        if scenario not in ('boot', 'full-refresh', 'full-refresh-repeat', 'upgrade', 'screens', 'settings-stress'):
             raise LoopFailure('unknown scenario')
         if len(binaries) != (2 if scenario == 'upgrade' else 1):
             raise LoopFailure('upgrade takes old.bin new.bin; other scenarios take one bin')
-        if scenario == 'full-refresh' and args.success == p.get_default('success'):
+        if scenario.startswith('full-refresh') and args.success == p.get_default('success'):
             args.success = r'(?:Full refresh: Done|Full refresh.*done \(0 errors\)|\[TEST\] RESULT.*status=PASS)'
         results = []
+        if scenario == 'full-refresh-repeat':
+            # Devices refresh over the catalog an earlier refresh published; a fresh
+            # snapshot never exercises that path (build 1142 paused only on the second run).
+            binaries = binaries * 2
         for source in binaries:
             args.binary = Path(source).expanduser().resolve()
             if args.command == 'interactive':
                 return interactive(args)
-            results.append(exercise(args, args.binary, 'boot' if scenario == 'upgrade' else scenario))
+            results.append(exercise(args, args.binary, {'upgrade': 'boot', 'full-refresh-repeat': 'full-refresh'}.get(scenario, scenario)))
+            if scenario == 'full-refresh-repeat' and not results[-1]['ok']:
+                break
         ok = all(r['ok'] for r in results)
         if scenario == 'upgrade':
             group = args.reports / (time.strftime('%Y%m%d-%H%M%S') + '-upgrade.json')
             group.write_text(json.dumps({'ok': ok, 'old': results[0], 'new': results[1]}, indent=2) + '\n')
         print(f'{"PASS" if ok else "FAIL"} {scenario} ' + ' '.join(
-            f'internalMin={r["internalMin"]} internalLargest={r["internalLargest"]} elapsed={r["elapsedHostSeconds"]}s reasons={",".join(r["reasons"]) or "ok"}' for r in results))
+            f'internalMin={r["internalMin"]} internalLargest={r["internalLargest"]} psramMin={r.get("psramMin")} elapsed={r["elapsedHostSeconds"]}s reasons={",".join(r["reasons"]) or "ok"}' for r in results))
         return 0 if ok else 1
 
 

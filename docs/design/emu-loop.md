@@ -55,6 +55,15 @@ Source references, all at the reviewed emulator commit:
   `infoMinFree`, and take their maximum `largest`; minima of different heaps need
   not have occurred simultaneously. Firmware `maxAlloc` is slightly smaller due
   to allocator overhead. Retain both independent measurements.
+- X4 Pro runs also sum `SPIRAM` heaps into `psramMin`/`psramLargest` and fail
+  `psram-floor` below `--min-psram` (default 1.5 MiB). Firmware catalog work stops
+  at 1 MiB free PSRAM; the extra 512 KiB is device-only headroom. Build 1142
+  passed internal floors at 1.26 MB PSRAM in a first Full refresh, then paused for
+  memory on a real X4 Pro.
+- `run full-refresh-repeat firmware.bin` runs Full refresh twice on the same
+  state, so the second refreshes over the catalog the first published, as a
+  device does. The signed-in snapshot has no catalog, so `full-refresh` alone
+  never covers that path; build 1142 fails it ("Insufficient memory" at 2%).
 
 ## Persistent state and baseline
 

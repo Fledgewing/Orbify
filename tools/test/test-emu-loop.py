@@ -514,7 +514,7 @@ class RunnerTests(unittest.TestCase):
         if not parser.is_file():
             self.skipTest('device-loop worker parser has not landed; set EMU_LOOP_PARSER')
         self.args.parser = parser
-        self.args.min_internal, self.args.min_block = 32768, 16384
+        self.args.min_internal, self.args.min_block, self.args.min_psram = 32768, 16384, 1536 * 1024
         self.args.control, self.args.success = 'ui', r'Screen open: Home'
         report = self.root / 'report'
         report.mkdir()
@@ -559,6 +559,40 @@ class RunnerTests(unittest.TestCase):
         for path in report.iterdir():
             self.assertNotIn(secret, path.read_text())
             self.assertNotIn('private.example', path.read_text())
+
+    def test_psram_floor_fails_x4pro_runs_that_pass_internal_floors(self):
+        # Build 1142 passed the emulator with ~1.26 MB PSRAM minimum free, 208 KiB
+        # above the firmware's 1 MiB catalog floor, then paused for memory on a device.
+        parser = Path(os.environ.get('EMU_LOOP_PARSER', ROOT / 'tools/device-loop'))
+        if not parser.is_file():
+            self.skipTest('device-loop worker parser has not landed; set EMU_LOOP_PARSER')
+        self.args.parser = parser
+        self.args.min_internal, self.args.min_block, self.args.min_psram = 32768, 16384, 1536 * 1024
+        self.args.control, self.args.success = 'ui', r'Screen open: Home'
+        report = self.root / 'report'
+        report.mkdir()
+        out = self.root / 'run'
+        (out / 'heaps').mkdir(parents=True)
+        rows = []
+        for name, psram in (('early', 7000000), ('peak', 1261708)):
+            rows.append(json.dumps({'type': 'step', 'step': 'heap', 'name': name, 'ok': True}))
+            (out / 'heaps' / (name + '.json')).write_text(json.dumps({'heaps': [
+                {'caps': ['INTERNAL'], 'infoMinFree': 56084, 'largest': 31732},
+                {'caps': ['SPIRAM'], 'infoMinFree': psram, 'largest': 597808}]}))
+        (out / 'run.jsonl').write_text('\n'.join(rows) + '\n')
+        session = SimpleNamespace(out=out, log=lambda: '[100] [ACT] Screen open: Home')
+        result = loop.telemetry(self.args, session, 'boot', report)
+        self.assertEqual(result['reasons'], ['psram-floor'])
+        self.assertEqual((result['psramMin'], result['psramLargest']), (1261708, 597808))
+        self.assertEqual(result['heaps'][1]['psramMin'], 1261708)
+        self.args.min_psram = 1024 * 1024
+        self.assertTrue(loop.telemetry(self.args, session, 'boot', report)['ok'])
+        self.args.device, self.args.min_psram = 'x3', 1536 * 1024
+        (out / 'heaps/peak.json').write_text(json.dumps({'heaps': [
+            {'caps': ['INTERNAL'], 'infoMinFree': 56084, 'largest': 31732}]}))
+        (out / 'heaps/early.json').write_text(json.dumps({'heaps': [
+            {'caps': ['INTERNAL'], 'infoMinFree': 56084, 'largest': 31732}]}))
+        self.assertTrue(loop.telemetry(self.args, session, 'boot', report)['ok'])
 
 
 if __name__ == '__main__':
