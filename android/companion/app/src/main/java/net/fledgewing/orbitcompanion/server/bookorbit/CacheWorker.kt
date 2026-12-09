@@ -1026,17 +1026,19 @@ class CacheWorker(
             if(plan.limit!=null)storage(StorageAsk("before refresh",plan.limit,plan.coverDir,plan.coversOn))
             coverUsageRoot=allowed(plan.coverDir)
             coverUsage=if(plan.limit!=null)CoverUsage(storageItems(plan.coverDir,plan.coversOn)) else null
-            val fast = FastCatalogRefresh(st, plan, { path ->
+            fun receivePage(path: String): FastCatalogRefresh.PageReply {
                 checkpoint()
                 val reply = http.get(url(creds, path), headers(creds), null, MAX_BULK_BODY)
-                if(reply.code != 200 || reply.body == null) throw FastCatalogRefresh.FetchFailure(reply.body?.size?.toLong() ?: 0L)
-                checkpoint()
-                val body = try { decodeJson(String(reply.body, Charsets.UTF_8)) as? Map<*, *> } catch(_:Exception) { null }
-                    ?: throw FastCatalogRefresh.FetchFailure(reply.body.size.toLong())
-                body.entries.associate { it.key.toString() to it.value } + ("_bulkBytes" to reply.body.size.toLong())
-            }, { yieldTo(); checkpoint() }, { File(mirrorDir, "stop").isFile || st.meta("owner")!=plan.owner }, now, { pct ->
+                if (reply.code != 200 || reply.body == null) throw FastCatalogRefresh.FetchFailure(reply.body?.size?.toLong() ?: 0L)
+                return FastCatalogRefresh.PageReply(reply.body.size.toLong()) {
+                    val body = try { decodeJson(String(reply.body, Charsets.UTF_8)) as? Map<*, *> } catch(_:Exception) { null }
+                        ?: throw FastCatalogRefresh.FetchFailure(reply.body.size.toLong())
+                    body.entries.associate { it.key.toString() to it.value } + ("_bulkBytes" to reply.body.size.toLong())
+                }
+            }
+            val fast = FastCatalogRefresh(st, plan, { path -> receivePage(path).decode() }, { yieldTo(); checkpoint() }, { File(mirrorDir, "stop").isFile || st.meta("owner")!=plan.owner }, now, { pct ->
                 r.pct = pct.toLong(); r.done = pct.toLong(); writeStatus(r, true)
-            }, log, parallelism=4, threadFactory={ task -> threadFactory("orbit-catalog-fetch", task) }, dataRoom={growth -> plan.limit==null || room(r,growth,false,st.fileBytes())}, onWork={ phase ->
+            }, log, parallelism=8, threadFactory={ task -> threadFactory("orbit-catalog-fetch", task) }, prefetch=::receivePage, dataRoom={growth -> plan.limit==null || room(r,growth,false,st.fileBytes())}, onWork={ phase ->
                 val changed = r.phase["phase"] != phase["phase"]
                 r.phase = phase
                 if (changed || clockMs() - r.phaseWrittenMs >= STATUS_EVERY_MS) {

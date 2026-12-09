@@ -139,6 +139,41 @@ class FastCatalogTest {
         } finally { root.deleteRecursively() }
     }
 
+    @Test fun rawRepliesOverlapButDecodeOnlyOnTheOwnerWithinHeapReservation() {
+        val root = Files.createTempDirectory("bulk-raw-window").toFile()
+        val owner = Thread.currentThread()
+        val active = java.util.concurrent.atomic.AtomicInteger()
+        val peak = java.util.concurrent.atomic.AtomicInteger()
+        val maximum = CacheWorker.MAX_BULK_BODY * (2 * 8 + 10)
+        var reservation = 0L
+        try {
+            CacheStore(root, {}, ::JdbcSql).use { store ->
+                fun execute(op: String) = FastCatalogRefresh(store, plan(op), { error("raw transport required") },
+                    {}, {false}, {1000}, {}, {}, parallelism=8, prefetch={ request ->
+                        val count = active.incrementAndGet()
+                        peak.updateAndGet { maxOf(it, count) }
+                        try { Thread.sleep(5) } finally { active.decrementAndGet() }
+                        FastCatalogRefresh.PageReply(4096) {
+                            assertSame("decode runs on owner", owner, Thread.currentThread())
+                            reply(request)
+                        }
+                    }, memoryRoom={ growth ->
+                        assertSame("heap admission runs on owner", owner, Thread.currentThread())
+                        reservation = maxOf(reservation, growth)
+                        growth <= maximum
+                    }).run()
+                assertEquals("finished", execute("full"))
+                val expected = semanticCatalog(store)
+                assertEquals("finished", execute("incremental"))
+                assertEquals(expected, semanticCatalog(store))
+                assertTrue("network must overlap", peak.get() > 1)
+                assertTrue("raw responses bounded by eight", peak.get() <= 8)
+                assertEquals(maximum, reservation)
+                assertEquals(0, active.get())
+            }
+        } finally { root.deleteRecursively() }
+    }
+
     @Test fun memoryPressurePausesBeforeAnotherFetchAndResumesTheCommittedManifest() {
         val root=Files.createTempDirectory("bulk-memory-pressure").toFile()
         var room=true

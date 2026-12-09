@@ -36,15 +36,16 @@ def run_scenario(run, name):
         elapsed = time.monotonic() - started
         assert elapsed < budget, f'{name}: {elapsed:.3f}s exceeds {budget}s'
         logs = run.logs()
+        current = logs.rsplit('bulk: start op=', 1)[-1]
         from release import assert_clean, assert_no_pauses
         assert_clean(logs, run.app_pids); assert_no_pauses(logs)
         requests = [row for row in run.proxy.state.entries[offset:] if '/plugin/catalog/' in row['path']]
         assert requests and all(row['status'] == 200 for row in requests), 'catalog request failed'
         assert not any('/books/' in row['path'] and not row['path'].endswith('/thumbnail') for row in requests), 'eager book detail'
-        phases = re.findall(r'bulk: ([^\n]*requests=\d+ bytes=\d+ failures=\d+ elapsedMs=\d+[^\n]*)', logs)
+        phases = re.findall(r'bulk: ([^\n]*requests=\d+ bytes=\d+ failures=\d+ elapsedMs=\d+[^\n]*)', current)
         (run.out/(name+'-phases.json')).write_text(json.dumps(phases, indent=2)+'\n')
         if name == 'catalog-unchanged-performance':
-            assert 'bulk: unchanged verified;' in logs, 'unchanged refresh rebuilt derived data'
+            assert 'bulk: unchanged verified;' in current, 'unchanged refresh rebuilt derived data'
         run.rows.append({'scenario': name, 'tags': ['release'], 'verdict': 'PASS',
                          'seconds': round(elapsed, 3), 'budget_seconds': budget,
                          'requests': len(requests), 'bytes': sum(row['bytes'] for row in requests)})

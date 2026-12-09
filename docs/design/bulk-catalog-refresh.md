@@ -313,17 +313,22 @@ sensitive-endpoint guard throttles only endpoints carrying that metadata
 `server/src/common/guards/sensitive-endpoint-throttler.guard.ts:14-31`). All paths
 above are at pinned commit `c1dd6b4f1947ff50843a155e12e70f1e7d15f0c7`.
 
-Execution uses at most four concurrent bounded transport/parser tasks, reduced
-when heap admission cannot reserve their worst-case decoded bodies. They inherit
+Execution uses at most eight concurrent bounded raw transport tasks, reduced
+when heap admission cannot reserve their worst-case buffers and one decoded body. They inherit
 the existing background thread priority and reading checkpoints. Only the owner
-thread accesses SQLite, publishes status, services queued UI work or advances
+thread decodes a page, accesses SQLite, publishes status, services queued UI work or advances
 checkpoints. Once a source's first page establishes its total, subsequent pages
-can fill the window; separate sources share that same window. A failure cancels
+can fill the continuous window; each committed page frees a slot for the next
+request while other responses are processed. Separate sources share that same
+window. A failure cancels
 and joins the remaining tasks before the account lifetime ends. Already committed
 responses are retained; uncommitted GETs can be enumerated again on resume.
 
-Manifest and rank writes bind batches of at most 64 rows (at most 768 parameters,
-below legacy Android SQLite's 999 limit), inside the existing page transaction.
+Manifest, membership and rank writes bind batches of at most 100 rows (at most
+900 parameters, below legacy Android SQLite's 999 limit). Fixed-column membership
+and rank records from at most eight pages share one transaction with their
+checkpoints; complete decoded reply trees are never retained for that batch.
+Network and page parsing remain outside writer transactions.
 The complete Recently added source supplies canonical rich fields once per book;
 ordering and membership pages no longer repeatedly decode and rewrite those
 records. Reading/finished filtered passes had no independent stored selection:
