@@ -76,6 +76,27 @@ class BookOrbitSyncTest {
             version="0.12.1-preview.48349941936").phase(job,"match",job.checkpoint,null)
         assertPluginDevice(bodies.single()); assertEquals("0.12.1",bodies.single()["pluginVersion"])
     }
+    /** An audioless delivery has no server-known hash, so the pinned server links it only from a
+     * `current_file` candidate that names the downloaded file (koreader-plugin.service.ts
+     * linkRequestedFileHashes). Without it every sync of a downloaded book ends as "missing". */
+    @Test fun aDownloadedBookIsMatchedByTheFileItWasDownloadedFrom() = fixture { k ->
+        val cache=File(k.root,"orbit-cache/copies").apply { mkdirs() }
+        File(cache,"ask.lua").writeBytes(LuaValue.encode(mapOf("owner" to "account","books" to listOf(
+            mapOf("md5" to "b".repeat(32),"path" to "/other.epub","book_id" to 1L,"file_id" to 11L),
+            mapOf("md5" to k.document,"path" to k.book.path,"book_id" to 7L,"file_id" to 70L)))))
+        val bodies=mutableListOf<Map<String,Any?>>()
+        fun sync(root: File) = BookOrbitSync(k.root,{ _,body -> bodies+=body; mapOf("matches" to listOf(mapOf("hash" to k.document))) },k.sql,::JdbcSql,{true},
+            fileReference={ owner,document -> BookOrbitLibrary.localFileReference(root,owner,document) })
+        val job=k.job(emptyMap())
+        sync(cache.parentFile!!).phase(job,"match",job.checkpoint,null)
+        val candidate=(bodies.single()["books"] as List<*>).single() as Map<*,*>
+        assertEquals("current_file",candidate["source"]); assertEquals(70L,candidate["bookFileId"])
+        // Another account's record, or no record, names no file.
+        bodies.clear(); File(cache,"ask.lua").writeBytes(LuaValue.encode(mapOf("owner" to "someone-else","books" to listOf(
+            mapOf("md5" to k.document,"path" to k.book.path,"book_id" to 7L,"file_id" to 70L)))))
+        sync(cache.parentFile!!).phase(job,"match",job.checkpoint,null)
+        assertFalse(((bodies.single()["books"] as List<*>).single() as Map<*,*>).containsKey("bookFileId"))
+    }
     @Test fun phaseRequestsAreAdapterOwnedAndStatsCursorDoesNotLoseEqualTimestampRows() = fixture { k ->
         JdbcSql(File(k.root,"statistics.sqlite3")).use { db ->
             db.exec("CREATE TABLE book (id INTEGER PRIMARY KEY,md5 TEXT)")

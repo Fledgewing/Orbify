@@ -13,6 +13,7 @@ internal class BookOrbitServerAdapter(private val credentials: ServerCredentials
     private val legacyAccount: () -> LegacyCoverSource.Account? = { null },
     private val actionJob: (CacheWorker.Creds, String, String, Map<*,*>, (Map<String,Any?>?,String?) -> Unit) -> Unit = { _,_,_,_,done -> done(null,"unsupported") },
     private val catalogJob: (CacheWorker.Creds, String, String, Boolean, (Map<String,Any?>?,String?) -> Unit) -> Unit = { _,_,_,_,done -> done(null,"unsupported") },
+    private val localFileReference: (String, String) -> Long? = { _, _ -> null },
     private val coverJob: (CacheWorker.Creds, String, Long, (Map<String, Any?>?, String?) -> Unit) -> Unit =
         { _, _, _, done -> done(null,"unsupported") }) : ServerAdapter {
     override fun recommendedSettings()=RecommendedSettings.items
@@ -48,7 +49,7 @@ internal class BookOrbitServerAdapter(private val credentials: ServerCredentials
             @Suppress("UNCHECKED_CAST")
             val reply=transport.request(c.server,path,"POST",native(body) as Map<String,Any?>,headers(c,"sync"))
             check(reply); reply.value as? Map<*, *> ?: throw ServerFailure("invalid-response")
-        },queue.sql)
+        },queue.sql,fileReference=localFileReference)
         // Preview 83 could rescue the key after its first import rejected a large
         // native cache, but give that key a fresh namespace. Correct only an exact
         // credential match with a retained native catalog; never switch accounts.

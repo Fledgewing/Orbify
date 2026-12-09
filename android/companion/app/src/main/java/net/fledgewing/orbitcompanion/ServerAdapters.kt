@@ -40,7 +40,8 @@ object ServerAdapters {
             catalogJob = { creds,owner,action,manual,done -> AdapterWorker.catalogControl(ctx,creds,owner,action,manual,done) },
             coverReferenceJob = { creds, owner, reference, refresh, done ->
                 AdapterWorker.acquireCoverReference(ctx,creds,owner,reference,refresh,done)
-            }, coverJob = { creds, owner, key, done -> AdapterWorker.acquireCover(ctx,creds,owner,key,done) }).also { adapter ->
+            }, coverJob = { creds, owner, key, done -> AdapterWorker.acquireCover(ctx,creds,owner,key,done) },
+            localFileReference = { owner, document -> BookOrbitLibrary.localFileReference(Worker.root(), owner, document) }).also { adapter ->
                 adapter.refreshLogins = adopt
                 adapter.cachedCatalogOwner = { projectionStore(Worker.root()).use { it.meta("owner") } }
             }

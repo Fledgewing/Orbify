@@ -13,7 +13,9 @@ internal class BookOrbitSync(private val settings: File,
     private val journal: Sql,
     private val openSql: (File)->Sql = { AndroidSql(it,readOnly=true) },
     private val allowed: (File)->Boolean = { Places.inside(it,Places.books())!=null },
-    version: String = net.fledgewing.orbitcompanion.BuildConfig.VERSION_NAME) {
+    version: String = net.fledgewing.orbitcompanion.BuildConfig.VERSION_NAME,
+    /** The server file a document was downloaded from, by (owner, document); null when unknown. */
+    private val fileReference: (String,String)->Long? = { _,_ -> null }) {
     /** The server's plugin device DTO requires `pluginVersion` (at most 20 characters) on every
      * plugin route; BookSync reports its own version core, which always fits. */
     private val clientVersion=Regex("\\d+\\.\\d+\\.\\d+").find(version)?.value ?: "0.0.0"
@@ -123,8 +125,10 @@ internal class BookOrbitSync(private val settings: File,
         fun done(complete: Boolean=true) = SyncPhaseResult(LuaValue.encode(checkpoint),complete)
         when(phase) {
             "match" -> {
-                val match=request("/koreader/plugin/match-check",device(mapOf("hashes" to listOf(entry.document),"books" to listOf(mapOf(
-                    "hash" to entry.document,"title" to snap["title"],"authors" to snap["authors"],"lastOpen" to snap["last_open"],"source" to "current_file")))))
+                // A delivery the server never hashed (audioless) is linked only by the file it came from.
+                val candidate=mapOf("hash" to entry.document,"title" to snap["title"],"authors" to snap["authors"],"lastOpen" to snap["last_open"],"source" to "current_file")+
+                    (fileReference(entry.owner,entry.document)?.let { mapOf("bookFileId" to it) } ?: emptyMap())
+                val match=request("/koreader/plugin/match-check",device(mapOf("hashes" to listOf(entry.document),"books" to listOf(candidate))))
                 val found=list(match["matches"]).map(::map).firstOrNull { it["hash"]==entry.document } ?: throw ServerFailure("missing")
                 checkpoint["match"]=found
                 return done()
