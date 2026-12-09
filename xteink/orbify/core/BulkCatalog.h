@@ -113,9 +113,9 @@ class Catalog {
   Stats stats;
   // Valid only during Fetch: complete hydration permits ID-only global ranks.
   bool ranksOnlyRequest=false;
-  // Full refresh only: the published generation's per-book records read as
-  // absent while the next one is built (book() falls back to its manifest row),
-  // so two generations' record indexes are never resident together.
+  // Full refresh only: the published generation's records and list pages read
+  // as absent while the next one is built (book() falls back to its manifest
+  // row), so two generations' journal indexes are never resident together.
   bool shelvePrevious=false;
   std::string error;
  private:
