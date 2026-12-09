@@ -31,6 +31,23 @@ def exception_event(line):
     return f'{m.group(1).rsplit(".",1)[-1]} at {short(m.group(4))}:{m.group(5)} caught {caught}'
 
 
+FRAME = re.compile(r'\[\d+\] ([\w.$<>-]+) \((\w+\.\w+):(\d+)\)')
+
+
+def thrown_outside(line):
+    # Thrown in platform code (e.g. an IO open): the stack shows which companion call reached it.
+    m = EXCEPTION_EVENT.search(line)
+    return bool(m) and not m.group(4).startswith(COMPANION+'.')
+
+
+def companion_frame(line):
+    # jdb 'where' frame: "  [3] pkg.Class.method (File.kt:12)"; companion frames only.
+    m = FRAME.search(line)
+    if not m or not m.group(1).startswith(COMPANION+'.'):
+        return None
+    return f'{m.group(1).removeprefix(COMPANION+".")}:{m.group(3)}'
+
+
 class CompanionExceptions:
     """Records where the debuggable companion throws during one step.
 
@@ -38,7 +55,7 @@ class CompanionExceptions:
     the evidence that separates a product defect from a harness problem."""
 
     def __init__(self, run):
-        self.run, self.found, self.process, self.port = run, [], None, None
+        self.run, self.found, self.pending, self.process, self.port = run, [], [], None, None
 
     def __enter__(self):
         home = os.environ.get('JAVA_HOME')
@@ -54,14 +71,28 @@ class CompanionExceptions:
         self.process = subprocess.Popen([jdb, '-connect', f'com.sun.jdi.SocketAttach:hostname=127.0.0.1,port={self.port}'],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
         armed = threading.Event()
+        pending = self.pending
 
         def read():
             for line in self.process.stdout:
                 if 'Set all java.lang.Throwable' in line:
                     armed.set()
+                frame = companion_frame(line)
+                if pending and frame:
+                    # The first companion frame names the call that threw, e.g. which file was opened.
+                    entry = pending.pop() + ' from ' + frame
+                    if entry not in self.found:
+                        self.found.append(entry)
                 if 'Exception occurred:' in line:
+                    while pending:
+                        entry = pending.pop()
+                        if entry not in self.found:
+                            self.found.append(entry)
                     event = exception_event(line)
-                    if event and event not in self.found:
+                    if event and thrown_outside(line):
+                        pending.append(event)
+                        self.send('where')
+                    elif event and event not in self.found:
                         self.found.append(event)
                     self.send('cont')
             armed.set()
@@ -94,7 +125,8 @@ class CompanionExceptions:
         return False
 
     def summary(self):
-        return '; '.join(self.found[:8]) or 'none'
+        found = self.found + [entry for entry in self.pending if entry not in self.found]
+        return '; '.join(found[:8]) or 'none'
 
 
 def quoted(value):

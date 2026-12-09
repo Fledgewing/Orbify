@@ -481,6 +481,27 @@ class ReleaseTest(unittest.TestCase):
             self.assertEqual(1,adb.call_count)
             self.assertEqual(['adb','-s','emulator-5554','shell','getprop','ro.kernel.qemu'],adb.call_args.args[0])
 
+class LogcatCaptureTest(unittest.TestCase):
+    def test_adbd_restart_resumes_without_losing_or_doubling_lines(self):
+        import io, threading
+        from release import LogcatCapture
+        a='12-09 13:28:25.564  1  2 I A: one\n'; b='12-09 13:28:25.608  1  2 I A: adbd restarting\n'
+        c='12-09 13:28:27.001  1  2 I A: after\n'
+        streams=[[a,b],[b,c]];commands=[];done=threading.Event()
+        def popen(cmd,**kw):
+            commands.append(cmd)
+            proc=Mock();lines=streams.pop(0) if streams else []
+            if not streams and not lines: done.set()
+            proc.stdout=iter(lines);proc.poll.return_value=0
+            return proc
+        log=io.StringIO()
+        capture=LogcatCapture('emulator-5554',log,popen=popen,run=Mock())
+        done.wait(5);capture.stop()
+        self.assertEqual(a+b+c,log.getvalue())
+        self.assertNotIn('-T',commands[0])
+        self.assertEqual(['-T','12-09 13:28:25.608'],commands[1][-2:])
+
+
 class ParityHarnessTest(unittest.TestCase):
     def test_home_swipe_stays_on_screen(self):
         import parity
@@ -500,6 +521,16 @@ class ParityHarnessTest(unittest.TestCase):
                  '"thread=main", android.os.Baz.qux(), line=3 bci=4')
         self.assertIsNone(parity.exception_event(other))
         self.assertIsNone(parity.exception_event('Set all java.lang.Throwable'))
+
+    def test_platform_throw_names_the_first_companion_caller(self):
+        import parity
+        line = ('Exception occurred: java.io.FileNotFoundException (to be caught at: '
+                'net.fledgewing.orbitcompanion.server.bookorbit.AdapterWorker.run(), line=243 bci=5)'
+                '"thread=w", libcore.io.IoBridge.open(), line=494 bci=10')
+        self.assertTrue(parity.thrown_outside(line))
+        self.assertIsNone(parity.companion_frame('  [1] libcore.io.IoBridge.open (IoBridge.java:494)'))
+        self.assertEqual('server.bookorbit.CatalogWorkflow.load:553', parity.companion_frame(
+            'w[1]   [4] net.fledgewing.orbitcompanion.server.bookorbit.CatalogWorkflow.load (CatalogWorkflow.kt:553)'))
 
 
 if __name__=='__main__':unittest.main()

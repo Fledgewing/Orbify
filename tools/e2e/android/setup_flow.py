@@ -100,21 +100,26 @@ class Walk:
         tree=self.ui()
         for _ in range(5):
             if not self.scroll(up=True,tree=tree):break
-    def row_action(self,label):
+    def row_action(self,label,required=True):
         self.top()
         node=self.find(label)
         tree=self.ui()
-        target=next(n for n in tree.iter('node') if n.get('text')==label)
+        targets=[n for n in tree.iter('node') if n.get('text')==label]
         # Click the row's action instead of assuming all verbs are unique.
         parents={child:parent for parent in tree.iter() for child in parent}
         # Ui.row owns a text column plus its action. Controls are TextViews in the
         # restored 0.11 style; never search the whole page for a similarly named verb.
-        column=parents.get(target)
-        row=parents.get(column)
-        if row is None:return False
-        buttons=[n for n in row.iter('node') if n.get('clickable')=='true' and n.get('text') and n is not target and n.get('enabled')=='true']
-        if len(buttons)!=1:return False
-        self.tap_node(buttons[0]);return True
+        seen=[]
+        for target in targets:
+            row=parents.get(parents.get(target))
+            if row is None:continue
+            buttons=[n for n in row.iter('node') if n.get('clickable')=='true' and n.get('text') and n is not target and n.get('enabled')=='true']
+            seen.append([n.get('text') for n in buttons])
+            if len(buttons)==1:
+                self.tap_node(buttons[0]);return True
+        # Checklist labels only (no field values): which row shape was painted instead.
+        if required:raise AssertionError(f'{label!r} row has no single action; rows {len(targets)}, actions {seen}')
+        return False
     def back(self):self.d.shell('input','keyevent','BACK');self.foreground('Setup')
     def prefs(self,name):
         return ET.fromstring(self.d.adb('shell','run-as',PACKAGE,'cat','shared_prefs/'+name+'.xml'))
@@ -217,7 +222,7 @@ def review(d,apk,out,*,record_native=True):
                 w.back()
         # Every actually restricted app is requested once, through the merged Battery row.
         for name in ['BookSync','KOReader']:
-            if not w.row_action('Battery'):break
+            if not w.row_action('Battery',required=False):break
             w.wait(lambda:(w.sample() or '').startswith('Android:'),'Battery permission')
             if w.sample()!='Setup':
                 w.capture('Android · battery '+name)

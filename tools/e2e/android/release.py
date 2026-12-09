@@ -11,6 +11,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import threading
 import time
 
 sys.dont_write_bytecode = True
@@ -34,6 +35,7 @@ SCENARIOS['first-run'].add('pre-auth')
 SCENARIOS['fresh-setup-install'].add('setup-fixture')
 LOCK = re.compile(r'SQLITE_BUSY|database (?:is )?locked|SQLiteDatabaseLockedException', re.I)
 APP_PACKAGES = (PACKAGE, 'org.koreader.launcher')
+LOGCAT_TIME = re.compile(r'^(\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}\.\d+)\s')
 THREADTIME = re.compile(r'^\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}\.\d+\s+(\d+)\s+\d+\s+[VDIWEF]\s+')
 
 
@@ -591,6 +593,56 @@ class Release:
             raise AssertionError('release scenarios failed; see results.json')
 
 
+class LogcatCapture:
+    """Continuous logcat that survives adbd restarts (adb root/unroot end the stream).
+
+    Each reconnect resumes from the last written timestamp; lines already
+    written at that timestamp are skipped, so nothing is lost or doubled."""
+
+    def __init__(self, serial, log, popen=subprocess.Popen, run=subprocess.run):
+        self.serial, self.log, self.popen, self.run = serial, log, popen, run
+        self.last, self.at_last, self.stopped, self.process = None, set(), False, None
+        self.lock = threading.Lock()
+        self.thread = threading.Thread(target=self.loop, daemon=True)
+        self.thread.start()
+
+    def command(self):
+        cmd = ['adb', '-s', self.serial, 'logcat', '-v', 'threadtime']
+        return cmd + (['-T', self.last] if self.last else [])
+
+    def write(self, line):
+        m = LOGCAT_TIME.match(line)
+        if m:
+            if m.group(1) == self.last and line in self.at_last:
+                return
+            if m.group(1) != self.last:
+                self.last, self.at_last = m.group(1), set()
+            self.at_last.add(line)
+        self.log.write(line)
+        self.log.flush()
+
+    def loop(self):
+        while True:
+            with self.lock:
+                if self.stopped:
+                    return
+                self.process = self.popen(self.command(), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors='replace')
+            for line in self.process.stdout:
+                self.write(line)
+            self.process.wait()
+            with self.lock:
+                if self.stopped:
+                    return
+            self.run(['adb', '-s', self.serial, 'wait-for-device'], timeout=120, check=False)
+
+    def stop(self):
+        with self.lock:
+            self.stopped = True
+            if self.process and self.process.poll() is None:
+                self.process.terminate()
+        self.thread.join(15)
+
+
 def main():
     global ROOT
     p = argparse.ArgumentParser(description=__doc__)
@@ -630,7 +682,7 @@ def main():
     run = Release(device, args.out);run.proxy=proxy;run.delays=delays;run.args=args;run.contention_delay_ms=contention_ms;run.large_catalog=large_catalog
     run.koreader=args.koreader;run.apksigner=args.apksigner
     with (args.out/'logcat.txt').open('w') as log:
-        capture = subprocess.Popen(['adb', '-s', device.serial, 'logcat', '-v', 'threadtime'], stdout=log, stderr=subprocess.STDOUT)
+        capture = LogcatCapture(device.serial, log)
         try:
             run.track_apps()
             device.wait_driver(45);device.wait_companion(30)
@@ -658,7 +710,7 @@ def main():
             finally:
                 run.run_all(args.scenario, phase='setup-fixture')
         finally:
-            capture.terminate();capture.wait(timeout=10)
+            capture.stop()
             run.logs();run.events.close();proxy.shutdown()
             redact_evidence(args.out)
 
