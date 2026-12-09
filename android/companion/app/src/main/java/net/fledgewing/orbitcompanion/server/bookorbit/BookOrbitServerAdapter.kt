@@ -18,6 +18,7 @@ internal class BookOrbitServerAdapter(private val credentials: ServerCredentials
     override fun recommendedSettings()=RecommendedSettings.items
     override val id = "bookorbit"
     internal var refreshLogins: () -> Unit = {}
+    internal var cachedCatalogOwner: () -> String? = { null }
     internal interface ConnectorTransport {
         fun request(server: String, path: String, method: String, body: Map<String, Any?>?, headers: Map<String, String>): BookOrbitAccount.Reply
         fun transfer(server:String,path:String,headers:Map<String,String>,destination:File,
@@ -48,6 +49,30 @@ internal class BookOrbitServerAdapter(private val credentials: ServerCredentials
             val reply=transport.request(c.server,path,"POST",native(body) as Map<String,Any?>,headers(c,"sync"))
             check(reply); reply.value as? Map<*, *> ?: throw ServerFailure("invalid-response")
         },queue.sql)
+        // Preview 83 could rescue the key after its first import rejected a large
+        // native cache, but give that key a fresh namespace. Correct only an exact
+        // credential match with a retained native catalog; never switch accounts.
+        val native=legacyAccount()
+        val rescued=credentials.login("sync")
+        if (native!=null && rescued!=null && !rescued.adopted && rescued.origin=="user" &&
+            rescued.server==native.credentials.server && rescued.user==native.credentials.user && rescued.secret==native.credentials.key &&
+            rescued.owner()!=native.owner && cachedCatalogOwner()==native.owner) {
+            val previous=rescued.owner()
+            val conflict=listOf("adapter_sync_books","adapter_sync_verifications").any { table ->
+                val key=if(table=="adapter_sync_verifications") " AND a.k=b.k" else ""
+                queue.sql.query("SELECT 1 FROM $table a JOIN $table b ON a.document=b.document$key WHERE a.owner=? AND b.owner=? LIMIT 1",previous,native.owner) { true }.isNotEmpty()
+            }
+            val moved=!conflict && queue.rebindOwner(id,previous,native.owner) {
+                for (table in listOf("adapter_sync_books","adapter_sync_verifications")) {
+                    queue.sql.exec("UPDATE $table SET owner=? WHERE owner=?",native.owner,previous)
+                }
+            }
+            if (moved) {
+                // SQL commits before the encrypted identity. A crash here retries
+                // the idempotent rebind before any replacement writer activates.
+                credentials.set("sync",ServerCredentials.Login(rescued.server,rescued.user,rescued.secret,"user",native.owner,true))
+            }
+        }
         var legacyOwner: String? = null
         val stateFiles=settings.listFiles().orEmpty().filter { it.name.matches(Regex("bookorbit_sync_state(?:_[a-f0-9]{32})?\\.lua")) }
         require(stateFiles.size<=128 && stateFiles.sumOf { it.length() }<=LifecycleQueue.MAX_BYTES)

@@ -107,6 +107,22 @@ return function(test,eq,ok,E,W,Widget)
             eq(#reads,n,"idle Search does not issue another query")
         end)
     end)
+    test("Search progress and completion-banner expiry never re-query catalog data",function()
+        withHost(function(_,reads)
+            local original=E.Badge.headerText
+            local text="Full refresh · Done"
+            E.Badge.headerText=function() return text end
+            E.HomeHost.show();local host=E.HomeHost.active
+            host:showList("Search","search",{q="Moon",sort="match"});W.shown={host}
+            local frame,count=host[1],#reads
+            ok(find(host,"text",text))
+            text="Full refresh · Saving books";host:refreshHeader()
+            eq(host[1],frame);eq(#reads,count);ok(find(host,"text",text))
+            text=nil;host:refreshHeader()
+            eq(host[1],frame);eq(#reads,count);eq(host.redraw,nil)
+            E.Badge.headerText=original
+        end)
+    end)
     test("Home refresh uses its reserved subtitle and dirties it at unchanged data",function()
         withHost(function()
             local original=E.Badge.headerText

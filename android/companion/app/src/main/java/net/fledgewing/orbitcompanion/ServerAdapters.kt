@@ -42,6 +42,7 @@ object ServerAdapters {
                 AdapterWorker.acquireCoverReference(ctx,creds,owner,reference,refresh,done)
             }, coverJob = { creds, owner, key, done -> AdapterWorker.acquireCover(ctx,creds,owner,key,done) }).also { adapter ->
                 adapter.refreshLogins = adopt
+                adapter.cachedCatalogOwner = { projectionStore(Worker.root()).use { it.meta("owner") } }
             }
     }
     fun projectionStore(root: java.io.File): ProjectionStore = CacheStore(root)

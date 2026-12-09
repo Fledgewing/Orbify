@@ -29,7 +29,10 @@ function CatalogUI.kit()
         local back=K.hit(backContent,{text=o.backText or "‹ Home",w=p(74),h=p(52),callback=o.back})
         K.put(c,back,p(20),p(6))
         K.label(c,o.title,p(110),p(o.subtitle and 9 or 18),o.w-p(240),"medium",{bold=true})
-        if o.subtitle then K.label(c,o.subtitle,p(110),p(35),o.w-p(240),"caption",{muted=true}) end
+        if o.subtitle then
+            local subtitle=K.label(c,o.subtitle,p(110),p(35),o.w-p(240),"caption",{muted=true})
+            if o.onSubtitle then o.onSubtitle(subtitle) end
+        end
         if o.filter then K.action(c,"Filter","filter",o.w-p(126),p(6),p(52),p(52),o.filter,nil,o.filterActive) end
         if o.search then K.action(c,"Search","search",o.w-p(72),p(6),p(52),p(52),o.search) end
         K.separator(c,0,p(63),o.w,true)
@@ -164,8 +167,16 @@ function CatalogUI.library(host)
     local result=paint:read("window",{source=settings.source,query=settings.query,offset=settings.offset,limit=limit,exclude_current=settings.exclude_current})
     host.list_result,host.list_limit=result,limit
     local c=K.canvas(w,h);local f=host.filter:header(result.total)
+    local subtitle
     K.header(c,{w=w,title=host.list_title,subtitle=Badge.headerText() or f.subtitle,back=function() host:onClose() end,
-        filter=f.callback,filterActive=f.active,search=function() host:search() end})
+        onSubtitle=function(label) subtitle=label end,filter=f.callback,filterActive=f.active,search=function() host:search() end})
+    host.catalog_header=function()
+        if not subtitle then return end
+        local text=Badge.headerText() or f.subtitle
+        if subtitle.text==text then return end
+        subtitle:setText(text)
+        UIManager:setDirty(host,"ui",require("ui/geometry"):new{x=p(110),y=p(35),w=w-p(240),h=p(28)})
+    end
     local state,label=SeriesPlan.state(result);host.catalog_state=state
     if label then K.label(c,label,edge,p(68),w-2*edge,"caption",{muted=true}) end
     for i,b in ipairs(result.items or {}) do

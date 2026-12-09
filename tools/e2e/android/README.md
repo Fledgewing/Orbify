@@ -381,3 +381,11 @@ These are synthetic credentials only. No real device or account data is read.
 Local runs can select `ORBIFY_E2E_ENV` and `ORBIFY_E2E_STATE`, with
 `COMPOSE_PROJECT_NAME`, to use separate ports, state, containers and volumes when
 another workspace is running its own stage-0 kit. The default CI recipe is unchanged.
+
+
+`NativeUpgradeRecoveryTest` covers an already-upgraded preview's rescued login:
+only exact native credentials plus a retained matching catalog permit rebinding.
+The sole quiesced worker checkpoints journal ownership before changing the encrypted
+login. Job IDs, all phase acknowledgements, remote-pending state and consent tokens
+survive; a crash between the journal and vault commits retries idempotently, and
+conflicting decision records are preserved without merging.

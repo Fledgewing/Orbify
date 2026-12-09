@@ -139,6 +139,7 @@ function HomeHost.create()
     end
     function Host:rebuild(onlyChanged)
         if self.widgetRefresh then UIManager:unschedule(self.widgetRefresh); self.widgetRefresh=nil end
+        self.catalog_header=nil
         if self.series_key then return SeriesUI.paint(self) end
         if self.list_layout and self.filter.model.query.group~="none" and self.filter.model.query.group~=nil then return SeriesUI.groups(self) end
         if self.list_layout then return CatalogUI.library(self) end
@@ -332,7 +333,10 @@ function HomeHost.create()
     -- their native resources; no read-model batch is needed for a status label.
     function Host:refreshHeader()
         if HomeHost.active~=self or topWidget()~=self or reading() then return end
-        if self.list_layout or self.series_key then self:invalidate();return end
+        if self.list_layout or self.series_key then
+            if self.catalog_header then self.catalog_header() end
+            return
+        end
         if not self.refresh_label then return end
         self.refresh_text=Badge.headerText()
         local text=self.refresh_text or self.sync_freshness or ""
