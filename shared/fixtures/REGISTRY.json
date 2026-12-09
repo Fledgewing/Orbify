@@ -579,6 +579,14 @@
       "readers": [
         "kt"
       ]
+    },
+    {
+      "file": "catalog/bulk-refresh/preview83-equivalence.json",
+      "rule": "Hashes of every persisted catalog value from the unmodified a8503a55 preview-83 Full refresh; excludes only generation and page bookkeeping",
+      "owner": "companion",
+      "readers": [
+        "kt"
+      ]
     }
   ]
 }

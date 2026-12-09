@@ -315,6 +315,7 @@ function HomeHost.create()
         UIManager:show(menu) -- gate: user action (Home menu)
     end
     function Host:turn(delta)
+        Library.userActive()
         if self.series_key then return SeriesUI.page(self,delta) end
         if self.list_layout then return self:listPage(delta) end
         local resolved=HomeHostPlan.resolve((self.list_layout or HomeHost.document()),HomeHost.installed(),self.caps)
@@ -373,6 +374,7 @@ function HomeHost.create()
         return Input.paintTo(self,bb,x,y)
     end
     function Host:dispatch(action,row,p)
+        Library.userActive()
         if action == "setup" then AccountView.open()
         elseif action == "retry" then self.pendingRetries=nil; Library.retry(); self:rebuild(); UIManager:setDirty(self,"ui")
         elseif action=="control-rotate" then
@@ -492,6 +494,7 @@ function HomeHost.create()
         self:rebuild(); UIManager:setDirty(self,"ui")
     end
     function Host:showList(title,source,query,exclude_current)
+        Library.userActive()
         self.pendingRetries=nil
         if self.series_key or self.list_layout then
             self.catalog_history=self.catalog_history or {}
@@ -513,6 +516,7 @@ function HomeHost.create()
         self.index=1; self:rebuild(); UIManager:setDirty(self,"ui")
     end
     function Host:listPage(delta)
+        Library.userActive()
         if self.filter.model.query.group and self.filter.model.query.group~="none" then return SeriesUI.groupPage(self,delta) end
         local settings=self.list_layout.pages[1].placements[1].settings
         local result=self.list_result or {}
@@ -557,6 +561,7 @@ function HomeHost.create()
         return true
     end
     function Host:onClose()
+        Library.userActive()
         if self.series_key then
             local back=self.series_return
             self.series_key=nil; self.series_return=nil

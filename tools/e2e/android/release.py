@@ -19,11 +19,13 @@ sys.path.insert(0, str(ROOT / 'tools/e2e'))
 import kit
 import bofault
 import responsiveness
+import catalog_performance
 
 HARNESS_ROOT = ROOT
 
 SCENARIOS = {name: {'release'} for name in ('sign-in-touch', 'sign-in', 'full-refresh-contention', 'stored-search', 'resume', 'leave-return', 'network-drop', 'legacy-upgrade')}
 SCENARIOS.update(responsiveness.SCENARIOS)
+SCENARIOS.update(catalog_performance.SCENARIOS)
 LOCK = re.compile(r'SQLITE_BUSY|database (?:is )?locked|SQLiteDatabaseLockedException', re.I)
 APP_PACKAGES = (PACKAGE, 'org.koreader.launcher')
 THREADTIME = re.compile(r'^\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}\.\d+\s+(\d+)\s+\d+\s+[VDIWEF]\s+')
@@ -362,6 +364,8 @@ class Release:
         self.call('assert(HomeHost.active.list_result.total==10020,"account sign-in discarded the upgraded catalog");return true')
 
     def run(self, name):
+        if name in catalog_performance.SCENARIOS:
+            return catalog_performance.run_scenario(self, name)
         if name in ('sign-in-touch','sign-in','stored-search','legacy-upgrade'):
             return self.contract_case(name)
         self.name = name
@@ -524,7 +528,13 @@ def main():
                 key=hashlib.md5(kit.ENV['E2E_KOSYNC_PASSWORD'].encode()).hexdigest()
                 run.call('local p=assert(bookorbit(liveUI()));p.settings.server_url='+json.dumps(('http://localhost:'+kit.ENV['BOFAULT_PORT'])+'/api/v1')+';p.settings.username='+json.dumps(kit.ENV['E2E_KOSYNC_USER'])+';p.settings.userkey='+json.dumps(key)+';G_reader_settings:saveSetting("bookorbit",p.settings);G_reader_settings:flush();p:openCatalogBrowser(true);return true')
             run.attach()
+            scaled = False
             for name, tags in SCENARIOS.items():
+                if args.tag in tags and (not args.scenario or args.scenario == name) and name in catalog_performance.SCENARIOS and not scaled and not large_catalog:
+                    import catalog_scale
+                    shape = catalog_scale.seed()
+                    (run.out/'catalog-performance-shape.json').write_text(json.dumps(shape, indent=2)+'\n')
+                    scaled = True
                 if name!='full-refresh-contention':
                     delays[0]['ms']=150;proxy.state.set_rules(delays)
                 if args.tag in tags and (not args.scenario or args.scenario==name): run.run(name)

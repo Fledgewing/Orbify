@@ -42,6 +42,7 @@ class CacheWorker(
     private val resizeThumbnail: (File, Int, Int) -> Unit = { _, _, _ -> },
     private val checkpoint: () -> Unit = {},
     private val decodeJson: (String) -> Any? = LuaValue::fromJson,
+    private val decodeCatalogRows: (String, Set<String>) -> Any? = LuaValue::fromJsonRows,
     private val cpuMs: () -> Long = { 0L },
     private val threadFactory: (String, Runnable) -> Thread = { name, task -> Thread(task, name).apply { isDaemon = true; priority = Thread.MIN_PRIORITY } },
     private val bookRoots: List<File> = places,
@@ -60,6 +61,8 @@ class CacheWorker(
     data class Creds(val server: String, val user: String, val key: String)
 
     val mirrorDir get() = File(root, "mirror")
+    /** Touched by the plugin while the reader is in use (Library.userActive). */
+    private val readerActivity = ReaderActivity(File(root, "reader-active"))
     private val eventsDir get() = File(root, "events")
 
     val store: CacheStore by lazy { CacheStore(root, log, openSql).also { removeOldFiles() } }
@@ -1026,24 +1029,32 @@ class CacheWorker(
             if(plan.limit!=null)storage(StorageAsk("before refresh",plan.limit,plan.coverDir,plan.coversOn))
             coverUsageRoot=allowed(plan.coverDir)
             coverUsage=if(plan.limit!=null)CoverUsage(storageItems(plan.coverDir,plan.coversOn)) else null
-            val fast = FastCatalogRefresh(st, plan, { path ->
+            fun receivePage(path: String): FastCatalogRefresh.PageReply {
+                checkpoint()
                 val reply = http.get(url(creds, path), headers(creds), null, MAX_BULK_BODY)
-                if(reply.code != 200 || reply.body == null) throw FastCatalogRefresh.FetchFailure(reply.body?.size?.toLong() ?: 0L)
-                val body = try { decodeJson(String(reply.body, Charsets.UTF_8)) as? Map<*, *> } catch(_:Exception) { null }
-                    ?: throw FastCatalogRefresh.FetchFailure(reply.body.size.toLong())
-                body.entries.associate { it.key.toString() to it.value } + ("_bulkBytes" to reply.body.size.toLong())
-            }, { yieldTo(); checkpoint() }, { File(mirrorDir, "stop").isFile || st.meta("owner")!=plan.owner }, now, { pct ->
+                if (reply.code != 200 || reply.body == null) {
+                    val reason = reply.err?.takeIf { it in setOf("SocketException", "SocketTimeoutException", "ConnectException", "EOFException", "response_too_large") } ?: "unavailable"
+                    log("bulk: transport failed status=${reply.code} reason=$reason")
+                    throw FastCatalogRefresh.FetchFailure(reply.body?.size?.toLong() ?: 0L, reply.code)
+                }
+                return FastCatalogRefresh.PageReply(reply.body.size.toLong(), digest=java.security.MessageDigest.getInstance("SHA-256").digest(reply.body)) {
+                    val body = try { CatalogPageDecoder.decode(path, String(reply.body, Charsets.UTF_8), decodeJson, decodeCatalogRows) } catch(_:Exception) { null }
+                        ?: throw FastCatalogRefresh.FetchFailure(reply.body.size.toLong())
+                    body.entries.associate { it.key.toString() to it.value } + ("_bulkBytes" to reply.body.size.toLong())
+                }
+            }
+            val fast = FastCatalogRefresh(st, plan, { path -> receivePage(path).decode() }, { yieldTo(); checkpoint() }, { File(mirrorDir, "stop").isFile || st.meta("owner")!=plan.owner }, now, { pct ->
                 r.pct = pct.toLong(); r.done = pct.toLong(); writeStatus(r, true)
-            }, log, dataRoom={growth -> plan.limit==null || room(r,growth,false,st.fileBytes())}, onWork={ phase ->
+            }, log, parallelism=16, threadFactory={ task -> threadFactory("orbit-catalog-fetch", task) }, prefetch=::receivePage, dataRoom={growth -> plan.limit==null || room(r,growth,false,st.fileBytes())}, onWork={ phase ->
                 val changed = r.phase["phase"] != phase["phase"]
                 r.phase = phase
                 if (changed || clockMs() - r.phaseWrittenMs >= STATUS_EVERY_MS) {
                     r.phaseWrittenMs = clockMs()
                     writeStatus(r, true)
                 }
-            })
+            }, readerBusy = readerActivity::busy)
             val why = fast.run()
-            event(mapOf("kind" to "library_source", "owner" to plan.owner))
+            event(mapOf("kind" to "library_source", "owner" to plan.owner, "refresh_run" to plan.run, "refresh_outcome" to why, "refresh_percent" to r.pct))
             if (why == "storage limit") r.limitNote = mapOf("at" to now(), "limit" to plan.limit,
                 "text" to "Storage limit reached. Protected offline data is kept. Raise the limit in BookSync settings, then try Full refresh again.")
             if (why != "finished") r.errors++

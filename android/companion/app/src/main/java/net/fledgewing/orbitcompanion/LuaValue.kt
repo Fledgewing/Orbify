@@ -55,27 +55,37 @@ object LuaValue {
     // ------------------------------------------------------------------ JSON
 
     /** A server reply as the model (rapidjson's nulls dropped from objects, as `Cache.encode` drops them). */
-    fun fromJson(text: String): Any? {
+    fun fromJson(text: String): Any? = jsonModel(text, null)
+
+    /** Parse only requested columns of root `items` objects. Ignored values are
+     * still fully validated, without allocating their object/list model trees. */
+    fun fromJsonRows(text: String, columns: Set<String>): Any? = jsonModel(text, columns)
+
+    private fun jsonModel(text: String, columns: Set<String>?): Any? {
         val tokens = JSONTokener(text)
-        val value = jsonValue(tokens, 0)
+        val value = jsonValue(tokens, 0, columns)
         require(tokens.nextClean() == 0.toChar()) { "trailing JSON" }
         return value
     }
 
     /** Consume tokens straight into the cache model; never build a second JSONObject tree. */
-    private fun jsonValue(t: JSONTokener, depth: Int): Any? {
+    private fun jsonValue(t: JSONTokener, depth: Int, columns: Set<String>? = null,
+        rowFields: Set<String>? = null, keep: Boolean = true): Any? {
         require(depth <= 40) { "JSON nesting" }
         return when (val c = t.nextClean()) {
             '{' -> {
-                val m = java.util.TreeMap<String, Any?>()
+                val m = if (keep) java.util.TreeMap<String, Any?>() else null
                 if (t.nextClean() != '}') {
                     t.back()
                     while (true) {
                         require(t.nextClean() == '"') { "JSON key" }
-                        val key = str(t.nextString('"'))
+                        val name = t.nextString('"')
+                        val key = if (keep) str(name) else name
                         require(t.nextClean() == ':') { "JSON colon" }
-                        val value = jsonValue(t, depth + 1)
-                        if (value != null) m[key] = value else m.remove(key)
+                        val selected = keep && (rowFields == null || key in rowFields)
+                        val value = jsonValue(t, depth + 1,
+                            columns = if (depth == 0 && key == "items") columns else null, keep = selected)
+                        if (selected) { if (value != null) m!![key] = value else m!!.remove(key) }
                         val end = t.nextClean()
                         if (end == '}') break
                         require(end == ',') { "JSON object" }
@@ -84,11 +94,12 @@ object LuaValue {
                 m
             }
             '[' -> {
-                val a = ArrayList<Any?>()
+                val a = if (keep) ArrayList<Any?>() else null
                 if (t.nextClean() != ']') {
                     t.back()
                     while (true) {
-                        a.add(jsonValue(t, depth + 1))
+                        val value = jsonValue(t, depth + 1, rowFields = columns, keep = keep)
+                        if (keep) a!!.add(value)
                         val end = t.nextClean()
                         if (end == ']') break
                         require(end == ',') { "JSON array" }
@@ -96,11 +107,11 @@ object LuaValue {
                 }
                 a
             }
-            '"' -> str(t.nextString('"'))
+            '"' -> t.nextString('"').let { if (keep) str(it) else null }
             else -> {
                 require(c != 0.toChar()) { "JSON value" }
                 t.back()
-                fromJsonValue(t.nextValue())
+                t.nextValue().let { if (keep) fromJsonValue(it) else null }
             }
         }
     }
