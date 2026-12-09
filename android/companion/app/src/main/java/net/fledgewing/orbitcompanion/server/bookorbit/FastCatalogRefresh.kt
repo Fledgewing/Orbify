@@ -441,12 +441,7 @@ class FastCatalogRefresh(
             source.known = savedTotal != null
             queue.add(source)
         }
-        // Built pages are decoded and written on the device and are often server
-        // sorts. Sixteen in flight added load, not throughput, and stalled the
-        // reader's main loop past its 100 ms budget in stage 3 (142-165 ms in
-        // ordering at sixteen, 104 ms in memberships with only ordering at four).
-        // Response verification only hashes replies and keeps the full width.
-        val width = minOf(parallelism, PAGE_WIDTH).coerceIn(1, 16)
+        val width = parallelism.coerceIn(1, 16)
         val pool = java.util.concurrent.Executors.newFixedThreadPool(width) { task -> threadFactory(task) }
         data class Page(val source: PageSource, val request: String, val number: Int,
             val discovery: Boolean, val wireRequest: String, val answer: java.util.concurrent.Future<PageReply>)
@@ -688,10 +683,6 @@ class FastCatalogRefresh(
             }
             work(completedUnits + ids.size, null)
         }
-    }
-    companion object {
-        /** Concurrent page requests while building a generation; see pageSources. */
-        const val PAGE_WIDTH = 4
     }
     private fun ordering() {
         // These sort keys are not projected by manifest/list rows (author sortName,

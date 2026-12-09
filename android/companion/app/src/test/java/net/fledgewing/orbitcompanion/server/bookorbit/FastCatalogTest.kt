@@ -199,39 +199,12 @@ class FastCatalogTest {
         } finally { root.deleteRecursively() }
     }
 
-    @Test fun builtPagesStayWithinThePageWidth() {
-        val root = Files.createTempDirectory("bulk-page-width").toFile()
-        val active = java.util.concurrent.atomic.AtomicInteger()
-        val peak = java.util.concurrent.atomic.AtomicInteger()
-        try {
-            CacheStore(root, {}, ::JdbcSql).use { store ->
-                fun execute(op: String): String {
-                    peak.set(0)
-                    return FastCatalogRefresh(store, plan(op), { error("raw transport required") },
-                        {}, {false}, {1000}, {}, {}, parallelism=16, prefetch={ request ->
-                            val count = active.incrementAndGet()
-                            peak.updateAndGet { maxOf(it, count) }
-                            try { Thread.sleep(20) } finally { active.decrementAndGet() }
-                            FastCatalogRefresh.PageReply(4096) { CatalogPageDecoder.decode(request, JSONObject(reply(request)).toString())!! }
-                        }).run()
-                }
-                assertEquals("finished", execute("full"))
-                assertTrue("built pages still overlap", peak.get() > 1)
-                assertTrue("built pages bounded by ${FastCatalogRefresh.PAGE_WIDTH}: ${peak.get()}",
-                    peak.get() <= FastCatalogRefresh.PAGE_WIDTH)
-                assertEquals("finished", execute("incremental"))
-                assertTrue("rebuilt pages bounded by ${FastCatalogRefresh.PAGE_WIDTH}: ${peak.get()}",
-                    peak.get() in 2..FastCatalogRefresh.PAGE_WIDTH)
-            }
-        } finally { root.deleteRecursively() }
-    }
-
     @Test fun rawRepliesOverlapButDecodeOnlyOnTheOwnerWithinHeapReservation() {
         val root = Files.createTempDirectory("bulk-raw-window").toFile()
         val owner = Thread.currentThread()
         val active = java.util.concurrent.atomic.AtomicInteger()
         val peak = java.util.concurrent.atomic.AtomicInteger()
-        val maximum = CacheWorker.MAX_BULK_BODY * (2 * FastCatalogRefresh.PAGE_WIDTH + 10)
+        val maximum = CacheWorker.MAX_BULK_BODY * (2 * 16 + 10)
         var reservation = 0L
         try {
             CacheStore(root, {}, ::JdbcSql).use { store ->
@@ -254,7 +227,7 @@ class FastCatalogTest {
                 assertEquals("finished", execute("incremental"))
                 assertEquals(expected, semanticCatalog(store))
                 assertTrue("network must overlap", peak.get() > 1)
-                assertTrue("raw responses bounded by the page width", peak.get() <= FastCatalogRefresh.PAGE_WIDTH)
+                assertTrue("raw responses bounded by sixteen", peak.get() <= 16)
                 assertEquals(maximum, reservation)
                 assertEquals(0, active.get())
             }
