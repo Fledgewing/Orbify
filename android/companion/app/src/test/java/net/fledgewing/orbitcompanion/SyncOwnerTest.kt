@@ -12,6 +12,8 @@ class SyncOwnerTest {
         var account="account/one"
         var offline=false
         var captures=0
+        var document="urn:toy:book"
+        val unknown=mutableSetOf<String>()
         var directions=PositionDirections()
         override fun positionDirections()=directions
         var remote: Map<String,Any?> = emptyMap()
@@ -24,9 +26,10 @@ class SyncOwnerTest {
             if(update!=null) { writes+=update; remote=mapOf("percentage" to update["percentage"],"position" to update["position"],"timestamp" to update["capturedAt"]) }
             return remote
         }
-        override fun captureLifecycle(capture: Map<*, *>): Pair<String,ByteArray> { captures++;return "urn:toy:book" to LuaValue.encode(mapOf(
+        override fun captureLifecycle(capture: Map<*, *>): Pair<String,ByteArray> { captures++;return document to LuaValue.encode(mapOf(
             "percentage" to capture["percentage"],"position" to capture["position"],"capturedAt" to capture["captured_at"],"finished" to capture["finished"])) }
         override fun lifecyclePhase(entry: LifecycleQueue.Entry,phase: String,checkpoint: ByteArray,openPath: String?): SyncPhaseResult {
+            if(phase=="match" && entry.document in unknown) throw ServerFailure("missing")
             phases+=phase; leases+=openPath; return SyncPhaseResult(checkpoint)
         }
     }
@@ -196,6 +199,17 @@ class SyncOwnerTest {
         assertEquals(true,owner.command(a,"sync.answer",mapOf("document" to "urn:toy:book","token" to snapshot["token"],"yes" to true))["stale"])
         val cached=File(root,"orbit-cache/position").listFiles()!!.single()
         assertEquals(.4,((LuaValue.parse(cached.readBytes()) as Map<*, *>)["remote"] as Map<*, *>)["percentage"])
+    }
+    @Test fun aBookTheServerDoesNotKnowIsDroppedAndDoesNotHoldBackLaterBooks() = fixture { _,q,owner,a ->
+        // KOReader's own quickstart guide is a local document no library holds.
+        a.document="urn:toy:local-guide"; a.unknown+=a.document
+        owner.command(a,"sync.capture",args(online=false))
+        a.document="urn:toy:book"
+        owner.command(a,"sync.capture",args(.6,at=2000,online=false))
+        val drained=owner.command(a,"sync.drain",emptyMap<Any,Any>())
+        assertNull(drained["error"]); assertEquals(0,drained["remaining"])
+        assertEquals(listOf(.6),a.writes.map { it["percentage"] })
+        assertEquals(0,q.pending(a.id,a.account))
     }
     @Test fun ownerSwitchNeverSendsAnotherAccountsQueueAndPreviewHasNoTransport() = fixture { _,q,owner,a ->
         owner.command(a,"sync.capture",args(online=false))

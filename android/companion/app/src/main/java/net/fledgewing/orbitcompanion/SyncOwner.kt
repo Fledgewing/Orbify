@@ -221,7 +221,7 @@ class SyncOwner(private val journal: LifecycleQueue, private val settings: File,
         ensure(); val owner=scope(a)
         var error: String?=null
         val defaultAutomatic=a.positionDirections().automatic
-        for (entry in journal.window(a.id,owner)) {
+        entries@ for (entry in journal.window(a.id,owner)) {
             if (entry.source!=null && !entry.retired) continue
             var checkpoint=entry.checkpoint
             try { pull(a,entry.document,record(a,entry.document).toMutableMap()) }
@@ -273,7 +273,12 @@ class SyncOwner(private val journal: LifecycleQueue, private val settings: File,
                         checkpoint=result.checkpoint
                         if (result.complete) journal.acknowledge(entry.id,phase,checkpoint) else journal.checkpoint(entry.id,checkpoint)
                     }
-                } catch (e: ServerFailure) { error=e.kind; break }
+                } catch (e: ServerFailure) {
+                    // Like the upstream plugin's unmatched book: a local document no library holds
+                    // (KOReader's quickstart guide, a sideloaded file) is skipped, not retried first forever.
+                    if (phase=="match" && e.kind=="missing") { journal.drop(entry.id); continue@entries }
+                    error=e.kind; break
+                }
                 catch (_: Exception) { error="unavailable"; break }
             }
             if (error!=null) break
