@@ -170,6 +170,34 @@ end
 
 function LibraryAdapter.reset() LibraryAdapter.sent, LibraryAdapter.ready, LibraryAdapter.order = {}, {}, {} end
 
+-- Release abandoned cover replies after paint, without canceling image work.
+-- Four tickets per turn keeps navigation cleanup bounded and leaves admission
+-- capacity for reader intent and explicit commands.
+function LibraryAdapter.flushCoverRetires()
+    LibraryAdapter.cover_retire_scheduled=nil
+    local pending=LibraryAdapter.cover_retires or {}
+    if #pending==0 then return end
+    local batch={}
+    for _=1,math.min(4,#pending) do batch[#batch+1]=table.remove(pending,1) end
+    local finish=Budgets.span("library.covers.retire.enqueue",now_s,log)
+    Jni.call(Companion.AUTHORITY,Companion.PACKAGE .. ".call.SERVER_RESULT",{retire_ids=Cache.encode(batch)})
+    finish()
+    if #pending>0 then
+        LibraryAdapter.cover_retire_scheduled=true
+        UIManager:nextTick(LibraryAdapter.flushCoverRetires)
+    end
+end
+function LibraryAdapter.retireCover(id)
+    local pending=LibraryAdapter.cover_retires or {}
+    LibraryAdapter.cover_retires=pending
+    assert(#pending<64,"Cover retirement queue exceeds budget")
+    pending[#pending+1]=id
+    if not LibraryAdapter.cover_retire_scheduled then
+        LibraryAdapter.cover_retire_scheduled=true
+        UIManager:nextTick(LibraryAdapter.flushCoverRetires)
+    end
+end
+
 function LibraryAdapter.openAccount()
     if Companion.workerProblem() then return false end
     local result=Jni.call(Companion.AUTHORITY,Companion.PACKAGE..".call.ACCOUNT_OPEN",{})
@@ -224,12 +252,13 @@ function LibraryAdapter.command(op,args,callback,policy)
     policy=policy or {kind="owner"}
     local owner,epoch=LibraryAdapter.owner(),LibraryAdapter.owner_epoch
     local live=true
-    local poll,timeout
+    local poll,timeout,id,consumed
     local function retire()
         if not live then return end
         live=false
         if poll then UIManager:unschedule(poll) end
         if timeout then UIManager:unschedule(timeout) end
+        if op=="covers.acquire" and id and not consumed then LibraryAdapter.retireCover(id) end
         callback=nil;policy=nil;poll=nil;timeout=nil
     end
     local function settle(result)
@@ -251,7 +280,8 @@ function LibraryAdapter.command(op,args,callback,policy)
     assert(#encoded<=Budgets.MAX_REQUEST,"Server command exceeds budget")
     local sent=Jni.call(Companion.AUTHORITY,Companion.PACKAGE .. ".call.SERVER_COMMAND",{op=op,args=encoded})
     if not sent or sent.ok~="1" or not sent.id then settle({error="unavailable"});return false,retire end
-    local id,deadline=sent.id,now_s()+120
+    id=sent.id
+    local deadline=now_s()+120
     if policy.kind=="account" and (op=="account.signIn" or op=="login.save") then
         deadline=now_s()+45
         timeout=function() settle({error="timeout"}) end
@@ -267,6 +297,7 @@ function LibraryAdapter.command(op,args,callback,policy)
         -- 120 seconds bounds pending waits. An overdue ready reply still counts
         -- while its ticket is live; completion after a settled timeout is ignored.
         if not decoded.pending then
+            consumed=true
             if policy.kind=="account" then
                 decoded.state=nil -- Historical command snapshots never publish account state.
                 LibraryAdapter.accountReturned(nil,nil,function(state)

@@ -532,6 +532,15 @@ from the parent process. `Library.cachedCover(reference)` reads the one-row
 that row on the existing writer. Existing cache hits are imported by the companion
 without a network request. The old credential-bearing `RECHECK` broadcast is removed.
 Callbacks reject departed generations/accounts and never redraw during reading.
+When a cover surface departs, its library may retire result delivery through trusted
+`SERVER_RESULT` with `retire_ids`, a Lua array of at most four nonempty ticket ids
+(each at most 64 characters, encoded input at most 512 characters). The ordinary
+`id` poll is optional on a retirement-only call, which returns `{retired=N}`.
+Only `covers.acquire` tickets can retire this way; other command tickets are left
+untouched. Retirement releases the bounded result slot without canceling durable
+image acquisition, and late completion cannot recreate the ticket. This prevents
+rapid cover-rich navigation from filling the 32-command admission pool until its
+120-second cleanup. Cover retirements are delivered in windows of four.
 See `docs/design/booksync-home/F12-Q2-NOTES.md` for the remaining catalog cutover.
 
 

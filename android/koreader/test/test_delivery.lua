@@ -22,6 +22,13 @@ return function(test,eq,ok,here,Cache)
                     local id=tostring(#h.sent+1); h.sent[#h.sent+1]={op=args.op,args=Cache.decode(args.args),id=id}
                     return {ok="1",id=id}
                 elseif method:match('SERVER_RESULT$') then
+                    if args.retire_ids then
+                        local batch=Cache.decode(args.retire_ids);ok(#batch<=4)
+                        h.retire_batches=(h.retire_batches or 0)+1
+                        h.retired=h.retired or {}
+                        for _,id in ipairs(batch) do h.retired[#h.retired+1]=id end
+                        return {ok="1"}
+                    end
                     h.polls=h.polls+1
                     if h.body~=nil then return {body=h.body} end
                     if h.missing then return {} end
@@ -156,7 +163,9 @@ return function(test,eq,ok,here,Cache)
         test("delivery: cancel card "..when.." retires all its work",function()
             local h=harness();local cancel=h.e.Library.prepareCardCover({key="book"},function() error("unexpected bitmap") end,function() return true end)
             if when=="during request" then h:step();h:step() end
-            local polls=h.polls;cancel();cancel();eq(#h.q,0);eq(h.polls,polls)
+            local polls=h.polls;cancel();cancel()
+            if when=="during request" then eq(#h.q,1);h:step();eq(#h.retired,1) end
+            eq(#h.q,0);eq(h.polls,polls)
         end)
     end
     for _,invalidation in ipairs({"owner","reading","hidden"}) do
@@ -165,9 +174,27 @@ return function(test,eq,ok,here,Cache)
             h.e.Library.prepareCardCover({key="book"},function() deliveries=deliveries+1 end,function() return h.visible end)
             h:step();h:ready({local_path="/fixture/cover.jpg"})
             if invalidation=="owner" then h:owner("B") elseif invalidation=="reading" then h.reading=true else h.visible=false end
-            local changed=h.changed;h:step();eq(h.changed,changed);eq(deliveries,0);eq(#h.q,0);eq(h.polls,0)
+            local changed=h.changed;h:step();eq(h.changed,changed);eq(deliveries,0);eq(h.polls,0)
+            eq(#h.q,1);h:step();eq(#h.retired,1);eq(#h.q,0)
         end)
     end
+    test("delivery: abandoned covers release reply capacity in four-ticket turns",function()
+        local h=harness();local retire={}
+        for i=1,32 do
+            local accepted,cancel=h.e.Library.acquireCover("book"..i,function() error("retired cover notified") end)
+            eq(accepted,true);retire[#retire+1]=cancel
+        end
+        for _,cancel in ipairs(retire) do cancel();cancel() end
+        eq(#h.q,1);eq(h.polls,0);eq(h.retired,nil,"cleanup is deferred past paint")
+        for i=1,8 do h:step();eq(#h.retired,i*4) end
+        eq(h.retire_batches,8);eq(#h.q,0);eq(h.polls,0)
+    end)
+    test("delivery: consumed covers never enqueue redundant retirement",function()
+        local h=harness();local delivered=0
+        local _,cancel=h.e.Library.acquireCover("book",function() delivered=delivered+1 end)
+        h:ready({local_path="/fixture/cover.jpg"});h:step();cancel()
+        eq(delivered,1);eq(#h.q,0);eq(h.retired,nil)
+    end)
     test("delivery: card cover input retains its file and byte bounds",function()
         for _,case in ipairs({{mode="file",size=524288,expected=1},{mode="file",size=524289,expected=0},
             {mode="directory",size=1,expected=0},{expected=0}}) do
@@ -194,7 +221,8 @@ return function(test,eq,ok,here,Cache)
         download(h,function(r) results[#results+1]=r end)
         h:ready({local_path="/fixture/old.jpg"},"1");h:ready({local_path="/fixture/old.epub"},"2")
         h:owner("B");h:owner("A");local changed=h.changed
-        h:step();h:step();eq(#results,2);eq(results[1].error,"canceled");eq(results[2].error,"canceled")
+            h:step();h:step();eq(#results,2);eq(results[1].error,"canceled");eq(results[2].error,"canceled")
+            eq(#h.q,1);h:step();eq(#h.retired,1)
         eq(h.changed,changed);eq(h.polls,0);eq(#h.q,0)
     end)
     for _,stage in ipairs({"command","watcher"}) do

@@ -252,12 +252,13 @@
       "method": "net.fledgewing.orbitcompanion.call.SERVER_RESULT",
       "caller": "koreader-library",
       "extras": [
-        "id"
+        "id",
+        "retire_ids"
       ],
       "answer": [
         "body"
       ],
-      "does": "poll one bounded neutral command result"
+      "does": "poll one bounded neutral command result or retire at most four abandoned cover-result tickets; acquisition continues"
     },
     {
       "name": "ACCOUNT_OPEN",

@@ -108,8 +108,18 @@ class CommandProvider : ContentProvider() {
                 } catch (_: Exception) { answer(false,"invalid") }
             }
             if (method == ServerCommands.RESULT) {
-                val id = extras?.getString("id")?.takeIf { it.length <= 64 } ?: return answer(false,"invalid")
-                return answer(true).apply { putString("body",LuaValue.transportText(ServerCommands.result(id))) }
+                val id = extras?.getString("id")
+                if(id!=null && (id.isEmpty() || id.length>64))return answer(false,"invalid")
+                val retirement=extras?.getString("retire_ids")
+                val retired=if(retirement==null)0 else try {
+                    if(retirement.length>512)return answer(false,"budget")
+                    val ids=LuaValue.parseTransport(retirement) as? List<*> ?: return answer(false,"invalid")
+                    if(ids.size>4 || ids.any {it !is String || it.isEmpty() || it.length>64})return answer(false,"invalid")
+                    ServerCommands.retireCoverResults(ids.filterIsInstance<String>())
+                } catch (_:Exception) {return answer(false,"invalid")}
+                if(id==null && retirement==null)return answer(false,"invalid")
+                val result=if(id==null)mapOf("retired" to retired)else ServerCommands.result(id)
+                return answer(true).apply { putString("body",LuaValue.transportText(result)) }
             }
             if (method == LibraryAccount.STATE) {
                 if(extras?.getString("reload")=="1") LibraryAccount.refreshIdentity(ctx) else LibraryAccount.initialize(ctx)
