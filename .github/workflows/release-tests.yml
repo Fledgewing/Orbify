@@ -285,8 +285,10 @@ jobs:
           ref: ${{ inputs.ref || github.sha }}
           persist-credentials: false
       - uses: ./.github/actions/android-setup
-      - name: Driver safety and event assertion tests
-        run: python3 tools/e2e/android/test_release.py
+      - name: Driver safety, event and responsiveness assertions
+        run: |
+          python3 tools/e2e/android/test_release.py
+          python3 tools/e2e/android/test_responsiveness.py
       - name: Build the real companion from this ref
         working-directory: android/companion
         run: ./gradlew --no-daemon assembleDebug </dev/null
@@ -303,8 +305,8 @@ jobs:
         run: |
           set -euo pipefail
           python3 tools/e2e/android/fetch.py --out "$RUNNER_TEMP/android-inputs"
-      - name: Stage-0 server kit with several hundred books
-        run: python3 tools/e2e/android/prepare.py </dev/null
+      - name: Stage-0 synthetic 10k catalog with 1500+ authors and 800+ series and collections
+        run: python3 tools/e2e/android/prepare.py --performance </dev/null
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules

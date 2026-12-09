@@ -194,6 +194,20 @@ class LibraryTest(unittest.TestCase):
             self.assertTrue(all(t in titles for t in spec["want_to_read"]))
             self.assertEqual(sum(1 for x in first if not x["cover"]), len(first) // spec["cover_every_but"])
 
+    def test_performance_corpus_exercises_large_grouped_roots(self):
+        spec = kit.performance_spec()
+        books = kit.books_from_spec(spec)
+        self.assertEqual(10020, len(books))
+        self.assertGreaterEqual(len({b["author"] for b in books}), 1500)
+        self.assertGreaterEqual(len({b["series"] for b in books if b["series"]}), 800)
+        self.assertGreaterEqual(len(spec["collections"]), 800)
+        self.assertEqual(set(range(1, 10021)),
+                         {n for c in spec["collections"] for n in c["numbers"]})
+        roles = json.loads(kit.SPEC.read_text())["roles"]
+        self.assertTrue({v for k, v in roles.items() if not k.startswith("_")}
+                        <= {b["title"] for b in books})
+        self.assertEqual(spec, kit.performance_spec())
+
     def test_bookorbit_image_matches_the_pin(self):
         lock = (kit.ROOT / "tools" / "upstreams.lock").read_text()
         pin = re.search(r"^bookorbit\s+\S+\s+v(\S+)", lock, re.M).group(1)

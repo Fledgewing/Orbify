@@ -18,13 +18,24 @@ from run import Emulator, PACKAGE, ROOT, setup
 sys.path.insert(0, str(ROOT / 'tools/e2e'))
 import kit
 import bofault
+import responsiveness
 
 HARNESS_ROOT = ROOT
 
 SCENARIOS = {name: {'release'} for name in ('sign-in-touch', 'sign-in', 'full-refresh-contention', 'stored-search', 'resume', 'leave-return', 'network-drop', 'legacy-upgrade')}
+SCENARIOS.update(responsiveness.SCENARIOS)
 LOCK = re.compile(r'SQLITE_BUSY|database (?:is )?locked|SQLiteDatabaseLockedException', re.I)
 APP_PACKAGES = (PACKAGE, 'org.koreader.launcher')
 THREADTIME = re.compile(r'^\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}\.\d+\s+(\d+)\s+\d+\s+[VDIWEF]\s+')
+
+
+def refresh_delays(large_catalog=False):
+    # At 10k, 51 real manifest pages retain >=120s contention without delaying
+    # thousands of scope/order requests. The ordinary fixture keeps its old fault.
+    path = (r"^/api/v1/koreader/plugin/catalog/manifest$" if large_catalog else
+            r"^/api/v1/koreader/plugin/catalog(?!/books/[^/]+/thumbnail)")
+    measured_ms = 2500 if large_catalog else 1800
+    return [{"match": {"path": path}, "action": "delay", "ms": measured_ms}], measured_ms
 
 
 def assert_no_locks(log):
@@ -344,19 +355,35 @@ class Release:
         started = time.monotonic()
         before = self.status()
         self.before_finishes = before['finishes']
+        metric = None
         try:
+            if name in responsiveness.SCENARIOS:
+                if not getattr(self, 'responsiveness_attached', False):
+                    responsiveness.attach(self)
+                    self.responsiveness_attached = True
+                if not getattr(self, 'responsiveness_catalog_ready', False):
+                    self.proxy.state.set_rules([])
+                    self.start();self.done(timeout=900)
+                    self.responsiveness_catalog_ready = True
+                metric = responsiveness.run_scenario(self, name)
+                assert_clean(self.logs(), self.app_pids)
+                self.rows.append({'scenario': name, 'tags': ['release'], 'verdict': 'PASS',
+                                  'seconds': round(time.monotonic()-started, 1), 'metrics': metric})
+                return
             if name == 'full-refresh-contention':
                 # An installed reader already has cached Home/catalog rows. Warm
                 # those through the real worker before measuring the next refresh.
                 self.delays[0]['ms']=150;self.proxy.state.set_rules(self.delays)
                 self.start();self.done(timeout=120)
                 before=self.status();self.before_finishes=before['finishes']
-                self.delays[0]['ms']=1800;self.proxy.state.set_rules(self.delays)
+                self.delays[0]['ms']=getattr(self, 'contention_delay_ms', 1800);self.proxy.state.set_rules(self.delays)
                 self.call('ReleaseE2e.cacheOnly(true);ReleaseE2e.mark("measured-contention");return true')
+                responsiveness.monitor_start(self)
                 measured_at=time.monotonic()
             s = self.start()
             if name == 'full-refresh-contention':
                 self.done(browse=True)
+                metric=responsiveness.monitor_end(self)
                 assert_no_pauses(self.logs())
                 assert self.status()['browses']-before['browses'] >= 30, 'insufficient concurrent Home/catalog reads'
                 assert time.monotonic()-measured_at >= 120, 'stress run must overlap readers for at least two minutes'
@@ -410,7 +437,7 @@ class Release:
                 self.proxy.state.set_rules(self.delays)
                 self.done(timeout=180, announce=False, browse=True, allow_pause=True)
             assert_clean(self.logs(), self.app_pids)
-            self.rows.append({'scenario': name, 'tags': ['release'], 'verdict': 'PASS', 'seconds': round(time.monotonic()-started, 1)})
+            self.rows.append({'scenario': name, 'tags': ['release'], 'verdict': 'PASS', 'seconds': round(time.monotonic()-started, 1), **({'metrics': metric} if metric else {})})
         except Exception as error:
             self.rows.append({'scenario': name, 'tags': ['release'], 'verdict': 'FAIL', 'error': str(error), 'seconds': round(time.monotonic()-started, 1)})
             raise
@@ -445,7 +472,8 @@ def main():
     proxy = bofault.serve(int(kit.ENV['BOFAULT_PORT']), kit.SERVER, log=args.out/'proxy.jsonl')
     # Manifest + scope/order requests stay real. Latency makes the collision window
     # reproducible on fast KVM runners without sleeping inside either database process.
-    delays = [{'match': {'path': '^/api/v1/koreader/plugin/catalog(?!/books/[^/]+/thumbnail)'}, 'action': 'delay', 'ms': 1800}]
+    manifest=json.loads((kit.STATE/'manifest.json').read_text())
+    delays, contention_ms = refresh_delays(len(manifest['books']) >= 10000)
     proxy.state.set_rules(delays)
     device.adb('reverse', 'tcp:'+kit.ENV['BOFAULT_PORT'], 'tcp:'+kit.ENV['BOFAULT_PORT'])
     device.adb('logcat', '-c')
@@ -461,7 +489,7 @@ def main():
     if not (ROOT/'android/koreader/orbit.koplugin/ko/library.lua').exists():
         device.push(args.upstream/'koreader-plugin/bookorbit.koplugin', '/sdcard/koreader/plugins/')
     device.shell('am', 'start', '-n', 'org.koreader.launcher/.MainActivity')
-    run = Release(device, args.out);run.proxy=proxy;run.delays=delays;run.args=args
+    run = Release(device, args.out);run.proxy=proxy;run.delays=delays;run.args=args;run.contention_delay_ms=contention_ms
     with (args.out/'logcat.txt').open('w') as log:
         capture = subprocess.Popen(['adb', '-s', device.serial, 'logcat', '-v', 'threadtime'], stdout=log, stderr=subprocess.STDOUT)
         try:

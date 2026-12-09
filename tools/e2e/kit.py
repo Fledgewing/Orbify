@@ -77,6 +77,27 @@ def _png(width: int, height: int, shade: int) -> bytes:
             + chunk(b"IDAT", zlib.compress(rows, 9)) + chunk(b"IEND", b""))
 
 
+def performance_spec(spec: dict | None = None) -> dict:
+    """The Android responsiveness corpus; preserves every ordinary scenario role.
+
+    Grow names as well as books so grouped roots cannot hide quadratic joins
+    behind a small author/series fixture. All names are invented and deterministic.
+    """
+    spec = json.loads(json.dumps(spec or json.loads(SPEC.read_text())))
+    authors = [f"Synthetic Author {n:04d}" for n in range(1, 1601)]
+    spec["authors"] = authors
+    spec["series"].extend({"name": f"Synthetic Series {n:04d}",
+                           "author": authors[(n - 1) % len(authors)],
+                           "books": [f"Synthetic Volume {n:04d}-{i:02d}" for i in range(1, 7)]}
+                          for n in range(1, 901))
+    spec["standalones"] = 10020 - sum(len(s["books"]) for s in spec["series"])
+    spec["collections"] = [{"name": f"Synthetic Collection {n:04d}",
+                            "numbers": list(range(n, 10021, 900))}
+                           for n in range(1, 901)]
+    spec["profile"] = "android-responsiveness-10020"
+    return spec
+
+
 def books_from_spec(spec: dict) -> list[dict]:
     books = []
     for series in spec["series"]:
@@ -330,9 +351,24 @@ def seed() -> dict:
         elif book["title"] in roles:
             device.call("PUT", f"/plugin/catalog/books/{book['id']}/read-status", {"status": "unread"})
 
+    # Pinned BookOrbit c1dd6b4 collection.controller.ts:102,144:
+    # POST /collections creates names; POST /:id/books assigns explicit identities.
+    collections = []
+    if spec.get("collections"):
+        known_collections = {c["name"]: c for c in admin.call("GET", "/collections")}
+        by_number = {b["number"]: b["id"] for b in books}
+        for collection in spec["collections"]:
+            saved = known_collections.get(collection["name"])
+            if saved is None:
+                saved = admin.call("POST", "/collections", {"name": collection["name"], "icon": "book"})
+            ids = [by_number[n] for n in collection["numbers"]]
+            admin.call("POST", f"/collections/{saved['id']}/books", {"bookIds": ids})
+            collections.append({"name": collection["name"], "id": saved["id"], "books": ids})
+
     manifest = {"server": SERVER, "proxy": PROXY, "library_id": library_id,
                 "user": ENV["E2E_USER"], "kosync": {"username": creds["username"], "password": creds["password"]},
-                "books": books, "roles": {k: v for k, v in spec["roles"].items() if not k.startswith("_")}}
+                "books": books, "collections": collections, "profile": spec.get("profile", "release"),
+                "roles": {k: v for k, v in spec["roles"].items() if not k.startswith("_")}}
     (STATE / "manifest.json").write_text(json.dumps(manifest, indent=1))
     return manifest
 

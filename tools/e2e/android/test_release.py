@@ -9,12 +9,26 @@ import tempfile
 from pathlib import Path
 import xml.etree.ElementTree as ET
 from unittest.mock import patch, Mock
-from release import assert_clean, assert_no_pauses, Release, SCENARIOS
+from release import assert_clean, assert_no_pauses, Release, SCENARIOS, refresh_delays
 from run import Emulator, PACKAGE
 from snapshot import is_avd, wait_stopped
 from patch_emulator import patch as patch_emulator, NEEDLE, REPLACEMENT, HELPER
 
 class ReleaseTest(unittest.TestCase):
+    def test_large_catalog_delay_preserves_contention_without_delaying_memberships(self):
+        import re
+        rules, measured_ms=refresh_delays(True)
+        pattern=re.compile(rules[0]["match"]["path"])
+        self.assertTrue(pattern.search("/api/v1/koreader/plugin/catalog/manifest"))
+        for path in ("/api/v1/koreader/plugin/catalog/books/1/thumbnail",
+                     "/api/v1/koreader/plugin/catalog/collections/1/books",
+                     "/api/v1/koreader/plugin/catalog/books"):
+            self.assertIsNone(pattern.search(path))
+        self.assertGreaterEqual(51*measured_ms,120000)
+        ordinary, ordinary_ms=refresh_delays(False)
+        self.assertEqual(1800,ordinary_ms)
+        self.assertTrue(re.search(ordinary[0]["match"]["path"],"/api/v1/koreader/plugin/catalog/books"))
+
     def test_pinned_action_wait_checks_services_before_unlocking(self):
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory);(root/'lib').mkdir()
@@ -215,7 +229,8 @@ class ReleaseTest(unittest.TestCase):
         self.assertNotIn('networkSecurityConfig',(root/'main/AndroidManifest.xml').read_text())
 
     def test_release_tag_selects_every_required_scenario(self):
-        self.assertEqual({'sign-in-touch','sign-in','full-refresh-contention','stored-search','resume','leave-return','network-drop','legacy-upgrade'},set(SCENARIOS))
+        self.assertEqual({'sign-in-touch','sign-in','full-refresh-contention','stored-search','resume','leave-return','network-drop','legacy-upgrade',
+            'ui-home','ui-all','ui-authors','ui-series','ui-collections','ui-search','ui-details','ui-idle'},set(SCENARIOS))
         self.assertTrue(all('release' in tags for tags in SCENARIOS.values()))
 
     def test_account_touch_uses_android_input_and_only_observes_the_native_control(self):
