@@ -69,12 +69,13 @@ class SetupSessionTest {
             val prefs=Prefs(app);prefs.mode=OrbitMode.FULL;prefs.patchVersionSeen=BuildConfig.VERSION_NAME
             prefs.patchSeenAt=0;prefs.reportRecommended=""
             StatusFile.onReport(app,android.content.Intent().putExtra("sender",Contract.PATCH_SENDER)
-                .putExtra("patch_version",BuildConfig.VERSION_NAME).putExtra("signed_in","1").putExtra("recommended","applied"))
+                .putExtra("patch_version",BuildConfig.VERSION_NAME).putExtra("signed_in","1").putExtra("recommended","none"))
             assertFalse(session.confirmed) // plugin health does not forge a setup-save receipt
             val rows=Setup.checks(app)
             assertTrue(rows.single { it.id=="patch" }.done)
             assertFalse(rows.single { it.id=="patch" }.pending)
             assertFalse(rows.single { it.id=="recommended" }.pending)
+            assertTrue(rows.single { it.id=="recommended" }.done)
             assertFalse(rows.any { it.detail.contains("open KOReader once") })
         } finally { if(previous==null) file.delete() else file.writeBytes(previous) }
     }

@@ -359,7 +359,9 @@ pair first, saves a native synthetic login, and upgrades by APK replacement and
 whole plugin-folder replacement. It verifies the 10,020-book tagged database,
 Home, Library, offline Search and the companion checklist without a Full refresh.
 It does not turn the old sync key into an account bearer token. The sign-in case
-uses the shipping form against stage 0, including a wrong-password result.
+uses the shipping form against stage 0, including a wrong-password result and
+four real position requests held by the fault proxy. A sign-in queued behind
+them must time out at 45 seconds and never reach the server after expiry.
 Search counts production query timing spans during a six-second idle interval.
 
 For an identical baseline run, pass `--source <candidate archive>` together with

@@ -683,7 +683,7 @@ object Setup {
         val rec = PluginReport.recommendedRow(prefs.reportRecommended, prefs.reportConflicts, runningV)
         val recPending = prepared && rec.pending
         list.add(Check("Recommended settings", (!rec.pending && rec.done) || recPending,
-            when { prepared && rec.pending -> "Waiting for the plugin to check your saved choices; no action needed"; rec.pending -> "Tap Review to choose which reading settings BookSync may change"; rec.done -> "Reviewed"; else -> "Tap Review: ${prefs.reportConflicts} settings differ; keep yours or use BookSync's" },
+            when { prepared && rec.pending -> "Waiting for the plugin to check your saved choices; no action needed"; rec.pending -> "Tap Review to choose which reading settings BookSync may change"; prefs.reportRecommended == "none" && rec.done -> "No changes waiting · tap Review any time"; rec.done -> "Reviewed"; else -> "Tap Review: ${prefs.reportConflicts} settings differ; keep yours or use BookSync's" },
             pending = recPending, action = if (recPending) null else "Review", id = "recommended",
             short = if (prefs.reportRecommended == "reviewed") "recommended settings reviewed" else "recommended settings on") { a ->
             if (a is SetupActivity) a.recommendations() else a.startActivity(Intent(a, RecommendedReviewActivity::class.java))

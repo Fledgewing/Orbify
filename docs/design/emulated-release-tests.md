@@ -514,9 +514,14 @@ network-security overlay permits HTTP to the two loopback names through ADB reve
 network policy retains its existing defaults.
 
 The existing `run.py` Emulator and `driver.lua` transport drive real native entry
-points. `release.py --tag release` selects all four scenarios: concurrent Full
+points. `release.py --tag release` selects seven scenarios: concurrent Full
 refresh/Home/catalog browsing, killed-companion checkpoint resume, departure and
-return, and fault-proxy network drop/recovery. `prepare.py` reuses stage 0's EPUB
+return, fault-proxy network drop/recovery, native sign-in including a congested
+worker deadline, stored-catalog Search with no idle queries, and upgrade from the
+actual v0.11.4-rc.4 companion/plugin. The upgrade retains the tagged 10,020-book
+catalog and independent login and checks Home, Library, Search and the checklist
+without a Full refresh. CI builds the immutable legacy commit separately; APK
+metadata stamps each matching plugin copy. `prepare.py` reuses stage 0's EPUB
 generator, ingestion and server image with 420 standalones plus the existing series.
 The contention scenario warms the cache through the real worker, then requires at
 least two minutes and thirty concurrent browse operations. Resume keeps KOReader

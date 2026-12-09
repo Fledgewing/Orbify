@@ -63,6 +63,7 @@ class ModeLogicTest {
         assertFalse(partial.done)
         assertEquals("2 to review · tap to open them in KOReader", partial.detail)
         assertFalse(PluginReport.recommendedRow("none", 0).pending)
+        assertTrue(PluginReport.recommendedRow("none", 0).done)
         assertEquals("signed_in", SetupAttention.idOf("Signed in to BookOrbit"))
         assertEquals("recommended", SetupAttention.idOf("Recommended settings"))
     }
