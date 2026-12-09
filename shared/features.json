@@ -252,12 +252,16 @@
       "platforms": {
         "android": {
           "status": "supported",
-          "note": "Bulk catalog plan",
+          "note": "Bulk catalog plan; 0.12.1 companion uses bounded concurrent page requests, batched manifest/rank writes, one canonical rich-row pass and verified unchanged-input reuse. Catalog values remain equivalent to preview 83; performance acceptance is recorded separately.",
           "reason": null,
           "evidence": [
             {
               "path": "android/companion/app/src/main/java/net/fledgewing/orbitcompanion/BulkWork.kt",
               "line": 10
+            },
+            {
+              "path": "android/companion/app/src/main/java/net/fledgewing/orbitcompanion/server/bookorbit/FastCatalogRefresh.kt",
+              "line": 9
             }
           ],
           "version": "v0.11.3-rc.17"
@@ -265,7 +269,7 @@
         "x4_pro": {
           "status": "supported",
           "note": "Bulk catalog derived author/series lists",
-          "reason": null,
+          "reason": "Android companion SQLite and transport optimization; this device retains its separate firmware refresh engine and existing measured behavior.",
           "evidence": [
             {
               "path": "xteink/orbify/BulkCatalog.cpp",
@@ -277,7 +281,7 @@
         "x4": {
           "status": "supported",
           "note": "Bulk catalog derived author/series lists",
-          "reason": null,
+          "reason": "Android companion SQLite and transport optimization; this device retains its separate firmware refresh engine and existing measured behavior.",
           "evidence": [
             {
               "path": "xteink/orbify/BulkCatalog.cpp",
@@ -289,7 +293,7 @@
         "x3": {
           "status": "missing",
           "note": "X3 flash gate; no PSRAM",
-          "reason": "hardware: X3 flash gate; no PSRAM",
+          "reason": "hardware: X3 flash gate; no PSRAM; Android companion performance changes do not add the absent firmware bulk worker.",
           "evidence": [
             {
               "path": "xteink/tailnet/tailnet_build.py",

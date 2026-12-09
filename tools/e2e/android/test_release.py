@@ -264,7 +264,8 @@ class ReleaseTest(unittest.TestCase):
 
     def test_release_tag_selects_every_required_scenario(self):
         self.assertEqual({'sign-in-touch','sign-in','full-refresh-contention','stored-search','resume','leave-return','network-drop','legacy-upgrade',
-            'ui-home','ui-all','ui-authors','ui-series','ui-collections','ui-search','ui-details','ui-idle'},set(SCENARIOS))
+            'ui-home','ui-all','ui-authors','ui-series','ui-collections','ui-search','ui-details','ui-idle',
+            'catalog-full-performance','catalog-unchanged-performance'},set(SCENARIOS))
         self.assertTrue(all('release' in tags for tags in SCENARIOS.values()))
 
     def test_account_touch_uses_android_input_and_only_observes_the_native_control(self):

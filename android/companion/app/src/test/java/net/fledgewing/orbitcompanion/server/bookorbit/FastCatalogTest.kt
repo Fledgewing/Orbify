@@ -9,6 +9,7 @@ import org.junit.Test
 import org.json.JSONObject
 
 // @fixture catalog/bulk-refresh/catalog.json @fixture catalog/bulk-refresh/schema.sql
+// @fixture catalog/bulk-refresh/preview83-equivalence.json
 class FastCatalogTest {
     private val fixture = LuaValue.fromJson(File("../../../shared/fixtures/catalog/bulk-refresh/catalog.json").readText()) as Map<*, *>
     private val inventory = LuaValue.fromJson(File("../../../shared/fixtures/catalog/sections.json").readText()) as Map<*, *>
@@ -58,6 +59,85 @@ class FastCatalogTest {
     }
     private fun run(store: CacheStore, op: String = "full", request: (String) -> Map<*, *> = ::reply, progress: (Int)->Unit = {}) =
         FastCatalogRefresh(store, plan(op), request, {}, {false}, {1000}, progress, { println(it) }).run()
+
+    private fun semanticCatalog(store: CacheStore): Map<String, String> {
+        val db = store.db()
+        val generation = store.meta("bulk_active")!!.toLong()
+        // Compare every persisted catalog value, not just visible titles/counts.
+        // Exclude only generation/checkpoint bookkeeping; those are run identities.
+        return (BulkCatalog.tables - "bulk_pages").associateWith { table ->
+            val columns = db.query("PRAGMA table_info($table)") { it.text(1)!! }.filter { it != "g" }
+            val projection = columns.joinToString("||char(31)||") { "quote($it)" }
+            val rows = db.query("SELECT $projection FROM $table WHERE g=?", generation) { it.text(0)!! }.sorted()
+            val digest = java.security.MessageDigest.getInstance("SHA-256")
+            for (row in rows) {
+                val bytes = row.toByteArray(Charsets.UTF_8)
+                digest.update(java.nio.ByteBuffer.allocate(4).putInt(bytes.size).array())
+                digest.update(bytes)
+            }
+            digest.digest().joinToString("") { "%02x".format(it) }
+        }
+    }
+
+    @Test fun fullRefreshMatchesPreview83EveryPersistedCatalogValue() {
+        val root = Files.createTempDirectory("bulk-equivalence").toFile()
+        try {
+            CacheStore(root, {}, ::JdbcSql).use { store ->
+                val result = FastCatalogRefresh(store, plan(), ::reply, {}, {false}, {1000}, {}, {}, parallelism=4).run()
+                assertEquals("finished", result)
+                val snapshot = semanticCatalog(store)
+                // Recorded with the unmodified a8503a55 preview-83 executor on this
+                // fixture; changes to the optimization must preserve every value.
+                val expected = LuaValue.fromJson(File("../../../shared/fixtures/catalog/bulk-refresh/preview83-equivalence.json").readText()) as Map<*, *>
+                assertEquals(expected, snapshot)
+                val logs = arrayListOf<String>()
+                assertEquals("finished", FastCatalogRefresh(store, plan("incremental"), ::reply, {}, {false}, {1000}, {}, logs::add, parallelism=4).run())
+                assertTrue(logs.any { it.contains("unchanged verified") })
+                assertEquals(expected, semanticCatalog(store))
+            }
+        } finally { root.deleteRecursively() }
+    }
+
+    @Test fun parallelPageFailureKeepsPublishedCatalogAndResumesWithoutOffThreadWrites() {
+        val root = Files.createTempDirectory("bulk-parallel-resume").toFile()
+        val owner = Thread.currentThread()
+        val active = java.util.concurrent.atomic.AtomicInteger()
+        val peak = java.util.concurrent.atomic.AtomicInteger()
+        val fail = java.util.concurrent.atomic.AtomicBoolean(false)
+        try {
+            CacheStore(root, {}, { file ->
+                val jdbc = JdbcSql(file)
+                object : Sql by jdbc {
+                    override fun exec(sql: String, vararg args: Any?) {
+                        assertSame("transport must not write", owner, Thread.currentThread())
+                        jdbc.exec(sql, *args)
+                    }
+                }
+            }).use { store ->
+                fun execute(op: String) = FastCatalogRefresh(store, plan(op), { request ->
+                    val count = active.incrementAndGet()
+                    peak.updateAndGet { maxOf(it, count) }
+                    try {
+                        Thread.sleep(5)
+                        if ("sort=title" in request && fail.compareAndSet(true, false)) throw FastCatalogRefresh.FetchFailure()
+                        reply(request)
+                    } finally { active.decrementAndGet() }
+                }, {}, {false}, {1000}, {}, {}, parallelism=4).run()
+                assertEquals("finished", execute("full"))
+                val expected = semanticCatalog(store)
+                val previous = store.meta("bulk_active")
+                fail.set(true)
+                assertEquals("unreachable", execute("full"))
+                assertEquals(previous, store.meta("bulk_active"))
+                assertEquals(0, active.get())
+                assertEquals("finished", execute("resume"))
+                assertEquals(expected, semanticCatalog(store))
+                assertTrue("independent requests must overlap", peak.get() > 1)
+                assertTrue("bounded request window", peak.get() <= 4)
+                assertEquals(0, active.get())
+            }
+        } finally { root.deleteRecursively() }
+    }
 
     @Test fun memoryPressurePausesBeforeAnotherFetchAndResumesTheCommittedManifest() {
         val root=Files.createTempDirectory("bulk-memory-pressure").toFile()
@@ -163,7 +243,7 @@ class FastCatalogTest {
                         }
                         else -> mapOf("items" to emptyList<Any>(), "total" to 0L)
                     }
-                }, {}, { stopped }, { 1000 }, {}, {}, dataRoom = { if(phase=="Local indexing/publication") checks++; if(phase=="Secondary series") secondaryChecks++; true }, onWork = {
+                }, {}, { stopped }, { 1000 }, {}, {}, parallelism=4, dataRoom = { if(phase=="Local indexing/publication") checks++; if(phase=="Secondary series") secondaryChecks++; true }, onWork = {
                     phase = it["phase"].toString(); states.add(it)
                     if(interrupt && phase=="Local indexing/publication" && it["phase_done"]==100) { stopped=true; interrupt=false }
                 }).run()

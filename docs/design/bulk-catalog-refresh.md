@@ -290,3 +290,64 @@ fixtures, with separate PRs if useful. Run the touched tests and component suite
 merge origin/main before each push and merge only when all checks are green.
 Move W26 into FEATURES only as each platform actually ships; keep pending platform
 status explicit. Clean up only clean worktrees and merged branches.
+
+## Android 0.12.1 performance repair
+
+The approved companion-owned design still applies. This repair changes execution,
+not UI or server endpoints. Acceptance uses a QEMU-verified Android emulator and
+an isolated stage-0 project, with 10,020 additional synthetic books, 1,501 authors,
+821 series and 809 collections. Ordinary reader-scenario EPUBs remain available.
+`tools/e2e/catalog_scale.py` constructs only disposable fixture database records;
+no user catalog or physical device participates.
+
+The pinned API prevents a safe version-only delta: the version hashes file/link/
+hash-history state, not every metadata, scope or reading-state change
+(`server/src/modules/koreader/koreader-plugin.service.ts:314-335`). Manifest items
+omit the author sort name, publication date and status-update tie breaker
+(`server/src/modules/koreader/koreader-catalog.service.ts:660-669`;
+`server/src/modules/opds/opds-book.service.ts:93-113,1384-1390`). Keep all server
+ordering sources, including both directions, and verify all current inputs on a
+normal refresh. The catalog controller has no throttle metadata; the global
+sensitive-endpoint guard throttles only endpoints carrying that metadata
+(`server/src/modules/koreader/koreader-catalog.controller.ts:25-75`;
+`server/src/common/guards/sensitive-endpoint-throttler.guard.ts:14-31`). All paths
+above are at pinned commit `c1dd6b4f1947ff50843a155e12e70f1e7d15f0c7`.
+
+Execution uses at most four concurrent bounded transport/parser tasks, reduced
+when heap admission cannot reserve their worst-case decoded bodies. They inherit
+the existing background thread priority and reading checkpoints. Only the owner
+thread accesses SQLite, publishes status, services queued UI work or advances
+checkpoints. Once a source's first page establishes its total, subsequent pages
+can fill the window; separate sources share that same window. A failure cancels
+and joins the remaining tasks before the account lifetime ends. Already committed
+responses are retained; uncommitted GETs can be enumerated again on resume.
+
+Manifest and rank writes bind batches of at most 64 rows (at most 768 parameters,
+below legacy Android SQLite's 999 limit), inside the existing page transaction.
+The complete Recently added source supplies canonical rich fields once per book;
+ordering and membership pages no longer repeatedly decode and rewrite those
+records. Reading/finished filtered passes had no independent stored selection:
+they enriched a subset of those same rows, so they are unnecessary. A final SQL
+identity check still rejects rows inserted after manifest enumeration.
+
+On a normal refresh, compare both directions of the complete canonical book,
+section, section-order, book-order and scope-member sets in SQLite. Only exact
+equality, with a previously completed generation, permits copying derived series
+memberships and retained heads and retaining the search/detail index. Dynamic
+replies still refresh. Changed inputs run the ordinary derivation and secondary
+reconciliation. Reuse and publication are checkpointed independently; stopping
+between them does not expose a half-published generation. This is verified-input
+reuse, not a new server delta protocol or a promise of zero network requests.
+
+`FastCatalogTest.fullRefreshMatchesPreview83EveryPersistedCatalogValue` compares
+all catalog columns against hashes recorded from the unmodified `a8503a55`
+executor using the shared contextual-series/rank fixture. Generation IDs and page
+bookkeeping are excluded. Tests also cover 10,020 books, concurrent interruption,
+retained published data, bounded request windows and owner-thread-only writes.
+The release-tagged `catalog-full-performance` and
+`catalog-unchanged-performance` scenarios exercise the shipping APK and API;
+budgets are 120 seconds (headroom under the three-minute goal) and 30 seconds.
+The existing contention scenario retains its two-minute reader overlap with a
+six-second injected per-request delay to account for the new request concurrency.
+Measurements and CI acceptance belong in the PR; host JVM timings are not device
+acceptance, and emulator results are not physical-reader measurements.
