@@ -153,6 +153,16 @@ def sanitize_console(line, redactor):
     if terminal:
         label = terminal_label(terminal[1])
         return prefix + '[ORB] Full refresh terminal result: ' + label
+    # Refresh memory diagnostics are fixed literals and numbers only.
+    memory = re.search(r'Refresh memory stop: ([A-Za-z][A-Za-z0-9 _/-]{0,48}) internal=(\d+) largest=(\d+) psram=(\d+) psramLargest=(\d+)', line)
+    if memory:
+        return prefix + '[ERR] [MEM] Refresh memory stop: %s internal=%s largest=%s psram=%s psramLargest=%s' % memory.groups()
+    numeric = re.search(r'(Refresh stopped: reason=\d+'
+                        r'|Refresh reserve failed: TLS=-?\d+ stack=-?\d+ body=-?\d+ internal=\d+ largest=\d+ psram=\d+'
+                        r'|Refresh TLS reserve spill: requested=\d+ capacity=\d+'
+                        r'|Catalog phase=\d+ done=\d+ total=\d+ lists=\d+)', line)
+    if numeric:
+        return prefix + '[INF] [ORB] ' + numeric[1]
     if '[ORB] Full refresh: Done' in line:
         return prefix + '[INF] [ORB] Full refresh: Done'
     if 'Full refresh' in line and '[ORB]' in line:

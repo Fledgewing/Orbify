@@ -387,6 +387,12 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(loop.sanitize_console('[ORB] Full refresh terminal result: Catalog storage timed out ' + secret, fallback),
                          '[ORB] Full refresh terminal result: Catalog storage timed out')
         self.assertIn('[ERR] panic', loop.sanitize_console('assert failed: ' + secret, fallback))
+        self.assertEqual(loop.sanitize_console(
+            '[300] [ERR] [ORB] Refresh memory stop: catalog scratch allocation/floor internal=1 largest=2 psram=3 psramLargest=4 ' + secret, fallback),
+            '[300] [ERR] [MEM] Refresh memory stop: catalog scratch allocation/floor internal=1 largest=2 psram=3 psramLargest=4')
+        self.assertEqual(loop.sanitize_console('[301] [ERR] [ORB] Refresh stopped: reason=3 ' + secret, fallback),
+                         '[301] [INF] [ORB] Refresh stopped: reason=3')
+        self.assertEqual(loop.sanitize_console('[302] Refresh memory stop: ' + secret, fallback), '[suppressed]')
 
     def test_synthetic_wifi_provisioning_preserves_other_credentials(self):
         self.args.state = loop.BASE / 'emu'
