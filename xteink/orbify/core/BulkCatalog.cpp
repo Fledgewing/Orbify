@@ -768,6 +768,7 @@ bool Catalog::refresh(const std::string& owner,const Fetch& transport,const std:
     generation=previous=="a"?"b":"a";
     if(!fs.erase(root())||!fs.write("bulk/stage",generation)||!fs.write("bulk/stage-owner",owner)||!fs.write("bulk/stage-previous",previous)||!fs.write(root()+"at",std::to_string(fs.now())))return false;
   }
+  if(shelvePrevious&&!previous.empty()&&previous!=generation&&!fs.shelve(root(previous)+"books/"))return false;
   auto run=[&] {
     if(!manifest())return false;tick(4);
     if(!loadHydrated())return false;

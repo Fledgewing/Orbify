@@ -4,6 +4,7 @@
 #include "BulkCatalog.h"
 #include <map>
 #include <mutex>
+#include <vector>
 #include <atomic>
 namespace orbify::bulk {
 // Immutable, page-sized segments. The head advances only after a complete
@@ -35,6 +36,10 @@ class PageJournal final : public Files {
   bool publishHead(uint32_t n,uint32_t epoch);
   void prune(std::string_view);
   bool initialize();
+  // Replays committed segments; with only set, restores just those prefixes.
+  bool replay(const std::vector<std::string>* only);
+  std::vector<std::string> shelved;
+  bool shelf(std::string_view p) const;
   bool compact();
   bool commit();
   bool append(const std::string &, const void *, size_t);
@@ -59,6 +64,8 @@ public:
   uintptr_t thread() const override { return disk.thread(); }
   uint32_t now() const override { return disk.now(); }
   bool room(size_t n) override { return disk.room(n); }
+  bool shelve(const std::string &prefix) override;
+  bool unshelve() override;
   bool consolidate(const std::function<bool()> &cancel,
                    const std::function<void(size_t, size_t)> &progress);
   bool beginBatch() override;

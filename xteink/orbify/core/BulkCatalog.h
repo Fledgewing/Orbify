@@ -38,6 +38,10 @@ struct Files {
   virtual uint32_t now() const { return 0; }
   virtual uintptr_t thread() const {return 0;}
   virtual bool parentExists(const std::string&) {return true;}
+  // Drop in-memory lookup state for a read-only prefix. Paths under it read as
+  // absent until unshelve(); the stored files are untouched.
+  virtual bool shelve(const std::string&) {return true;}
+  virtual bool unshelve() {return true;}
   virtual bool beginBatch(){return true;}
   virtual bool endBatch(){return true;}
   virtual void abortBatch(){}
@@ -109,6 +113,10 @@ class Catalog {
   Stats stats;
   // Valid only during Fetch: complete hydration permits ID-only global ranks.
   bool ranksOnlyRequest=false;
+  // Full refresh only: the published generation's per-book records read as
+  // absent while the next one is built (book() falls back to its manifest row),
+  // so two generations' record indexes are never resident together.
+  bool shelvePrevious=false;
   std::string error;
  private:
   Files& fs;

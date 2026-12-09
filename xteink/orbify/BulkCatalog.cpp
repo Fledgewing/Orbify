@@ -319,6 +319,9 @@ bool refresh(bool fresh,bool (*cancelled)(),const std::function<void(unsigned)>&
   const auto start=millis();bool ok=false;size_t releasedScratch=0;
   {
     orbify::bulk::Catalog catalog(files,&arena);
+    // Two generations of per-book index entries do not fit beside the catalog
+    // scratch and the 1 MiB PSRAM floor (second Full refresh over 10k books).
+    catalog.shelvePrevious=true;
     unsigned long rowLogAt=millis();
     uint64_t loggedRows=0;unsigned loggedPhase=~0u;unsigned long stepLogAt=0;
     catalog.observe=[&](const orbify::bulk::Stats& s){
@@ -351,6 +354,8 @@ bool refresh(bool fresh,bool (*cancelled)(),const std::function<void(unsigned)>&
     },[&]{if(heap_caps_get_free_size(MALLOC_CAP_SPIRAM)<1024*1024)OrbifyHeap::noteBulkMemoryFailure("catalog PSRAM floor");return cancelled()||OrbifyHeap::bulkMemoryBlocked();},[&](unsigned p){progress(std::min(97u,p));},fresh,manual);
     savedStats=catalog.stats;savedError=std::move(catalog.error);releasedScratch=arena.live;
   } // Release completed catalog indexes and scratch before consolidation.
+  // A stopped refresh keeps the previous catalog: make its records readable again.
+  if(!ok&&!files.unshelve())LOG_ERR("ORB","Catalog records stay shelved until restart");
   if(ok){
 
 #ifdef BOOKSYNC_REFRESH_PROFILE
