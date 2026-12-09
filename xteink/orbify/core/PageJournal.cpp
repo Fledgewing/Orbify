@@ -39,7 +39,7 @@ void PageJournal::prune(std::string_view prefix) {
 void PageJournal::reset() {
   std::lock_guard<std::recursive_mutex> guard(mutex);
   abortBatch();
-  table.clear();readSegment=readCandidate=UINT32_MAX;
+  table.clear();shelved.clear();readSegment=readCandidate=UINT32_MAX;
   head = epoch = flatSegments = 0;
   loaded = false;unpublishedPrepared=false;bypass=-1;disabled.store(false);
   ++revision;
@@ -64,7 +64,7 @@ bool PageJournal::repairQuarantine(){
   // Remove the suspect head before epochs, keeping the bypass durable until
   // a new logical tombstone also hides any legacy physical catalog.
   for(const char* p:{"page-journal/head","page-journal/head.bak","page-journal/head.tmp","page-journal/a/","page-journal/b/"})if(!disk.erase(p))return false;
-  abortBatch();table.clear();head=epoch=0;loaded=true;unpublishedPrepared=false;
+  abortBatch();table.clear();shelved.clear();head=epoch=0;loaded=true;unpublishedPrepared=false;
   // Private repair can initialize a clean journal; public reads stay bypassed.
   bypass=1;if(!beginBatch()||!erase("bulk/")||!endBatch()){bypass=2;return false;}bypass=2;
  }else{
@@ -100,6 +100,12 @@ bool PageJournal::initialize() {
     if(*cursor){if(!number(epoch))return false;space();if(*cursor){if(!number(flatSegments))return false;space();}}
     if(*cursor||epoch>1||flatSegments>head)return false;
   }
+  if(!replay(nullptr))return false;
+  loaded = true;
+  return true;
+}
+bool PageJournal::replay(const std::vector<std::string>* only) {
+  auto within=[&](std::string_view key){for(const auto& prefix:*only)if(key.substr(0,prefix.size())==prefix)return true;return false;};
   for (uint32_t n = 0; n < head; ++n) {
     const auto p = segment(n,epoch);
     const size_t bytes=disk.size(p);if(bytes>UINT32_MAX)return false;
@@ -124,9 +130,16 @@ bool PageJournal::initialize() {
       if (row.value != DELETED &&
           (offset > bytes || row.value > bytes - offset))
         return false;
+      const std::string_view key(name);
+      if(only&&!within(key)) {
+        // A tombstone above a shelved prefix clears only what this replay restores.
+        if(row.value==DELETED&&key.back()=='/')for(const auto& prefix:*only)if(std::string_view(prefix).substr(0,key.size())==key)prune(prefix);
+        if(row.value!=DELETED)offset+=row.value;
+        continue;
+      }
       if (row.value == DELETED && name.back() == '/')
         prune(name);
-      auto inserted=indexEntry(table,std::string_view(name),Entry{n,uint32_t(offset),row.value});
+      auto inserted=indexEntry(table,key,Entry{n,uint32_t(offset),row.value});
       if(inserted==table.end())return false;inserted->second={n,uint32_t(offset),row.value};
       if (row.value != DELETED)
         offset += row.value;
@@ -134,7 +147,35 @@ bool PageJournal::initialize() {
     if (offset != bytes)
       return false;
   }
-  loaded = true;
+  return true;
+}
+bool PageJournal::shelf(std::string_view p) const {
+  for(const auto& prefix:shelved)if(p.substr(0,prefix.size())==prefix)return true;
+  return false;
+}
+bool PageJournal::shelve(const std::string &prefix) {
+  if(disabled.load())return false;
+  std::lock_guard<std::recursive_mutex> guard(mutex);
+  if(prefix.empty()||prefix.back()!='/'||batching||!initialize())return false;
+  if(shelf(prefix))return true;
+  shelved.push_back(prefix);prune(prefix);++revision;readSegment=readCandidate=UINT32_MAX;
+  return true;
+}
+bool PageJournal::unshelve() {
+  std::lock_guard<std::recursive_mutex> guard(mutex);
+  if(shelved.empty())return true;
+  if(batching||!loaded)return false;
+  // A committed tombstone above the prefix (publication erased it) leaves nothing to restore.
+  for(auto at=shelved.begin();at!=shelved.end();) {
+    bool gone=false;
+    for(auto slash=at->find('/');slash!=std::string::npos&&!gone;slash=at->find('/',slash+1)){
+      auto t=table.find(std::string_view(at->data(),slash+1));gone=t!=table.end()&&t->second.length==DELETED;
+    }
+    at=gone?shelved.erase(at):at+1;
+  }
+  if(shelved.empty())return true;
+  if(!replay(&shelved))return false;
+  shelved.clear();++revision;readSegment=readCandidate=UINT32_MAX;
   return true;
 }
 bool PageJournal::legacyExists(const std::string &p) {
@@ -189,6 +230,11 @@ bool PageJournal::locate(const std::string &p, Entry &out) {
       out = t->second;
       return true;
     }
+  }
+  // Shelved records read as absent, never through the legacy layout.
+  if (shelf(p)) {
+    out = Entry{UINT32_MAX, 0, DELETED};
+    return true;
   }
   return false;
 }
@@ -424,10 +470,18 @@ bool PageJournal::readRow(const std::string &p, uint32_t offset,
 
 bool PageJournal::consolidate(const std::function<bool()>& cancel,const std::function<void(size_t,size_t)>& progress){
   std::unique_lock<std::recursive_mutex> guard(mutex);
-  if(!initialize()||batching)return false;
+  // Consolidation rewrites only what the index holds: restore shelved records first.
+  if(!initialize()||batching||!unshelve())return false;
+  // No batch is active: reuse its retained page instead of keeping two
+  // 512 KiB pages live at the tightest point of a full catalog. Both empty
+  // vectors keep the same allocator, including a concurrent/new batch.
+  Buffer bytes{IndexAllocator<uint8_t>(allocator)};
+  bytes.swap(pending);
+  bytes.clear();
+  const size_t pageNeeded=bytes.capacity()<512*1024?512*1024:0;
   using Record=Table::value_type;
   IndexVector<Record*> order{IndexAllocator<Record*>(allocator)};
-  if(table.size()>(SIZE_MAX-512*1024)/sizeof(Record*)||!disk.room(table.size()*sizeof(Record*)+512*1024))return memoryFailure();
+  if(table.size()>(SIZE_MAX-pageNeeded)/sizeof(Record*)||!disk.room(table.size()*sizeof(Record*)+pageNeeded))return memoryFailure();
   if(!order.reserve(table.size()))return false;
   for(auto& item:table)if(!order.push_back(&item))return false;
   // Logical keys are sharded by book ID, so key order repeatedly reopened old
@@ -445,7 +499,6 @@ bool PageJournal::consolidate(const std::function<bool()>& cancel,const std::fun
     if(a->second.segment!=b->second.segment)return a->second.segment<b->second.segment?-1:1;
     return a->second.offset<b->second.offset?-1:a->second.offset>b->second.offset?1:0;
   });
-  Buffer bytes{IndexAllocator<uint8_t>(allocator)};
   if(!bytes.reserve(512*1024)||!bytes.resize(sizeof(Segment)))return false;
   const auto version=revision;const auto total=table.size();const auto newEpoch=epoch^1;
   const char* prefix=newEpoch?"page-journal/b/":"page-journal/a/";

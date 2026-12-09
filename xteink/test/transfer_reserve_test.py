@@ -16,7 +16,7 @@ with tempfile.TemporaryDirectory() as directory:
    'unsigned freeBytes=7924,blockBytes=2292;bool blocked=false;',
    'unsigned heap_caps_get_free_size(unsigned){return freeBytes;}',
    'unsigned heap_caps_get_largest_free_block(unsigned){return blockBytes;}',
-   'void noteBulkMemoryFailure(){blocked=true;}',function,
+   'void noteBulkMemoryFailure(const char* = nullptr){blocked=true;}',function,
    'int main(){assert(bulkTransferReady()=='+str(bool(psram or reserved)).lower()+');',
    'freeBytes=5552;assert(bulkTransferReady()=='+str(bool(psram or reserved)).lower()+');',
    'freeBytes=9000;assert(bulkTransferReady());',

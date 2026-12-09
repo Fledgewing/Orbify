@@ -46,7 +46,7 @@ void setBulkArenaReserved(bool reserved);
 bool bulkTransferReady();
 bool bulkMemoryBlocked();
 void resetBulkMemory();
-void noteBulkMemoryFailure();
+void noteBulkMemoryFailure(const char* reason = "allocation");
 bool roomForWifi();
 
 // The X4s: wolfSSL allocates strictly from PSRAM. Call once at boot,

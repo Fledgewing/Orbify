@@ -198,6 +198,7 @@ int main(int argc, char **argv) {
   const size_t total = argc > 1 ? strtoul(argv[1], nullptr, 10) : 10020;
   const bool distinct=argc>2&&(std::string(argv[2])=="memory"||std::string(argv[2])=="distinct"||memberBatches);
   const bool capped=argc>2&&std::string(argv[2])=="memory";
+  const bool second=argc>2&&std::string(argv[2])=="second";
   SD disk;
   Heap heap;if(distinct)heap.limit=7*1024*1024;if(capped)heap.limit=(argc>3?strtoul(argv[3],nullptr,10):7)*1024*1024;
 #ifdef BOOKSYNC_PAGE_JOURNAL
@@ -368,6 +369,22 @@ int main(int argc, char **argv) {
         reader.reply("/plugin/catalog/books?sort=title&page=2&size=20", doc));
     assert(doc["items"].size() == 20);
   }
+  if(second){
+    // A Full refresh over a saved catalog: reboot, reload the journal, refresh.
+    assert(journal.finishStage());const size_t firstPeak=heap.peak;journal.reset();
+    PageJournal reopened(disk,&heap);
+    std::string probe;reopened.read("bulk/active",probe);
+    const size_t loaded=heap.live;heap.peak=heap.live;size_t manifestPeak=0;
+    Catalog again(reopened,&heap);again.shelvePrevious=true;
+    again.observe=[&](const Stats& s){if(s.phase==Stats::Manifest)manifestPeak=std::max(manifestPeak,heap.peak);};
+    const auto before=requests;shown=0;const bool ok=again.refresh("synthetic",fetch,[]{return false;},[&](unsigned p){shown=p;},true,true);
+    std::printf("second refresh: requests=%llu rows=%llu\n",(unsigned long long)(requests-before),(unsigned long long)again.stats.booksSaved);std::printf("second refresh: ok=%d journalLoaded=%zu manifestPeak=%zu peak=%zu firstPeak=%zu error=%s\n",ok,loaded,manifestPeak,heap.peak,firstPeak,again.error.c_str());
+    if(!ok)return 1;
+    // Unshelved, the published generation's 10,020 record keys stay resident
+    // beside the new ones: +2.1 MB here, past the X4 Pro's PSRAM floor.
+    if(heap.peak>=firstPeak+1024*1024){std::fprintf(stderr,"FAIL second refresh peak %zu exceeds first %zu by 1 MiB or more\n",heap.peak,firstPeak);return 1;}
+    JsonDocument doc(&heap);assert(again.reply("/plugin/catalog/books?sort=title&page=2&size=20",doc)&&doc["items"].size()==20);
+  }
 #endif
   phase(6);
   for(unsigned i=0;i<phases.size();++i){const auto& p=phases[i];
@@ -392,7 +409,7 @@ int main(int argc, char **argv) {
   assert(distinct||heap.peak < 6 * 1024 * 1024);
   assert(derivation||cpu + disk.ms / 1000 < 600);
   assert(manifestProgress > 40);
-  if(!distinct&&total==10020){
+  if(!distinct&&!second&&total==10020){
     // Deterministic work/latency gate: the old engine uses 3,495 writes,
     // 56,057 reads and 217.7 modeled SD seconds on this identical replay.
     std::fflush(stdout);

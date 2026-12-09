@@ -44,6 +44,35 @@ struct Disk : orbify::bulk::Files {
 };
 int main() {
   {
+    // Shelving a generation's records frees their index entries; a stopped
+    // refresh restores them; publication's tombstone leaves nothing to restore.
+    Disk disk;std::string value;
+    {orbify::bulk::PageJournal seed(disk,nullptr);
+     CHECK(seed.write("bulk/a/books/1/1.json","one")&&seed.write("bulk/a/books/2/2.json","two")&&seed.write("bulk/a/manifest.index","m"));
+     CHECK(seed.write("bulk/a/books/1/1.json","one-new"));CHECK(seed.erase("bulk/a/books/2/"));}
+    orbify::bulk::PageJournal journal(disk,nullptr);
+    CHECK(journal.exists("bulk/a/books/1/1.json"));
+    CHECK(!journal.shelve("bulk/a/books"));
+    CHECK(journal.shelve("bulk/a/books/"));CHECK(journal.shelve("bulk/a/books/"));
+    CHECK(!journal.exists("bulk/a/books/1/1.json")&&!journal.read("bulk/a/books/1/1.json",value));
+    CHECK(journal.size("bulk/a/books/1/1.json")==0);
+    CHECK(journal.read("bulk/a/manifest.index",value)&&value=="m");
+    CHECK(journal.write("bulk/b/books/1/1.json","b"));
+    CHECK(journal.unshelve());
+    CHECK(journal.read("bulk/a/books/1/1.json",value)&&value=="one-new");
+    CHECK(!journal.exists("bulk/a/books/2/2.json"));
+    CHECK(journal.read("bulk/b/books/1/1.json",value)&&value=="b");
+    CHECK(journal.shelve("bulk/a/books/"));CHECK(journal.erase("bulk/a/"));CHECK(journal.unshelve());
+    CHECK(!journal.exists("bulk/a/books/1/1.json")&&!journal.exists("bulk/a/manifest.index"));
+    CHECK(journal.read("bulk/b/books/1/1.json",value)&&value=="b");
+    // Consolidation never drops shelved records from the rewritten epoch.
+    CHECK(journal.write("bulk/b/books/3/3.json","three"));CHECK(journal.shelve("bulk/b/books/"));
+    CHECK(journal.consolidate([]{return false;},[](size_t,size_t){}));
+    orbify::bulk::PageJournal reopened(disk,nullptr);
+    CHECK(reopened.read("bulk/b/books/3/3.json",value)&&value=="three");
+    CHECK(reopened.read("bulk/b/books/1/1.json",value)&&value=="b");
+  }
+  {
     struct UnpublishedDisk:Disk {
       size_t atomicSegments=0,direct=0,cut=SIZE_MAX;
       bool write(const std::string& p,const std::string& value)override{

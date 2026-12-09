@@ -32,7 +32,11 @@ struct MemoryFiles : orbify::bulk::Files {
   }
   bool write(const std::string& p,const std::string& s) override {if(failWrites)return false;if(!batching&&(p.find("/books/")!=std::string::npos||(p.find("/secondary/")!=std::string::npos&&p.substr(p.size()-4)!="/ids")))++looseRows;files[p]=s;if(onWrite)onWrite(p);return true;}
   bool exists(const std::string& p) override {return files.count(p);}
-  bool erase(const std::string& p) override {for(auto at=files.begin();at!=files.end();)if(at->first==p||at->first.find(p)==0)at=files.erase(at);else ++at;return true;}
+  // PageJournal's shelf: keys present at shelve time read as absent until unshelve.
+  std::map<std::string,std::string> stash;unsigned shelves=0;
+  bool shelve(const std::string& p) override {++shelves;for(auto at=files.lower_bound(p);at!=files.end()&&at->first.compare(0,p.size(),p)==0;){stash.insert(*at);at=files.erase(at);}return true;}
+  bool unshelve() override {for(auto& kv:stash)files.insert(kv);stash.clear();return true;}
+  bool erase(const std::string& p) override {for(auto at=stash.begin();at!=stash.end();)if(at->first==p||at->first.find(p)==0)at=stash.erase(at);else ++at;for(auto at=files.begin();at!=files.end();)if(at->first==p||at->first.find(p)==0)at=files.erase(at);else ++at;return true;}
 };
 static std::map<std::string,std::string> params(const std::string& p) {
   std::map<std::string,std::string> q;auto at=p.find('?');if(at==std::string::npos)return q;
@@ -255,6 +259,22 @@ int main(int argc, char** argv) {
   JsonDocument patched;CHECK(catalog.reply("/plugin/catalog/books?ids=2&readStatus=unread&size=100",patched));CHECK(patched["items"].size()==1);
   CHECK(catalog.refresh("account-device-variant",fetch,[]{return false;},[](unsigned){}));
   std::string published;CHECK(disk.read("bulk/active",published));
+  {
+    // Full refresh shelves the published generation's records and lists; publication erases them.
+    MemoryFiles full=disk;orbify::bulk::Catalog next(full);next.shelvePrevious=true;
+    CHECK(next.refresh("account-device-variant",fetch,[]{return false;},[](unsigned){}));
+    CHECK(full.shelves==9&&full.stash.empty());
+    std::string now;CHECK(full.read("bulk/active",now)&&now!=published);
+    JsonDocument reply;CHECK(next.reply("/plugin/catalog/books?series=Shared%20name&sort=series&size=100",reply));
+    CHECK(reply["items"][7]["id"]==2&&reply["items"][7]["seriesIndex"]=="99");
+    JsonDocument titles;CHECK(next.reply("/plugin/catalog/books?sort=title&size=100",titles));CHECK(titles["items"].size()==8);
+    // A stopped Full refresh leaves the published generation readable once unshelved.
+    MemoryFiles stopped=disk;orbify::bulk::Catalog late(stopped);late.shelvePrevious=true;bool cancel=false;
+    CHECK(!late.refresh("account-device-variant",fetch,[&]{return cancel;},[&](unsigned p){if(p>=89)cancel=true;}));
+    CHECK(!stopped.stash.empty()&&stopped.unshelve());
+    std::string kept;CHECK(stopped.read("bulk/active",kept)&&kept==published);
+    orbify::bulk::Catalog old(stopped);JsonDocument rows;CHECK(old.reply("/plugin/catalog/books?sort=title&size=100",rows));CHECK(rows["items"].size()==8);
+  }
   {
     MemoryFiles interrupted=disk;orbify::bulk::Catalog next(interrupted);bool lateCancel=false;
     CHECK(!next.refresh("account-device-variant",fetch,[&]{return lateCancel;},[&](unsigned p){if(p>=89)lateCancel=true;}));

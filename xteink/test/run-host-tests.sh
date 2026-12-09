@@ -32,6 +32,7 @@ python3 "$repo/tools/test/test-product-names.py"
 python3 "$repo/tools/test/test-refresh-shape.py"
 python3 "$here/tailnet_unreachable_test.py"
 python3 "$here/refresh_admission_test.py" "$up"
+python3 "$here/refresh_serial_test.py" "$up"
 python3 "$here/refresh_intent_test.py" "$up"
 python3 "$here/transfer_reserve_test.py"
 python3 "$here/storage_inventory_test.py"
@@ -270,6 +271,7 @@ orbify_test index_memory "$core/PageJournal.cpp"
 "$out/catalog_10k_benchmark" 10020 quarantine
 "$out/catalog_10k_benchmark" 10020 memory 5
 "$out/catalog_10k_benchmark" 10020 distinct
+"$out/catalog_10k_benchmark" 10020 second
 orbify_test buffered_sink
 "${CXX:-c++}" -std=c++17 -O2 -I"$core" -I"$up/lib/miniz/src" \
   "$here/gzip_test.cpp" "$up/lib/miniz/src/miniz_impl.c" -o "$out/gzip_test"

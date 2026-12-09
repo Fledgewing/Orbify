@@ -319,6 +319,9 @@ bool refresh(bool fresh,bool (*cancelled)(),const std::function<void(unsigned)>&
   const auto start=millis();bool ok=false;size_t releasedScratch=0;
   {
     orbify::bulk::Catalog catalog(files,&arena);
+    // Two generations of per-book index entries do not fit beside the catalog
+    // scratch and the 1 MiB PSRAM floor (second Full refresh over 10k books).
+    catalog.shelvePrevious=true;
     unsigned long rowLogAt=millis();
     uint64_t loggedRows=0;unsigned loggedPhase=~0u;unsigned long stepLogAt=0;
     catalog.observe=[&](const orbify::bulk::Stats& s){
@@ -348,9 +351,11 @@ bool refresh(bool fresh,bool (*cancelled)(),const std::function<void(unsigned)>&
       fetching.store(xTaskGetCurrentTaskHandle());
       const bool result=BookOrbitCatalogClient::fetchBulk(path+(path.find("/manifest?")!=std::string::npos?"&deviceId="+orbify::bulk::encode(BookOrbitSyncClient::deviceId()):""),out,catalog.ranksOnlyRequest);
       fetching.store(nullptr);OrbifyHeap::logHeap("after bulk HTTP and JSON");return result;
-    },[&]{if(heap_caps_get_free_size(MALLOC_CAP_SPIRAM)<1024*1024)OrbifyHeap::noteBulkMemoryFailure();return cancelled()||OrbifyHeap::bulkMemoryBlocked();},[&](unsigned p){progress(std::min(97u,p));},fresh,manual);
+    },[&]{if(heap_caps_get_free_size(MALLOC_CAP_SPIRAM)<1024*1024)OrbifyHeap::noteBulkMemoryFailure("catalog PSRAM floor");return cancelled()||OrbifyHeap::bulkMemoryBlocked();},[&](unsigned p){progress(std::min(97u,p));},fresh,manual);
     savedStats=catalog.stats;savedError=std::move(catalog.error);releasedScratch=arena.live;
   } // Release completed catalog indexes and scratch before consolidation.
+  // A stopped refresh keeps the previous catalog: make its records readable again.
+  if(!ok&&!files.unshelve())LOG_ERR("ORB","Catalog records stay shelved until restart");
   if(ok){
 
 #ifdef BOOKSYNC_REFRESH_PROFILE
@@ -370,7 +375,7 @@ bool refresh(bool fresh,bool (*cancelled)(),const std::function<void(unsigned)>&
 #ifdef BOOKSYNC_REFRESH_PROFILE
   RefreshProfile::report();
 #endif
-  if(savedError=="memory"||orbify::bulk::indexMemoryFailed)OrbifyHeap::noteBulkMemoryFailure();
+  if(savedError=="memory"||orbify::bulk::indexMemoryFailed)OrbifyHeap::noteBulkMemoryFailure("catalog scratch allocation/floor");
   // Keep the concrete card/budget cause recorded by the storage adapter.
   if(!ok&&!cancelled()&&!OrbifyHeap::bulkMemoryBlocked()&&savedError!="network"&&OrbifyCache::storageStop()==orbify::mirror::Stop::None)OrbifyCache::setStorageStop(orbify::mirror::Stop::Io);
   if(ok)progress(100);
