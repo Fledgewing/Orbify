@@ -36,6 +36,7 @@ local function homeReady()
     end
     return true
 end
+function P.homeReady() return homeReady() and (HomeHost.active.library_total or 0)>=10000 end
 local function ready(op)
     if op=='details' then return ReaderPanel.sheet and ReaderPanel.sheet.model.key~=nil end
     if op=='collections' then return StorageUI.active and StorageUI.active.data and not StorageUI.active.data.pending end
@@ -56,7 +57,7 @@ function P.begin(op)
             P.result=s;P.active=nil;return
         end
         if op~="refresh" and now-s.started>30 then
-            s.error='projection did not become ready'
+            s.error='projection did not become ready';s.elapsed_ms=(now-s.started)*1000;s.started=nil
             if s.target then s.target.paintTo=s.original_paint;s.target=nil;s.original_paint=nil end
             P.result=s;P.active=nil;return
         end

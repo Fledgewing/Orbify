@@ -57,8 +57,12 @@ class Release:
         self.device, self.out = device, out
         out.mkdir(parents=True, exist_ok=True)
         self.rows = []
+        self.large_catalog = False
         self.app_pids = set()
         self.events = (out / 'events.jsonl').open('a')
+
+    def refresh_timeout(self, ordinary):
+        return 900 if self.large_catalog else ordinary
 
     def track_apps(self):
         # Track both sides of shared-cache contention, including :subprocesses.
@@ -374,7 +378,7 @@ class Release:
                 # An installed reader already has cached Home/catalog rows. Warm
                 # those through the real worker before measuring the next refresh.
                 self.delays[0]['ms']=150;self.proxy.state.set_rules(self.delays)
-                self.start();self.done(timeout=120)
+                self.start();self.done(timeout=self.refresh_timeout(120))
                 before=self.status();self.before_finishes=before['finishes']
                 self.delays[0]['ms']=getattr(self, 'contention_delay_ms', 1800);self.proxy.state.set_rules(self.delays)
                 self.call('ReleaseE2e.cacheOnly(true);ReleaseE2e.mark("measured-contention");return true')
@@ -382,7 +386,7 @@ class Release:
                 measured_at=time.monotonic()
             s = self.start()
             if name == 'full-refresh-contention':
-                self.done(browse=True)
+                self.done(timeout=self.refresh_timeout(240),browse=True)
                 metric=responsiveness.monitor_end(self)
                 assert_no_pauses(self.logs())
                 assert self.status()['browses']-before['browses'] >= 30, 'insufficient concurrent Home/catalog reads'
@@ -410,7 +414,7 @@ class Release:
                 self.call('ReleaseE2e.home();ReleaseE2e.full();return true')
                 resumed = self.wait(lambda s: s.get('run') != checkpoint['run'] and s.get('running') and (s.get('pct') or 0) >= checkpoint['pct'], 30, allow_pause=True)
                 assert resumed['pct'] > 0, 'saved progress was discarded'
-                self.done(browse=True)
+                self.done(timeout=self.refresh_timeout(240),browse=True)
                 assert self.logs().count('bulk: start op=resume') > resumes_before, 'worker did not resume durable checkpoint'
                 assert sum(e['path'].endswith('/manifest') for e in self.proxy.state.entries)==manifests_before, 'resume fetched the saved manifest again'
             elif name == 'leave-return':
@@ -423,7 +427,7 @@ class Release:
                 current = self.status()
                 assert current['run'] == s['run'], 'return started a second run'
                 assert current['starts'] == s['starts'], 'return re-showed starting notice'
-                end = self.done(browse=True)
+                end = self.done(timeout=self.refresh_timeout(240),browse=True)
                 assert end['run'] == s['run'], 'run identity changed while away'
                 assert self.status()['starts'] == s['starts'], 'starting notice re-shown'
             else:
@@ -435,7 +439,7 @@ class Release:
                 assert paused['retry_at'] > time.time(), 'pause has no future retry time'
                 assert "can't reach" in paused['pause_label'], 'pause omitted network reason'
                 self.proxy.state.set_rules(self.delays)
-                self.done(timeout=180, announce=False, browse=True, allow_pause=True)
+                self.done(timeout=self.refresh_timeout(180), announce=False, browse=True, allow_pause=True)
             assert_clean(self.logs(), self.app_pids)
             self.rows.append({'scenario': name, 'tags': ['release'], 'verdict': 'PASS', 'seconds': round(time.monotonic()-started, 1), **({'metrics': metric} if metric else {})})
         except Exception as error:
@@ -473,7 +477,8 @@ def main():
     # Manifest + scope/order requests stay real. Latency makes the collision window
     # reproducible on fast KVM runners without sleeping inside either database process.
     manifest=json.loads((kit.STATE/'manifest.json').read_text())
-    delays, contention_ms = refresh_delays(len(manifest['books']) >= 10000)
+    large_catalog = len(manifest['books']) >= 10000
+    delays, contention_ms = refresh_delays(large_catalog)
     proxy.state.set_rules(delays)
     device.adb('reverse', 'tcp:'+kit.ENV['BOFAULT_PORT'], 'tcp:'+kit.ENV['BOFAULT_PORT'])
     device.adb('logcat', '-c')
@@ -489,7 +494,7 @@ def main():
     if not (ROOT/'android/koreader/orbit.koplugin/ko/library.lua').exists():
         device.push(args.upstream/'koreader-plugin/bookorbit.koplugin', '/sdcard/koreader/plugins/')
     device.shell('am', 'start', '-n', 'org.koreader.launcher/.MainActivity')
-    run = Release(device, args.out);run.proxy=proxy;run.delays=delays;run.args=args;run.contention_delay_ms=contention_ms
+    run = Release(device, args.out);run.proxy=proxy;run.delays=delays;run.args=args;run.contention_delay_ms=contention_ms;run.large_catalog=large_catalog
     with (args.out/'logcat.txt').open('w') as log:
         capture = subprocess.Popen(['adb', '-s', device.serial, 'logcat', '-v', 'threadtime'], stdout=log, stderr=subprocess.STDOUT)
         try:

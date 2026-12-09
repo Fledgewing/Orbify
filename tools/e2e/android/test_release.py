@@ -29,6 +29,12 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(1800,ordinary_ms)
         self.assertTrue(re.search(ordinary[0]["match"]["path"],"/api/v1/koreader/plugin/catalog/books"))
 
+    def test_only_large_catalog_scales_refresh_setup_deadlines(self):
+        run=object.__new__(Release);run.large_catalog=False
+        for ordinary in (120,180,240): self.assertEqual(ordinary,run.refresh_timeout(ordinary))
+        run.large_catalog=True
+        for ordinary in (120,180,240): self.assertEqual(900,run.refresh_timeout(ordinary))
+
     def test_pinned_action_wait_checks_services_before_unlocking(self):
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory);(root/'lib').mkdir()

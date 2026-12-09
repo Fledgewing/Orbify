@@ -45,12 +45,20 @@ def measure(run, operation):
         time.sleep(.1)
 
 
+def wait_prepared(run, timeout=30):
+    # A completion toast can temporarily cover Home; generic projection helpers
+    # intentionally ignore covered screens. Here setup must wait for real data.
+    deadline=time.monotonic()+timeout
+    while run.call('return ResponsivenessE2e.homeReady() and "ready" or "pending"') != 'ready':
+        if time.monotonic()>deadline: raise TimeoutError('synthetic 10k Home setup did not become visible and ready')
+        time.sleep(.1)
+
+
 def run_scenario(run, name):
     """Called after release setup/full refresh, with the 10k performance corpus."""
     operation=name.removeprefix('ui-')
     run.call('ReaderPanel.close();if StorageUI.active then StorageUI.active:onClose() end;HomeHost.show();return true')
-    run.device.wait_projection()
-    run.call('assert((HomeHost.active.library_total or 0)>=10000,"responsiveness requires the synthetic 10k catalog");return true')
+    wait_prepared(run)
     # Details and idle start from a fully materialized search result. Waiting here
     # is setup, not an opening measurement, and does not make measured calls warm.
     if operation in ('details','idle'):
