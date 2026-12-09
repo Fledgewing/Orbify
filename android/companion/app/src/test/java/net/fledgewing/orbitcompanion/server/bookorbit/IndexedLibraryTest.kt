@@ -152,6 +152,24 @@ class IndexedLibraryTest {
             assertEquals(expected,group["dots"])
         }
     }
+    @Test fun authorGroupsWithEqualFoldedNamesUseSeriesIdentityThenOriginalOrder() {
+        store().use { st ->
+            val definitions=listOf("a" to 1L,"A" to 9L,"a" to null,"A" to null,
+                "b" to null,"B" to null,"C" to null,"c" to 2L)
+            val books=definitions.mapIndexed { index,(author,series) ->
+                raw(index+1L)+mapOf("authors" to listOf(author),"seriesId" to series)
+            }
+            st.transaction { for(book in books)st.db().exec("INSERT INTO bulk_books(g,id,item) VALUES(1,?,?)",book["id"],LuaValue.encode(book)) }
+            val query=mapOf("group" to "author")
+            val expected=SeriesPresentation.groups(books.map {BookOrbitLibrary.summary(owner,it,it["id"] as Long,null)},query,0,24)
+            val actual=BookOrbitProjection(st).project(owner,mapOf("op" to "groups","source" to "all","query" to query,"limit" to 24))
+            val expectedRows=expected["items"] as List<*>
+            val actualRows=actual["items"] as List<*>
+            assertEquals(listOf("a","A","b","B","c","C"),expectedRows.map{(it as Map<*,*>)["title"]})
+            assertEquals(expectedRows.map{(it as Map<*,*>)["title"]},actualRows.map{(it as Map<*,*>)["title"]})
+            assertEquals(expectedRows.map{(it as Map<*,*>)["books"]},actualRows.map{(it as Map<*,*>)["books"]})
+        }
+    }
     @Test fun itemMutationsInvalidateDerivedKeysAndScopeRankControlsPaging() {
         store().use { st ->
             st.transaction { for(id in 1L..30)st.db().exec("INSERT INTO bulk_books(g,id,item) VALUES(1,?,?)",id,LuaValue.encode(raw(id))) }

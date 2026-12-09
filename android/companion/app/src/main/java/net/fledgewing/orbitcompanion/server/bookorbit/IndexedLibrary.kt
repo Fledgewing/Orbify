@@ -110,7 +110,7 @@ internal object IndexedLibrary {
         val series=f["group"]=="series"
         require(series || f["group"]=="author")
         val column=if(series)"i.series_key" else "coalesce(i.author_name,'Unknown author')"
-        val groupOrder=if(series)"i.series_key IS NULL,i.series,i.series_key" else "coalesce(i.author,'unknown author')"
+        val groupOrder=if(series)"i.series_key IS NULL,i.series,i.series_key" else "coalesce(i.author,'unknown author'),coalesce(i.series_key,'null'),min(i.id)"
         val offset=((a["offset"] as? Number)?.toInt() ?: 0).coerceAtLeast(0)
         val limit=((a["limit"] as? Number)?.toInt() ?: 12).coerceIn(5,24)
         val groupLimit=(((a["group_limit"] as? Number)?.toInt() ?: limit/4).coerceIn(1,12)).coerceAtMost(limit/2)
