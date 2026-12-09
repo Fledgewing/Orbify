@@ -159,6 +159,19 @@ class BookOrbitSyncTest {
         val summary=LegacyLifecycleImport.literal(k.sidecar)!!["summary"] as Map<*, *>
         assertEquals("complete",summary["status"]); assertEquals(4L,summary["rating"])
     }
+    /** The pinned server's BookStateDto takes only reading/complete/abandoned and a date-only
+     * modified (koreader-plugin.dto.ts); anything else is a 400 that stops the drain. KOReader
+     * marks an untouched book "new", which the upstream plugin never sends. */
+    @Test fun aStatusTheServerDoesNotKnowIsNotSentAsBookState() = fixture { k ->
+        for((status,modified) in listOf("new" to "2026-12-09","complete" to "2026-12-09 10:11:12")) {
+            k.calls.clear()
+            k.sync.phase(k.job(mapOf("status" to status,"status_modified" to modified)),"state",LuaValue.encode(emptyMap<String,Any>()),k.book.path)
+            val sent=(k.calls.single().second["books"] as List<*>).single() as Map<*, *>
+            (sent["status"])?.let { assertTrue(sent.toString(),it in setOf("reading","complete","abandoned")) }
+            for(key in listOf("statusModified","reviewModified")) (sent[key])?.let { assertTrue(sent.toString(),(it as String).matches(Regex("\\d{4}-\\d{2}-\\d{2}"))) }
+            if(status=="new") assertFalse(sent.toString(),sent.containsKey("status"))
+        }
+    }
     @Test fun knownAccountHistoryPreservesExplicitRatingAndReviewClears() = fixture { k ->
         k.sql.exec("INSERT INTO adapter_sync_books VALUES (?,?,?)","account",k.document,LuaValue.encode(mapOf(
             "ratingSyncedKnown" to true,"ratingSynced" to 4,"reviewSyncedKnown" to true,"reviewSyncedNote" to "old review")))

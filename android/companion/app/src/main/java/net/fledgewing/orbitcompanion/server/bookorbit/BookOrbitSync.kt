@@ -216,12 +216,16 @@ internal class BookOrbitSync(private val settings: File,
                 if(state.isEmpty()) {
                     val known=journal.query("SELECT body FROM adapter_sync_books WHERE owner=? AND document=?",entry.owner,entry.document) { map(LuaValue.parse(it.bytes(0)!!)) }.firstOrNull().orEmpty()
                     val sent=mutableMapOf<String,Any?>("hash" to entry.document)
-                    if(snap["status"]!=null && snap["manual_status_pending"]!=true) { sent["status"]=snap["status"]; if(snap["status_modified"]!=null) sent["statusModified"]=snap["status_modified"] }
+                    // The server's BookStateDto, like the upstream plugin's normalizeSummary: KOReader's
+                    // "new" and a modified that is not date-only are not sent.
+                    fun day(value: Any?)=(value as? String)?.takeIf { it.matches(Regex("\\d{4}-\\d{2}-\\d{2}")) }
+                    val status=snap["status"]?.takeIf { it in setOf("reading","complete","abandoned") }
+                    if(status!=null && snap["manual_status_pending"]!=true) { sent["status"]=status; day(snap["status_modified"])?.let { sent["statusModified"]=it } }
                     if(snap["rating"]!=null) sent["rating"]=snap["rating"]
                     else if(known["ratingSyncedKnown"]==true && known["ratingSynced"]!=null) sent["ratingCleared"]=true
                     if(snap["review_note"]!=null) sent["reviewNote"]=snap["review_note"]
                     else if(known["reviewSyncedKnown"]==true && known["reviewSyncedNote"]!=null) sent["reviewCleared"]=true
-                    if(snap["review_modified"]!=null || snap["status_modified"]!=null) sent["reviewModified"]=snap["review_modified"] ?: snap["status_modified"]
+                    (day(snap["review_modified"]) ?: day(snap["status_modified"]))?.let { sent["reviewModified"]=it }
                     val reply=result(request("/koreader/plugin/book-states",device(mapOf("books" to listOf(sent)))),entry.document)
                     state=mapOf("status_known" to (reply["statusSet"]==true),"status" to reply["status"],"status_modified" to (reply["statusUpdatedAt"] as? String)?.take(10),
                         "rating_known" to (reply["ratingSet"] is Boolean),"rating" to reply["rating"].takeIf { reply["ratingSet"]==true },
