@@ -234,6 +234,72 @@ class FastCatalogTest {
         } finally { root.deleteRecursively() }
     }
 
+    @Test fun responseVerificationNarrowsLaterWindowsWhenTheHeapShrinks() {
+        val root = Files.createTempDirectory("bulk-audit-heap").toFile()
+        val active = java.util.concurrent.atomic.AtomicInteger()
+        val peakAfterShrink = java.util.concurrent.atomic.AtomicInteger()
+        val fetched = java.util.concurrent.atomic.AtomicInteger()
+        var shrunk = false
+        var limit = Long.MAX_VALUE
+        fun fetch(path: String): FastCatalogRefresh.PageReply {
+            val count = active.incrementAndGet()
+            if (shrunk) peakAfterShrink.updateAndGet { maxOf(it, count) }
+            try { Thread.sleep(1) } finally { active.decrementAndGet() }
+            fetched.incrementAndGet()
+            val bytes = LuaValue.encode(reply(path))
+            return FastCatalogRefresh.PageReply(bytes.size.toLong(), digest=java.security.MessageDigest.getInstance("SHA-256").digest(bytes)) { reply(path) }
+        }
+        try {
+            CacheStore(root, {}, ::JdbcSql).use { store ->
+                fun refresh(op: String, logs: MutableList<String> = arrayListOf()) = FastCatalogRefresh(store, plan(op), ::reply, {}, {false}, {1000}, {}, logs::add,
+                    parallelism=16, prefetch=::fetch, memoryRoom={ growth -> growth <= limit }, verifyWindow=4, onWork={ state ->
+                        // After the first verification window the heap only fits two transports.
+                        if (state["phase"] == "Response verification" && (state["phase_done"] as Int) > 0 && !shrunk) {
+                            shrunk = true; limit = CacheWorker.MAX_BULK_BODY * (2L * 2 + 10)
+                        }
+                    }).run()
+                assertEquals("finished", refresh("full"))
+                val active0 = store.meta("bulk_active")
+                val pages = store.db().query("SELECT count(*) FROM bulk_wire WHERE g=?", active0) { it.long(0)!! }.single()
+                assertTrue("fixture must span several verification windows, has $pages", pages > 8)
+                val logs = arrayListOf<String>()
+                assertEquals("finished", refresh("incremental", logs))
+                assertTrue("heap shrink must narrow, not pause", logs.any { it.contains("unchanged verified") })
+                assertEquals(active0, store.meta("bulk_active"))
+                assertTrue(shrunk)
+                assertTrue("later windows use at most two transports", peakAfterShrink.get() in 1..2)
+            }
+        } finally { root.deleteRecursively() }
+    }
+
+    @Test fun removedScopeDuringVerificationRebuildsInsteadOfPausing() {
+        val root = Files.createTempDirectory("bulk-audit-gone").toFile()
+        var goneOnce = false
+        fun fetch(path: String): FastCatalogRefresh.PageReply {
+            // One stale page answers 404 during the audit; the rebuild then reads normally.
+            if (goneOnce && path.contains("sort=published")) { goneOnce = false; throw FastCatalogRefresh.FetchFailure(0L, 404) }
+            val bytes = LuaValue.encode(reply(path))
+            return FastCatalogRefresh.PageReply(bytes.size.toLong(), digest=java.security.MessageDigest.getInstance("SHA-256").digest(bytes)) { reply(path) }
+        }
+        try {
+            CacheStore(root, {}, ::JdbcSql).use { store ->
+                val logs = arrayListOf<String>()
+                fun refresh(op: String) = FastCatalogRefresh(store, plan(op), ::reply, {}, {false}, {1000}, {}, logs::add,
+                    parallelism=1, prefetch=::fetch).run()
+                assertEquals("finished", refresh("full"))
+                val expected = semanticCatalog(store)
+                val before = store.meta("bulk_active")
+                goneOnce = true; logs.clear()
+                assertEquals("a removed page is changed input, not an outage", "finished", refresh("incremental"))
+                assertNotEquals(before, store.meta("bulk_active"))
+                assertTrue(logs.joinToString("\n"), logs.none { it.contains("unchanged verified; retaining published catalog") })
+                assertEquals(expected.filterKeys { it != "bulk_replies" }, semanticCatalog(store).filterKeys { it != "bulk_replies" })
+                // A normal rebuild cannot seal full provenance; only Full can.
+                assertEquals(null, store.meta("bulk_wire_complete"))
+            }
+        } finally { root.deleteRecursively() }
+    }
+
     @Test fun globalBucketsAreFetchedOncePerOrderAndReacquiredAfterCheckpointResume() {
         val root = Files.createTempDirectory("bulk-global-buckets").toFile()
         val calls = java.util.concurrent.atomic.AtomicInteger()

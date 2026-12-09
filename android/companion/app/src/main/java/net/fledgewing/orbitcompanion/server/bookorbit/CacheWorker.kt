@@ -1033,7 +1033,7 @@ class CacheWorker(
                 if (reply.code != 200 || reply.body == null) {
                     val reason = reply.err?.takeIf { it in setOf("SocketException", "SocketTimeoutException", "ConnectException", "EOFException", "response_too_large") } ?: "unavailable"
                     log("bulk: transport failed status=${reply.code} reason=$reason")
-                    throw FastCatalogRefresh.FetchFailure(reply.body?.size?.toLong() ?: 0L)
+                    throw FastCatalogRefresh.FetchFailure(reply.body?.size?.toLong() ?: 0L, reply.code)
                 }
                 return FastCatalogRefresh.PageReply(reply.body.size.toLong(), digest=java.security.MessageDigest.getInstance("SHA-256").digest(reply.body)) {
                     val body = try { CatalogPageDecoder.decode(path, String(reply.body, Charsets.UTF_8), decodeJson, decodeCatalogRows) } catch(_:Exception) { null }

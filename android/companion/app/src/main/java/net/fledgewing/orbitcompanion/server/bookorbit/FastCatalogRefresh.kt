@@ -29,6 +29,8 @@ class FastCatalogRefresh(
         val runtime = Runtime.getRuntime()
         runtime.maxMemory() - (runtime.totalMemory() - runtime.freeMemory()) >= growth + 8L * 1024 * 1024
     },
+    /** Fingerprints compared per admission window (heap is re-checked per window). */
+    private val verifyWindow: Int = 128,
 ) {
     private val db get() = store.db()
     private val base = "/koreader/plugin/catalog"
@@ -62,27 +64,47 @@ class FastCatalogRefresh(
         if (!freshStage || prefetch == null || plan.op == "full" ||
             store.meta("bulk_complete")?.toLongOrNull() != prior ||
             store.meta("bulk_wire_complete")?.toLongOrNull() != prior) return false
-        var width = parallelism.coerceIn(1,16)
-        fun reservation() = CacheWorker.MAX_BULK_BODY * (2L * width + 10)
-        while (width > 1 && !memoryRoom(reservation())) width--
-        requireMemory(reservation())
-        val pool = java.util.concurrent.Executors.newFixedThreadPool(width) { task -> threadFactory(task) }
+        fun reservation(width: Int) = CacheWorker.MAX_BULK_BODY * (2L * width + 10)
+        // Size every window to the heap that is free now. A width chosen once
+        // at the start can stop fitting after the first window and must narrow
+        // the next window instead of pausing the whole refresh.
+        fun admit(): Int {
+            var width = parallelism.coerceIn(1,16)
+            while (width > 1 && !memoryRoom(reservation(width))) width--
+            requireMemory(reservation(width))
+            return width
+        }
+        var pool: java.util.concurrent.ExecutorService? = null
+        var poolWidth = 0
         var cursor = ""
         var checked = 0
         try {
             while (true) {
                 boundary()
-                val rows = db.query("SELECT path,digest FROM bulk_wire WHERE g=? AND path>? ORDER BY path LIMIT 128", prior, cursor) { it.text(0)!! to it.bytes(1)!! }
+                val rows = db.query("SELECT path,digest FROM bulk_wire WHERE g=? AND path>? ORDER BY path LIMIT ?", prior, cursor, verifyWindow) { it.text(0)!! to it.bytes(1)!! }
                 if (rows.isEmpty()) break
                 // Verification tasks return only the fingerprint. Their transport
                 // buffers are released immediately, never decoded or queued.
                 // Queue only bounded path/fingerprint metadata. Keep the worker
                 // pool fed instead of waiting for the slowest of every 16 replies.
-                for (window in rows.chunked(128)) {
-                    requireMemory(reservation())
+                for (window in rows.chunked(verifyWindow)) {
+                    val width = admit()
+                    if (width != poolWidth) {
+                        pool?.let { it.shutdownNow(); check(it.awaitTermination(90, java.util.concurrent.TimeUnit.SECONDS)) { "catalog transport did not stop" } }
+                        pool = java.util.concurrent.Executors.newFixedThreadPool(width) { task -> threadFactory(task) }
+                        poolWidth = width
+                    }
+                    val transport = pool!!
                     val futures = window.map { (path, _) ->
                         requests++
-                        pool.submit<Pair<Long, ByteArray?>> { prefetch.invoke(LuaValue.str(path)).let { it.bytes to it.digest } }
+                        transport.submit<Pair<Long, ByteArray?>> {
+                            try { prefetch.invoke(LuaValue.str(path)).let { it.bytes to it.digest } }
+                            catch (e: FetchFailure) {
+                                // A removed scope or invalidated cursor is changed
+                                // input. Re-enumerate; do not pause on a stale URL.
+                                if (e.status in 400..499) e.receivedBytes to null else throw e
+                            }
+                        }
                     }
                     var matches = true
                     for ((index, future) in futures.withIndex()) {
@@ -113,12 +135,14 @@ class FastCatalogRefresh(
             log("bulk: unchanged verified; retaining published catalog after $checked response fingerprints")
             return true
         } finally {
-            pool.shutdownNow()
-            check(pool.awaitTermination(90, java.util.concurrent.TimeUnit.SECONDS)) { "catalog transport did not stop" }
+            pool?.let {
+                it.shutdownNow()
+                check(it.awaitTermination(90, java.util.concurrent.TimeUnit.SECONDS)) { "catalog transport did not stop" }
+            }
         }
     }
     class MemoryPressure : RuntimeException("memory pressure")
-    class FetchFailure(val receivedBytes: Long = 0L) : RuntimeException("catalog unavailable")
+    class FetchFailure(val receivedBytes: Long = 0L, val status: Int = 0) : RuntimeException("catalog unavailable")
     private var received = 0L
     private var failures = 0L
     private var percent = 0
@@ -309,7 +333,10 @@ class FastCatalogRefresh(
             store.transaction {
                 if (store.meta("run_op") == "full" || store.meta("full_at") == null) store.setMeta("full_at", stamp())
                 plan.m["lib_version"]?.let { store.setMeta("lib_version", LuaValue.text(it)) }
-                if (meta("wire_capable") == "yes" || verified) store.setMeta("bulk_wire_complete", generation)
+                // A normal rebuild may inherit secondary contexts without
+                // fetching them. Only a Full run can seal complete provenance.
+                val wasFull = plan.op == "full" || (plan.op == "resume" && store.meta("run_op") == "full")
+                if ((wasFull && meta("wire_capable") == "yes") || verified) store.setMeta("bulk_wire_complete", generation)
                 else store.setMeta("bulk_wire_complete", null)
                 store.setMeta("bulk_complete", generation)
                 db.exec("DELETE FROM meta WHERE k LIKE 'bulk_stage_%'")
@@ -351,6 +378,7 @@ class FastCatalogRefresh(
             val body = ask(request)
             if (body["restartRequired"] == true) {
                 check(!restarted) { "manifest repeatedly restarted" }; restarted = true
+                wire.clear()
                 store.transaction {
                     for (table in BulkCatalog.tables) db.exec("DELETE FROM $table WHERE g=?", generation)
                     set("cursor", null)
