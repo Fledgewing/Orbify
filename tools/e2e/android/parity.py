@@ -657,7 +657,11 @@ def sleep_sync(run, offline=False, quick=False, path="/storage/emulated/0/Books/
             else:
                 failure=None
         if failure:
-            raise AssertionError(f'{failure}; companion exceptions {trace.summary()}') from None
+            # Book-content digests only: which document the rule served versus what was asked.
+            asked = [e['path'].rsplit('/',1)[-1][:8]+':'+e['action'] for e in run.proxy.state.entries[seen:]
+                if e['method']=='GET' and '/syncs/progress/' in e['path']]
+            raise AssertionError(f'{failure}; rule document {remote["document"][:8]}, progress reads {asked}; '
+                f'companion exceptions {trace.summary()}') from None
     finally:
         if offline:
             run.device.shell('svc', 'wifi', 'enable')
@@ -729,6 +733,7 @@ def position_decision(run, accept, number, variant=None):
         before = call(run, 'return liveUI().document:getXPointer()')
         run.proxy.state.set_rules([{'match': {'method':'GET', 'path':'/syncs/progress/'+remote['document']+'$'},
             'action':'status','status':200,'body':quoted(remote)}])
+        seen = len(run.proxy.state.entries)
         with CompanionExceptions(run) as trace:
             call(run, 'Library.syncCurrent(function() end);return true')
             try:
@@ -795,7 +800,9 @@ def position_decision(run, accept, number, variant=None):
             run.device.shell('svc', 'wifi', 'enable')
             run.device.shell('svc', 'data', 'enable')
         run.proxy.state.set_rules(run.delays)
-        call(run, 'Library.settings.set("sync_mode",'+quoted(original_mode)+');if liveUI() and liveUI().document then liveUI():onClose() end;return true')
+        # Closing the reader that open_reader left alone exits KOReader unless Home returns
+        # in the same command (as home() does).
+        call(run, 'Library.settings.set("sync_mode",'+quoted(original_mode)+');PositionPrompt.close();if liveUI() and liveUI().document then liveUI():onClose() end;ReleaseE2e.home();return true')
     home(run)
 
 

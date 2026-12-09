@@ -91,6 +91,17 @@ class ReleaseTest(unittest.TestCase):
         for private in ('synthetic-target','/private/path'):self.assertNotIn(private,named)
         self.assertNotIn(' at ',safe_error(subprocess.CalledProcessError(1,['adb','-s','synthetic-target','shell','private-tool'])))
 
+    def test_closing_the_reader_returns_home_in_the_same_command(self):
+        # open_reader closes Home; a reader closed with nothing beneath exits KOReader and the
+        # next driver call never answers (position-decline teardown, run 48417850688).
+        import re
+        from pathlib import Path
+        source=Path(parity.__file__).read_text()
+        commands=[c for c in re.findall(r"'([^'\n]*onClose\(\)[^'\n]*)'",source) if 'u:onClose()' in c or 'liveUI():onClose()' in c]
+        self.assertTrue(commands)
+        for command in commands:
+            self.assertTrue('ReleaseE2e.home()' in command or 'HomeHost.show()' in command,command)
+
     def test_touch_uses_painted_bounds_and_android_input(self):
         run=Mock()
         run.call.side_effect=['{"x":123,"y":456,"input":7}','ready']
