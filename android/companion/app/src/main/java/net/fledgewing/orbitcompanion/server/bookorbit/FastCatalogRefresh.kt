@@ -62,26 +62,31 @@ class FastCatalogRefresh(
         if (!freshStage || prefetch == null || plan.op == "full" ||
             store.meta("bulk_complete")?.toLongOrNull() != prior ||
             store.meta("bulk_wire_complete")?.toLongOrNull() != prior) return false
-        val pool = java.util.concurrent.Executors.newFixedThreadPool(parallelism.coerceIn(1,16)) { task -> threadFactory(task) }
+        var width = parallelism.coerceIn(1,16)
+        fun reservation() = CacheWorker.MAX_BULK_BODY * (2L * width + 10)
+        while (width > 1 && !memoryRoom(reservation())) width--
+        requireMemory(reservation())
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(width) { task -> threadFactory(task) }
         var cursor = ""
         var checked = 0
         try {
             while (true) {
                 boundary()
-                val rows = db.query("SELECT path,digest FROM bulk_wire WHERE g=? AND path>? ORDER BY path LIMIT 32", prior, cursor) { it.text(0)!! to it.bytes(1)!! }
+                val rows = db.query("SELECT path,digest FROM bulk_wire WHERE g=? AND path>? ORDER BY path LIMIT 128", prior, cursor) { it.text(0)!! to it.bytes(1)!! }
                 if (rows.isEmpty()) break
                 // Verification tasks return only the fingerprint. Their transport
                 // buffers are released immediately, never decoded or queued.
-                var width = parallelism.coerceIn(1,16)
-                while (width > 1 && !memoryRoom(CacheWorker.MAX_BULK_BODY * (2L * width + 10))) width--
-                for (window in rows.chunked(width)) {
-                    requireMemory(CacheWorker.MAX_BULK_BODY * (2L * window.size + 10))
+                // Queue only bounded path/fingerprint metadata. Keep the worker
+                // pool fed instead of waiting for the slowest of every 16 replies.
+                for (window in rows.chunked(128)) {
+                    requireMemory(reservation())
                     val futures = window.map { (path, _) ->
                         requests++
                         pool.submit<Pair<Long, ByteArray?>> { prefetch.invoke(LuaValue.str(path)).let { it.bytes to it.digest } }
                     }
                     var matches = true
                     for ((index, future) in futures.withIndex()) {
+                        if (index % 4 == 0) boundary(storage=false)
                         val (bytes, digest) = try {
                             while (!future.isDone) {
                                 try { future.get(100, java.util.concurrent.TimeUnit.MILLISECONDS) }
