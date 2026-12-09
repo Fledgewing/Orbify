@@ -1030,8 +1030,12 @@ class CacheWorker(
             fun receivePage(path: String): FastCatalogRefresh.PageReply {
                 checkpoint()
                 val reply = http.get(url(creds, path), headers(creds), null, MAX_BULK_BODY)
-                if (reply.code != 200 || reply.body == null) throw FastCatalogRefresh.FetchFailure(reply.body?.size?.toLong() ?: 0L)
-                return FastCatalogRefresh.PageReply(reply.body.size.toLong()) {
+                if (reply.code != 200 || reply.body == null) {
+                    val reason = reply.err?.takeIf { it in setOf("SocketException", "SocketTimeoutException", "ConnectException", "EOFException", "response_too_large") } ?: "unavailable"
+                    log("bulk: transport failed status=${reply.code} reason=$reason")
+                    throw FastCatalogRefresh.FetchFailure(reply.body?.size?.toLong() ?: 0L)
+                }
+                return FastCatalogRefresh.PageReply(reply.body.size.toLong(), digest=java.security.MessageDigest.getInstance("SHA-256").digest(reply.body)) {
                     val body = try { CatalogPageDecoder.decode(path, String(reply.body, Charsets.UTF_8), decodeJson, decodeCatalogRows) } catch(_:Exception) { null }
                         ?: throw FastCatalogRefresh.FetchFailure(reply.body.size.toLong())
                     body.entries.associate { it.key.toString() to it.value } + ("_bulkBytes" to reply.body.size.toLong())

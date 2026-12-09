@@ -65,7 +65,7 @@ class FastCatalogTest {
         val generation = store.meta("bulk_active")!!.toLong()
         // Compare every persisted catalog value, not just visible titles/counts.
         // Exclude only generation/checkpoint bookkeeping; those are run identities.
-        return (BulkCatalog.tables - "bulk_pages").associateWith { table ->
+        return (BulkCatalog.tables - setOf("bulk_pages", "bulk_wire")).associateWith { table ->
             val columns = db.query("PRAGMA table_info($table)") { it.text(1)!! }.filter { it != "g" }
             val projection = columns.joinToString("||char(31)||") { "quote($it)" }
             val rows = db.query("SELECT $projection FROM $table WHERE g=?", generation) { it.text(0)!! }.sorted()
@@ -94,6 +94,66 @@ class FastCatalogTest {
                 assertEquals("finished", FastCatalogRefresh(store, plan("incremental"), ::reply, {}, {false}, {1000}, {}, logs::add, parallelism=4).run())
                 assertTrue(logs.any { it.contains("unchanged verified") })
                 assertEquals(expected, semanticCatalog(store))
+            }
+        } finally { root.deleteRecursively() }
+    }
+
+    @Test fun responseAuditReusesOnlyACompletelyVerifiedCatalogAndRefreshesDynamicReplies() {
+        val root = Files.createTempDirectory("bulk-response-audit").toFile()
+        try {
+            CacheStore(root, {}, ::JdbcSql).use { store ->
+                var changed = false
+                var fail = false
+                var dynamicRevision = 0L
+                var stop = false
+                var interruptAudit = false
+                val decoded = java.util.Collections.synchronizedList(arrayListOf<String>())
+                fun fetch(path: String): FastCatalogRefresh.PageReply {
+                    if (fail && path.contains("/books?")) { Thread.sleep(10); throw FastCatalogRefresh.FetchFailure() }
+                    val response = reply(path).toMutableMap()
+                    // A metadata field omitted by the manifest/version must still
+                    // invalidate the optimization, even if current ranks are equal.
+                    if (changed && path.contains("sort=published")) response["newMetadata"] = 7L
+                    if (path.endsWith("/dashboard/discover")) response["revision"] = dynamicRevision
+                    val bytes = LuaValue.encode(response)
+                    return FastCatalogRefresh.PageReply(bytes.size.toLong(), digest=java.security.MessageDigest.getInstance("SHA-256").digest(bytes)) {
+                        decoded.add(path); response
+                    }
+                }
+                fun refresh(op: String) = FastCatalogRefresh(store, plan(op), ::reply, {}, {stop}, {1000}, {}, {},
+                    parallelism=4, prefetch=::fetch, onWork={ state ->
+                        if (interruptAudit && state["phase"]=="Response verification" && (state["phase_done"] as Int)>0) {
+                            interruptAudit=false; stop=true
+                        }
+                    }).run()
+                assertEquals("finished", refresh("full"))
+                val snapshot = semanticCatalog(store)
+                val active = store.meta("bulk_active")
+                assertEquals(active, store.meta("bulk_wire_complete"))
+                decoded.clear(); dynamicRevision=1
+                assertEquals("finished", refresh("incremental"))
+                assertEquals("same verified generation", active, store.meta("bulk_active"))
+                assertTrue("audit must not decode catalog pages", decoded.none { it.contains("/books?") || it.contains("/manifest?") || (it.contains("/sections/") && !it.contains("/dashboard/")) })
+                assertTrue("dynamic selection must be re-fetched", decoded.any { it.endsWith("/dashboard/discover") })
+                assertEquals(snapshot.filterKeys { it != "bulk_replies" }, semanticCatalog(store).filterKeys { it != "bulk_replies" })
+                interruptAudit=true
+                assertEquals("stopped", refresh("incremental"))
+                assertEquals(active, store.meta("bulk_active"))
+                stop=false
+                assertEquals("finished", refresh("resume"))
+                fail=true
+                val beforeFailure = store.meta("bulk_active")
+                assertEquals("unreachable", refresh("incremental"))
+                assertEquals(beforeFailure, store.meta("bulk_active"))
+                fail=false
+                assertEquals("finished", refresh("resume"))
+                assertEquals(snapshot.filterKeys { it != "bulk_replies" }, semanticCatalog(store).filterKeys { it != "bulk_replies" })
+                val beforeChanged = store.meta("bulk_active")
+                decoded.clear(); changed=true
+                assertEquals("finished", refresh("incremental"))
+                assertNotEquals("a mismatched response must rebuild", beforeChanged, store.meta("bulk_active"))
+                assertTrue(decoded.any { it.contains("sort=published") })
+                assertEquals(snapshot.filterKeys { it != "bulk_replies" }, semanticCatalog(store).filterKeys { it != "bulk_replies" })
             }
         } finally { root.deleteRecursively() }
     }

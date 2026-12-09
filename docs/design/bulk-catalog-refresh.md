@@ -337,7 +337,21 @@ records. Reading/finished filtered passes had no independent stored selection:
 they enriched a subset of those same rows, so they are unnecessary. A final SQL
 identity check still rejects rows inserted after manifest enumeration.
 
-On a normal refresh, compare both directions of the complete canonical book,
+Each completed generation also seals SHA-256 fingerprints of every fetched
+manifest, metadata, membership, canonical and ordering response, including any
+secondary fetches. A normal refresh re-fetches all of those exact pages in bounded
+windows (at most 16 transports, reduced under memory pressure). Only when every
+response matches byte for byte can it retain the published generation without
+JSON decoding or SQLite rebuilding. Root/dashboard dynamic replies are excluded
+from this audit and always fetched and settled again. A changed reply falls back
+to the complete executor; a failed/interrupted audit leaves the published cache
+intact and a subsequent Resume follows the checkpointed executor. Fingerprints
+are sealed only after complete successful execution and are collected with their
+generation. Older caches without a complete seal use the ordinary executor.
+This still enumerates the API; it does not infer freshness from counts or a
+library version, or reuse a cached HTTP response without validation.
+
+On a rebuild normal refresh, compare both directions of the complete canonical book,
 section, section-order, book-order and scope-member sets in SQLite. Only exact
 equality, with a previously completed generation, permits copying derived series
 memberships and retained heads and retaining the search/detail index. Dynamic
@@ -348,8 +362,7 @@ reuse, not a new server delta protocol or a promise of zero network requests.
 
 `FastCatalogTest.fullRefreshMatchesPreview83EveryPersistedCatalogValue` compares
 all catalog columns against hashes recorded from the unmodified `a8503a55`
-executor using the shared contextual-series/rank fixture. Generation IDs and page
-bookkeeping are excluded. Tests also cover 10,020 books, concurrent interruption,
+executor using the shared contextual-series/rank fixture. Generation IDs, page bookkeeping and transport fingerprints are excluded. Tests also cover 10,020 books, concurrent interruption,
 retained published data, bounded request windows and owner-thread-only writes.
 The release-tagged `catalog-full-performance` and
 `catalog-unchanged-performance` scenarios exercise the shipping APK and API;

@@ -46,7 +46,7 @@ def run_scenario(run, name):
         phases = re.findall(r'bulk: ([^\n]*requests=\d+ bytes=\d+ failures=\d+ elapsedMs=\d+[^\n]*)', current)
         (run.out/(name+'-phases.json')).write_text(json.dumps(phases, indent=2)+'\n')
         if name == 'catalog-unchanged-performance':
-            assert 'bulk: unchanged verified;' in current, 'unchanged refresh rebuilt derived data'
+            assert 'retaining published catalog after' in current, 'unchanged refresh did not verify response fingerprints'
         run.rows.append({'scenario': name, 'tags': ['release'], 'verdict': 'PASS',
                          'seconds': round(elapsed, 3), 'budget_seconds': budget,
                          'requests': len(requests), 'bytes': sum(row['bytes'] for row in requests)})

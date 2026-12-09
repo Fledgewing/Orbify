@@ -37,7 +37,81 @@ class FastCatalogRefresh(
     private var requests = 0L
     /** Network tasks retain bounded raw bytes; the owner decodes one page at a
      * time outside SQLite transactions. The fallback supports model-only tests. */
-    class PageReply(val bytes: Long, val storageBytes: Long = bytes, val decode: () -> Map<*, *>)
+    class PageReply(val bytes: Long, val storageBytes: Long = bytes, val digest: ByteArray? = null, val decode: () -> Map<*, *>)
+    private val wire = ArrayList<Pair<String, ByteArray>>()
+    private fun recordWire(path: String, reply: PageReply): PageReply {
+        if (path in replyPaths()) return reply
+        if (reply.digest == null) set("wire_capable", null)
+        else wire.add(path to reply.digest)
+        if (wire.size >= 32) flushWire()
+        return reply
+    }
+    private fun flushWire() {
+        if (wire.isEmpty()) return
+        check(dataRoom(wire.sumOf { it.first.length * 2L + it.second.size + 128 } + 4096)) { "storage limit" }
+        store.transaction {
+            for ((path, digest) in wire) db.exec("INSERT OR REPLACE INTO bulk_wire VALUES (?,?,?)", generation, CacheStore.u(path), digest)
+        }
+        wire.clear()
+    }
+    /** Compare every transport page of the last complete generation. No server
+     * version is treated as a metadata token. Changed pages take the normal path;
+     * failure/reading/stop never promotes an unverified generation. */
+    private fun verifyWire(): Boolean {
+        val prior = old ?: return false
+        if (!freshStage || prefetch == null || plan.op == "full" ||
+            store.meta("bulk_complete")?.toLongOrNull() != prior ||
+            store.meta("bulk_wire_complete")?.toLongOrNull() != prior) return false
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(parallelism.coerceIn(1,16)) { task -> threadFactory(task) }
+        var cursor = ""
+        var checked = 0
+        try {
+            while (true) {
+                boundary()
+                val rows = db.query("SELECT path,digest FROM bulk_wire WHERE g=? AND path>? ORDER BY path LIMIT 32", prior, cursor) { it.text(0)!! to it.bytes(1)!! }
+                if (rows.isEmpty()) break
+                // Verification tasks return only the fingerprint. Their transport
+                // buffers are released immediately, never decoded or queued.
+                var width = parallelism.coerceIn(1,16)
+                while (width > 1 && !memoryRoom(CacheWorker.MAX_BULK_BODY * (2L * width + 10))) width--
+                for (window in rows.chunked(width)) {
+                    requireMemory(CacheWorker.MAX_BULK_BODY * (2L * window.size + 10))
+                    val futures = window.map { (path, _) ->
+                        requests++
+                        pool.submit<Pair<Long, ByteArray?>> { prefetch.invoke(LuaValue.str(path)).let { it.bytes to it.digest } }
+                    }
+                    var matches = true
+                    for ((index, future) in futures.withIndex()) {
+                        val (bytes, digest) = try {
+                            while (!future.isDone) {
+                                try { future.get(100, java.util.concurrent.TimeUnit.MILLISECONDS) }
+                                catch (_: java.util.concurrent.TimeoutException) { boundary(storage=false) }
+                            }
+                            future.get()
+                        } catch (e: java.util.concurrent.ExecutionException) {
+                            failures++; val cause=e.cause
+                            if (cause is FetchFailure) received += cause.receivedBytes
+                            throw (cause as? Exception ?: e)
+                        }
+                        received += bytes
+                        matches = matches && digest != null && digest.contentEquals(window[index].second)
+                    }
+                    if (!matches) return false
+                    checked += window.size
+                    work(checked, null)
+                }
+                cursor = rows.last().first
+            }
+            if (checked == 0) return false
+            generation = prior
+            set("reuse_derived", true)
+            log("bulk: unchanged verified; retaining published catalog after $checked response fingerprints")
+            return true
+        } finally {
+            pool.shutdownNow()
+            check(pool.awaitTermination(90, java.util.concurrent.TimeUnit.SECONDS)) { "catalog transport did not stop" }
+        }
+    }
     class MemoryPressure : RuntimeException("memory pressure")
     class FetchFailure(val receivedBytes: Long = 0L) : RuntimeException("catalog unavailable")
     private var received = 0L
@@ -102,7 +176,7 @@ class FastCatalogRefresh(
         requireMemory(CacheWorker.MAX_BULK_BODY * 8)
         requests++
         val body = try {
-            prefetch?.invoke(path)?.let { reply -> boundary(storage=false); reply.decode() } ?: fetch(path)
+            prefetch?.invoke(path)?.let { reply -> recordWire(path, reply); boundary(storage=false); reply.decode() } ?: fetch(path)
         } catch(e:Exception) {
             failures++
             if(e is FetchFailure) received += e.receivedBytes
@@ -198,32 +272,40 @@ class FastCatalogRefresh(
                 db.exec("DELETE FROM meta WHERE k LIKE 'bulk_stage_%'")
                 generation = keep + 1
                 freshStage = true
-                set("g", generation); set("identity", identity); set("pct", 0)
+                set("g", generation); set("identity", identity); set("pct", 0); set("wire_capable", if (prefetch != null) "yes" else null)
             }
         } else generation = meta("g")!!.toLong()
         percent = meta("pct")?.toIntOrNull() ?: 0
         val start = clock()
         var outcome = "incomplete coverage"
         try {
-            phase("manifest") { manifest() }; tick(15)
-            phase("section metadata") { sections() }; tick(20)
-            phase("memberships") { scopes() }; tick(35)
-            phase("dynamic selections") { dynamic() }; tick(50)
-            phase("missing-row batches") { hydrate() }; tick(60)
-            phase("ordering sequences") { ordering() }; tick(85)
-            // Membership/order pages can reveal an insertion absent from the
-            // earlier manifest. Verify in SQLite rather than re-reading every
-            // canonical JSON record on every ordering pass.
-            if (db.query("SELECT 1 FROM bulk_ranks r WHERE r.g=? AND NOT EXISTS (SELECT 1 FROM bulk_books b WHERE b.g=r.g AND b.id=r.id) UNION ALL SELECT 1 FROM bulk_members m WHERE m.g=? AND NOT EXISTS (SELECT 1 FROM bulk_books b WHERE b.g=m.g AND b.id=m.id) LIMIT 1", generation, generation) { 1 }.isNotEmpty()) set("reconcile", true)
-            if (meta("reconcile") != null) { set("identity", null); error("catalog changed during enumeration") }
-            phase("local indexing/publication") { reuseDerived(); derive(); publishBase() }; tick(90)
-            phase("secondary series") { secondary() }; tick(99)
+            val verified = phase("response verification") { verifyWire() }
+            if (verified) {
+                phase("dynamic replies") { replies(force=true) }; tick(99)
+            } else {
+                phase("manifest") { manifest() }; tick(15)
+                phase("section metadata") { sections() }; tick(20)
+                phase("memberships") { scopes() }; tick(35)
+                phase("dynamic selections") { dynamic() }; tick(50)
+                phase("missing-row batches") { hydrate() }; tick(60)
+                phase("ordering sequences") { ordering() }; tick(85)
+                // Membership/order pages can reveal an insertion absent from the
+                // earlier manifest. Verify in SQLite rather than re-reading every
+                // canonical JSON record on every ordering pass.
+                if (db.query("SELECT 1 FROM bulk_ranks r WHERE r.g=? AND NOT EXISTS (SELECT 1 FROM bulk_books b WHERE b.g=r.g AND b.id=r.id) UNION ALL SELECT 1 FROM bulk_members m WHERE m.g=? AND NOT EXISTS (SELECT 1 FROM bulk_books b WHERE b.g=m.g AND b.id=m.id) LIMIT 1", generation, generation) { 1 }.isNotEmpty()) set("reconcile", true)
+                if (meta("reconcile") != null) { set("identity", null); error("catalog changed during enumeration") }
+                phase("local indexing/publication") { reuseDerived(); derive(); publishBase() }; tick(90)
+                phase("secondary series") { secondary() }; tick(99)
+            }
+            flushWire()
             phase("finishing") {
             boundary()
             work(0, 2)
             store.transaction {
                 if (store.meta("run_op") == "full" || store.meta("full_at") == null) store.setMeta("full_at", stamp())
                 plan.m["lib_version"]?.let { store.setMeta("lib_version", LuaValue.text(it)) }
+                if (meta("wire_capable") == "yes" || verified) store.setMeta("bulk_wire_complete", generation)
+                else store.setMeta("bulk_wire_complete", null)
                 store.setMeta("bulk_complete", generation)
                 db.exec("DELETE FROM meta WHERE k LIKE 'bulk_stage_%'")
                 // Release old generations only after a complete successful run.
@@ -329,7 +411,7 @@ class FastCatalogRefresh(
         val width = parallelism.coerceIn(1, 16)
         val pool = java.util.concurrent.Executors.newFixedThreadPool(width) { task -> threadFactory(task) }
         data class Page(val source: PageSource, val request: String, val number: Int,
-            val discovery: Boolean, val answer: java.util.concurrent.Future<PageReply>)
+            val discovery: Boolean, val wireRequest: String, val answer: java.util.concurrent.Future<PageReply>)
         val pending = java.util.ArrayDeque<Page>()
         data class Prepared(val write: () -> Unit, val source: PageSource, val request: String,
             val total: Int, val units: Int)
@@ -402,13 +484,14 @@ class FastCatalogRefresh(
                             }
                         }
                     }
-                    pending.add(Page(source, request, at, discovery, answer))
+                    pending.add(Page(source, request, at, discovery, wireRequest, answer))
                     source.page++
                     if (source.known && (source.page - 1) * 100 < source.total) queue.add(source)
                 }
                 if (pending.isEmpty()) continue
                 val page = pending.removeFirst()
                 val reply = await(page)
+                if (reply.bytes > 0) recordWire(page.wireRequest, reply)
                 received += reply.bytes
                 boundary(storage=false)
                 val body = try { reply.decode() } catch (e: Exception) { failures++; throw e }
@@ -480,10 +563,14 @@ class FastCatalogRefresh(
             db.exec("INSERT OR REPLACE INTO bulk_section_ranks VALUES (?,?,?,?,?)", generation, section, "name_desc", row["id"]?.let { CacheStore.u(it.toString()) }, pos)
         })
         pageSources(sources)
-        val entries = (plan.strings("entries") + listOf("$base/root", "$base/dashboard", "$base/dashboard/discover",
+        replies()
+    }
+    private fun replyPaths() = (plan.strings("entries") + listOf("$base/root", "$base/dashboard", "$base/dashboard/discover",
             "$base/dashboard/sections/want-to-read", "$base/dashboard/sections/up-next-in-series")).distinct()
+    private fun replies(force: Boolean = false) {
+        val entries = replyPaths()
         for (request in entries) {
-            if (done(request)) continue
+            if (!force && done(request)) continue
             val fresh = ask(request).filterKeys { it != "_bulkBytes" }
             val saved = old?.let { prior -> db.query("SELECT body FROM bulk_replies WHERE g=? AND path=?",prior,CacheStore.u(request)) {LuaValue.parse(it.bytes(0)!!)}.firstOrNull() }
             val full = if(plan.op=="resume") (store.meta("run_op") ?: "full")=="full" else plan.op=="full"

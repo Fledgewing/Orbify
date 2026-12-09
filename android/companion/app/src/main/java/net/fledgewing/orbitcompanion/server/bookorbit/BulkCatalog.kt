@@ -15,9 +15,10 @@ object BulkCatalog {
         "CREATE TABLE IF NOT EXISTS bulk_section_ranks (g INTEGER, section TEXT, direction TEXT, id TEXT, pos INTEGER, PRIMARY KEY(g,section,direction,id)) WITHOUT ROWID",
         "CREATE TABLE IF NOT EXISTS bulk_replies (g INTEGER, path TEXT, body BLOB, PRIMARY KEY(g,path)) WITHOUT ROWID",
         "CREATE TABLE IF NOT EXISTS bulk_heads (g INTEGER, identity TEXT, head BLOB, PRIMARY KEY(g,identity)) WITHOUT ROWID",
+        "CREATE TABLE IF NOT EXISTS bulk_wire (g INTEGER, path TEXT, digest BLOB, PRIMARY KEY(g,path)) WITHOUT ROWID",
         "CREATE TABLE IF NOT EXISTS bulk_pages (g INTEGER, path TEXT, PRIMARY KEY(g,path)) WITHOUT ROWID",
     )
-    val tables = listOf("bulk_books", "bulk_members", "bulk_ranks", "bulk_sections", "bulk_replies", "bulk_pages", "bulk_heads", "bulk_section_ranks")
+    val tables = listOf("bulk_wire", "bulk_books", "bulk_members", "bulk_ranks", "bulk_sections", "bulk_replies", "bulk_pages", "bulk_heads", "bulk_section_ranks")
     fun initialize(db: Sql) = schema.forEach { db.exec(it) }
     fun indexParts(value: Any?): List<Any?> {
         val text = value?.toString() ?: return listOf(null, null, null)
