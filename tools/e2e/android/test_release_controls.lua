@@ -6,7 +6,9 @@ Store={read=function() return {} end};Badge={start=function() end,finish=functio
 plugin={onSuspend=function() end}
 Device={screen={getWidth=function() return 1404 end,getHeight=function() return 1872 end}}
 local root={}
-UI={getTopmostVisibleWidget=function() return root end,forceRePaint=function() end}
+local ticks,handled={},{}
+UI={getTopmostVisibleWidget=function() return root end,forceRePaint=function() end,
+    sendEvent=function(_,ev) handled[#handled+1]=ev.handler end,tickAfterNext=function(_,f) ticks[#ticks+1]=f end}
 assert(loadfile('tools/e2e/android/release_driver.lua'))()
 local w={text='Done',callback=function() error('must not invoke callback') end,dimen={x=100,y=200,w=40,h=60}}
 root[1]=w
@@ -30,3 +32,18 @@ assert(encoded_context.acquisition.key==nil and encoded_context.acquisition.erro
 assert(encoded_context.acquisition.available and encoded_context.acquisition.login)
 assert(encoded_context.sync_safe==false and encoded_context.reader==false)
 print('failure context: bounded flags and allowlisted errors pass')
+
+-- Native input is counted where KOReader dispatches it and settles only after
+-- deferred callbacks had two UI ticks; re-attaching keeps the same counter.
+local function drain() while #ticks>0 do table.remove(ticks,1)() end end
+UI:sendEvent({handler='onGesture',args={{ges='tap',pos={x=5,y=6}}}})
+assert(handled[1]=='onGesture' and ReleaseE2e.input.count==1 and ReleaseE2e.settled(0)=='pending')
+table.remove(ticks,1)();assert(ReleaseE2e.settled(0)=='pending')
+drain();assert(ReleaseE2e.settled(0)=='ready' and ReleaseE2e.input.last.ges=='tap' and ReleaseE2e.input.last.top=='other')
+UI:sendEvent({handler='onPaint'});assert(ReleaseE2e.input.count==1 and #ticks==0)
+local counter=ReleaseE2e.input
+assert(loadfile('tools/e2e/android/release_driver.lua'))()
+assert(ReleaseE2e.input==counter)
+UI:sendEvent({handler='onKeyPress',args={}});drain()
+assert(handled[#handled]=='onKeyPress' and #handled==3 and ReleaseE2e.settled(1)=='ready')
+print('native input: dispatch count, settle ticks and re-attach pass')

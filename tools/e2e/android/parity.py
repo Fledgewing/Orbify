@@ -39,6 +39,36 @@ def tap(run, *, id=None, text=None):
             time.sleep(.2)
     # Readiness polling emits no input. There is exactly one native tap.
     run.device.shell('input', 'tap', str(point['x']), str(point['y']))
+    delivered(run, point['input'], 'tap')
+
+
+def delivered(run, before, what):
+    # adb input returns before KOReader dispatches the event. Wait until the
+    # dispatcher has handled it and its deferred callbacks have run, so a
+    # following assertion observes the result instead of racing it.
+    wait(run, 'return ReleaseE2e.settled('+str(int(before))+')', 'KOReader did not receive the '+what, 10)
+
+
+def inputs(run):
+    return int(call(run, 'return ReleaseE2e.input.count'))
+
+
+def press(run, x, y, what='tap'):
+    before = inputs(run)
+    run.device.shell('input', 'tap', str(int(x)), str(int(y)))
+    delivered(run, before, what)
+
+
+def key(run, code):
+    before = inputs(run)
+    run.device.shell('input', 'keyevent', code)
+    delivered(run, before, code)
+
+
+def turn_page(run):
+    # KOReader's default forward tap zone: right side, vertical middle.
+    size = json.loads(call(run, 'return require("json").encode({w=Device.screen:getWidth(),h=Device.screen:getHeight()})'))
+    press(run, size['w']*.9, size['h']*.5, 'page tap')
 
 
 def home(run):
@@ -143,7 +173,9 @@ def home_touch(run):
     call(run, 'assert(HomeHost.active.list_layout,"All books tap ignored");return true')
     home(run)
     before = int(call(run, 'return HomeHost.active.index'))
+    swiped = inputs(run)
     run.device.shell('input', 'swipe', '1100', '900', '250', '900', '350')
+    delivered(run, swiped, 'Home swipe')
     wait(run, 'return HomeHost.active.index~='+str(before)+' and "ready" or "pending"', 'Home swipe ignored')
     tap(run, text='BookSync settings')
     call(run, 'assert(SettingsView.active and top()==SettingsView.active.dialog,"settings tap ignored");return true')
@@ -216,7 +248,7 @@ def open_reader(run, path="/storage/emulated/0/Books/001 Seedfall.epub"):
 def reader_restart(run):
     open_reader(run)
     before = call(run, 'return liveUI().document:getXPointer()')
-    run.device.shell('input', 'tap', '1250', '940')
+    turn_page(run)
     wait(run, 'return liveUI().document:getXPointer()~='+quoted(before)+' and "ready" or "pending"', 'page tap ignored')
     position = call(run, 'return liveUI().document:getXPointer()')
     call(run, 'liveUI():onClose();return true')
@@ -241,7 +273,7 @@ def refresh_reading(run):
     # catalog snapshots are memo-only then. Prove actual reader work and quiet
     # focus, then require the original run to finish after foreground departure.
     for _ in range(2):
-        run.device.shell('input','tap','1250','940')
+        turn_page(run)
         wait(run,'return liveUI().document:getXPointer()~='+quoted(position)+' and "ready" or "pending"','refresh blocked a page turn')
         position=call(run,'return liveUI().document:getXPointer()')
         call(run,'assert(UI:getTopmostVisibleWidget()==liveUI() and not Badge.widget,"refresh took reader focus");return true')
@@ -268,6 +300,50 @@ def signout_touch(run):
     home(run)
 
 
+def file_shape(record):
+    # Shape only: counts and path classes, never a title, path, hash or address.
+    import re
+    hashes=re.findall(rb'\["fileHash"\]="([^"]*)"',record)
+    paths=re.findall(rb'\["devicePath"\]="([^"]*)"',record)
+    def kind(p):
+        if p.startswith((b'/',b'\\')):return 'absolute'
+        if re.match(rb'^[A-Za-z]:',p):return 'drive'
+        parts=[x for x in re.split(rb'[/\\]',p) if x]
+        if any(x in (b'.',b'..') for x in parts):return 'dot'
+        if any(len(x)>255 for x in parts):return 'long'
+        return 'relative'
+    return {'format_fields':len(re.findall(rb'\["format"\]=',record)),
+            'formats':sorted({f.decode('latin-1').lower()[:8] for f in re.findall(rb'\["format"\]="([^"]*)"',record)}),
+            'hashes':len(hashes),'valid_hashes':sum(bool(re.fullmatch(rb'[0-9a-fA-F]{32}',h)) for h in hashes),
+            'paths':sorted({kind(p) for p in paths}),'path_count':len(paths)}
+
+
+def cached_files(run, target):
+    import sqlite3
+    import subprocess
+    import tempfile
+    from pathlib import Path
+    with tempfile.TemporaryDirectory() as directory:
+        root=Path(directory)
+        source='/storage/emulated/0/koreader/settings/orbit-cache/orbit.db'
+        try:
+            run.device.adb('pull',source,root/'orbit.db')
+        except subprocess.CalledProcessError:
+            return {'cache':'unreadable'}
+        for suffix in ('-wal','-shm'):
+            try:run.device.adb('pull',source+suffix,root/('orbit.db'+suffix))
+            except subprocess.CalledProcessError:pass
+        db=sqlite3.connect(root/'orbit.db')
+        try:
+            needle=('["title"]='+json.dumps(target)).encode('latin-1')
+            rows=[(item or b'',detail) for item,detail in db.execute('SELECT item,detail FROM books')
+                  if needle in (item or b'') or needle in (detail or b'')]
+        finally:db.close()
+    if len(rows)!=1:return {'rows':len(rows)}
+    item,detail=rows[0]
+    return {'detail':None if detail is None else file_shape(detail),'item':file_shape(item)}
+
+
 def acquire_book(run, target):
     home(run)
     # Raw files seeded by setup are not account-owned downloads. Acquire one
@@ -281,9 +357,13 @@ def acquire_book(run, target):
     else:raise AssertionError('download fixture absent from bounded catalog pages')
     call(run,'local h=HomeHost.active;for _,r in ipairs(h.list_result.items) do if r.title=='+quoted(target)+' then ReleaseE2e.acquisition={key=r.key,available=h.caps.download,login=AccountPlan.login(h.account or {},"opds").available,local_file=not not r.local_path};return true end end;error("acquisition row disappeared")')
     tap(run,text=target)
-    wait(run,'local w=top();return type(w.title)=="string" and w.title:find("Download",1,true)==1 and w.buttons and "ready" or "pending"','book tap did not open download choices')
+    try:
+        wait(run,'local w=top();return type(w.title)=="string" and w.title:find("Download",1,true)==1 and w.buttons and "ready" or "pending"','book tap did not open download choices')
+    except AssertionError as error:
+        raise AssertionError(f'{error}; cached record {cached_files(run,target)}') from None
     point=json.loads(call(run,'assert(top().buttons[1][1].text:lower():find("epub",1,true));return ReleaseE2e.control(nil,top().buttons[1][1].text)'))
     run.device.shell('input','tap',str(point['x']),str(point['y']))
+    delivered(run,point['input'],'format tap')
     wait(run,'local u=liveUI();return u and u.document and u.doc_props and u.doc_props.title=='+quoted(target)+' and "ready" or "pending"','download did not open the acquired EPUB',60)
     return call(run,'return liveUI().document.file')
 
@@ -310,13 +390,13 @@ def home_editor_touch(run):
         if how == 'done':
             tap(run, text='Done')
         else:
-            run.device.shell('input', 'keyevent', 'KEYCODE_BACK')
+            key(run, 'KEYCODE_BACK')
         call(run, 'assert(top()==HomeHost.active,"editor exit retained focus");return true')
         run.device.wait_projection()
         tap(run, text='Search')
         call(run, 'local found=false;for _,e in ipairs(UI._window_stack) do if e.widget.title=="Search library" then found=true end end;assert(found,"Home lost touch after editor exit");return true')
-        run.device.shell('input', 'keyevent', 'KEYCODE_BACK')
-        run.device.shell('input', 'keyevent', 'KEYCODE_BACK')
+        key(run, 'KEYCODE_BACK')
+        key(run, 'KEYCODE_BACK')
     home_editor_controls(run)
 
 
@@ -334,6 +414,7 @@ def home_editor_controls(run):
         call(run,'assert(not top().picker,"picker Close tap ignored");return true')
         point=json.loads(call(run,'local p=Layout.editorPage(top().model.document,1).placements[1];return ReleaseE2e.control(nil,HomeEditor.title(p).." · "..p.w.."×"..p.h)'))
         run.device.shell('input','tap',str(point['x']),str(point['y']))
+        delivered(run,point['input'],'widget tap')
         wait(run,'return top().model.selected=="resume" and "ready" or "pending"','widget selection tap ignored')
         revision=int(call(run,'return top().model.document.revision'))
         tap(run,text='↓')
@@ -382,7 +463,7 @@ def partial_refresh_saved_pages(run):
 
 def sync_progress(run):
     open_reader(run, '/storage/emulated/0/Books/020 Standalone 09.epub')
-    run.device.shell('input', 'tap', '1250', '940')
+    turn_page(run)
     count = len(run.proxy.state.entries)
     completed=int(call(run,'return ReleaseE2e.sync_completed'))
     call(run,'assert(ReaderPanel.show(liveUI(),"reader-top-panel"));return true')
@@ -391,14 +472,14 @@ def sync_progress(run):
     call(run,'assert(ReleaseE2e.sync_ok,"position delivery failed");return true')
     assert any(e['method'] == 'PUT' and '/syncs/progress' in e['path'] and e['status'] == 200
                for e in run.proxy.state.entries[count:]), 'position was not accepted by Stage 0'
-    run.device.shell('input','keyevent','KEYCODE_BACK')
+    key(run, 'KEYCODE_BACK')
     call(run, 'assert(UI:getTopmostVisibleWidget()==liveUI(),"Sync did not retain the reader");liveUI():onClose();return true')
     home(run)
 
 
 def sleep_sync(run, offline=False, quick=False, path="/storage/emulated/0/Books/021 Standalone 10.epub"):
     open_reader(run, path)
-    run.device.shell('input', 'tap', '1250', '940')
+    turn_page(run)
     before = call(run, 'return liveUI().document:getXPointer()')
     count = len(run.proxy.state.entries)
     if offline:
@@ -455,7 +536,7 @@ def end_of_book(run):
     wait(run,'local b=Library.nativeReader(liveUI());return b and b.key and "ready" or "pending"','acquired reader identity did not publish',30)
     call(run, 'local u=liveUI();assert(Library.readerGo(u,tostring(u.document:getPageCount()),false));return true')
     # Trigger the native end event with a real page tap, not FinishUI.showSheet.
-    run.device.shell('input', 'tap', '1250', '940')
+    turn_page(run)
     wait(run, 'return FinishUI.sheet and not FinishUI.sheet.model.pending and "ready" or "pending"', 'end-of-book sheet did not appear')
     call(run, 'assert(FinishUI.sheet.model.series_key,"end card lost series");return true')
     # Mark/Undo are real bounded controls; their companion checkpoint outlives this sheet.
@@ -553,7 +634,7 @@ def copy_sleep_sync(run):
     # Device traffic still goes exclusively through Library and the real adapter.
     import kit
     path = acquire_book(run,'Frost Graft')
-    run.device.shell('input', 'tap', '1250', '940')
+    turn_page(run)
     position = call(run, 'return liveUI().document:getXPointer()')
     call(run, 'liveUI():onClose();HomeHost.show();return true')
     rewritten = kit.rewrite('copy_refresh')

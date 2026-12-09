@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
 """Regression checks for the release oracle and emulator-only boundary."""
+import json
 import subprocess
 import sys
 sys.dont_write_bytecode = True
@@ -88,26 +89,52 @@ class ReleaseTest(unittest.TestCase):
 
     def test_touch_uses_painted_bounds_and_android_input(self):
         run=Mock()
-        run.call.return_value='{"x":123,"y":456}'
+        run.call.side_effect=['{"x":123,"y":456,"input":7}','ready']
         parity.tap(run,id='done')
         run.device.shell.assert_called_once_with('input','tap','123','456')
-        run.call.assert_called_once_with('return ReleaseE2e.control("done",nil)')
+        self.assertEqual('return ReleaseE2e.control("done",nil)',run.call.call_args_list[0].args[0])
+        # The next assertion runs only after KOReader dispatched this tap.
+        self.assertEqual('return ReleaseE2e.settled(7)',run.call.call_args_list[1].args[0])
 
     def test_touch_waits_for_geometry_and_injects_only_one_event(self):
         run=Mock()
-        run.call.side_effect=[RuntimeError('missing painted control'),'{"x":123,"y":456}']
+        run.call.side_effect=[RuntimeError('missing painted control'),'{"x":123,"y":456,"input":0}','pending','ready']
         with patch('time.sleep'):parity.tap(run,id='done')
-        self.assertEqual(2,run.call.call_count)
+        self.assertEqual(4,run.call.call_count)
         run.device.shell.assert_called_once_with('input','tap','123','456')
         run.call.side_effect=RuntimeError('ambiguous painted control')
         with self.assertRaisesRegex(RuntimeError,'ambiguous'):parity.tap(run,id='done')
 
+    def test_undelivered_input_fails_instead_of_racing_the_next_assertion(self):
+        run=Mock()
+        run.call.side_effect=lambda code:'3' if code=='return ReleaseE2e.input.count' else 'pending'
+        clock=iter(range(0,100,5))
+        with patch('time.sleep'),patch('time.monotonic',lambda:next(clock)):
+            with self.assertRaisesRegex(AssertionError,'KOReader did not receive the KEYCODE_BACK'):
+                parity.key(run,'KEYCODE_BACK')
+        run.device.shell.assert_called_once_with('input','keyevent','KEYCODE_BACK')
+
+    def test_page_turn_uses_the_screen_forward_zone_once(self):
+        run=Mock()
+        run.call.side_effect=['{"w":1404,"h":1872}','4','ready']
+        parity.turn_page(run)
+        run.device.shell.assert_called_once_with('input','tap','1263','936')
+        self.assertEqual('return ReleaseE2e.settled(4)',run.call.call_args_list[-1].args[0])
+
+    def test_cached_file_shape_names_classes_not_values(self):
+        record=(b'{["files"]={{["devicePath"]="/Private Shelf/Secret Title.epub",["fileHash"]="'+b'a'*32+
+                b'",["format"]="EPUB"},{["devicePath"]="Shelf/x.pdf",["fileHash"]="short",["format"]="PDF"}},["title"]="Secret Title"}')
+        shape=parity.file_shape(record)
+        self.assertEqual({'format_fields':2,'formats':['epub','pdf'],'hashes':2,'valid_hashes':1,
+                          'paths':['absolute','relative'],'path_count':2},shape)
+        self.assertNotIn('Secret',json.dumps(shape))
+
     def test_unicode_control_labels_are_lua_51_source_not_json_escapes(self):
         run=Mock()
-        run.call.return_value='{"x":123,"y":456}'
+        run.call.side_effect=['{"x":123,"y":456,"input":0}','ready']
         parity.tap(run,text='⋯')
-        run.call.assert_called_once_with('return ReleaseE2e.control(nil,"⋯")')
-        self.assertNotIn('\\u',run.call.call_args.args[0])
+        self.assertEqual('return ReleaseE2e.control(nil,"⋯")',run.call.call_args_list[0].args[0])
+        self.assertNotIn('\\u',run.call.call_args_list[0].args[0])
 
     def test_storage_fault_transport_keeps_commands_off_the_full_data_volume(self):
         device=object.__new__(Emulator)

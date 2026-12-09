@@ -44,11 +44,49 @@ if Library and Library.syncCurrent then
     Library.syncCurrent=function(done)
         return sync(function(ok,...)
             E.sync_completed=E.sync_completed+1;E.sync_ok=ok==true
+            -- Product status phrases only; anything else is reduced to its class.
+            local why=select(1,...)
+            local known={['Synced']=1,['Saved · delivery pending']=1,['Saved · delivery still pending']=1,
+                ['Offline · saved on this device']=1,['Saved · awaiting remote place']=1,['Companion sync unavailable']=1,
+                unavailable=1,unauthorized=1,forbidden=1,canceled=1,offline=1,['writer-active']=1,invalid=1,missing=1}
+            E.sync_why=why==nil and 'none' or known[why] and why or 'other'
             event('sync.completed',{ok=E.sync_ok})
             if done then return done(ok,...) end
         end)
     end
 end
+-- Count native input that reached KOReader's dispatcher, and mark it settled two
+-- UI ticks after its handler returned: callbacks deferred with tickAfterNext have
+-- run by then. The hook lives on UIManager so re-attaching keeps one counter.
+if not UI.release_e2e_input then
+    local G={count=0,settled=0}
+    UI.release_e2e_input=G
+    local send=UI.sendEvent
+    UI.sendEvent=function(self,ev,...)
+        local g=ev and (ev.handler=='onGesture' and ev.args and ev.args[1] or ev.handler=='onKeyPress' and {ges='key'})
+        if type(g)~='table' then return send(self,ev,...) end
+        G.count=G.count+1
+        local n=G.count
+        G.last={ges=g.ges,direction=g.direction,x=g.pos and g.pos.x,y=g.pos and g.pos.y,top=G.name and G.name(self:getTopmostVisibleWidget())}
+        local result={send(self,ev,...)}
+        self:tickAfterNext(function() self:tickAfterNext(function() if G.settled<n then G.settled=n end end) end)
+        return unpack(result)
+    end
+end
+E.input=UI.release_e2e_input
+-- Names known owners only; other widgets report their own short identifier.
+function E.input.name(w)
+    local u=liveUI and liveUI()
+    if w==nil then return 'none' end
+    if u and w==u then return 'reader' end
+    if HomeHost and w==HomeHost.active then return 'home' end
+    if ReaderPanel and w==ReaderPanel.sheet then return 'reader-panel' end
+    if FinishUI and w==FinishUI.sheet then return 'finish-sheet' end
+    if type(w.name)=='string' and #w.name<=40 and w.name:match('^[%w_%-]+$') then return w.name end
+    return 'other'
+end
+function E.settled(n) return E.input.settled>n and 'ready' or 'pending' end
+E.sync_why=nil
 -- Read painted geometry only. The host injects Android input; this driver never
 -- invokes a control callback to stand in for hit testing or keyboard delivery.
 function E.control(id,text)
@@ -75,7 +113,7 @@ function E.control(id,text)
     local d=assert(found[1].dimen,'control has not painted')
     assert(d.w>0 and d.h>0 and d.x>=0 and d.y>=0 and
         d.x+d.w<=Device.screen:getWidth() and d.y+d.h<=Device.screen:getHeight(),'control outside screen')
-    return encode({x=math.floor(d.x+d.w/2),y=math.floor(d.y+d.h/2)})
+    return encode({x=math.floor(d.x+d.w/2),y=math.floor(d.y+d.h/2),input=E.input.count})
 end
 function E.context()
     local u=liveUI()
@@ -88,6 +126,27 @@ function E.context()
         {current=u.document:getCurrentPage(),count=u.document:getPageCount()} or nil end)
     local ok_home,home_pages=pcall(function() local h=HomeHost.active;if not h or h.list_layout then return nil end
         return #HomeHostPlan.resolve(HomeHost.document(),HomeHost.installed(),h.caps).pages end)
+    local function place(path)
+        if type(path)~='string' then return 'absent' end
+        if path:find('/storage/emulated/0/',1,true)==1 or path=='/storage/emulated/0' then return 'storage-emulated' end
+        if path:find('/sdcard',1,true)==1 then return 'sdcard' end
+        return 'other'
+    end
+    local ok_root,root=pcall(function() return Library.downloadRoot() end)
+    local painted={}
+    pcall(function()
+        local allowed={['Sync']=1,['Syncing…']=1,['Set up sync']=1,['Sign in to sync']=1,['Home']=1,['BookSync settings']=1,
+            ['Yes']=1,['No']=1,['Undo']=1,['Mark as finished']=1,['View series']=1,['Close']=1,['Done']=1}
+        local seen={}
+        local function visit(x)
+            if type(x)~='table' or seen[x] then return end
+            seen[x]=true
+            if x.callback and allowed[x.text] then painted[#painted+1]=x.text end
+            for _,child in ipairs(x) do visit(child) end
+        end
+        visit(w)
+    end)
+    local input=E.input and {count=E.input.count,settled=E.input.settled,last=E.input.last}
     local errors={unsupported=true,unavailable=true,unauthorized=true,forbidden=true,missing=true,invalid=true,offline=true}
     return encode({settings=SettingsView.active and SettingsView.active.screen,
         storage=StorageUI.active and StorageUI.active.mode,windows=#UI._window_stack,
@@ -96,6 +155,8 @@ function E.context()
         sync_ready=ReadingSync and ReadingSync.ready,sync_safe=SyncRetirement and SyncRetirement.safe,
         download_chooser=title:find('Download',1,true)==1,
         reader_page=ok_pages and reader_page or nil,home_pages=ok_home and home_pages or nil,
+        top=E.input and E.input.name(w),painted=painted,input=input,sync_why=E.sync_why,
+        download_root=ok_root and place(root) or 'error',
         missing_download_login=title=="No OPDS login, so it can't download",
         acquisition=a and {available=a.available,login=a.login,local_file=a.local_file,
             state=job.state,error=job.error and (errors[job.error] and job.error or 'other')} or nil})
