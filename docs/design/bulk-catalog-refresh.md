@@ -314,9 +314,10 @@ sensitive-endpoint guard throttles only endpoints carrying that metadata
 above are at pinned commit `c1dd6b4f1947ff50843a155e12e70f1e7d15f0c7`.
 
 Execution uses at most sixteen concurrent bounded raw transport tasks, reduced
-when heap admission cannot reserve their worst-case buffers and one decoded body. Ordering
-sequences use at most four: each ordered page is a full-catalog server sort, so a wider window
-adds load without throughput and stalled the reader's main loop past 100 ms in stage 3. They inherit
+when heap admission cannot reserve their worst-case buffers and one decoded body. Building a
+generation uses at most four: built pages are decoded and written on the device and are often
+server sorts, so sixteen added load without throughput and stalled the reader's main loop past
+100 ms in stage 3. Response verification only hashes replies and keeps sixteen. They inherit
 the existing background thread priority and reading checkpoints. Only the owner
 thread decodes a page, accesses SQLite, publishes status, services queued UI work or advances
 checkpoints. Once a source's first page establishes its total, subsequent pages
