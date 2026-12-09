@@ -14,7 +14,8 @@ class CatalogWorkflowTest {
         val owner="reader|https://books.example"
         val creds=CacheWorker.Creds("https://books.example","reader","synthetic-key")
         val old=File(external,"books/old.epub").apply { parentFile!!.mkdirs();writeText("old bytes") }
-        val replacement="new book bytes".toByteArray()
+        var replacement="new book bytes".toByteArray()
+        var contentVersion="2026-01-01T00:00:00.000Z"
         val hash=File(external,"sample").let { it.writeBytes(replacement);CatalogWorkflow.partial(it).also { _ -> it.delete() } }
         val worker=CacheWorker(root,{_,_,_,_->error("unexpected legacy HTTP")},log={},openSql={JdbcSql(it)},bookRoots=listOf(external))
         var reading=false;var current=true;var code=200;var downloadOk=true;var readStatus="unread";var clock=100L
@@ -36,7 +37,8 @@ class CatalogWorkflowTest {
             }
         }
         fun detail()=mapOf("id" to 7L,"title" to "A synthetic book","authors" to listOf("Example writer"),"readStatus" to readStatus,
-            "files" to listOf(mapOf("id" to fileReference,"format" to "EPUB","role" to "primary","devicePath" to "Fiction/Next.epub","downloadVariant" to "audioless_epub","selection" to "revision")+
+            "files" to listOf(mapOf("id" to fileReference,"format" to "EPUB","role" to "primary","devicePath" to "Fiction/Next.epub","downloadVariant" to "audioless_epub","selection" to "revision",
+                "contentVersion" to contentVersion)+
                 (if(serverHash) mapOf("fileHash" to hash) else emptyMap())))
         init {
             worker.store.own(owner)
@@ -190,6 +192,25 @@ class CatalogWorkflowTest {
         val original=(w.detail()["files"] as List<*>).single() as Map<*,*>
         w.worker.store.putDetail(7,w.detail()+mapOf("files" to listOf(original+mapOf("downloadVariant" to "original"))),100)
         assertTrue((w.run("download.prepare",mapOf("key" to key))["items"] as List<*>).isEmpty())
+    }
+    @Test fun aServerChangedAudiolessDeliveryIsReplacedByItsContentVersion()=World().use { w ->
+        // The default delivery is audioless_epub, whose detail carries no fileHash until that
+        // version was delivered: contentVersion is the only signal the library copy changed.
+        w.serverHash=false;w.worker.store.putDetail(7,w.detail(),100)
+        val key=BookOrbitLibrary.key(w.owner,"book",7)
+        val option=(w.run("download.prepare",mapOf("key" to key))["items"] as List<*>).single() as Map<*,*>
+        val path=w.run("finish.download",mapOf("reference" to 7L,"destination" to option["destination"],"file_reference" to option["file_reference"],"variant" to option["variant"]))["local_path"] as String
+        w.contentVersion="2026-02-01T00:00:00.000Z";w.replacement="rewritten book bytes".toByteArray()
+        w.worker.store.putDetail(7,w.detail(),101)
+        w.run("copies.check")
+        assertArrayEquals(w.replacement,File(path).readBytes())
+        val identity=w.events().single { it["kind"]=="copy.identity" && it["path"]==path }
+        assertEquals(CatalogWorkflow.partial(File(path)),identity["after"])
+        val row=(CatalogWorkflow.load(File(w.root,"copies/ask.lua"))["books"] as List<*>).map { it as Map<*,*> }.single { it["path"]==path }
+        assertEquals(w.contentVersion,row["content_version"])
+        // Unchanged since: no further transfer.
+        val downloads=w.calls.count { it.startsWith("DOWNLOAD") };w.run("copies.check")
+        assertEquals(downloads,w.calls.count { it.startsWith("DOWNLOAD") })
     }
     @Test fun selectingAMissingRevisionCannotDownloadADifferentPrimaryFile()=World().use { w ->
         try { w.run("finish.download",mapOf("reference" to 7L,"file_reference" to 999L));fail("missing revision") }

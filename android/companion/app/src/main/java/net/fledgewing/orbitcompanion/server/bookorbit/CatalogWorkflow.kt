@@ -361,14 +361,16 @@ internal class CatalogWorkflow(private val worker: CacheWorker, private val cred
                 val book=number(job["book_id"]) ?: continue
                 val d=detail(book)
                 val f=CopiesLogic.pick((d["files"] as? List<*>).orEmpty(),job["file_id"]) ?: continue
-                if(CopiesLogic.decide(before,f)!="replace") { copies.remove(job);save();continue }
+                if(CopiesLogic.decide(before,f,job["content_version"])!="replace") { copies.remove(job);save();continue }
                 // Save replacement identity before changing bytes. A crash after rename can
                 // finish identity repair from this checkpoint without downloading again.
                 val token=java.util.UUID.randomUUID().toString()
-                val prepared=job+mapOf("token" to token,"old" to before,"new" to f["fileHash"],"file_id" to f["id"],"phase" to "transfer")
+                val prepared=job+mapOf("token" to token,"old" to before,"new" to f["fileHash"],"file_id" to f["id"],
+                    "content_version" to f["contentVersion"],"phase" to "transfer")
                 copies[copies.indexOf(job)]=prepared;save()
                 download(book,path,f)
-                val landed=prepared+mapOf("phase" to "identity")
+                // An audioless delivery names no hash up front; its identity is what landed.
+                val landed=prepared+mapOf("phase" to "identity","new" to (f["fileHash"] as? String ?: partial(bookFile(path))))
                 copies[copies.indexOf(prepared)]=landed;save()
                 copyEvent(landed)
             } catch(_:Exception) { /* durable retry; the old file remains until verified rename */ }
@@ -383,7 +385,7 @@ internal class CatalogWorkflow(private val worker: CacheWorker, private val cred
         repair(job)
         val book=number(job["book_id"]) ?: throw ServerFailure("missing")
         val path=job["path"] as String;val hash=job["new"] as String
-        recordLocal(book,job["file_id"],path,hash)
+        recordLocal(book,job["file_id"],path,hash,version=job["content_version"])
         worker.event(mapOf("kind" to "copy.identity","owner" to owner,"path" to path,"before" to job["old"],"after" to hash,
             "reference" to book,"file_reference" to job["file_id"],"token" to job["token"]))
     }
@@ -479,18 +481,20 @@ internal class CatalogWorkflow(private val worker: CacheWorker, private val cred
         require(Places.inside(file,listOf(worker.root.parentFile!!.parentFile!!.parentFile!!))!=null)
         return file
     }
-    private fun recordLocal(book:Long,fileReference:Any?,path:String,hash:String,ownedSync:Boolean=true) {
+    private fun recordLocal(book:Long,fileReference:Any?,path:String,hash:String,ownedSync:Boolean=true,version:Any?=null) {
         check()
         val ask=load(File(worker.root,"copies/ask.lua"))
         val rows=if(ask["owner"]==owner) (ask["books"] as? List<*>).orEmpty().mapNotNull { it as? Map<*,*> } else emptyList()
-        val kept=rows.filter { it["path"]!=path }+mapOf("md5" to hash,"path" to path,"book_id" to book,"file_id" to fileReference,"awaiting_native" to !ownedSync,"owned_sync" to ownedSync)
+        val row=mapOf("md5" to hash,"path" to path,"book_id" to book,"file_id" to fileReference,"awaiting_native" to !ownedSync,"owned_sync" to ownedSync)+
+            (if(version is String) mapOf("content_version" to version) else emptyMap())
+        val kept=rows.filter { it["path"]!=path }+listOf(row)
         val dest=File(worker.root,"copies/ask.lua");dest.parentFile?.mkdirs();val tmp=File(dest.path+".new")
         tmp.outputStream().use { it.write(LuaValue.encode(mapOf("owner" to owner,"books" to kept)));it.fd.sync() }
         check();check(tmp.renameTo(dest))
     }
     private fun recordDownload(book:Long,f:Map<*,*>,destination:File,hash:String,deferred:Boolean,title:Any?) {
         val path=LuaValue.str(destination.path)
-        recordLocal(book,f["id"],path,hash)
+        recordLocal(book,f["id"],path,hash,version=f["contentVersion"])
         worker.libraryReadModel().refreshLocalFiles(owner)
         worker.libraryReadModel().refreshLocalFiles(DeviceLibrary.OWNER)
         worker.event(mapOf("kind" to "library_source","owner" to owner))
