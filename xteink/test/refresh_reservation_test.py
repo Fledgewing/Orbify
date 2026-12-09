@@ -42,7 +42,11 @@ def run(program,profile,block,mode='normal',captures=None):
   if mode!='normal':env['ORBIFY_SIM_RESERVE_FAIL']=mode;env['ORBIFY_SIM_REBOOT_SCRIPTS']='9000:QUIT'
   if mode.startswith('abort-'):
    env['ORBIFY_SIM_RESERVE_FAIL']='always'
-   env['CROSSPOINT_SIM_INPUT_SCRIPT']=('250:CONFIRM:20;' if mode=='abort-back' else '150:RIGHT:20;250:RIGHT:20;350:CONFIRM:20;')+'3000:QUIT'
+   # Startup is slower on CI: absolute 150..350 ms pulses could expire
+   # before the first input poll. Use the same post-boot epoch as Sim.run,
+   # with observable presses still entirely before the 750 ms restart.
+   env['ORBIFY_SIM_INPUT_FROM_POLL']='1'
+   env['CROSSPOINT_SIM_INPUT_SCRIPT']=('250:CONFIRM:80;' if mode=='abort-back' else '150:RIGHT:80;300:RIGHT:80;450:CONFIRM:80;')+'3000:QUIT'
   if captures:
    captures.mkdir(parents=True,exist_ok=True)
    env['CROSSPOINT_SIM_SCREENSHOTS']='400:'+str(captures/'preparing-default.bmp')
