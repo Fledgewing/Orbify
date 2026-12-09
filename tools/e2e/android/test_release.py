@@ -186,16 +186,19 @@ class ReleaseTest(unittest.TestCase):
         from setup_flow import Walk
         dont='Don\u2019t optimize'
         screens=[['App info','KOReader','Advanced'],['App info','KOReader','Battery'],['Battery usage','Battery optimization'],
-            ['Battery optimization','Not optimized'],['Not optimized','All apps'],['All apps','Calendar','KOReader'],
-            ['KOReader','Optimize',dont,'Cancel','Done'],['All apps','KOReader','Not optimized']]
+            # The filter, then BookSync's row (already allowed) whose summary repeats the filter's label.
+            ['Battery optimization','Not optimized','BookSync Companion','Not optimized'],['Not optimized','All apps'],['All apps','Calendar','KOReader'],
+            ['KOReader','Optimize',dont,'Cancel','Done'],['All apps','KOReader','Not optimized'],
+            ['BookSync Companion','Optimize',dont,'Cancel','Done']]
         state={'screen':0,'backs':0};taps=[]
         def xml():
             nodes=''.join(f'<node text="{t}" enabled="true" bounds="[0,{i*100}][100,{i*100+50}]" />' for i,t in enumerate(screens[state['screen']]))
             return f'<hierarchy>{nodes}</hierarchy>'
         def shell(*args):
             if args[:2]==('input','tap'):
-                label=screens[state['screen']][int(args[3])//100];taps.append(label)
-                if label!=dont:state['screen']+=1
+                index=int(args[3])//100;label=screens[state['screen']][index];taps.append(label)
+                if state['screen']==3 and index==3:state['screen']=len(screens)-1
+                elif label!=dont:state['screen']+=1
             elif args[:2]==('input','keyevent'):state['backs']+=1
             elif args[:2]==('dumpsys','window'):
                 return f'  mCurrentFocus=Window{{1 u0 {PACKAGE}/{PACKAGE}.SetupActivity}}' if state['backs']>=3 else '  mCurrentFocus=Window{1 u0 com.android.settings/com.android.settings.SubSettings}'

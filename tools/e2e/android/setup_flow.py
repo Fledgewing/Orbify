@@ -96,13 +96,15 @@ class Walk:
             if not self.scroll(tree=tree):break
         raise AssertionError(f'No visible {label!r}')
     def tap(self,label,scroll=True):self.tap_node(self.find(label,scroll))
-    def settings_tap(self,*labels,scroll=False,timeout=15):
+    def settings_tap(self,*labels,scroll=False,timeout=15,topmost=False):
         """Tap the first of `labels` on a Settings screen, waiting for it to paint.
-        Matches text only: a Settings popup (the list filter) can hold focus without a package."""
+        Matches text only: a Settings popup (the list filter) can hold focus without a package.
+        `topmost` takes the highest match: a list filter's label can repeat as a row's summary."""
         deadline=time.monotonic()+timeout
         while True:
             tree=self.ui()
             nodes=[n for n in tree.iter('node') if n.get('text') in labels and n.get('enabled')=='true']
+            if nodes and topmost:nodes=[min(nodes,key=lambda n:int(re.findall(r'\d+',n.get('bounds'))[1]))]
             if nodes:return self.tap_node(nodes[-1])
             if scroll and self.scroll(tree=tree):continue
             if time.monotonic()>deadline:raise AssertionError(f'Android battery settings: no {labels} in {self.texts(tree)}')
@@ -114,7 +116,8 @@ class Walk:
         if 'Battery' not in self.texts():self.settings_tap('Advanced',scroll=True)
         self.settings_tap('Battery',scroll=True)
         self.settings_tap('Battery optimization')
-        self.settings_tap('Not optimized');self.settings_tap('All apps')
+        # The filter reads "Not optimized"; so does the summary of every app already allowed (BookSync).
+        self.settings_tap('Not optimized',topmost=True);self.settings_tap('All apps')
         self.settings_tap(app,scroll=True)
         self.settings_tap('Don\u2019t optimize',"Don't optimize");self.settings_tap('Done')
         for _ in range(6):
