@@ -274,9 +274,9 @@ class SyncOwner(private val journal: LifecycleQueue, private val settings: File,
                         if (result.complete) journal.acknowledge(entry.id,phase,checkpoint) else journal.checkpoint(entry.id,checkpoint)
                     }
                 } catch (e: ServerFailure) {
-                    // Like the upstream plugin's unmatched book: a local document no library holds
-                    // (KOReader's quickstart guide, a sideloaded file) is skipped, not retried first forever.
-                    if (phase=="match" && e.kind=="missing") { journal.drop(entry.id); continue@entries }
+                    // Like the upstream plugin's unmatched book (main.lua finishEntry): a document no
+                    // library holds, at match or any later route, is dropped, not retried first forever.
+                    if (e.kind=="missing") { journal.drop(entry.id); continue@entries }
                     error=e.kind; break
                 }
                 catch (_: Exception) { error="unavailable"; break }

@@ -14,6 +14,7 @@ class SyncOwnerTest {
         var captures=0
         var document="urn:toy:book"
         val unknown=mutableSetOf<String>()
+        var unknownAt="match"
         var directions=PositionDirections()
         override fun positionDirections()=directions
         var remote: Map<String,Any?> = emptyMap()
@@ -29,7 +30,7 @@ class SyncOwnerTest {
         override fun captureLifecycle(capture: Map<*, *>): Pair<String,ByteArray> { captures++;return document to LuaValue.encode(mapOf(
             "percentage" to capture["percentage"],"position" to capture["position"],"capturedAt" to capture["captured_at"],"finished" to capture["finished"])) }
         override fun lifecyclePhase(entry: LifecycleQueue.Entry,phase: String,checkpoint: ByteArray,openPath: String?): SyncPhaseResult {
-            if(phase=="match" && entry.document in unknown) throw ServerFailure("missing")
+            if(phase==unknownAt && entry.document in unknown) throw ServerFailure("missing")
             phases+=phase; leases+=openPath; return SyncPhaseResult(checkpoint)
         }
     }
@@ -203,6 +204,18 @@ class SyncOwnerTest {
     @Test fun aBookTheServerDoesNotKnowIsDroppedAndDoesNotHoldBackLaterBooks() = fixture { _,q,owner,a ->
         // KOReader's own quickstart guide is a local document no library holds.
         a.document="urn:toy:local-guide"; a.unknown+=a.document
+        owner.command(a,"sync.capture",args(online=false))
+        a.document="urn:toy:book"
+        owner.command(a,"sync.capture",args(.6,at=2000,online=false))
+        val drained=owner.command(a,"sync.drain",emptyMap<Any,Any>())
+        assertNull(drained["error"]); assertEquals(0,drained["remaining"])
+        assertEquals(listOf(.6),a.writes.map { it["percentage"] })
+        assertEquals(0,q.pending(a.id,a.account))
+    }
+    @Test fun aBookAPhaseReportsUnmatchedIsDroppedAndDoesNotHoldBackLaterBooks() = fixture { _,q,owner,a ->
+        // A book can match, then come back unmatched from a later route (annotations exchange).
+        a.unknownAt="annotations"
+        a.document="urn:toy:downloaded"; a.unknown+=a.document
         owner.command(a,"sync.capture",args(online=false))
         a.document="urn:toy:book"
         owner.command(a,"sync.capture",args(.6,at=2000,online=false))
