@@ -79,6 +79,13 @@ function LibraryAdapter.read(request,op,maxBytes,screen)
     LibraryAdapter.ready[owner .. request] = result ~= nil
     return result, bytes
 end
+-- Only already-declared changing widgets may refresh on their host's existing
+-- visible timer. This service owns freshness; catalog/search reads stay event-driven.
+LibraryAdapter.dynamic_ttls={
+    ["device.clock"]=60,["reading.metrics"]=60,["local.nextstop"]=60,
+    ["local.controls"]=5,["local.dust"]=60,["local.glyph"]=60,
+    ["local.moon"]=3600,["local.word"]=60,["personal.reading"]=60,
+}
 function LibraryAdapter.request(requests)
     local owner = LibraryAdapter.owner()
     local problem=Companion.workerProblem()
@@ -89,13 +96,15 @@ function LibraryAdapter.request(requests)
         return false
     end
     if Channel and not Channel.up then Channel.connect("library") end
-    -- A requested window is delivered by the stream. Subsequent paints do no
-    -- work until a lifecycle invalidation or an explicit new screen subscription.
+    -- A requested window is delivered by the stream. Catalog paints wait for
+    -- invalidation; declared dynamic widgets may refresh on an existing host tick.
     local due, now = {}, now_s()
     for _, request in ipairs(requests) do
         local key = owner .. request
         local last = LibraryAdapter.sent[key]
-        if not last then
+        local op=request:match('%["op"%]="([^"]+)"')
+        local ttl=LibraryAdapter.dynamic_ttls[op]
+        if not last or ttl and LibraryAdapter.ready[key] and now-last>=ttl then
             table.insert(due, request)
             if not last then
                 table.insert(LibraryAdapter.order, key)

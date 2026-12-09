@@ -387,6 +387,43 @@ return function(test, eq, ok, here, Cache)
         for i=1,100 do a.receive("device-local","window"..i,body) end
         eq(#a.snapshot_order,64);eq(a.read("bounded"),nil)
     end)
+    test("library: dynamic freshness follows declared widgets without catalog polling",function()
+        local now,sends=0,{}
+        local e=setmetatable({Cache=Cache,Library={},now_s=function() return now end,
+            UIManager={nextTick=function() end,scheduleIn=function() error("freshness must not create a timer") end},Channel={up=true},
+            Companion={workerProblem=function() end,ACTION={PATCH="patch"},send=function(_,args)
+                sends[#sends+1]=Cache.decode(args.library_batch);return true end}}, {__index=_G})
+        setfenv(assert(loadfile(root.."logic/budgets.lua")),e)()
+        setfenv(assert(loadfile(root.."logic/widget_registry.lua")),e)()
+        setfenv(assert(loadfile(root.."ko/library.lua")),e)()
+        local a=e.LibraryAdapter;local declared={}
+        for _,widget in pairs(e.WidgetRegistry) do
+            if widget.refreshSeconds then
+                local source=widget.dataNeeds[1].source
+                declared[source]=math.min(declared[source] or widget.refreshSeconds,widget.refreshSeconds)
+            end
+        end
+        for op,ttl in pairs(declared) do eq(a.dynamic_ttls[op],ttl,op.." keeps its declared host refresh") end
+        for op,ttl in pairs(a.dynamic_ttls) do eq(declared[op],ttl,op.." has a declared dynamic host") end
+        local clock=Cache.encode({op="device.clock",limit=1,bytes=16384})
+        local controls=Cache.encode({op="local.controls",limit=1,bytes=16384})
+        local caps=Cache.encode({op="capabilities",limit=1,bytes=16384})
+        local search=Cache.encode({op="window",source="search",query={text="fixture"},limit=24,bytes=16384})
+        local batch={clock,controls,caps,search}
+        a.request(batch);eq(#sends,1)
+        for _,request in ipairs(batch) do a.receive(a.owner(),request,"{}");a.read(request) end
+        for i=1,9 do now=i*.5;a.request(batch) end
+        eq(#sends,1,"idle search and unexpired scalars do no work")
+        now=5;a.request(batch);eq(#sends,2);eq(#sends[2],1);eq(sends[2][1],controls)
+        now=60;a.request(batch);eq(#sends,3);eq(#sends[3],2)
+        a.receive(a.owner(),clock,Cache.encode({time="00:01"}))
+        eq(a.read(clock).time,"00:01","clock adopts the next host-requested publication")
+        now=86400;a.request({caps,search});eq(#sends,3,"catalog requests never age into polling")
+        -- Nothing calls the transport just because time passes; only an existing
+        -- visible host tick invokes request for the changing widget.
+        eq(#sends,3)
+        a.request({clock});eq(#sends,4);eq(sends[4][1],clock)
+    end)
     test("library: streamed eviction permits exactly one fresh request on revisit",function()
         local sends=0
         local e=setmetatable({Cache=Cache,Library={},now_s=function() return 1 end,
