@@ -52,8 +52,10 @@ hardware-dependent pressure or a different TLS allocation sequence.
   timeout. BookSync's `Logging.cpp` used the Arduino HWCDC queue on S3, whereas
   ROM boot output bypasses it. Queue/interrupt/host-session recovery after the
   warm reset is the leading explanation for lost app output, not proof of
-  which USB state failed. Patch 0129 routes S3 logs through the existing ROM
-  console path, including periodic `[MEM]`, errors, reserve and TLS messages.
+  which USB state failed. The S3 build now selects the SDK ROM
+  transport globally. This also enables the existing periodic `[MEM]` guard
+  when Arduino Serial reports disconnected, in addition to routing errors,
+  reserve and TLS messages through the ROM console.
   Redaction and RTC retention still run; no new heap buffer is introduced.
   Actual host USB reconnection still needs device confirmation.
 

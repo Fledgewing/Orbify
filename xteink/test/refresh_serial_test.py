@@ -2,11 +2,22 @@
 # SPDX-License-Identifier: MIT
 """Run the production logger with a disconnected HWCDC queue after warm reset."""
 from pathlib import Path
+import ast
+import re
 import subprocess
 import sys
 import tempfile
 
 up = Path(sys.argv[1])
+root = Path(__file__).resolve().parents[2]
+tree = ast.parse((root/'xteink/tailnet/tailnet_build.py').read_text())
+switches = next(node.value for node in tree.body if isinstance(node, ast.Assign)
+                and any(isinstance(t, ast.Name) and t.id == 'SWITCHES' for t in node.targets))
+transport = next(ast.literal_eval(v) for k,v in zip(switches.keys,switches.values)
+                 if isinstance(k, ast.Constant) and k.value == 'FREEINK_LOG_TRANSPORT')
+assert transport == (None, 'FREEINK_LOG_TRANSPORT_ROM_PRINTF', 'FREEINK_LOG_TRANSPORT_ROM_PRINTF')
+main = (up/'src/main.cpp').read_text()
+guard = re.search(r'if \(\((.*?)\) && millis\(\) - lastMemPrint', main)[1]
 source = (up / 'lib/Logging/Logging.cpp').read_text()
 # Compile the actual translation unit using a narrow transport/header double.
 source = source.replace('#include "Logging.h"', '#include <Logging.h>')
@@ -21,13 +32,16 @@ with tempfile.TemporaryDirectory() as directory:
 #include <cstring>
 #include <string>
 #define RTC_NOINIT_ATTR
+#ifndef FREEINK_LOG_TRANSPORT
 #define FREEINK_LOG_TRANSPORT 0
+#endif
 #define FREEINK_LOG_TRANSPORT_ROM_PRINTF 2
 #define ARDUINO_USB_MODE 1
 #define ARDUINO_USB_CDC_ON_BOOT 1
 extern std::string serialOutput,romOutput;
-struct Port {void print(const char* text){serialOutput+=text;}};
+struct Port {operator bool()const{return false;}void print(const char* text){serialOutput+=text;}};
 extern Port logSerial;
+#define Serial logSerial
 inline unsigned long millis(){return 10;}
 void logPrintf(const char*,const char*,const char*,...);
 ''')
@@ -40,6 +54,7 @@ void logPrintf(const char*,const char*,const char*,...);
 std::string serialOutput,romOutput;Port logSerial;
 int esp_rom_printf(const char* fmt,...){char text[512];va_list args;va_start(args,fmt);int n=vsnprintf(text,sizeof(text),fmt,args);va_end(args);romOutput+=text;return n;}
 int main(){
+ assert(bool(PERIODIC_GUARD)==bool(FREEINK_MCU_S3));
  logPrintf("INF","MEM","heap free=%u\\n",123u);
  logPrintf("ERR","ORB","Refresh memory stop\\n");
 #if FREEINK_MCU_S3
@@ -49,10 +64,10 @@ int main(){
  assert(romOutput.empty());assert(!serialOutput.empty());
 #endif
 }
-''')
+'''.replace('PERIODIC_GUARD',guard))
     for s3 in (0, 1):
         exe = out / 'test'
-        subprocess.run(['c++', '-std=c++17', f'-DFREEINK_MCU_S3={s3}', '-I'+str(out),
+        subprocess.run(['c++', '-std=c++17', f'-DFREEINK_MCU_S3={s3}', *(['-DFREEINK_LOG_TRANSPORT='+transport[1]] if s3 else []), '-I'+str(out),
                         str(out/'logger.cpp'), str(out/'test.cpp'), '-o', str(exe)], check=True)
         subprocess.run([str(exe)], check=True)
 print('refresh serial: S3 MEM/error logs bypass HWCDC; other transports retained')

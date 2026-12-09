@@ -65,13 +65,10 @@ Subject: [PATCH] BookSync: S3 refresh TLS headroom and warm-reset USB diagnostic
  // Exercise the same pool with the device's large TLS temporaries on host TLS.
 --- a/lib/Logging/Logging.cpp
 +++ b/lib/Logging/Logging.cpp
-@@ -84,7 +84,12 @@
-   orbify::logging::redact(buf,sizeof(buf));
+@@ -85,6 +85,10 @@
  #if defined(SIMULATOR)
    std::fputs(buf, stderr);
--#elif FREEINK_LOG_TRANSPORT == FREEINK_LOG_TRANSPORT_ROM_PRINTF
-+#elif FREEINK_LOG_TRANSPORT == FREEINK_LOG_TRANSPORT_ROM_PRINTF || \
-+    (FREEINK_MCU_S3 && ARDUINO_USB_MODE && ARDUINO_USB_CDC_ON_BOOT)
+ #elif FREEINK_LOG_TRANSPORT == FREEINK_LOG_TRANSPORT_ROM_PRINTF
 +  // Also use the ROM console on S3: after a software restart the host can
 +  // retain its USB session while HWCDC's TX ring/interrupt state is rebuilt.
 +  // Diagnostics must not depend on the Arduino queue reconnecting. The ROM

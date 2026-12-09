@@ -214,6 +214,9 @@ SWITCHES = {
     # that measure internal RAM count only what is left there. The simulators take their reader's
     # column, so the scenarios run against the X4s' floors.
     "CROSSINK_TAILNET_TLS_PSRAM":         (0,      1,      1),
+    # Select the SDK ROM transport, including main's periodic-MEM guard when
+    # HWCDC reports disconnected after a warm reset. Keep C3's board default.
+    "FREEINK_LOG_TRANSPORT": (None, "FREEINK_LOG_TRANSPORT_ROM_PRINTF", "FREEINK_LOG_TRANSPORT_ROM_PRINTF"),
     # ...and a request on a kept session this much free (20000 refused .167's match check).
     "CROSSINK_TAILNET_SYNC_KEPT_FLOOR":   (20000,  12000,  12000),
     # Catalog bursts (open, Home refresh, shelf options) share one keep-alive connection.
