@@ -263,6 +263,11 @@ class Release:
         self.device.shot(self.out/'upgrade-checklist.png')
         self.device.shell('am','start','-n','org.koreader.launcher/.MainActivity')
         self.device.wait_driver(30)
+        before=self.call('return LibraryAdapter.owner()')
+        self.submit_account(kit.ENV['E2E_PASSWORD'])
+        self.call('assert(AccountView.active.state.signedIn,AccountView.active.error and AccountView.active.error[1]);assert(LibraryAdapter.owner()=='+json.dumps(before)+',"optional account sign-in changed catalog identity");AccountView.active:close();HomeHost.show();HomeHost.active:showList("Library","library/all",{});return true')
+        self.device.wait_projection(30)
+        self.call('assert(HomeHost.active.list_result.total==10020,"account sign-in discarded the upgraded catalog");return true')
 
     def run(self, name):
         if name in ('sign-in','stored-search','legacy-upgrade'):

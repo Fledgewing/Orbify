@@ -261,7 +261,14 @@ internal class BookOrbitServerAdapter(private val credentials: ServerCredentials
             }
         }
     }
-    override fun owner(): String? = (credentials.login("opds") ?: credentials.login("sync"))?.owner() ?: account.identity() ?: legacyAccount()?.owner
+    override fun owner(): String? {
+        val sync=credentials.login("sync");val opds=credentials.login("opds")
+        // Signing in for optional account statistics must not move an upgraded
+        // reader's catalog to an automatically created OPDS identity. Explicit
+        // independently entered OPDS identities retain their existing precedence.
+        val selected=if(sync?.adopted==true && sync.origin=="user" && opds?.origin=="account") sync else opds ?: sync
+        return selected?.owner() ?: account.identity() ?: legacyAccount()?.owner
+    }
     override fun positionOwner(): String? = credentials.login("sync")?.takeIf {
         it.origin == "user" || account.state()["signedIn"] == true
     }?.owner()

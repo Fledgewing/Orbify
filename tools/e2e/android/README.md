@@ -358,6 +358,8 @@ v0.11.4-rc.4 commit `e7138c2d6f6070bf29ead29e0650149bbac8eb3f`, installs that
 pair first, saves a native synthetic login, and upgrades by APK replacement and
 whole plugin-folder replacement. It verifies the 10,020-book tagged database,
 Home, Library, offline Search and the companion checklist without a Full refresh.
+It then signs in to the optional account and verifies the retained catalog stays
+selected when the account creates its own OPDS login.
 It does not turn the old sync key into an account bearer token. The sign-in case
 uses the shipping form against stage 0, including a wrong-password result and
 four real position requests held by the fault proxy. A sign-in queued behind
