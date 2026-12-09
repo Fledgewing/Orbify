@@ -350,3 +350,32 @@ runtime target and artifact contents. Never use a physical reader.
 A restored AVD whose Android services remain unavailable for 30 seconds is rebooted
 once, after verifying `ro.kernel.qemu=1`, before app installation. This recovers
 stale cross-runner framework state; scenarios themselves are never retried.
+
+
+The release-tagged suite also includes `sign-in`, `stored-search`, and
+`legacy-upgrade`. The upgrade gate builds companion and plugin from the immutable
+v0.11.4-rc.4 commit `e7138c2d6f6070bf29ead29e0650149bbac8eb3f`, installs that
+pair first, saves a native synthetic login, and upgrades by APK replacement and
+whole plugin-folder replacement. It verifies the 10,020-book tagged database,
+Home, Library, offline Search and the companion checklist without a Full refresh.
+It does not turn the old sync key into an account bearer token. The sign-in case
+uses the shipping form against stage 0, including a wrong-password result.
+Search counts production query timing spans during a six-second idle interval.
+
+For an identical baseline run, pass `--source <candidate archive>` together with
+its matching `--apk`; the harness and assertion code stay current. Supply
+`--legacy-source` and `--legacy-apk` for the upgrade scenario (CI builds both).
+The result table is `results.json`, with native events, logcat and screenshots
+beside it. An assertion failure stops the run; fixing a harness or product defect
+requires a new run and preserves the failed evidence.
+
+`generate_upgrade_fixture.py` regenerates the synthetic bulk and page-based
+SQLite fixtures by compiling the actual tagged `CacheStore`/`LuaValue` writer.
+It uses that tag's pinned BookOrbit defaults and KOReader `frontend/dump.lua`
+serializer for the native settings and explicitly numbered OPDS entries. Its
+70 KiB cached description exercises login extraction independent of catalog size.
+These are synthetic credentials only. No real device or account data is read.
+
+Local runs can select `ORBIFY_E2E_ENV` and `ORBIFY_E2E_STATE`, with
+`COMPOSE_PROJECT_NAME`, to use separate ports, state, containers and volumes when
+another workspace is running its own stage-0 kit. The default CI recipe is unchanged.

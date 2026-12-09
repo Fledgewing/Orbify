@@ -215,7 +215,7 @@ class ReleaseTest(unittest.TestCase):
         self.assertNotIn('networkSecurityConfig',(root/'main/AndroidManifest.xml').read_text())
 
     def test_release_tag_selects_every_required_scenario(self):
-        self.assertEqual({'full-refresh-contention','resume','leave-return','network-drop'},set(SCENARIOS))
+        self.assertEqual({'sign-in','full-refresh-contention','stored-search','resume','leave-return','network-drop','legacy-upgrade'},set(SCENARIOS))
         self.assertTrue(all('release' in tags for tags in SCENARIOS.values()))
 
     def test_physical_serial_never_reaches_adb(self):

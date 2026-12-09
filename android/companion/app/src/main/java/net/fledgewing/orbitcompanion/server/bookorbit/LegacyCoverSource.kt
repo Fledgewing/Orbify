@@ -14,8 +14,7 @@ internal object LegacyCoverSource {
         require(file.canonicalFile.parentFile==file.parentFile?.canonicalFile && file.length() in 1..4194304)
         val text=file.readText(Charsets.ISO_8859_1)
         val literal=StatusMarginRepair.literalTable(text,"bookorbit") ?: return null
-        require(literal.length<=65536)
-        val raw=LuaValue.parse(literal.toByteArray(Charsets.ISO_8859_1)) as? Map<*,*> ?: return null
+        val raw=StatusMarginRepair.stringFields(literal,setOf("server_url","username","userkey")) ?: return null
         fun value(key: String)=LuaValue.utf8(raw[key] as? String ?: error("missing")).also { require(it.isNotEmpty() && it.length<=4096) }
         val server=CoverProtocol.apiBase(value("server_url")) ?: return null
         val user=value("username"); val key=value("userkey")

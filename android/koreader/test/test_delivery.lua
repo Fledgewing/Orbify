@@ -113,7 +113,7 @@ return function(test,eq,ok,here,Cache)
     end)
     test("delivery: new account attempt replaces old ticket through A to B to A",function()
         local h=harness();local v=h:account()
-        v:command("account.signIn",{});local old=h.q[1].fn
+        v:command("account.signIn",{});local old=h.q[#h.q].fn
         v:back();v:command("login.remove",{});local paints=v.paints
         h:owner("B");h:owner("A");h:ready({state={owner="B"}},"1");old()
         eq(v.paints,paints);eq(v.busy,true)

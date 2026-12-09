@@ -48,7 +48,8 @@ def load_env(path: Path = HERE / "e2e.env") -> dict[str, str]:
     return env
 
 
-ENV = load_env()
+ENV_FILE = Path(os.environ.get("ORBIFY_E2E_ENV", HERE / "e2e.env"))
+ENV = load_env(ENV_FILE)
 SERVER = f"http://127.0.0.1:{ENV['APP_PORT']}"
 PROXY = f"http://127.0.0.1:{ENV['BOFAULT_PORT']}"
 
@@ -275,7 +276,7 @@ class Device:
 
 
 def compose(*args: str) -> None:
-    subprocess.check_call(["docker", "compose", "--env-file", str(HERE / "e2e.env"), "-f", str(HERE / "compose.yml"), *args],
+    subprocess.check_call(["docker", "compose", "--env-file", str(ENV_FILE), "-f", str(HERE / "compose.yml"), *args],
                           stdin=subprocess.DEVNULL)
 
 

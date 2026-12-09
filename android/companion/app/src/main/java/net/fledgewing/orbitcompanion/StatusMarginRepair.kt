@@ -131,6 +131,34 @@ object StatusMarginRepair {
         result
     }.getOrNull()
 
+    /** Select scalar strings without decoding a native plugin's potentially large cached catalog.
+     * Unrelated nested values are tokenized, never evaluated or materialized. */
+    internal fun stringFields(source: String, keys: Set<String>): Map<String, String>? = runCatching {
+        val t = tokens(source)
+        require(t.first().text == "{" && t.last().text == "}")
+        val result = mutableMapOf<String, String>()
+        var depth = 0
+        for (i in t.indices) {
+            val token = t[i]
+            if (depth == 1 && token.text == "[" && i + 5 < t.size) {
+                val key = tokenKey(t[i + 1].text)
+                if (key in keys) {
+                    require(key !in result && t[i + 2].text == "]" && t[i + 3].text == "=")
+                    val value = t[i + 4].text
+                    require(value.length <= 16384 && t[i + 5].text in setOf(",", ";", "}"))
+                    result[key] = LuaValue.parse(value.toByteArray(Charsets.ISO_8859_1)) as? String ?: error("not a string")
+                }
+            }
+            if (token.text == "{") depth++
+            if (token.text == "}") { depth--; if (depth == 0) require(i == t.lastIndex) }
+            require(depth in 0..40)
+        }
+        require(depth == 0)
+        result
+    }.getOrNull()
+
+    private fun tokenKey(value: String) = value.removeSurrounding("\"").removeSurrounding("'")
+
     /** null = unreadable/nonliteral source; an unchanged string = nothing to restore. */
     internal fun restore(current: String, old: String, keys: Set<String>): String? {
         val now = table(current, keys) ?: return null

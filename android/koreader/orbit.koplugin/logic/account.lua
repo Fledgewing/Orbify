@@ -7,7 +7,7 @@ function AccountPlan.status(l)
 end
 function AccountPlan.summary(a)
     if a.signedIn then return "Signed in as " .. (a.username or "your account") end
-    return AccountPlan.login(a,"sync").available and "Not signed in · Position sync uses your sync login · Stats from this reader only"
+    return AccountPlan.login(a,"sync").available and "Signed in for sync · Stats from this reader only"
         or "Not signed in · nothing syncs yet · Stats from this reader only"
 end
 function AccountPlan.sync(a,home)
@@ -33,6 +33,7 @@ function AccountPlan.signout(a)
     return t .. " Your downloaded books and your place in them stay on this reader. Stats from your other devices stop."
 end
 AccountPlan.errors={
+    timeout={"Sign-in took too long","Check your connection and try again. Reopen Your server first to check whether sign-in completed.","cancel"},
     unauthorized={"That user name and password didn't work","Check both and try again. Passwords are case-sensitive.","password"},
     unavailable={"Can't reach your server","Check the address, Wi-Fi and your VPN if your server needs it.","server"},
     ["too-old"]={"Your server is too old for this","Update your server and try again. Until then, stats come from this reader only.","cancel"},

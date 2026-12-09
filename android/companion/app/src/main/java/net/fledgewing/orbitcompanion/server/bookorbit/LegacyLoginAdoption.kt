@@ -23,7 +23,13 @@ internal object LegacyLoginAdoption {
         if (opds.isFile && opds.length() in 1..4194304) {
             val text = opds.readText(Charsets.ISO_8859_1)
             val literal = StatusMarginRepair.literalTable(text, "servers")
-            val rows = literal?.let { LuaValue.parse(it.toByteArray(Charsets.ISO_8859_1)) as? List<*> }.orEmpty()
+            val parsed = literal?.let { LuaValue.parse(it.toByteArray(Charsets.ISO_8859_1)) }
+            // KOReader dump serializes arrays with explicit [1], [2], ... keys.
+            val rows = when (parsed) {
+                is List<*> -> parsed
+                is Map<*, *> -> parsed.entries.sortedBy { it.key.toString().toIntOrNull() ?: Int.MAX_VALUE }.map { it.value }
+                else -> emptyList<Any>()
+            }
             fun server(row: Map<*,*>): String? {
                 val url=(row["url"] as? String)?.let(LuaValue::utf8) ?: return null
                 val base=url.substringBefore("/opds").takeIf { url == "$it/opds" || url.startsWith("$it/opds/") } ?: return null
@@ -38,6 +44,8 @@ internal object LegacyLoginAdoption {
                     logins["opds"] = ServerCredentials.Login(base,user,secret,"user",legacy?.owner)
             }
         }
-        credentials.adoptLegacy(logins)
+        // An empty/partial first launch is not a completed credential migration.
+        // Retry on the next identity reload after storage/native settings are ready.
+        if (logins.isNotEmpty()) credentials.adoptLegacy(logins)
     }
 }

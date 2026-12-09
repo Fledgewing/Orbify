@@ -32,7 +32,7 @@
       "platforms": {
         "android": {
           "status": "supported",
-          "note": "Cached catalog adapter",
+          "note": "Cached catalog adapter Device-review upgrade repair: owned lists and Search retain page-based 0.11 catalogs offline as well as bulk generations; pending Search waits for publication instead of polling.",
           "reason": null,
           "evidence": [
             {
@@ -45,7 +45,7 @@
         "x4_pro": {
           "status": "supported",
           "note": "Catalog cache and facet queries",
-          "reason": null,
+          "reason": " The 0.11-to-0.12 Android login/checklist/catalog repair uses companion state and KOReader publications; this firmware keeps its independent upgrade and UI path.",
           "evidence": [
             {
               "path": "xteink/orbify/CatalogRefresh.inc",
@@ -57,7 +57,7 @@
         "x4": {
           "status": "supported",
           "note": "Catalog cache and facet queries",
-          "reason": null,
+          "reason": " The 0.11-to-0.12 Android login/checklist/catalog repair uses companion state and KOReader publications; this firmware keeps its independent upgrade and UI path.",
           "evidence": [
             {
               "path": "xteink/orbify/CatalogRefresh.inc",
@@ -69,7 +69,7 @@
         "x3": {
           "status": "partial",
           "note": "Online catalog; no BookSync offline cache",
-          "reason": "hardware: cache uses PSRAM; X3 flash cuts",
+          "reason": "hardware: cache uses PSRAM; X3 flash cuts The 0.11-to-0.12 Android login/checklist/catalog repair uses companion state and KOReader publications; this firmware keeps its independent upgrade and UI path.",
           "evidence": [
             {
               "path": "xteink/tailnet/tailnet_build.py",
@@ -2731,7 +2731,7 @@
       "platforms": {
         "android": {
           "status": "supported",
-          "note": "Installers, mode and recommendations; 0.12.1 approved setup session: stable numbered checklist, one shared-files grant, inline optional Server account and recommendation choices, explicit reader start after saving, exact bundle repair",
+          "note": "Installers, mode and recommendations; 0.12.1 approved setup session: stable numbered checklist, one shared-files grant, inline optional Server account and recommendation choices, explicit reader start after saving, exact bundle repair Device-review upgrade repair: current plugin reports settle health independently of old setup receipts; action rows explain the step and purpose.",
           "reason": null,
           "evidence": [
             {
@@ -2752,7 +2752,7 @@
         "x4_pro": {
           "status": "not_applicable",
           "note": "Firmware image; no Android app/launcher setup",
-          "reason": "not applicable: firmware has no Android app-switching or permission checklist; existing connection/account setup is unchanged.",
+          "reason": "not applicable: firmware has no Android app-switching or permission checklist; existing connection/account setup is unchanged. The 0.11-to-0.12 Android login/checklist/catalog repair uses companion state and KOReader publications; this firmware keeps its independent upgrade and UI path.",
           "evidence": [
             {
               "path": "xteink/scripts/apply.sh",
@@ -2764,7 +2764,7 @@
         "x4": {
           "status": "not_applicable",
           "note": "Firmware image; no Android app/launcher setup",
-          "reason": "not applicable: firmware has no Android app-switching or permission checklist; existing connection/account setup is unchanged.",
+          "reason": "not applicable: firmware has no Android app-switching or permission checklist; existing connection/account setup is unchanged. The 0.11-to-0.12 Android login/checklist/catalog repair uses companion state and KOReader publications; this firmware keeps its independent upgrade and UI path.",
           "evidence": [
             {
               "path": "xteink/scripts/apply.sh",
@@ -2776,7 +2776,7 @@
         "x3": {
           "status": "not_applicable",
           "note": "Firmware image; no Android app/launcher setup",
-          "reason": "not applicable: firmware has no Android app-switching or permission checklist; existing connection/account setup is unchanged.",
+          "reason": "not applicable: firmware has no Android app-switching or permission checklist; existing connection/account setup is unchanged. The 0.11-to-0.12 Android login/checklist/catalog repair uses companion state and KOReader publications; this firmware keeps its independent upgrade and UI path.",
           "evidence": [
             {
               "path": "xteink/scripts/apply.sh",
@@ -5636,7 +5636,7 @@
       "platforms": {
         "android": {
           "status": "partial",
-          "note": "Owned plugin forms, independent encrypted logins, provenance-aware sign-out, provisioning result and sync setup actions; upgrades atomically adopt existing independent logins in the encrypted vault without changing credentials or catalog identity; SIGNIN fixes the full-page form, fullscreen native field editing with retained drafts, and public server/user prefill from adopted sync credentials (a sync key cannot restore an account token session); Round 1: compact kit field editors with one visible native input line, bordered pre-field errors, and success identity/setup cards",
+          "note": "Owned plugin forms, independent encrypted logins, provenance-aware sign-out, provisioning result and sync setup actions; upgrades atomically adopt existing independent logins in the encrypted vault without changing credentials or catalog identity; SIGNIN fixes the full-page form, fullscreen native field editing with retained drafts, and public server/user prefill from adopted sync credentials (a sync key cannot restore an account token session); Round 1: compact kit field editors with one visible native input line, bordered pre-field errors, and success identity/setup cards Device-review upgrade repair: native large-cache settings and numbered OPDS tables preserve independent logins; the report and summary distinguish a working sync login from optional account statistics; account submissions have a bounded timeout.",
           "reason": "deliberately deferred: browser/OIDC sign-in, firmware phone pairing and real-device acceptance follow; Android-first implementation authorised 2026-11-25.",
           "evidence": [
             {
@@ -5654,7 +5654,7 @@
         "x4_pro": {
           "status": "missing",
           "note": "Account login and token storage follow Android; legacy-login adoption follows with the firmware account model",
-          "reason": "deliberately deferred: maintainer authorised Android-first account screens on 2026-11-25; firmware account adapter, credential storage and phone pairing follow. SIGNIN changes KOReader presentation and Android upgrade prefill; firmware uses separate native account screens. Round 1 refines Android kit account presentation only.",
+          "reason": "deliberately deferred: maintainer authorised Android-first account screens on 2026-11-25; firmware account adapter, credential storage and phone pairing follow. SIGNIN changes KOReader presentation and Android upgrade prefill; firmware uses separate native account screens. Round 1 refines Android kit account presentation only. The 0.11-to-0.12 Android login/checklist/catalog repair uses companion state and KOReader publications; this firmware keeps its independent upgrade and UI path.",
           "evidence": [
             {
               "path": "docs/design/bookorbit-account.md",
@@ -5667,7 +5667,7 @@
         "x4": {
           "status": "missing",
           "note": "Account login and token storage follow Android; legacy-login adoption follows with the firmware account model",
-          "reason": "deliberately deferred: maintainer authorised Android-first account screens on 2026-11-25; firmware account adapter, credential storage and phone pairing follow. SIGNIN changes KOReader presentation and Android upgrade prefill; firmware uses separate native account screens. Round 1 refines Android kit account presentation only.",
+          "reason": "deliberately deferred: maintainer authorised Android-first account screens on 2026-11-25; firmware account adapter, credential storage and phone pairing follow. SIGNIN changes KOReader presentation and Android upgrade prefill; firmware uses separate native account screens. Round 1 refines Android kit account presentation only. The 0.11-to-0.12 Android login/checklist/catalog repair uses companion state and KOReader publications; this firmware keeps its independent upgrade and UI path.",
           "evidence": [
             {
               "path": "docs/design/bookorbit-account.md",
@@ -5680,7 +5680,7 @@
         "x3": {
           "status": "missing",
           "note": "Account login and token storage follow Android; legacy-login adoption follows with the firmware account model",
-          "reason": "deliberately deferred: maintainer authorised Android-first account screens on 2026-11-25; firmware account adapter, credential storage and phone pairing follow. SIGNIN changes KOReader presentation and Android upgrade prefill; firmware uses separate native account screens. Round 1 refines Android kit account presentation only.",
+          "reason": "deliberately deferred: maintainer authorised Android-first account screens on 2026-11-25; firmware account adapter, credential storage and phone pairing follow. SIGNIN changes KOReader presentation and Android upgrade prefill; firmware uses separate native account screens. Round 1 refines Android kit account presentation only. The 0.11-to-0.12 Android login/checklist/catalog repair uses companion state and KOReader publications; this firmware keeps its independent upgrade and UI path.",
           "evidence": [
             {
               "path": "docs/design/bookorbit-account.md",

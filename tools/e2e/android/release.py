@@ -19,7 +19,9 @@ sys.path.insert(0, str(ROOT / 'tools/e2e'))
 import kit
 import bofault
 
-SCENARIOS = {name: {'release'} for name in ('full-refresh-contention', 'resume', 'leave-return', 'network-drop')}
+HARNESS_ROOT = ROOT
+
+SCENARIOS = {name: {'release'} for name in ('sign-in', 'full-refresh-contention', 'stored-search', 'resume', 'leave-return', 'network-drop', 'legacy-upgrade')}
 LOCK = re.compile(r'SQLITE_BUSY|database (?:is )?locked|SQLiteDatabaseLockedException', re.I)
 APP_PACKAGES = (PACKAGE, 'org.koreader.launcher')
 THREADTIME = re.compile(r'^\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}\.\d+\s+(\d+)\s+\d+\s+[VDIWEF]\s+')
@@ -131,7 +133,140 @@ class Release:
             assert self.status()['finishes'] == self.before_finishes+1, 'completion announced more than once'
         return s
 
+    def account_done(self, timeout=50):
+        deadline=time.monotonic()+timeout
+        while self.call('return AccountView.active.busy and "busy" or "done"')=='busy':
+            if time.monotonic()>=deadline: raise TimeoutError('sign-in form did not settle')
+            time.sleep(.2)
+
+    def submit_account(self, password):
+        # Submit through the same native form callback as the reader.
+        self.call('Library.companion.setupLater();AccountView.open("account");local v=AccountView.active;v.server='+json.dumps('http://localhost:'+kit.ENV['BOFAULT_PORT'])+';v.username='+json.dumps(kit.ENV['E2E_USER'])+';v.password='+json.dumps(password)+';v:paint();v.dialog:getButtonById("save").callback();return true')
+        self.account_done()
+
+    def stored_search(self, query, timeout=30):
+        self.call('if AccountView.active then AccountView.active:close() end;HomeHost.show();HomeHost.active:showList("Search","search",{q='+json.dumps(query)+',sort="match"});return true')
+        self.device.wait_projection(timeout)
+        self.call('local r=HomeHost.active.list_result;assert(not r.error,r.error);assert(r.total>0,"stored catalog search found no books");assert(#r.items>0);return true')
+        # Count actual Library calls, after the current native draw/publication settles.
+        # No read double or paint replacement: observe the production timing spans.
+        time.sleep(2)
+        before=self.logs().count('BookSync library.window ')
+        time.sleep(6)
+        assert self.logs().count('BookSync library.window ')==before, 'idle Search repeatedly queried its window'
+
+    def contract_case(self, name):
+        self.name=name;started=time.monotonic()
+        try:
+            if name=='sign-in':
+                self.call('Library.companion.setupLater();AccountView.open("account");return true')
+                # Sign-out intentionally preserves independent logins. Remove those
+                # explicitly so this case really starts signed out of all three.
+                for kind in ('sync','opds'):
+                    self.call('AccountView.active:command("login.remove",{kind='+json.dumps(kind)+'});return true')
+                    self.account_done()
+                self.call('AccountView.active:command("account.signOut",{});return true')
+                self.account_done()
+                self.call('AccountView.active:close();return true')
+                self.submit_account('synthetic-wrong-password')
+                self.call('assert(AccountView.active.error);assert(not AccountView.active.busy);AccountView.active:close();return true')
+                self.submit_account(kit.ENV['E2E_PASSWORD'])
+                self.call('assert(AccountView.active.state.signedIn,AccountView.active.error and AccountView.active.error[1]);AccountView.active:close();HomeHost.show();return true')
+                # Exercise a real congested account/sync worker. Four bounded sync
+                # reads hold that sole queue; the proxy answers nothing. No fake
+                # adapter, executor, clock, callback or UI state is substituted.
+                self.proxy.state.set_rules([{'match':{'path':'^/api/v1/koreader/syncs/progress/'},'action':'timeout'}])
+                starts=self.logs().count('server.account.signIn started')
+                logins=sum(e['path'].endswith('/auth/login') for e in self.proxy.state.entries)
+                self.call('for i=1,4 do Library.syncPosition(string.rep("a",32),nil,function() end) end;return true')
+                try:
+                    self.submit_account('synthetic-expired-attempt')
+                    self.call('assert(AccountView.active.error and AccountView.active.error[1]=="Sign-in took too long");assert(not AccountView.active.busy);AccountView.active:close();HomeHost.show();return true')
+                finally: self.proxy.state.set_rules(self.delays)
+                deadline=time.monotonic()+45
+                while self.logs().count('server.account.signIn started')==starts:
+                    if time.monotonic()>=deadline: raise TimeoutError('expired queued sign-in was not retired')
+                    time.sleep(.5)
+                assert sum(e['path'].endswith('/auth/login') for e in self.proxy.state.entries)==logins, 'expired queued sign-in reached the server'
+
+            elif name=='stored-search':
+                if self.args.scenario=='stored-search':
+                    self.legacy_upgrade()
+                    self.stored_search('Synthetic book 10020')
+                else:
+                    manifest=json.loads((kit.STATE/'manifest.json').read_text())
+                    self.stored_search(manifest['books'][0]['title'])
+            else:
+                self.legacy_upgrade()
+            assert_clean(self.logs(),self.app_pids)
+            self.rows.append({'scenario':name,'tags':['release'],'verdict':'PASS','seconds':round(time.monotonic()-started,1)})
+        except Exception as error:
+            self.rows.append({'scenario':name,'tags':['release'],'verdict':'FAIL','error':str(error),'seconds':round(time.monotonic()-started,1)})
+            raise
+        finally:
+            (self.out/'results.json').write_text(json.dumps(self.rows,indent=2)+'\n')
+
+    def legacy_upgrade(self):
+        import gzip,hashlib,sqlite3,tempfile
+        import run as driver
+        from upgrade import reset_profile
+        args=self.args
+        assert args.legacy_source and args.legacy_apk, 'real v0.11.4-rc.4 source and APK required'
+        reset_profile(self.device)
+        self.device.adb("uninstall",PACKAGE)
+        current=driver.ROOT
+        try:
+            driver.ROOT=args.legacy_source.resolve()
+            driver.setup(self.device,args.legacy_apk,args.koreader,args.apksigner,release=True)
+        finally: driver.ROOT=current
+        self.device.shell('am','force-stop','org.koreader.launcher')
+        self.device.push(args.upstream/'koreader-plugin/bookorbit.koplugin','/sdcard/koreader/plugins/')
+        base='http://localhost:'+kit.ENV['BOFAULT_PORT']+'/api/v1'
+        user=kit.ENV['E2E_KOSYNC_USER'];key=hashlib.md5(kit.ENV['E2E_KOSYNC_PASSWORD'].encode()).hexdigest()
+        # This catalog was written by the actual tagged companion. Only its
+        # synthetic account namespace is rebound to this disposable server kit.
+        with tempfile.TemporaryDirectory() as directory:
+            db=Path(directory)/'orbit.db'
+            db.write_bytes(gzip.decompress((HARNESS_ROOT/'shared/fixtures/upgrade-0.11.4/orbit.db.gz').read_bytes()))
+            sql=sqlite3.connect(db)
+            try:
+                sql.execute("UPDATE meta SET v=? WHERE k='owner'",(user+'|'+base,));sql.commit()
+                sql.execute('PRAGMA wal_checkpoint(TRUNCATE)')
+            finally: sql.close()
+            self.device.shell('mkdir','-p','/sdcard/koreader/settings/orbit-cache')
+            self.device.push(db,'/sdcard/koreader/settings/orbit-cache/orbit.db')
+        self.device.shell('am','start','-n','org.koreader.launcher/.MainActivity')
+        self.device.wait_driver(45);self.device.wait_companion(30)
+        self.call('local p=assert(bookorbit(liveUI()));p.settings.server_url='+json.dumps(base)+';p.settings.username='+json.dumps(user)+';p.settings.userkey='+json.dumps(key)+';p.settings.catalog_detail_cache={description=string.rep("x",70000)};G_reader_settings:saveSetting("bookorbit",p.settings);G_reader_settings:flush();assert(p:isLoggedIn());return true')
+        # Give the legacy companion a real authenticated operation before replacing
+        # its APK and the entire plugin folder. No credentials are logged.
+        self.call('local p=assert(bookorbit(liveUI()));assert(p:isLoggedIn());return true')
+        self.device.shot(self.out/'legacy-signed-in.png')
+        setup(self.device,args.apk,args.koreader,args.apksigner,release=True)
+        self.device.wait_driver(45);self.device.wait_companion(30);self.track_apps();self.attach()
+        deadline=time.monotonic()+30
+        while self.call('local a=Library.cachedAccountState();return a.sync and a.sync.available and "ready" or "pending"')!='ready':
+            if time.monotonic()>=deadline: raise TimeoutError('upgrade lost the existing sync login')
+            time.sleep(.2)
+        self.call('Library.companion.setupLater();S.news_012_pending=false;saveSettings();HomeHost.show();return true')
+        self.device.wait_projection(30)
+        self.call('HomeHost.active:showList("Library","library/all",{});return true')
+        self.device.wait_projection(30)
+        self.call('assert(HomeHost.active.list_result.total==10020,"upgrade lost the stored catalog");return true')
+        self.stored_search('Synthetic book 10020')
+        self.call('Library.report.send("upgrade regression",{report="applied",conflicts=0});Library.companion.openSetup();return true')
+        time.sleep(2)
+        self.device.shell('uiautomator','dump','/sdcard/checklist.xml')
+        checklist=self.device.shell('cat','/sdcard/checklist.xml')
+        assert 'open KOReader once' not in checklist, 'reporting plugin still asks to open KOReader'
+        assert 'Checking…' not in checklist, 'upgrade checklist is stuck checking'
+        self.device.shot(self.out/'upgrade-checklist.png')
+        self.device.shell('am','start','-n','org.koreader.launcher/.MainActivity')
+        self.device.wait_driver(30)
+
     def run(self, name):
+        if name in ('sign-in','stored-search','legacy-upgrade'):
+            return self.contract_case(name)
         self.name = name
         started = time.monotonic()
         before = self.status()
@@ -216,6 +351,7 @@ class Release:
 
 
 def main():
+    global ROOT
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--serial', required=True)
     p.add_argument('--out', type=Path, required=True)
@@ -223,7 +359,14 @@ def main():
         p.add_argument('--'+arg, type=Path, required=True)
     p.add_argument('--tag', choices=['release'], default='release')
     p.add_argument('--scenario', choices=SCENARIOS)
+    p.add_argument('--source',type=Path,default=ROOT,help='candidate source matching --apk; permits baseline regression proof')
+    p.add_argument('--legacy-source',type=Path)
+    p.add_argument('--legacy-apk',type=Path)
     args = p.parse_args()
+    import run as driver
+    ROOT=driver.ROOT=args.source.resolve()
+    if (not args.scenario or args.scenario in ('sign-in','stored-search','legacy-upgrade')) and not (args.legacy_source and args.legacy_apk):
+        p.error('release upgrade scenarios require --legacy-source and --legacy-apk from v0.11.4-rc.4')
     device = Emulator(args.serial)  # reject physical targets before any setup/server mutation
     args.out.mkdir(parents=True, exist_ok=True)
     proxy = bofault.serve(int(kit.ENV['BOFAULT_PORT']), kit.SERVER, log=args.out/'proxy.jsonl')
@@ -235,20 +378,24 @@ def main():
     device.adb('logcat', '-c')
     device.shell('wm', 'size', '1404x1872')
     device.shell('wm', 'density', '300')
+    if not args.scenario or args.scenario in ('sign-in','stored-search','legacy-upgrade'):
+        from upgrade import reset_profile
+        reset_profile(device)
+        if 'package:'+PACKAGE in device.shell('pm','list','packages').splitlines(): device.adb('uninstall',PACKAGE)
     setup(device, args.apk, args.koreader, args.apksigner, release=True)
     device.shell('am', 'force-stop', 'org.koreader.launcher')
     # Main uses the pinned upstream plugin; 0.12 owns the client and retires it.
     if not (ROOT/'android/koreader/orbit.koplugin/ko/library.lua').exists():
         device.push(args.upstream/'koreader-plugin/bookorbit.koplugin', '/sdcard/koreader/plugins/')
     device.shell('am', 'start', '-n', 'org.koreader.launcher/.MainActivity')
-    run = Release(device, args.out);run.proxy=proxy;run.delays=delays
+    run = Release(device, args.out);run.proxy=proxy;run.delays=delays;run.args=args
     with (args.out/'logcat.txt').open('w') as log:
         capture = subprocess.Popen(['adb', '-s', device.serial, 'logcat', '-v', 'threadtime'], stdout=log, stderr=subprocess.STDOUT)
         try:
             run.track_apps()
             device.wait_driver(45);device.wait_companion(30)
             run.name='setup'
-            if (ROOT/'android/koreader/orbit.koplugin/ko/library.lua').exists():
+            if (ROOT/'android/koreader/orbit.koplugin/ko/library.lua').exists() and args.scenario and args.scenario not in ('sign-in','legacy-upgrade'):
                 run.call('Library.companion.setupLater();AccountView.open("account");return true')
                 # These are stage-0 disposable credentials, never an account token.
                 run.call('AccountView.active:command("account.signIn",{server='+json.dumps(('http://localhost:'+kit.ENV['BOFAULT_PORT']))+',username='+json.dumps(kit.ENV['E2E_USER'])+',password='+json.dumps(kit.ENV['E2E_PASSWORD'])+'});return true')
@@ -257,7 +404,7 @@ def main():
                     if time.monotonic()>deadline: raise TimeoutError('real server sign-in')
                     time.sleep(.2)
                 run.call('assert(AccountView.active.state.signedIn,AccountView.active.error and AccountView.active.error[1]);AccountView.active:close();HomeHost.show();return true')
-            else:
+            elif not (ROOT/'android/koreader/orbit.koplugin/ko/library.lua').exists():
                 import hashlib
                 key=hashlib.md5(kit.ENV['E2E_KOSYNC_PASSWORD'].encode()).hexdigest()
                 run.call('local p=assert(bookorbit(liveUI()));p.settings.server_url='+json.dumps(('http://localhost:'+kit.ENV['BOFAULT_PORT'])+'/api/v1')+';p.settings.username='+json.dumps(kit.ENV['E2E_KOSYNC_USER'])+';p.settings.userkey='+json.dumps(key)+';G_reader_settings:saveSetting("bookorbit",p.settings);G_reader_settings:flush();p:openCatalogBrowser(true);return true')

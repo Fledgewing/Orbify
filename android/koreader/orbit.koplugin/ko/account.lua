@@ -163,7 +163,7 @@ function AccountView:paint()
             row("account","Sign in again…",function() self:form("account") end,true,{sub="If your password changed or sync says you are signed out"})
             row("signout","Sign out",function() self.page="signout"; self.focus="keep"; self:paint() end,true,{sub="Asks first. Keeps your downloaded books and progress"})
         else
-            row("account","Sign in to your server",function() self:form("account") end,true,{sub="Once, with your server account. BookSync then sets up sync and OPDS for you"})
+            row("account",AccountPlan.login(a,"sync").available and "Sign in for account statistics" or "Sign in to your server",function() self:form("account") end,true,{sub=AccountPlan.login(a,"sync").available and "Your sync login is active. This optional account adds statistics from your other devices." or "Once, with your server account. BookSync then sets up sync and OPDS for you"})
             row("until","Until you sign in",nil,false,{info=true,sub=AccountPlan.login(a,"sync").available and "Stats come from this reader only. Your own sync login still works." or "Stats come from this reader only, and your place doesn’t sync"})
         end
         if a.signedIn or AccountPlan.login(a,"sync").set or AccountPlan.login(a,"opds").set then

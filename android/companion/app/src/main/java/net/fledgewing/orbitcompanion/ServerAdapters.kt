@@ -28,9 +28,10 @@ object ServerAdapters {
     fun session(ctx: Context, id: String = "bookorbit"): ServerAdapter {
         require(id == "bookorbit") { "unknown adapter" }
         val credentials = ServerCredentials(EncryptedAccountVault.android(ctx))
-        LegacyLoginAdoption.run(credentials,
-            java.io.File(android.os.Environment.getExternalStorageDirectory(), "koreader/settings.reader.lua"),
-            java.io.File(android.os.Environment.getExternalStorageDirectory(), "koreader/settings/opds.lua"))
+        val external = android.os.Environment.getExternalStorageDirectory()
+        val adopt = { LegacyLoginAdoption.run(credentials,
+            java.io.File(external, "koreader/settings.reader.lua"), java.io.File(external, "koreader/settings/opds.lua")) }
+        adopt()
         val account = BookOrbitAccount(credentials.accountVault, AccountHttp, setupOnSignIn = { false })
         return BookOrbitServerAdapter(credentials, account, ConnectorHttp,
             legacyAccount = { net.fledgewing.orbitcompanion.server.bookorbit.LegacyCoverSource.read(
@@ -39,7 +40,9 @@ object ServerAdapters {
             catalogJob = { creds,owner,action,manual,done -> AdapterWorker.catalogControl(ctx,creds,owner,action,manual,done) },
             coverReferenceJob = { creds, owner, reference, refresh, done ->
                 AdapterWorker.acquireCoverReference(ctx,creds,owner,reference,refresh,done)
-            }, coverJob = { creds, owner, key, done -> AdapterWorker.acquireCover(ctx,creds,owner,key,done) })
+            }, coverJob = { creds, owner, key, done -> AdapterWorker.acquireCover(ctx,creds,owner,key,done) }).also { adapter ->
+                adapter.refreshLogins = adopt
+            }
     }
     fun projectionStore(root: java.io.File): ProjectionStore = CacheStore(root)
     val cachedLists: CachedListProjection get() = SleepChoicesProjection

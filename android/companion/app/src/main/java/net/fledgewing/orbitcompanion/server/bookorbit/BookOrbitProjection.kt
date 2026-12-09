@@ -277,9 +277,12 @@ internal class BookOrbitProjection(private val store: CacheStore, private val cl
         val kind = if (source is String) source else (source as? Map<*, *>)?.get("kind") as? String
         val sourceKey = (source as? Map<*, *>)?.get("key")
         require(kind in setOf("library/all", "all", "reading", "want-to-read", "recently-added", "finished", "pick-back-up", "on-device", "list", "collection", "library", "series", "author", "search", "selection"))
-        val activeGeneration = store.meta("bulk_active")?.toLongOrNull() ?: return empty(false)
+        // 0.11 also supports page-based catalogs when bulk delivery is unavailable.
+        // Their saved books remain usable offline without inventing a complete bulk index.
+        val activeGeneration = store.meta("bulk_active")?.toLongOrNull()
+        if (activeGeneration == null && store.db().query("SELECT 1 FROM books WHERE item IS NOT NULL LIMIT 1") { true }.isEmpty()) return empty(false)
         val completeGeneration=store.meta("bulk_complete")?.toLongOrNull()
-        val incomplete=completeGeneration!=activeGeneration
+        val incomplete=activeGeneration==null || completeGeneration!=activeGeneration
         if(op=="series.preview" && incomplete) return mapOf("error" to "incomplete","items" to emptyList<Any>(),"row_count" to 1)
         val seriesContext=kind=="series" || op=="groups" && f["group"]=="series"
         val g=if(seriesContext && incomplete) completeGeneration ?: return empty(false) else activeGeneration
@@ -339,7 +342,8 @@ internal class BookOrbitProjection(private val store: CacheStore, private val cl
         val currentOrder=LibraryFilter.comparator(mapOf("sort" to "last","dir" to "desc"))
         var after = -1L
         while (true) {
-            val batch = store.db().query("SELECT id,item FROM bulk_books WHERE g=? AND id>? ORDER BY id LIMIT 256", g, after) { it.long(0)!! to it.bytes(1)!! }
+            val batch = if(g==null) store.db().query("SELECT id,item FROM books WHERE item IS NOT NULL AND id>? ORDER BY id LIMIT 256",after) { it.long(0)!! to it.bytes(1)!! }
+                else store.db().query("SELECT id,item FROM bulk_books WHERE g=? AND id>? ORDER BY id LIMIT 256", g, after) { it.long(0)!! to it.bytes(1)!! }
             if (batch.isEmpty()) break
             for ((id, bytes) in batch) {
                 val raw = LuaValue.parse(bytes) as? Map<*, *> ?: continue

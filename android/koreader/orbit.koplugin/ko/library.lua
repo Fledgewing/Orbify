@@ -177,12 +177,13 @@ function LibraryAdapter.command(op,args,callback,policy)
     policy=policy or {kind="owner"}
     local owner,epoch=LibraryAdapter.owner(),LibraryAdapter.owner_epoch
     local live=true
-    local poll
+    local poll,timeout
     local function retire()
         if not live then return end
         live=false
         if poll then UIManager:unschedule(poll) end
-        callback=nil;policy=nil;poll=nil
+        if timeout then UIManager:unschedule(timeout) end
+        callback=nil;policy=nil;poll=nil;timeout=nil
     end
     local function settle(result)
         if not live then return end
@@ -204,6 +205,11 @@ function LibraryAdapter.command(op,args,callback,policy)
     local sent=Jni.call(Companion.AUTHORITY,Companion.PACKAGE .. ".call.SERVER_COMMAND",{op=op,args=encoded})
     if not sent or sent.ok~="1" or not sent.id then settle({error="unavailable"});return false,retire end
     local id,deadline=sent.id,now_s()+120
+    if policy.kind=="account" and (op=="account.signIn" or op=="login.save") then
+        deadline=now_s()+45
+        timeout=function() settle({error="timeout"}) end
+        UIManager:scheduleIn(45,timeout)
+    end
     poll=function()
         if not wanted() then return end
         local result=Jni.call(Companion.AUTHORITY,Companion.PACKAGE .. ".call.SERVER_RESULT",{id=id})

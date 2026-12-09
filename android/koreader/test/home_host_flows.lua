@@ -91,6 +91,22 @@ return function(test,eq,ok,E,W,Widget)
         E.Device.screen.getHeight=saved.height;E.Device.screen.getWidth=saved.width
         ok(success,err)
     end
+    test("Search waits for publication without a half-second paint timer",function()
+        withHost(function(_,reads)
+            E.HomeHost.show();local host=E.HomeHost.active
+            host:showList("Search","search",{q="Moon",sort="match"})
+            local old=E.LibraryAdapter.read
+            E.LibraryAdapter.read=function(raw,...)
+                if E.Cache.decode(raw).op=="window" then return nil end
+                return old(raw,...)
+            end
+            host:rebuild();eq(host.list_result.pending,true)
+            eq(host.widgetRefresh,nil,"a missing snapshot is not a polling clock")
+            local n=#reads
+            E.Gate.background(function() end)
+            eq(#reads,n,"idle Search does not issue another query")
+        end)
+    end)
     test("Home refresh uses its reserved subtitle and dirties it at unchanged data",function()
         withHost(function()
             local original=E.Badge.headerText

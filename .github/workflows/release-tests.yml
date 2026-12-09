@@ -290,6 +290,15 @@ jobs:
       - name: Build the real companion from this ref
         working-directory: android/companion
         run: ./gradlew --no-daemon assembleDebug </dev/null
+      - name: Real legacy upgrade source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: e7138c2d6f6070bf29ead29e0650149bbac8eb3f # v0.11.4-rc.4
+          path: upstream/upgrade-011
+          persist-credentials: false
+      - name: Build the tagged 0.11.4 companion for the upgrade gate
+        working-directory: upstream/upgrade-011/android/companion
+        run: ./gradlew --no-daemon -PorbitVersion=0.11.4-rc.4 assembleDebug </dev/null
       - name: Pinned KOReader APK and legacy connector
         run: |
           set -euo pipefail
@@ -352,7 +361,7 @@ jobs:
           force-avd-creation: false
           disable-animations: true
           emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
-          script: python3 tools/e2e/android/release.py --serial emulator-5554 --apk android/companion/app/build/outputs/apk/debug/app-debug.apk --koreader "$RUNNER_TEMP/android-inputs/koreader.apk" --upstream "$RUNNER_TEMP/android-inputs/bookorbit" --apksigner "$ANDROID_HOME/build-tools/34.0.0/apksigner" --tag release --out "$RUNNER_TEMP/android-e2e"
+          script: python3 tools/e2e/android/release.py --serial emulator-5554 --apk android/companion/app/build/outputs/apk/debug/app-debug.apk --koreader "$RUNNER_TEMP/android-inputs/koreader.apk" --upstream "$RUNNER_TEMP/android-inputs/bookorbit" --apksigner "$ANDROID_HOME/build-tools/34.0.0/apksigner" --legacy-source upstream/upgrade-011 --legacy-apk upstream/upgrade-011/android/companion/app/build/outputs/apk/debug/app-debug.apk --tag release --out "$RUNNER_TEMP/android-e2e"
       - name: Emulator JSONL, logcat and proxy evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

@@ -8,7 +8,7 @@ import java.io.File
 object ServerCommands {
     const val START = "${Contract.PACKAGE}.call.SERVER_COMMAND"
     const val RESULT = "${Contract.PACKAGE}.call.SERVER_RESULT"
-    private class Pending(val at: Long, var body: Map<String,Any?>? = null)
+    private class Pending(val at: Long, val op: String, var body: Map<String,Any?>? = null)
     private val jobs = linkedMapOf<String,Pending>()
     @Synchronized fun start(ctx: Context, op: String, args: Map<*, *>): String {
         require(op in setOf("reader.companion","reminders.draft","reminders.list","reminders.retry","reminders.runtime","reminders.add","reminders.edit","reminders.setEnabled","reminders.delete","reminders.claimDue","reminders.respond","reminders.sleep","reading.local.read","reading.local.goal","reading.local.event","reading.local.prepare","device.sleep","storage.free","storage.folder","storage.refresh","storage.remove.preview","storage.remove","sync.verify.next","sync.verify.result","sync.activate","sync.capture","sync.pull","sync.decide","sync.answer","sync.override","sync.drain","sync.read","sync.write","catalog.window","catalog.control","catalog.action","settings.recommendations","covers.acquire","downloads.start","account.signIn","account.signOut","login.save","login.remove","login.replace"))
@@ -16,7 +16,7 @@ object ServerCommands {
         jobs.entries.removeAll { now - it.value.at > 120000 }
         require(jobs.size < 32)
         val id = java.util.UUID.randomUUID().toString()
-        jobs[id] = Pending(now)
+        jobs[id] = Pending(now,op)
         fun finish(result: Map<String,Any?>?, error: String?) = synchronized(this) {
             val body = if (error != null) mapOf("error" to error) else result ?: mapOf("ok" to true)
             jobs[id]?.body = if (LuaValue.encode(body).size <= 16384) body else mapOf("error" to "budget")
@@ -31,7 +31,8 @@ object ServerCommands {
             "reader.companion" -> ReaderCompanion.command(ctx,args,::finish)
             "device.sleep" -> DeviceSettings.sleep(ctx,(args["ms"] as? Number)?.toInt() ?: 600000) { finish(mapOf("device" to DeviceSettings.snapshot()),it) }
 
-            "account.signIn" -> LibraryAccount.signIn(ctx,text("server"),text("username"),text("password").toCharArray(),::accountDone)
+            "account.signIn" -> LibraryAccount.signInIfCurrent(ctx,text("server"),text("username"),text("password").toCharArray(),::accountDone,
+                current = { synchronized(this) { jobs[id]?.let { !CommandDeadline.expired(it.op,it.at,SystemClock.elapsedRealtime()) } == true } })
             "account.signOut" -> LibraryAccount.signOut(ctx,::accountDone)
             "login.save" -> LibraryAccount.setLogin(ctx,text("kind"),text("server"),text("username"),text("password").toCharArray(),false,::accountDone)
             "login.remove" -> LibraryAccount.removeLogin(ctx,text("kind"),::accountDone)
@@ -59,8 +60,16 @@ object ServerCommands {
     }
     @Synchronized fun result(id: String): Map<String,Any?> {
         val job = jobs[id] ?: return mapOf("error" to "missing")
+        if (job.body == null && CommandDeadline.expired(job.op,job.at,SystemClock.elapsedRealtime())) {
+            jobs.remove(id)
+            return mapOf("error" to "timeout")
+        }
         val body = job.body ?: return mapOf("pending" to true)
         jobs.remove(id)
         return body
     }
+}
+
+internal object CommandDeadline {
+    fun expired(op: String, at: Long, now: Long) = now - at >= if (op in setOf("account.signIn","login.save")) 45000L else 120000L
 }

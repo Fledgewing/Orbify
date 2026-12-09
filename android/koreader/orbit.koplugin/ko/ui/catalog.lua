@@ -149,14 +149,9 @@ function CatalogUI.install(host,K,c,metrics)
     if old then old:free() end
 end
 function CatalogUI.refresh(host,pending)
-    if pending and (host.catalogRetries or 0)<20 then
-        host.catalogRetries=(host.catalogRetries or 0)+1
-        host.widgetRefresh=function()
-            host.widgetRefresh=nil
-            if HomeHost.active==host and UIManager:getTopmostVisibleWidget()==host and not reading() then host:rebuild();UIManager:setDirty(host,"ui") end
-        end
-        UIManager:scheduleIn(.5,host.widgetRefresh)
-    elseif not pending then host.catalogRetries=nil end
+    -- The host subscribes to durable Library publications. A missing window is
+    -- not a clock: repaint only when its publication arrives or the reader acts.
+    host.catalogRetries=nil
 end
 function CatalogUI.library(host)
     local K=CatalogUI.kit();local p=K.px;local w,h=host.dimen.w,host.dimen.h

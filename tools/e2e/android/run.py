@@ -106,6 +106,8 @@ class Emulator:
 def setup(device, apk, koreader, apksigner, *, release=False):
     # Reuse package.sh's version stamp, schema, credits and battery assets. This is the
     # debug counterpart of sideload-android.sh's APK install + whole plugin replacement.
+    metadata=subprocess.check_output([str(apksigner.parent/"aapt"),"dump","badging",str(apk)],text=True)
+    version=re.search(r"versionName='([^']+)'",metadata).group(1)
     cert=subprocess.check_output([str(apksigner),"verify","--print-certs",str(apk)],text=True)
     digest=re.search(r"certificate SHA-256 digest: ([a-fA-F0-9]{64})",cert).group(1).upper()
     pin=":".join(digest[i:i+2] for i in range(0,64,2))
@@ -118,7 +120,7 @@ def setup(device, apk, koreader, apksigner, *, release=False):
     device.shell("am","force-stop","org.koreader.launcher")
     with tempfile.TemporaryDirectory() as directory:
         work=Path(directory)
-        subprocess.run(["bash",str(ROOT/"android/koreader/package.sh"), "shared",str(work/"plugin.zip")],check=True,capture_output=True)
+        subprocess.run(["bash",str(ROOT/"android/koreader/package.sh"), version,str(work/"plugin.zip")],check=True,capture_output=True)
         with zipfile.ZipFile(work/"plugin.zip") as archive: archive.extractall(work)
         policy=work/"orbit.koplugin/ko/companion.lua"
         source=policy.read_text()

@@ -62,7 +62,7 @@ class ModeLogicTest {
         val partial = PluginReport.recommendedRow("partial", 2)
         assertFalse(partial.done)
         assertEquals("2 to review · tap to open them in KOReader", partial.detail)
-        assertTrue(PluginReport.recommendedRow("none", 0).pending)
+        assertFalse(PluginReport.recommendedRow("none", 0).pending)
         assertEquals("signed_in", SetupAttention.idOf("Signed in to BookOrbit"))
         assertEquals("recommended", SetupAttention.idOf("Recommended settings"))
     }

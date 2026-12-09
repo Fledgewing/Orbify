@@ -68,12 +68,15 @@ object LibraryAccount {
         require(LuaValue.encode(state).size <= 16384)
         published = Published(state, owner, owner?.let(a::stats),a.fallbackReadingStats(),a.positionOwner())
     }
-    private fun command(ctx: Context, work: (ServerAdapter) -> Unit, done: (String?) -> Unit, cleanup: () -> Unit = {}, invalidate: Boolean = true) {
+    private fun command(ctx: Context, work: (ServerAdapter) -> Unit, done: (String?) -> Unit, cleanup: () -> Unit = {}, invalidate: Boolean = true,
+        current: () -> Boolean = { true }, label: String = "command") {
         val app = ctx.applicationContext
+        if (label != "command") OLog.i("server.$label queued")
         queue.execute {
             val start = System.nanoTime()
+            if (label != "command") OLog.i("server.$label started")
             var error: String? = null
-            try { work(adapter(app)) } catch (e: ServerFailure) { error = e.kind }
+            try { if (current()) work(adapter(app)) else error = "timeout" } catch (e: ServerFailure) { error = e.kind }
             catch (_: Exception) { error = "unavailable" }
             finally { cleanup(); runCatching { retrySync(app) } }
             runCatching { adapter?.let(::publish) }.onFailure { published = Published(); error = "unavailable" }
@@ -83,7 +86,10 @@ object LibraryAccount {
         }
     }
     fun signIn(ctx: Context, server: String, username: String, password: CharArray, done: (String?) -> Unit) =
-        command(ctx, { it.signIn(server,username,password) }, done, { password.fill('\u0000') })
+        signInIfCurrent(ctx,server,username,password,done) { true }
+    internal fun signInIfCurrent(ctx: Context, server: String, username: String, password: CharArray, done: (String?) -> Unit,
+        current: () -> Boolean) =
+        command(ctx, { it.signIn(server,username,password) }, done, { password.fill('\u0000') }, current = current, label = "account.signIn")
     fun signOut(ctx: Context, done: (String?) -> Unit) = command(ctx, { it.signOut() }, done)
     fun setLogin(ctx: Context, kind: String, server: String, username: String, secret: CharArray, derivedKey: Boolean, done: (String?) -> Unit) =
         command(ctx, { it.setLogin(kind,server,username,secret,derivedKey) }, done, { secret.fill('\u0000') })

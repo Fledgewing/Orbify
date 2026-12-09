@@ -17,6 +17,7 @@ internal class BookOrbitServerAdapter(private val credentials: ServerCredentials
         { _, _, _, done -> done(null,"unsupported") }) : ServerAdapter {
     override fun recommendedSettings()=RecommendedSettings.items
     override val id = "bookorbit"
+    internal var refreshLogins: () -> Unit = {}
     internal interface ConnectorTransport {
         fun request(server: String, path: String, method: String, body: Map<String, Any?>?, headers: Map<String, String>): BookOrbitAccount.Reply
         fun transfer(server:String,path:String,headers:Map<String,String>,destination:File,
@@ -165,6 +166,7 @@ internal class BookOrbitServerAdapter(private val credentials: ServerCredentials
         return c
     }
     override fun state(): Map<String,Any?> {
+        refreshLogins()
         val accountState = account.state()
         val sourceOwner=owner()
         val legacy=legacyAccount()?.takeIf { it.owner==sourceOwner }

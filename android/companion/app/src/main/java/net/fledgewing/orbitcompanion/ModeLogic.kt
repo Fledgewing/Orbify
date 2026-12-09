@@ -129,7 +129,7 @@ object PluginReport {
         state == "applied" -> Row(true, false, "applied · tap to review")
         state == "reviewed" -> Row(true, false, "reviewed · tap to change")
         state == "partial" -> Row(false, false, "$conflicts to review · tap to open them in KOReader")
-        else -> Row(true, true, "applied by the BookSync plugin at KOReader's next start")
+        else -> Row(false, false, "Tap Review to choose which reading settings BookSync may change")
     }
 }
 

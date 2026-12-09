@@ -409,6 +409,24 @@ return function(test, eq, ok, here, Cache)
         setfenv(assert(loadfile(root .. "ko/library.lua")),e)()
         eq(e.LibraryAdapter.openAccount(),true); eq(calls,1)
     end)
+    test("library: account timeout retires the poll even during identity reconciliation",function()
+        local timers,result={},nil
+        local e=setmetatable({Cache=Cache,now_s=function() return 1 end,Budgets={MAX_SNAPSHOT=16384,MAX_REQUEST=8192},
+            Companion={AUTHORITY="trusted",PACKAGE="companion",workerProblem=function() end},
+            UIManager={scheduleIn=function(_,delay,fn) timers[delay]=fn end,unschedule=function() end},
+            Jni={call=function(_,method)
+                if method=="companion.call.SERVER_COMMAND" then return {ok="1",id="fixture"} end
+                if method=="companion.call.SERVER_RESULT" then return {body=Cache.encode({ok=true})} end
+                return {ok="1",pending="1"}
+            end}}, {__index=_G})
+        setfenv(assert(loadfile(root.."ko/library.lua")),e)()
+        e.LibraryAdapter.command("account.signIn",{},function(r) result=r end,{kind="account"})
+        local timeout=timers[45];ok(timeout)
+        timers[.2]();eq(result,nil)
+        timeout();eq(result.error,"timeout")
+        if timers[1] then timers[1]() end
+        eq(result.error,"timeout","late identity reconciliation cannot finish a timed-out form")
+    end)
     test("library: server lifecycle imports only an opaque owner, never credentials", function()
         local result={ok="1",owner="opaque-login",body=Cache.encode({signedIn=true})}
         local e=setmetatable({Cache=Cache,Budgets={MAX_SNAPSHOT=16384},Companion={AUTHORITY="trusted",PACKAGE="companion",workerProblem=function() end},
