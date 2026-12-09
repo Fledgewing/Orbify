@@ -181,6 +181,32 @@ class ReleaseTest(unittest.TestCase):
             self.assertTrue(walk.scroll(tree=tree))
             device.shell.assert_called_once_with('input','swipe','600','1380','600','420','350')
 
+    def test_android_11_battery_for_another_app_is_set_from_its_app_info(self):
+        # API 30 has no battery page Settings opens for another app, so BookSync opens App info.
+        from setup_flow import Walk
+        dont='Don\u2019t optimize'
+        screens=[['App info','KOReader','Advanced'],['App info','KOReader','Battery'],['Battery usage','Battery optimization'],
+            ['Battery optimization','Not optimized'],['Not optimized','All apps'],['All apps','Calendar','KOReader'],
+            ['KOReader','Optimize',dont,'Cancel','Done'],['All apps','KOReader','Not optimized']]
+        state={'screen':0,'backs':0};taps=[]
+        def xml():
+            nodes=''.join(f'<node text="{t}" enabled="true" bounds="[0,{i*100}][100,{i*100+50}]" />' for i,t in enumerate(screens[state['screen']]))
+            return f'<hierarchy>{nodes}</hierarchy>'
+        def shell(*args):
+            if args[:2]==('input','tap'):
+                label=screens[state['screen']][int(args[3])//100];taps.append(label)
+                if label!=dont:state['screen']+=1
+            elif args[:2]==('input','keyevent'):state['backs']+=1
+            elif args[:2]==('dumpsys','window'):
+                return f'  mCurrentFocus=Window{{1 u0 {PACKAGE}/{PACKAGE}.SetupActivity}}' if state['backs']>=3 else '  mCurrentFocus=Window{1 u0 com.android.settings/com.android.settings.SubSettings}'
+            return ''
+        with tempfile.TemporaryDirectory() as directory,patch('setup_flow.time.sleep'):
+            device=Mock();device.shell.side_effect=shell;device.adb.side_effect=lambda *a:xml()
+            walk=Walk(device,Path(directory),record_native=False)
+            walk.optimize_from_app_info('KOReader')
+            self.assertEqual(['Advanced','Battery','Battery optimization','Not optimized','All apps','KOReader',dont,'Done'],taps)
+            self.assertEqual(3,state['backs']);self.assertEqual('Setup',walk.sample())
+
     def test_every_case_runs_once_and_failure_stays_fatal(self):
         run=object.__new__(Release)
         run.rows=[];run.delays=[{'ms':1800}];run.proxy=Mock()

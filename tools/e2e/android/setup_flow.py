@@ -96,6 +96,30 @@ class Walk:
             if not self.scroll(tree=tree):break
         raise AssertionError(f'No visible {label!r}')
     def tap(self,label,scroll=True):self.tap_node(self.find(label,scroll))
+    def settings_tap(self,*labels,scroll=False,timeout=15):
+        """Tap the first of `labels` on a Settings screen, waiting for it to paint.
+        Matches text only: a Settings popup (the list filter) can hold focus without a package."""
+        deadline=time.monotonic()+timeout
+        while True:
+            tree=self.ui()
+            nodes=[n for n in tree.iter('node') if n.get('text') in labels and n.get('enabled')=='true']
+            if nodes:return self.tap_node(nodes[-1])
+            if scroll and self.scroll(tree=tree):continue
+            if time.monotonic()>deadline:raise AssertionError(f'Android battery settings: no {labels} in {self.texts(tree)}')
+            time.sleep(.3)
+    def optimize_from_app_info(self,app):
+        """Android 11 has no battery page Settings opens for another app, so BookSync opens its
+        App info (Pages.kt battery row). There the allowlist BatteryRow reads is set by:
+        Advanced › Battery › Battery optimization › All apps › app › Don't optimize › Done."""
+        if 'Battery' not in self.texts():self.settings_tap('Advanced',scroll=True)
+        self.settings_tap('Battery',scroll=True)
+        self.settings_tap('Battery optimization')
+        self.settings_tap('Not optimized');self.settings_tap('All apps')
+        self.settings_tap(app,scroll=True)
+        self.settings_tap('Don\u2019t optimize',"Don't optimize");self.settings_tap('Done')
+        for _ in range(6):
+            if self.sample()=='Setup':break
+            self.d.shell('input','keyevent','BACK');time.sleep(.8)
     def present(self,label):
         # The inline surface may be painted below the fold of a long checklist.
         try:self.find(label);return True
@@ -233,6 +257,9 @@ def review(d,apk,out,*,record_native=True):
                 tree=w.ui();texts=w.texts(tree)
                 if 'Allow' in texts:w.tap('Allow',False)
                 elif 'Unrestricted' in texts:w.tap('Unrestricted',False);w.back()
+                elif 'App info' in texts:
+                    label=[t for t in texts if t]
+                    w.optimize_from_app_info(label[label.index('App info')+1])
                 else:raise AssertionError('Unknown battery surface '+str(texts))
                 w.foreground('Setup');w.capture('Checklist · battery return '+name)
         w.row_action('Screen lock');w.wait(lambda:(w.sample() or '').startswith('Android:'),'Admin permission')
