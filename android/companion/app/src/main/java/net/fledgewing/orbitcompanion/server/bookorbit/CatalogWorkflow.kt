@@ -361,7 +361,9 @@ internal class CatalogWorkflow(private val worker: CacheWorker, private val cred
                 val book=number(job["book_id"]) ?: continue
                 val d=detail(book)
                 val f=CopiesLogic.pick((d["files"] as? List<*>).orEmpty(),job["file_id"]) ?: continue
-                if(CopiesLogic.decide(before,f,job["content_version"])!="replace") { copies.remove(job);save();continue }
+                val decision=CopiesLogic.decide(before,f,job["content_version"])
+                worker.log("copies.check why=${job["why"]} decision=$decision")
+                if(decision!="replace") { copies.remove(job);save();continue }
                 // Save replacement identity before changing bytes. A crash after rename can
                 // finish identity repair from this checkpoint without downloading again.
                 val token=java.util.UUID.randomUUID().toString()
@@ -373,7 +375,7 @@ internal class CatalogWorkflow(private val worker: CacheWorker, private val cred
                 val landed=prepared+mapOf("phase" to "identity","new" to (f["fileHash"] as? String ?: partial(bookFile(path))))
                 copies[copies.indexOf(prepared)]=landed;save()
                 copyEvent(landed)
-            } catch(_:Exception) { /* durable retry; the old file remains until verified rename */ }
+            } catch(e:Exception) { worker.log("copies.check retry later (${e.javaClass.simpleName})") /* durable retry; the old file remains until verified rename */ }
         }
     }
     private fun repair(job:Map<*,*>) {
@@ -485,8 +487,12 @@ internal class CatalogWorkflow(private val worker: CacheWorker, private val cred
         check()
         val ask=load(File(worker.root,"copies/ask.lua"))
         val rows=if(ask["owner"]==owner) (ask["books"] as? List<*>).orEmpty().mapNotNull { it as? Map<*,*> } else emptyList()
+        // An observation of the same delivered copy (a sync match) names no version: keep the
+        // recorded one, the only change signal an audioless delivery has (CopiesLogic.decide).
+        val known=version as? String ?: rows.firstOrNull { it["path"]==path && it["md5"]==hash && number(it["book_id"])==book &&
+            number(it["file_id"])==number(fileReference) }?.get("content_version") as? String
         val row=mapOf("md5" to hash,"path" to path,"book_id" to book,"file_id" to fileReference,"awaiting_native" to !ownedSync,"owned_sync" to ownedSync)+
-            (if(version is String) mapOf("content_version" to version) else emptyMap())
+            (if(known!=null) mapOf("content_version" to known) else emptyMap())
         val kept=rows.filter { it["path"]!=path }+listOf(row)
         val dest=File(worker.root,"copies/ask.lua");dest.parentFile?.mkdirs();val tmp=File(dest.path+".new")
         tmp.outputStream().use { it.write(LuaValue.encode(mapOf("owner" to owner,"books" to kept)));it.fd.sync() }

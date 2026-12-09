@@ -212,6 +212,27 @@ class CatalogWorkflowTest {
         val downloads=w.calls.count { it.startsWith("DOWNLOAD") };w.run("copies.check")
         assertEquals(downloads,w.calls.count { it.startsWith("DOWNLOAD") })
     }
+    @Test fun aSyncMatchOfTheSameCopyKeepsItsContentVersion()=World().use { w ->
+        // Every sync match re-observes the open copy (BookOrbitServerAdapter local.observe). The
+        // observation names no contentVersion; dropping the recorded one left an audioless copy
+        // with no change signal, so a library rewrite was never fetched (parity copy-sleep-sync).
+        w.serverHash=false;w.worker.store.putDetail(7,w.detail(),100)
+        val key=BookOrbitLibrary.key(w.owner,"book",7)
+        val option=(w.run("download.prepare",mapOf("key" to key))["items"] as List<*>).single() as Map<*,*>
+        val path=w.run("finish.download",mapOf("reference" to 7L,"destination" to option["destination"],"file_reference" to option["file_reference"],"variant" to option["variant"]))["local_path"] as String
+        val recorded=w.contentVersion
+        w.run("local.observe",mapOf("reference" to 7L,"file_reference" to option["file_reference"],"path" to path,"document" to CatalogWorkflow.partial(File(path))))
+        fun row()=(CatalogWorkflow.load(File(w.root,"copies/ask.lua"))["books"] as List<*>).map { it as Map<*,*> }.single { it["path"]==path }
+        assertEquals(recorded,row()["content_version"])
+        w.contentVersion="2026-02-01T00:00:00.000Z";w.replacement="rewritten book bytes".toByteArray()
+        w.worker.store.putDetail(7,w.detail(),101)
+        w.run("copies.check")
+        assertArrayEquals(w.replacement,File(path).readBytes())
+        // A different file at that path is another copy: its delivery version is unknown.
+        File(path).writeText("edited on the reader")
+        w.run("local.observe",mapOf("reference" to 7L,"file_reference" to option["file_reference"],"path" to path,"document" to CatalogWorkflow.partial(File(path))))
+        assertNull(row()["content_version"])
+    }
     @Test fun selectingAMissingRevisionCannotDownloadADifferentPrimaryFile()=World().use { w ->
         try { w.run("finish.download",mapOf("reference" to 7L,"file_reference" to 999L));fail("missing revision") }
         catch(e:ServerFailure) { assertEquals("missing",e.kind) }

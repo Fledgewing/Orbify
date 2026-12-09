@@ -28,7 +28,7 @@ class CacheWorker(
     val root: File,
     private val http: Http,
     private val now: () -> Long = { System.currentTimeMillis() / 1000 },
-    private val log: (String) -> Unit = { OLog.i(it) },
+    internal val log: (String) -> Unit = { OLog.i(it) },
     private val sleep: (Int) -> Unit = { Thread.sleep(it * 1000L) },
     /** Queue capacity, capped at [PARALLEL] even for callers requesting the former high fan-out. */
     parallel: Int = PARALLEL,
