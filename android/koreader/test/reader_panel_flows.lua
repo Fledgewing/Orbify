@@ -47,7 +47,7 @@ return function(here, test, ok, eq, audit)
                 syncCurrent=function(done) W.syncs=W.syncs+1; W.done=done; return true end}}, {__index=_G})
         E.SOURCE_DIR=here.."/../orbit.koplugin"
         W.E=E
-        E.UIManager={scheduleIn=function(_,_,fn) W.poll=fn end, show=function(_,s) W.shown[#W.shown+1]=s; W.top=s end,
+        E.UIManager={nextTick=function(_,fn) W.poll=fn end,unschedule=function() end,scheduleIn=function(_,_,fn) W.timers=(W.timers or 0)+1;W.poll=fn end, show=function(_,s) W.shown[#W.shown+1]=s; W.top=s end,
             close=function(_,s)
                 for i=#W.shown,1,-1 do if W.shown[i]==s then table.remove(W.shown,i); break end end
                 W.top=W.shown[#W.shown]
@@ -255,11 +255,48 @@ return function(here, test, ok, eq, audit)
         W.missing=true; E.ReaderPanel.show(W.ui,"book-info")
         ok(row(E,"62% read")); ok(row(E,"Reading time: not saved yet"))
         eq(E.ReaderPanel.sheet.model.progress,.62)
-        local poll=W.poll; E.ReaderPanel.close(); shown=#W.shown
-        poll(); eq(#W.shown,shown,"cold completion never reopens the book overlay")
+        E.Library.changed({kind="library"});local publication=W.poll; E.ReaderPanel.close(); shown=#W.shown
+        publication(); eq(#W.shown,shown,"cold completion never reopens the book overlay")
         E.ReaderPanel.show(W.ui,"book-info"); local sheet=E.ReaderPanel.sheet
-        W.missing=false; W.poll(); eq(E.ReaderPanel.sheet,sheet)
+        W.missing=false; E.Library.changed({kind="library"});W.poll(); eq(E.ReaderPanel.sheet,sheet)
         ok(row(E,"1 h 01 m"),"cold projection updates the existing user-opened surface")
+    end)
+    test("reader panel: cold publications wait without timers and survive a covering dialog",function()
+        local W,E=world()
+        W.missing=true
+        local timers=W.timers or 0
+        E.ReaderPanel.show(W.ui,"book-info")
+        local sheet=E.ReaderPanel.sheet
+        eq(W.timers or 0,timers,"cold panels never poll")
+        W.top={name="covering-dialog"};W.missing=false
+        E.Library.changed({kind="library"});W.poll()
+        eq(E.ReaderPanel.sheet,sheet);ok(sheet.publicationInvalid)
+        W.top=sheet;sheet:queuePublication();W.poll()
+        eq(E.ReaderPanel.sheet,sheet);eq(sheet.publicationInvalid,nil)
+        ok(row(E,"1 h 01 m"))
+        local reads=#W.reads
+        E.ReaderPanel.close();E.Library.changed({kind="library"})
+        eq(#W.reads,reads,"dismissed panels stop observing publications")
+        eq(W.timers or 0,timers)
+    end)
+    test("reader panel: reconnect recovers a visible cold panel while reading stays gated",function()
+        local W,E=world();local resets=0
+        E.reading=function() return true end
+        E.LibraryAdapter.reset=function() resets=resets+1 end
+        E.LibraryAdapter.owner=function() return "fixture" end
+        W.missing=true;E.ReaderPanel.show(W.ui,"book-info")
+        local sheet=E.ReaderPanel.sheet;local trips=W.trips;local timers=W.timers or 0
+        E.Library.transportOpened();W.poll()
+        eq(resets,1);eq(W.trips,trips+1);eq(E.ReaderPanel.sheet,sheet)
+        eq(W.timers or 0,timers,"reconnect uses no retry timer")
+        W.missing=false;E.Library.changed({kind="library"});W.poll()
+        ok(row(E,"1 h 01 m"));eq(E.ReaderPanel.sheet,sheet)
+        E.ReaderPanel.show(W.ui,"book-info");W.missing=true
+        E.ReaderPanel.show(W.ui,"book-info");sheet=E.ReaderPanel.sheet
+        W.top={name="book"};trips=W.trips
+        E.Library.transportOpened();W.poll()
+        eq(W.trips,trips,"hidden panels never issue background reads on reconnect")
+        E.ReaderPanel.close();E.Library.transportOpened();eq(W.trips,trips)
     end)
     test("reader panel: native escape, close lifecycle and enforced surface/widget budgets",function()
         local W,E=world()
@@ -380,9 +417,9 @@ return function(here, test, ok, eq, audit)
         ok(row(E,"Remove bookmark"))
         W.controls={items={},pending=true}; E.ReaderPanel.show(W.ui,"reader-bottom-panel")
         ok(row(E,"p. 124 of 200 · 62%")); ok(E.ReaderPanel.sheet.native.chapter)
-        local poll=W.poll; E.ReaderPanel.close(); local before=#W.shown; poll(); eq(#W.shown,before)
+        E.Library.changed({kind="library"});local publication=W.poll; E.ReaderPanel.close(); local before=#W.shown; publication(); eq(#W.shown,before)
         E.ReaderPanel.show(W.ui,"reader-bottom-panel"); local sheet=E.ReaderPanel.sheet
-        W.controls={items={{position="p. 1 of 200 · 1%",chapter="Chapter 1 of 6"}}}; W.poll()
+        W.controls={items={{position="p. 1 of 200 · 1%",chapter="Chapter 1 of 6"}}}; E.Library.changed({kind="library"});W.poll()
         eq(E.ReaderPanel.sheet,sheet); ok(row(E,"p. 124 of 200 · 62%"))
         local b=E.Budgets.get("screens","reader-bottom-panel")
         eq(b.rows,2); eq(b.bytes,32768); eq(b.spawns,0); eq(b.network,0); eq(b.roundTrips,1)

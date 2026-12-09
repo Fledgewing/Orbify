@@ -9,12 +9,60 @@ import tempfile
 from pathlib import Path
 import xml.etree.ElementTree as ET
 from unittest.mock import patch, Mock
-from release import assert_clean, assert_no_pauses, Release, SCENARIOS
+from release import assert_clean, assert_no_pauses, Release, SCENARIOS, refresh_delays, finish_reader_setup
 from run import Emulator, PACKAGE
 from snapshot import is_avd, wait_stopped
 from patch_emulator import patch as patch_emulator, NEEDLE, REPLACEMENT, HELPER
 
 class ReleaseTest(unittest.TestCase):
+    def test_large_catalog_delay_preserves_contention_without_delaying_memberships(self):
+        import re
+        rules, measured_ms=refresh_delays(True)
+        pattern=re.compile(rules[0]["match"]["path"])
+        self.assertTrue(pattern.search("/api/v1/koreader/plugin/catalog/manifest"))
+        for path in ("/api/v1/koreader/plugin/catalog/books/1/thumbnail",
+                     "/api/v1/koreader/plugin/catalog/collections/1/books",
+                     "/api/v1/koreader/plugin/catalog/books"):
+            self.assertIsNone(pattern.search(path))
+        self.assertGreaterEqual(51*measured_ms,120000)
+        ordinary, ordinary_ms=refresh_delays(False)
+        self.assertEqual(1800,ordinary_ms)
+        self.assertTrue(re.search(ordinary[0]["match"]["path"],"/api/v1/koreader/plugin/catalog/books"))
+
+    def test_only_large_catalog_scales_refresh_setup_deadlines(self):
+        run=object.__new__(Release);run.large_catalog=False
+        for ordinary in (120,180,240): self.assertEqual(ordinary,run.refresh_timeout(ordinary))
+        run.large_catalog=True
+        for ordinary in (120,180,240): self.assertEqual(900,run.refresh_timeout(ordinary))
+
+    def test_restarted_native_driver_retires_responsiveness_lifetime(self):
+        run=object.__new__(Release);run.device=Mock();run.call=Mock()
+        run.responsiveness_attached=True;run.responsiveness_catalog_ready=True
+        run.attach()
+        self.assertFalse(run.responsiveness_attached)
+        self.assertFalse(run.responsiveness_catalog_ready)
+        run.device.push.assert_called_once()
+        run.call.assert_called_once()
+
+    def test_owned_cold_launch_is_not_force_stopped_after_setup(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source=Path(directory);owned=source/'android/koreader/orbit.koplugin/ko/library.lua'
+            owned.parent.mkdir(parents=True);owned.write_text('-- owned')
+            device=Mock()
+            device.shell('am','start','-n','org.koreader.launcher/.MainActivity')
+            finish_reader_setup(device,source,source/'upstream')
+            device.shell.assert_called_once_with('am','start','-n','org.koreader.launcher/.MainActivity')
+            device.push.assert_not_called()
+
+    def test_legacy_connector_install_stays_between_stop_and_restart(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source=Path(directory);device=Mock()
+            finish_reader_setup(device,source,source/'upstream')
+            self.assertEqual([('am','force-stop','org.koreader.launcher'),
+                              ('am','start','-n','org.koreader.launcher/.MainActivity')],
+                             [call.args for call in device.shell.call_args_list])
+            device.push.assert_called_once_with(source/'upstream/koreader-plugin/bookorbit.koplugin','/sdcard/koreader/plugins/')
+
     def test_pinned_action_wait_checks_services_before_unlocking(self):
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory);(root/'lib').mkdir()
@@ -215,7 +263,8 @@ class ReleaseTest(unittest.TestCase):
         self.assertNotIn('networkSecurityConfig',(root/'main/AndroidManifest.xml').read_text())
 
     def test_release_tag_selects_every_required_scenario(self):
-        self.assertEqual({'sign-in-touch','sign-in','full-refresh-contention','stored-search','resume','leave-return','network-drop','legacy-upgrade'},set(SCENARIOS))
+        self.assertEqual({'sign-in-touch','sign-in','full-refresh-contention','stored-search','resume','leave-return','network-drop','legacy-upgrade',
+            'ui-home','ui-all','ui-authors','ui-series','ui-collections','ui-search','ui-details','ui-idle'},set(SCENARIOS))
         self.assertTrue(all('release' in tags for tags in SCENARIOS.values()))
 
     def test_account_touch_uses_android_input_and_only_observes_the_native_control(self):

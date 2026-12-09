@@ -51,8 +51,12 @@ class Emulator:
         # next. Wait for that lifecycle boundary without replaying any UI action.
         deadline=time.monotonic()+timeout
         while True:
+            remaining=deadline-time.monotonic()
+            if remaining<=0: raise TimeoutError('plugin did not load after native navigation')
             try:
-                self.command('return true')
+                # One queued request can survive a cold first launch. Its actual
+                # deadline is the caller's budget, never command()'s default20s.
+                self.command('return true',timeout=remaining)
                 return
             except RuntimeError as error:
                 if not str(error).endswith('plugin not loaded'):raise
@@ -103,6 +107,33 @@ class Emulator:
         path.parent.mkdir(parents=True,exist_ok=True)
         path.write_bytes(self.adb("exec-out","screencap","-p"))
 
+def verify_storage(device):
+    sdk=int(device.shell("getprop","ro.build.version.sdk"))
+    if sdk>=30:
+        state=device.shell("appops","get","org.koreader.launcher","MANAGE_EXTERNAL_STORAGE")
+        if not re.search(r"\bMANAGE_EXTERNAL_STORAGE:\s*allow(?:;|\s|$)",state):
+            raise RuntimeError("emulator KOReader all-files storage prerequisite is not granted")
+    packages=(PACKAGE,) if sdk>=30 else (PACKAGE,"org.koreader.launcher")
+    for package in packages:
+        state=device.shell("dumpsys","package",package)
+        for permission in ("READ_EXTERNAL_STORAGE","WRITE_EXTERNAL_STORAGE"):
+            if not re.search(r"android\.permission\."+permission+r":\s*granted=true\b",state):
+                raise RuntimeError("emulator storage prerequisite is not granted: "+permission)
+
+
+def grant_storage(device):
+    sdk=int(device.shell("getprop","ro.build.version.sdk"))
+    if sdk>=30:
+        device.shell("appops","set","org.koreader.launcher","MANAGE_EXTERNAL_STORAGE","allow")
+    # The pinned KOReader manifest limits READ/WRITE to maxSdk29. Companion
+    # requests them on every supported emulator API; do not grant undeclared ones.
+    packages=(PACKAGE,) if sdk>=30 else (PACKAGE,"org.koreader.launcher")
+    for package in packages:
+        for permission in ("READ_EXTERNAL_STORAGE","WRITE_EXTERNAL_STORAGE"):
+            device.shell("pm","grant",package,"android.permission."+permission)
+    verify_storage(device)
+
+
 def setup(device, apk, koreader, apksigner, *, release=False):
     # Reuse package.sh's version stamp, schema, credits and battery assets. This is the
     # debug counterpart of sideload-android.sh's APK install + whole plugin replacement.
@@ -112,9 +143,7 @@ def setup(device, apk, koreader, apksigner, *, release=False):
     digest=re.search(r"certificate SHA-256 digest: ([a-fA-F0-9]{64})",cert).group(1).upper()
     pin=":".join(digest[i:i+2] for i in range(0,64,2))
     device.adb("install","-r",koreader);device.adb("install","-r","-t",apk)
-    device.shell("appops","set","org.koreader.launcher","MANAGE_EXTERNAL_STORAGE","allow")
-    for permission in ("READ_EXTERNAL_STORAGE","WRITE_EXTERNAL_STORAGE"):
-        device.shell("pm","grant",PACKAGE,"android.permission."+permission)
+    grant_storage(device)
     # A fresh APK has not run its first-launch initialization/status publication yet.
     device.shell("am","start","-W","-n",PACKAGE+"/.LauncherActivity")
     device.shell("am","force-stop","org.koreader.launcher")
@@ -151,6 +180,7 @@ def setup(device, apk, koreader, apksigner, *, release=False):
         device.push(work/"Books","/sdcard/")
     device.push(Path(__file__).with_name("driver.lua"),"/sdcard/koreader/patches/2-booksync-e2e.lua")
     device.shell("settings","put","secure","immersive_mode_confirmations","confirmed")
+    verify_storage(device)
     device.shell("am","start","-n","org.koreader.launcher/.MainActivity")
 
 def main():

@@ -3,9 +3,42 @@
 -- Neutral companion transport. Only lifecycle calls import the opaque owner; paints never
 -- inspect a server plugin, credentials or protocol records. Tests may inject this interface.
 if not rawget(getfenv(1),"LibraryAdapter") then
-LibraryAdapter={sent={},order={},ready={}}
+LibraryAdapter={sent={},order={},ready={},snapshots={},snapshot_order={}}
 LibraryAdapter.LOCAL_OWNER="device-local"
 function LibraryAdapter.owner() return LibraryAdapter.managed_owner or LibraryAdapter.LOCAL_OWNER end
+-- Only the authenticated companion stream publishes these bounded windows. Paints
+-- consult memory, including on a cold miss: shared-storage SQLite/FUSE never runs
+-- on KOReader's input thread. The worker retains durable snapshots for its next reply.
+function LibraryAdapter.receive(owner,request,body)
+    if owner~=LibraryAdapter.owner() or #request>Budgets.MAX_REQUEST or #body>Budgets.MAX_SNAPSHOT then return false end
+    local key=owner .. request
+    local previous=LibraryAdapter.snapshots[key]
+    if not previous then
+        table.insert(LibraryAdapter.snapshot_order,key)
+        if #LibraryAdapter.snapshot_order>64 then
+            local retired=table.remove(LibraryAdapter.snapshot_order,1)
+            LibraryAdapter.snapshots[retired],LibraryAdapter.sent[retired],LibraryAdapter.ready[retired]=nil,nil,nil
+            -- Retire the matching request marker too: a later visit must be able
+            -- to request an evicted window rather than wait forever on a cold miss.
+            for i=#LibraryAdapter.order,1,-1 do
+                if LibraryAdapter.order[i]==retired then table.remove(LibraryAdapter.order,i) end
+            end
+        end
+    end
+    if previous and previous.body==body then return false end
+    LibraryAdapter.snapshots[key]={body=body}
+    local progress=request:find('["op"]="catalog.state"',1,true)~=nil
+    LibraryAdapter.delivery_kind=not progress and "library" or LibraryAdapter.delivery_kind or "catalog-progress"
+    if not LibraryAdapter.delivery then
+        LibraryAdapter.delivery=function()
+            LibraryAdapter.delivery=nil
+            local kind=LibraryAdapter.delivery_kind;LibraryAdapter.delivery_kind=nil
+            Library.changed({kind=kind,owner=LibraryAdapter.owner()})
+        end
+        UIManager:nextTick(LibraryAdapter.delivery)
+    end
+    return true
+end
 function LibraryAdapter.read(request,op,maxBytes,screen)
     maxBytes=math.min(maxBytes or Budgets.MAX_SNAPSHOT,Budgets.MAX_SNAPSHOT)
     if op=="settings.recommendations" and LibraryAdapter.recommendations then
@@ -27,10 +60,12 @@ function LibraryAdapter.read(request,op,maxBytes,screen)
         end
         return nil
     end
-    -- Explicit reader surfaces may read one bounded local snapshot while the book
-    -- stays foreground. Background reads retain Store's memo-only reading rule.
-    local user_surface=screen=="reader-top-panel" or screen=="reader-bottom-panel" or screen=="book-info" or screen=="details" or screen=="end-of-book" or screen=="settings-reading-statistics"
-    local result, bytes = Store.library(owner, request, maxBytes, user_surface)
+    local saved=LibraryAdapter.snapshots[owner .. request]
+    local result,bytes
+    if saved and #saved.body<=maxBytes then
+        if not saved.decoded then saved.decoded=Cache.decode(saved.body) end
+        result,bytes=saved.decoded,#saved.body
+    end
     local decodedBytes=bytes or 0
     if type(result)~="table" then result=nil end
     if op=="capabilities" and LibraryAdapter.account_snapshot then
@@ -44,6 +79,13 @@ function LibraryAdapter.read(request,op,maxBytes,screen)
     LibraryAdapter.ready[owner .. request] = result ~= nil
     return result, bytes
 end
+-- Only already-declared changing widgets may refresh on their host's existing
+-- visible timer. This service owns freshness; catalog/search reads stay event-driven.
+LibraryAdapter.dynamic_ttls={
+    ["device.clock"]=60,["reading.metrics"]=60,["local.nextstop"]=60,
+    ["local.controls"]=5,["local.dust"]=60,["local.glyph"]=60,
+    ["local.moon"]=3600,["local.word"]=60,["personal.reading"]=60,
+}
 function LibraryAdapter.request(requests)
     local owner = LibraryAdapter.owner()
     local problem=Companion.workerProblem()
@@ -53,12 +95,16 @@ function LibraryAdapter.request(requests)
         end
         return false
     end
-    -- Coalesce repeat paints; misses retry sooner than already materialized windows.
+    if Channel and not Channel.up then Channel.connect("library") end
+    -- A requested window is delivered by the stream. Catalog paints wait for
+    -- invalidation; declared dynamic widgets may refresh on an existing host tick.
     local due, now = {}, now_s()
     for _, request in ipairs(requests) do
         local key = owner .. request
         local last = LibraryAdapter.sent[key]
-        if not last or now-last >= (request:find("catalog.state",1,true) and 3 or LibraryAdapter.ready[key] and 30 or 2) then
+        local op=request:match('%["op"%]="([^"]+)"')
+        local ttl=LibraryAdapter.dynamic_ttls[op]
+        if not last or ttl and LibraryAdapter.ready[key] and now-last>=ttl then
             table.insert(due, request)
             if not last then
                 table.insert(LibraryAdapter.order, key)
@@ -73,8 +119,9 @@ function LibraryAdapter.request(requests)
     if #due == 0 then return false end
     local batch = Cache.encode(due)
     assert(#batch <= 131072, "Library batch byte budget exceeded")
-    Companion.send(Companion.ACTION.PATCH, {library_batch=batch, owner=owner})
-    return true
+    local accepted=Companion.send(Companion.ACTION.PATCH, {library_batch=batch, owner=owner})
+    if not accepted then for _,request in ipairs(due) do LibraryAdapter.sent[owner .. request]=nil end end
+    return accepted
 end
 
 function LibraryAdapter.fullRefresh() return Library.refreshCatalog("full",true) end
@@ -122,6 +169,34 @@ function LibraryAdapter.changed(ev)
 end
 
 function LibraryAdapter.reset() LibraryAdapter.sent, LibraryAdapter.ready, LibraryAdapter.order = {}, {}, {} end
+
+-- Release abandoned cover replies after paint, without canceling image work.
+-- Four tickets per turn keeps navigation cleanup bounded and leaves admission
+-- capacity for reader intent and explicit commands.
+function LibraryAdapter.flushCoverRetires()
+    LibraryAdapter.cover_retire_scheduled=nil
+    local pending=LibraryAdapter.cover_retires or {}
+    if #pending==0 then return end
+    local batch={}
+    for _=1,math.min(4,#pending) do batch[#batch+1]=table.remove(pending,1) end
+    local finish=Budgets.span("library.covers.retire.enqueue",now_s,log)
+    Jni.call(Companion.AUTHORITY,Companion.PACKAGE .. ".call.SERVER_RESULT",{retire_ids=Cache.encode(batch)})
+    finish()
+    if #pending>0 then
+        LibraryAdapter.cover_retire_scheduled=true
+        UIManager:nextTick(LibraryAdapter.flushCoverRetires)
+    end
+end
+function LibraryAdapter.retireCover(id)
+    local pending=LibraryAdapter.cover_retires or {}
+    LibraryAdapter.cover_retires=pending
+    assert(#pending<64,"Cover retirement queue exceeds budget")
+    pending[#pending+1]=id
+    if not LibraryAdapter.cover_retire_scheduled then
+        LibraryAdapter.cover_retire_scheduled=true
+        UIManager:nextTick(LibraryAdapter.flushCoverRetires)
+    end
+end
 
 function LibraryAdapter.openAccount()
     if Companion.workerProblem() then return false end
@@ -177,12 +252,13 @@ function LibraryAdapter.command(op,args,callback,policy)
     policy=policy or {kind="owner"}
     local owner,epoch=LibraryAdapter.owner(),LibraryAdapter.owner_epoch
     local live=true
-    local poll,timeout
+    local poll,timeout,id,consumed
     local function retire()
         if not live then return end
         live=false
         if poll then UIManager:unschedule(poll) end
         if timeout then UIManager:unschedule(timeout) end
+        if op=="covers.acquire" and id and not consumed then LibraryAdapter.retireCover(id) end
         callback=nil;policy=nil;poll=nil;timeout=nil
     end
     local function settle(result)
@@ -204,7 +280,8 @@ function LibraryAdapter.command(op,args,callback,policy)
     assert(#encoded<=Budgets.MAX_REQUEST,"Server command exceeds budget")
     local sent=Jni.call(Companion.AUTHORITY,Companion.PACKAGE .. ".call.SERVER_COMMAND",{op=op,args=encoded})
     if not sent or sent.ok~="1" or not sent.id then settle({error="unavailable"});return false,retire end
-    local id,deadline=sent.id,now_s()+120
+    id=sent.id
+    local deadline=now_s()+120
     if policy.kind=="account" and (op=="account.signIn" or op=="login.save") then
         deadline=now_s()+45
         timeout=function() settle({error="timeout"}) end
@@ -220,6 +297,7 @@ function LibraryAdapter.command(op,args,callback,policy)
         -- 120 seconds bounds pending waits. An overdue ready reply still counts
         -- while its ticket is live; completion after a settled timeout is ignored.
         if not decoded.pending then
+            consumed=true
             if policy.kind=="account" then
                 decoded.state=nil -- Historical command snapshots never publish account state.
                 LibraryAdapter.accountReturned(nil,nil,function(state)
@@ -241,6 +319,16 @@ end
 end
 
 Library = rawget(getfenv(1),"Library") or {}
+function Library.receiveSnapshot(owner,request,body) return LibraryAdapter.receive(owner,request,body) end
+function Library.transportClosed() LibraryAdapter.reset() end
+function Library.transportOpened()
+    -- A first request can finish before the socket's proof is received. Clear
+    -- its sent marker so a cold visible surface requests that saved view again.
+    -- Consumers gate their own lifetime; an explicit reader panel may refresh
+    -- its bounded snapshot while the surrounding reading gate remains engaged.
+    LibraryAdapter.reset()
+    Library.changed({kind="library_source",owner=LibraryAdapter.owner()})
+end
 if Library.bindLifecycle then Library.bindLifecycle() end
 -- Explicit user command; the existing adapter/worker owns the full-refresh job.
 local function command(id, run)
@@ -411,7 +499,7 @@ function Library:flush(local_only)
     return self.metrics
 end
 
--- Owned read-model notifications. The adapter uses the existing companion event poll.
+-- Owned read-model notifications from the authenticated event stream and memory snapshots.
 function Library:lists(limit) return self:read("lists", {limit=limit}) end
 function Library.subscribe(callback)
     Library.listener = callback
@@ -428,6 +516,10 @@ function Library.observe(callback)
     return function() Library.observers[callback]=nil end
 end
 function Library.changed(event)
+    if event.kind=="catalog-progress" then
+        if Library.catalogUpdate then Library.catalogUpdate() end
+        return
+    end
     local settings=SettingsView and SettingsView.active
     if settings and settings.alive and settings.screen=="settings-reading-statistics" and UIManager:getTopmostVisibleWidget()==settings.dialog then settings:paint() end
     if FinishUI and FinishUI.sheet and event.kind=="library" then
@@ -485,7 +577,7 @@ end
 
 -- Position sync owns one local row and a bounded pure preview; all writes remain worker commands.
 function Library.nativeReaderPosition(path) return LibraryAdapter.readerPosition(path) end
-function Library.idle() if LibraryAdapter.idle then return LibraryAdapter.idle() end end
+function Library.idle() Library.pollEvents(); if LibraryAdapter.idle then return LibraryAdapter.idle() end end
 function Library.networkRestored() if LibraryAdapter.networkRestored then return LibraryAdapter.networkRestored() end end
 -- Consent may outlive a run's caller, while its durable commands remain device-lived.
 -- Keep account identity/epoch checks behind Library, shared across that run's replies.
@@ -850,33 +942,37 @@ function Library.acquireCoverReference(reference,refresh,done)
     end)
 end
 
--- One shared durable event reader, retained across catalog and sync cutovers. Acknowledgement
--- follows dispatch, and an unchanged durable batch never creates a second timer chain.
+-- The authenticated channel delivers bounded durable batches. Nothing reads the
+-- mailbox or schedules another timer while idle; reconnect replays unacknowledged work.
 Library.events={}
 function Library.watchEvents()
-    if Library.events.watching then return end
     Library.events.watching=true
-    UIManager:scheduleIn(.5,Library.pollEvents)
+    if Channel and Channel.connect then Channel.connect("library") end
+end
+function Library.receiveEvents(encoded)
+    if type(encoded)~="string" or #encoded>65536 then return false end
+    local batch=Cache.decode(encoded)
+    if type(batch)~="table" or type(batch.id)~="string" or type(batch.events)~="table" or #batch.events>8 then return false end
+    Library.events.pending=batch
+    Library.pollEvents()
+    return true
 end
 function Library.pollEvents()
     local state=Library.events
-    UIManager:unschedule(Library.pollEvents)
-    UIManager:scheduleIn(.5,Library.pollEvents)
-    if Companion.workerProblem() or reading() then return end
-    if Library.compatTick then Library.compatTick(now_s()) end
-    local encoded=Store.readFile(Store.dir().."/events-batch.lua",65537)
-    if not encoded or #encoded>65536 then return end
-    local batch=Cache.decode(encoded)
-    if type(batch)~="table" or not batch.id then return end
+    if reading() then return end
+    if state.sleep_deadline then
+        state.sleep_deadline=nil
+        if Sleep and Sleep.waited then Sleep.waited(Store.now()) end
+    end
+    local batch=state.pending
+    if not batch or Companion.workerProblem() then return end
     if batch.id~=state.ack then
-        state.ack,state.sent_at=batch.id,nil
-        local applied,err=pcall(Library.applyEvents,batch.events or {})
-        if not applied then state.ack=nil;log("library events: dispatch deferred",tostring(err));return end
+        local applied,err=pcall(Library.applyEvents,batch.events)
+        if not applied then log("library events: dispatch deferred",tostring(err));return end
+        state.ack=batch.id
     end
-    if not state.sent_at or now_s()-state.sent_at>=10 then
-        state.sent_at=now_s()
-        Companion.send(Companion.ACTION.PATCH,{reason="events",drain_events="1",events_ack=batch.id})
-    end
+    state.pending=nil
+    Companion.send(Companion.ACTION.PATCH,{reason="events",drain_events="1",events_ack=batch.id})
 end
 function Library.applyEvents(events)
     for _,event in ipairs(events) do
@@ -919,13 +1015,15 @@ function Library.refreshCatalog(action,manual)
     Library.catalog_active=true
     Wifi.acquire("mirror")
     local finished=false
-    local retireCommand,statusPoll
+    local retireCommand,unobserve,statusDeadline
     local deadline=now_s()+120
     local function finish()
         if finished then return end
         finished=true
         if retireCommand then retireCommand() end
-        if statusPoll then UIManager:unschedule(statusPoll) end
+        if unobserve then unobserve() end
+        if Library.catalog_generation==generation then Library.catalogUpdate=nil end
+        if statusDeadline then UIManager:unschedule(statusDeadline) end
         if Library.catalog_generation==generation then
             Library.catalog_active=nil
             Library.catalog_retire=nil
@@ -939,32 +1037,37 @@ function Library.refreshCatalog(action,manual)
         Library.catalog_status=result
         if manual and action=="full" and Library.catalogStarted then Library.catalogStarted() end
         if manual and action=="full" and not reading() then Badge.start(true,result) end
-        local function poll()
+        local function update()
             if finished or Library.catalog_generation~=generation then return end
             if LibraryAdapter.owner()~=owner then finish(); return end
             local status=Library.catalogSnapshot()
             if now_s()>=deadline and (status.pending or result.run and status.run~=result.run) then
                 finish()
-                if Badge.running and not reading() then Badge.finish(_("Paused · it goes on when the server answers")) end
+                if Badge.running then Badge.finish(_("Paused · it goes on when the server answers")) end
                 return
             end
             if not status.pending and (not result.run or status.run==result.run) then
                 Library.catalog_status=status
-                if Badge.running and not reading() then Badge.update(status) end
+                if Badge.running then Badge.update(status) end
                 local stale=status.beat and Store.now()-status.beat>=90
                 if status.running~=true or stale then
                     finish()
-                    if Badge.running and not reading() then Badge.finish(status.pause_label or (stale or status.why and status.why~="finished") and _("Paused · it goes on when the server answers") or nil,status) end
+                    if Badge.running then Badge.finish(status.pause_label or (stale or status.why and status.why~="finished") and _("Paused · it goes on when the server answers") or nil,status) end
                     LibraryAdapter.reset()
                     Library.changed({kind="catalog",owner=owner})
                     if Library.catalogFinished then Library.catalogFinished(status) end
                     return
                 end
             end
-            UIManager:scheduleIn(3,poll)
+            -- One inactivity deadline, reset only by a publication. No status
+            -- read timer runs during normal progress or after completion.
+            if statusDeadline then UIManager:unschedule(statusDeadline) end
+            statusDeadline=update
+            UIManager:scheduleIn(status.pending and math.max(0,deadline-now_s()) or 90,update)
         end
-        statusPoll=poll
-        UIManager:scheduleIn(3,poll)
+        unobserve=Library.observe(function(event) if event.kind=="library" or event.kind=="catalog-progress" then update() end end)
+        Library.catalogUpdate=update
+        update()
     end
     local started
     started,retireCommand=command("catalog.control",function()
@@ -1065,6 +1168,12 @@ function Library.writeSetting(item,value)
 end
 function Library.sleepRefresh(extras)
     Companion.send(Companion.ACTION.SLEEP_REFRESH,extras);Library.watchEvents()
+    -- One deadline for an outstanding request, rather than checking twice per second.
+    if Sleep and Sleep.waited then
+        UIManager:scheduleIn(extras.scopes_only=="1" and Sleep.SCOPES_WAIT_S or Sleep.TIMEOUT_S,function()
+            if reading() then Library.events.sleep_deadline=true else Sleep.waited(Store.now()) end
+        end)
+    end
 end
 function Library.localBookReference(path)
     local row=FinishUI and FinishUI.reader_key

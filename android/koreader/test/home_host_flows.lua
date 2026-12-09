@@ -91,6 +91,25 @@ return function(test,eq,ok,E,W,Widget)
         E.Device.screen.getHeight=saved.height;E.Device.screen.getWidth=saved.width
         ok(success,err)
     end
+    test("list boundary navigation keeps the painted scene and makes no reads",function()
+        withHost(function(_,reads)
+            E.HomeHost.show();local host=E.HomeHost.active
+            host:showList("Library","all",{sort="title"})
+            local frame,n=host[1],#reads
+            host:listPage(-1);eq(host[1],frame);eq(#reads,n)
+            host:listPage(1);eq(host[1],frame);eq(#reads,n)
+        end)
+    end)
+    test("navigation consumes a queued publication and retires its stale callback",function()
+        withHost(function(_,reads)
+            E.HomeHost.show();local host=E.HomeHost.active
+            host:invalidate();local pending=host.redraw;ok(pending)
+            host:showList("Library","all",{sort="title"})
+            local frame,n=host[1],#reads
+            eq(host.redraw,nil);eq(host.invalid,nil)
+            pending();eq(host[1],frame);eq(#reads,n)
+        end)
+    end)
     test("Search waits for publication without a half-second paint timer",function()
         withHost(function(_,reads)
             E.HomeHost.show();local host=E.HomeHost.active
@@ -151,6 +170,40 @@ return function(test,eq,ok,E,W,Widget)
             E.Badge.headerText=original
         end)
     end)
+    for _,surface in ipairs({"library","groups","series"}) do
+        test(surface.." progress updates retain the tree and read no library data",function()
+            withHost(function(_,reads)
+                local original,reading,setDirty=E.Badge.headerText,E.reading,E.UIManager.setDirty
+                local text="Full refresh · Saving lists · 15%"
+                E.Badge.headerText=function() return text end
+                local success,err=pcall(function()
+                    E.HomeHost.show();local host=E.HomeHost.active
+                    if surface=="series" then host:showSeries("fixture-series")
+                    else host:showList("Library","all",surface=="groups" and {group="series"} or nil) end
+                    W.shown={host}
+                    local first,header,count=host[1],host.catalog_header,#reads
+                    ok(header and header.label);eq(header.label.text,text)
+                    local dirty={}
+                    E.UIManager.setDirty=function(_,widget,mode,rect)
+                        eq(widget,host);eq(mode,"ui");dirty[#dirty+1]=rect
+                    end
+                    text="Full refresh · Saving lists · 16%";host:refreshHeader()
+                    eq(host[1],first);eq(host.catalog_header,header);eq(#reads,count)
+                    eq(header.label.text,text);eq(#dirty,1);ok(dirty[1].h<=28)
+                    host:refreshHeader();eq(#dirty,1,"unchanged progress has no dirty work")
+                    W.shown={};text="Full refresh · Saving lists · 17%";host:refreshHeader()
+                    eq(#dirty,1);ok(header.label.text~=text,"covered lists stay untouched")
+                    W.shown={host};E.reading=function() return true end;host:refreshHeader()
+                    eq(#dirty,1,"reading keeps the notification gate engaged")
+                    E.reading=reading;host:refreshHeader();eq(header.label.text,text);eq(#dirty,2)
+                    text=nil;host:refreshHeader();eq(header.label.text,header.fallback)
+                    eq(#reads,count);eq(host[1],first);eq(host.redraw,nil)
+                end)
+                E.Badge.headerText,E.reading,E.UIManager.setDirty=original,reading,setDirty
+                ok(success,err)
+            end)
+        end)
+    end
     test("owned card status: Undo and dismiss release one intent and stale replies never show",function() withHost(function()
         local status,leave=E.Library.cardStatus,E.Library.cardStatusLeave
         local pending,released,undo
@@ -216,7 +269,7 @@ return function(test,eq,ok,E,W,Widget)
         controller:smartHome("command",nil,"smart");eq(host.list_layout,nil)
         eq(E.HomeHost.active,host);eq(ui.document.file,"/fixture/current.epub")
     end) end)
-    test('Home cold snapshot: bounded visible retries recover a missed ready notification',function()
+    test('Home cold snapshot: publications recover without idle retry work',function()
         withHost(function(batches)
             local read=E.LibraryAdapter.read;local ready=false
             E.LibraryAdapter.read=function(raw,...)
@@ -229,15 +282,16 @@ return function(test,eq,ok,E,W,Widget)
             end
             E.S.home_layout=E.Layout.default();E.S.home_layout.pages={{id='cold',tab='Home',name='Cold',placements={{instance='cold',widget='booklist',version=1,x=0,y=0,w=2,h=3,settings=E.BookList.preset('unopened')}}}}
             local h=E.HomeHost.create();E.HomeHost.active=h;W.shown={h}
-            ok(h.widgetRefresh,'a cold miss must have a bounded local retry')
-            local before=#batches;W.shown={};h.widgetRefresh();eq(#batches,before)
-            W.shown={h};ready=true;h.widgetRefresh();ok(h.redraw);h.redraw()
+            eq(h.widgetRefresh,nil,'a cold miss must not poll')
+            local before=#batches
+            W.shown={};ready=true;E.Library.changed({kind='library'})
+            ok(h.redraw);h.redraw();eq(#batches,before,'hidden Home does not paint')
+            W.shown={h};h:invalidate();h.redraw()
             eq(E.Cache.decode(h.signatures.cold).total,0);eq(h.widgetRefresh,nil)
             h:onCloseWidget();ready=false
             h=E.HomeHost.create();E.HomeHost.active=h;W.shown={h}
-            for i=1,20 do if h.widgetRefresh then h.widgetRefresh();if h.redraw then h.redraw() end end end
-            eq(h.widgetRefresh,nil,'a missing worker cannot create an unbounded retry loop')
-            h:dispatch('retry');ok(h.widgetRefresh,'explicit Retry starts a fresh bounded attempt')
+            eq(h.widgetRefresh,nil,'missing worker cannot create retry work')
+            h:dispatch('retry');eq(h.widgetRefresh,nil,'Retry requests once and waits for publication')
             h:onCloseWidget();E.LibraryAdapter.read=read
         end)
     end)

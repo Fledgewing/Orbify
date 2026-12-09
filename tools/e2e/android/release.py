@@ -18,13 +18,24 @@ from run import Emulator, PACKAGE, ROOT, setup
 sys.path.insert(0, str(ROOT / 'tools/e2e'))
 import kit
 import bofault
+import responsiveness
 
 HARNESS_ROOT = ROOT
 
 SCENARIOS = {name: {'release'} for name in ('sign-in-touch', 'sign-in', 'full-refresh-contention', 'stored-search', 'resume', 'leave-return', 'network-drop', 'legacy-upgrade')}
+SCENARIOS.update(responsiveness.SCENARIOS)
 LOCK = re.compile(r'SQLITE_BUSY|database (?:is )?locked|SQLiteDatabaseLockedException', re.I)
 APP_PACKAGES = (PACKAGE, 'org.koreader.launcher')
 THREADTIME = re.compile(r'^\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}\.\d+\s+(\d+)\s+\d+\s+[VDIWEF]\s+')
+
+
+def refresh_delays(large_catalog=False):
+    # At 10k, 51 real manifest pages retain >=120s contention without delaying
+    # thousands of scope/order requests. The ordinary fixture keeps its old fault.
+    path = (r"^/api/v1/koreader/plugin/catalog/manifest$" if large_catalog else
+            r"^/api/v1/koreader/plugin/catalog(?!/books/[^/]+/thumbnail)")
+    measured_ms = 2500 if large_catalog else 1800
+    return [{"match": {"path": path}, "action": "delay", "ms": measured_ms}], measured_ms
 
 
 def assert_no_locks(log):
@@ -41,13 +52,26 @@ def assert_no_pauses(log):
     assert not re.search(r'bulk: paused|mirror: Refresh paused',log), 'unexpected paused retry during Full refresh'
 
 
+def finish_reader_setup(device, source, upstream):
+    # setup() already started the owned client. Let that cold launch complete;
+    # stopping it here can interrupt extraction or retire the queued driver call.
+    if (source/'android/koreader/orbit.koplugin/ko/library.lua').exists(): return
+    device.shell('am', 'force-stop', 'org.koreader.launcher')
+    device.push(upstream/'koreader-plugin/bookorbit.koplugin', '/sdcard/koreader/plugins/')
+    device.shell('am', 'start', '-n', 'org.koreader.launcher/.MainActivity')
+
+
 class Release:
     def __init__(self, device, out):
         self.device, self.out = device, out
         out.mkdir(parents=True, exist_ok=True)
         self.rows = []
+        self.large_catalog = False
         self.app_pids = set()
         self.events = (out / 'events.jsonl').open('a')
+
+    def refresh_timeout(self, ordinary):
+        return 900 if self.large_catalog else ordinary
 
     def track_apps(self):
         # Track both sides of shared-cache contention, including :subprocesses.
@@ -344,19 +368,35 @@ class Release:
         started = time.monotonic()
         before = self.status()
         self.before_finishes = before['finishes']
+        metric = None
         try:
+            if name in responsiveness.SCENARIOS:
+                if not getattr(self, 'responsiveness_attached', False):
+                    responsiveness.attach(self)
+                    self.responsiveness_attached = True
+                if not getattr(self, 'responsiveness_catalog_ready', False):
+                    self.proxy.state.set_rules([])
+                    self.start();self.done(timeout=900)
+                    self.responsiveness_catalog_ready = True
+                metric = responsiveness.run_scenario(self, name)
+                assert_clean(self.logs(), self.app_pids)
+                self.rows.append({'scenario': name, 'tags': ['release'], 'verdict': 'PASS',
+                                  'seconds': round(time.monotonic()-started, 1), 'metrics': metric})
+                return
             if name == 'full-refresh-contention':
                 # An installed reader already has cached Home/catalog rows. Warm
                 # those through the real worker before measuring the next refresh.
                 self.delays[0]['ms']=150;self.proxy.state.set_rules(self.delays)
-                self.start();self.done(timeout=120)
+                self.start();self.done(timeout=self.refresh_timeout(120))
                 before=self.status();self.before_finishes=before['finishes']
-                self.delays[0]['ms']=1800;self.proxy.state.set_rules(self.delays)
+                self.delays[0]['ms']=getattr(self, 'contention_delay_ms', 1800);self.proxy.state.set_rules(self.delays)
                 self.call('ReleaseE2e.cacheOnly(true);ReleaseE2e.mark("measured-contention");return true')
+                responsiveness.monitor_start(self)
                 measured_at=time.monotonic()
             s = self.start()
             if name == 'full-refresh-contention':
-                self.done(browse=True)
+                self.done(timeout=self.refresh_timeout(240),browse=True)
+                metric=responsiveness.monitor_end(self)
                 assert_no_pauses(self.logs())
                 assert self.status()['browses']-before['browses'] >= 30, 'insufficient concurrent Home/catalog reads'
                 assert time.monotonic()-measured_at >= 120, 'stress run must overlap readers for at least two minutes'
@@ -383,7 +423,7 @@ class Release:
                 self.call('ReleaseE2e.home();ReleaseE2e.full();return true')
                 resumed = self.wait(lambda s: s.get('run') != checkpoint['run'] and s.get('running') and (s.get('pct') or 0) >= checkpoint['pct'], 30, allow_pause=True)
                 assert resumed['pct'] > 0, 'saved progress was discarded'
-                self.done(browse=True)
+                self.done(timeout=self.refresh_timeout(240),browse=True)
                 assert self.logs().count('bulk: start op=resume') > resumes_before, 'worker did not resume durable checkpoint'
                 assert sum(e['path'].endswith('/manifest') for e in self.proxy.state.entries)==manifests_before, 'resume fetched the saved manifest again'
             elif name == 'leave-return':
@@ -396,7 +436,7 @@ class Release:
                 current = self.status()
                 assert current['run'] == s['run'], 'return started a second run'
                 assert current['starts'] == s['starts'], 'return re-showed starting notice'
-                end = self.done(browse=True)
+                end = self.done(timeout=self.refresh_timeout(240),browse=True)
                 assert end['run'] == s['run'], 'run identity changed while away'
                 assert self.status()['starts'] == s['starts'], 'starting notice re-shown'
             else:
@@ -408,9 +448,9 @@ class Release:
                 assert paused['retry_at'] > time.time(), 'pause has no future retry time'
                 assert "can't reach" in paused['pause_label'], 'pause omitted network reason'
                 self.proxy.state.set_rules(self.delays)
-                self.done(timeout=180, announce=False, browse=True, allow_pause=True)
+                self.done(timeout=self.refresh_timeout(180), announce=False, browse=True, allow_pause=True)
             assert_clean(self.logs(), self.app_pids)
-            self.rows.append({'scenario': name, 'tags': ['release'], 'verdict': 'PASS', 'seconds': round(time.monotonic()-started, 1)})
+            self.rows.append({'scenario': name, 'tags': ['release'], 'verdict': 'PASS', 'seconds': round(time.monotonic()-started, 1), **({'metrics': metric} if metric else {})})
         except Exception as error:
             self.rows.append({'scenario': name, 'tags': ['release'], 'verdict': 'FAIL', 'error': str(error), 'seconds': round(time.monotonic()-started, 1)})
             raise
@@ -419,6 +459,10 @@ class Release:
             self.device.adb('pull', '/sdcard/koreader/release-events.jsonl', self.out/'native-events.jsonl')
 
     def attach(self):
+        # Upgrade replaces the native plugin lifetime. Host-side flags must not
+        # claim its previous observer or catalog preparation survived that restart.
+        self.responsiveness_attached = False
+        self.responsiveness_catalog_ready = False
         self.device.push(Path(__file__).with_name('release_driver.lua'), '/sdcard/koreader/release-driver.lua')
         self.call("local f=assert(loadfile('/sdcard/koreader/release-driver.lua'));setfenv(f,getfenv(1));return f()")
 
@@ -445,7 +489,9 @@ def main():
     proxy = bofault.serve(int(kit.ENV['BOFAULT_PORT']), kit.SERVER, log=args.out/'proxy.jsonl')
     # Manifest + scope/order requests stay real. Latency makes the collision window
     # reproducible on fast KVM runners without sleeping inside either database process.
-    delays = [{'match': {'path': '^/api/v1/koreader/plugin/catalog(?!/books/[^/]+/thumbnail)'}, 'action': 'delay', 'ms': 1800}]
+    manifest=json.loads((kit.STATE/'manifest.json').read_text())
+    large_catalog = len(manifest['books']) >= 10000
+    delays, contention_ms = refresh_delays(large_catalog)
     proxy.state.set_rules(delays)
     device.adb('reverse', 'tcp:'+kit.ENV['BOFAULT_PORT'], 'tcp:'+kit.ENV['BOFAULT_PORT'])
     device.adb('logcat', '-c')
@@ -456,12 +502,8 @@ def main():
         reset_profile(device)
         if 'package:'+PACKAGE in device.shell('pm','list','packages').splitlines(): device.adb('uninstall',PACKAGE)
     setup(device, args.apk, args.koreader, args.apksigner, release=True)
-    device.shell('am', 'force-stop', 'org.koreader.launcher')
-    # Main uses the pinned upstream plugin; 0.12 owns the client and retires it.
-    if not (ROOT/'android/koreader/orbit.koplugin/ko/library.lua').exists():
-        device.push(args.upstream/'koreader-plugin/bookorbit.koplugin', '/sdcard/koreader/plugins/')
-    device.shell('am', 'start', '-n', 'org.koreader.launcher/.MainActivity')
-    run = Release(device, args.out);run.proxy=proxy;run.delays=delays;run.args=args
+    finish_reader_setup(device, ROOT, args.upstream)
+    run = Release(device, args.out);run.proxy=proxy;run.delays=delays;run.args=args;run.contention_delay_ms=contention_ms;run.large_catalog=large_catalog
     with (args.out/'logcat.txt').open('w') as log:
         capture = subprocess.Popen(['adb', '-s', device.serial, 'logcat', '-v', 'threadtime'], stdout=log, stderr=subprocess.STDOUT)
         try:

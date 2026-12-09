@@ -1189,6 +1189,7 @@ dofile(here .. "/test_series.lua")(test,eq,ok,M)
 dofile(here .. "/test_filter_sheet.lua")(test, eq, ok, here, M)
 dofile(here .. "/test_library.lua")(test, eq, ok, here, M.Cache)
 dofile(here .. "/test_delivery.lua")(test, eq, ok, here, M.Cache)
+dofile(here .. "/test_release_observer.lua")(test, eq, ok, here)
 
 dofile(here .. "/test_storage.lua")(test, eq, ok, here)
 dofile(here .. "/test_battery.lua")(test, eq, ok, here)

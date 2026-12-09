@@ -2,6 +2,7 @@
 -- Deliberate UI-facing services. Backends retain their existing behavior and ownership.
 -- Immediate foreground handoff; the five-minute measurement timer is not a UI gate.
 function Library.readingVisibilityChanged(reason)
+    if Library.pollEvents and not reading() then Library.pollEvents() end
     local ui=liveUI()
     return Companion.send(Companion.ACTION.STATS,{reason=reason,
         visibility_only="1",open=ui and ui.document and "1" or "0",reading=reading() and "1" or "0"})

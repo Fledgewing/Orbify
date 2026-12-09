@@ -51,7 +51,7 @@ companion's "KOReader patch installed" row uses it when it can't read the file).
 | `SLEEP_POOL` | `reason`, `wake` | Companion cap `sleep_screen`: the files in `koreader/settings/orbit-sleep/` changed (below). The picture sink redraws `Pictures/Orbit/sleep.png`; the screen saver reads them at the next sleep. With `wake` = `"1"` (reason `wake`): KOReader resumed after a real sleep (the screen went off, not an app switch); with Every sleep the picture moves on for the next sleep, once per wake (the service's screen-on counts as the same wake). Needs no service. |
 | `PATCH` | `reason`, `library_batch`, `owner`, `drain_events`, `events_ack`, `board_year`, `board_key`, `board_now` | Bounded neutral read-model batches, durable mailbox acknowledgement and the remaining calendar compatibility projection. Copy/finish queues and their identity migration use `catalog.action`; no plugin state or raw copy-detail template is accepted. |
 | `STORAGE` | `reason`, `limit` (bytes, empty: none), `cover_dir`, `mirror_covers` (`"1"`/`"0"`) | Cap `cache_worker`: count everything BookSync stores (`orbit.db` and the cover folder) and, over `limit`, remove what StorageLogic says: the oldest browsing replies and plain covers first, then covers saved for offline, never lists and books saved for offline nor Home. The companion removes them itself and answers with a `storage` event. No login. Needs no service. |
-| `PATCH` (0.12 library) | `library_batch` (Lua literal array of encoded neutral requests, ≤16 entries, ≤128 KiB), `owner` | Same caller-checked worker queue. No login or network. Materializes bounded results in `library_views` in the existing owned SQLite database, with owner checks before and inside publication. The plugin reads ready results through `Library`; filtering, grouping, sorting, counts and joins stay in Kotlin. See [F12-A notes](../../docs/design/booksync-home/F12-A-NOTES.md) for operations, budgets and pending/empty states. |
+| `PATCH` (0.12 library) | `library_batch` (Lua literal array of encoded neutral requests, ≤16 entries, ≤128 KiB), `owner` | Same caller-checked worker queue. No login or network. Materializes bounded results in `library_views` in the existing owned SQLite database, with owner checks before and inside publication. The worker pushes ready results through the authenticated local channel into `Library` memory; paints never open the shared database; filtering, grouping, sorting, counts and joins stay in Kotlin. See [F12-A notes](../../docs/design/booksync-home/F12-A-NOTES.md) for operations, budgets and pending/empty states. |
 | `UPDATE` | `reason` | The plugin's "Check for updates" (it downloads nothing itself: the plugin and the companion ship together). A check by hand, as from the companion's Update page: a newer release installs the companion and then the plugin of that release; an up-to-date companion installs the plugin of its own release when the one on disk is older (PatchInstaller). Every mode; needs no service. |
 | `SLEEP_NOW` | `reason` (`sync_and_sleep` or `sync_and_sleep_failed`) | `DevicePolicyManager.lockNow()` when the device-admin approval (`force-lock` only) is granted; otherwise logged and the screen stays on. At most one per 5 s. (The accessibility `GLOBAL_ACTION_LOCK_SCREEN` fallback is not in companion v1; add it only if the firmware blocks device admin.) |
 
@@ -320,9 +320,16 @@ The plugin first asks for a key: the caller-checked call with method
 `net.fledgewing.orbitcompanion.call.CLICKS` answers `key` and `proof` (random, 128 bits each, good
 once within a minute). It then opens `GET /clicks?patch_version=X&key=K` on the loopback port
 47913 (the only request the port answers; without a valid key it answers 404) and keeps it open.
+The process-owned library runtime binds this listener before `CLICKS` returns its
+key. It works in Full and Add-on modes even when every optional helper is off;
+stopping or restarting the optional foreground service does not close it. Opening
+the channel starts no service or notification. Request headers are limited to
+8 KiB, 64 fields and a two-second read timeout before authentication.
 After an HTTP 200 header, the companion's first line is `ORBIT <proof>`; the plugin ignores every
 line before it and closes a channel whose proof is wrong or missing, so another app listening on
 the port can't pose as the companion. Then one line per event:
+- `LIBRARY <owner-hex> <request-hex> <body-hex>`: a worker-published view. Decoded owner ≤256 bytes, request ≤8192 bytes, body ≤16 KiB; reject other owners and enforce the caller’s remaining byte allowance before decoding the body. Keep at most 64 memory windows, deliver at most four channel records per input turn, and request cold windows once through `library_batch`. Always deliver requested views, including unchanged durable views after a reader restart.
+- `EVENTS <body-hex>`: a durable mailbox batch ≤64 KiB. Acknowledge after dispatch; defer while reading and replay on authenticated reconnect. The companion owns mailbox file reads. There is no event-file or pending-screen poll.
 - `SERVICE on|off`: the accessibility service is running, or isn't.
 - `SETTINGS <ms>` (cap `settings2`): a setting changed in the companion; the plugin reads `/status`
   now. The plugin keeps the channel open for this even without a clicker.
@@ -530,6 +537,15 @@ from the parent process. `Library.cachedCover(reference)` reads the one-row
 that row on the existing writer. Existing cache hits are imported by the companion
 without a network request. The old credential-bearing `RECHECK` broadcast is removed.
 Callbacks reject departed generations/accounts and never redraw during reading.
+When a cover surface departs, its library may retire result delivery through trusted
+`SERVER_RESULT` with `retire_ids`, a Lua array of at most four nonempty ticket ids
+(each at most 64 characters, encoded input at most 512 characters). The ordinary
+`id` poll is optional on a retirement-only call, which returns `{retired=N}`.
+Only `covers.acquire` tickets can retire this way; other command tickets are left
+untouched. Retirement releases the bounded result slot without canceling durable
+image acquisition, and late completion cannot recreate the ticket. This prevents
+rapid cover-rich navigation from filling the 32-command admission pool until its
+120-second cleanup. Cover retirements are delivered in windows of four.
 See `docs/design/booksync-home/F12-Q2-NOTES.md` for the remaining catalog cutover.
 
 

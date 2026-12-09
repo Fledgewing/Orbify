@@ -8,11 +8,38 @@ from pathlib import Path
 from unittest.mock import patch, Mock
 import sys
 sys.dont_write_bytecode = True
-from run import Emulator
+from run import Emulator, grant_storage, verify_storage, PACKAGE
 from build import build, ROOT
 from upgrade import reset_profile
 
 class EmulatorSafetyTest(unittest.TestCase):
+    def test_cold_driver_request_uses_the_full_remaining_setup_deadline(self):
+        device=object.__new__(Emulator);device.command=Mock(return_value="true")
+        with patch('time.monotonic',side_effect=[100,101]): device.wait_driver(45)
+        device.command.assert_called_once_with('return true',timeout=44)
+
+    def test_storage_grants_follow_the_pinned_manifests_sdk_ranges(self):
+        granted="android.permission.READ_EXTERNAL_STORAGE: granted=true\nandroid.permission.WRITE_EXTERNAL_STORAGE: granted=true"
+        for sdk in (29,30,34):
+            device=Mock()
+            def shell(*args):
+                if args==('getprop','ro.build.version.sdk'):return str(sdk)
+                if args[:2]==('appops','get'):return 'MANAGE_EXTERNAL_STORAGE: allow'
+                if args[:2]==('dumpsys','package'):return granted
+                return ''
+            device.shell.side_effect=shell
+            grant_storage(device)
+            grants=[c.args for c in device.shell.call_args_list if c.args[:2]==('pm','grant')]
+            expected={PACKAGE} if sdk>=30 else {PACKAGE,'org.koreader.launcher'}
+            self.assertEqual(expected,{c[2] for c in grants})
+            self.assertEqual(2*len(expected),len(grants))
+
+    def test_storage_verification_rejects_missing_grants_before_launch(self):
+        device=Mock();device.shell.side_effect=['30','MANAGE_EXTERNAL_STORAGE: default']
+        with self.assertRaisesRegex(RuntimeError,'all-files'):verify_storage(device)
+        device.shell.side_effect=['30','MANAGE_EXTERNAL_STORAGE: allow','android.permission.READ_EXTERNAL_STORAGE: granted=false']
+        with self.assertRaisesRegex(RuntimeError,'READ_EXTERNAL_STORAGE'):verify_storage(device)
+
     def test_command_ignores_stale_and_incomplete_results_and_correlates_its_payload(self):
         device=object.__new__(Emulator);request='a'*32
         device.shell=Mock(side_effect=['', 'OK old\nwrong', 'OK '+request, 'OK '+request+'\nready'])
@@ -53,6 +80,14 @@ class EmulatorSafetyTest(unittest.TestCase):
         import inspect
         seed=inspect.getsource(setup)
         self.assertLess(seed.index('device.push(Path(__file__).with_name("driver.lua")'), seed.index('device.shell("am","start","-n","org.koreader.launcher/.MainActivity")'))
+
+    def test_setup_rechecks_storage_after_staging_before_cold_launch(self):
+        import inspect
+        from run import setup
+        source=inspect.getsource(setup)
+        self.assertLess(source.index('grant_storage(device)'),source.index('PACKAGE+"/.LauncherActivity"'))
+        self.assertLess(source.index('device.push(Path(__file__).with_name("driver.lua")'),source.index('verify_storage(device)'))
+        self.assertLess(source.index('verify_storage(device)'),source.index('device.shell("am","start","-n","org.koreader.launcher/.MainActivity")'))
 
     def test_color_notice_dismissal_matches_only_the_specific_native_first_run_notice(self):
         device=object.__new__(Emulator);device.command=Mock(return_value="absent")

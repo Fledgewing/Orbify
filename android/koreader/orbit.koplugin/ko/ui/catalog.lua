@@ -28,15 +28,13 @@ function CatalogUI.kit()
         K.label(backContent,(o.backText or "‹ Home"):gsub("‹ ",""),p(24),p(15),p(58),"small",{bold=true})
         local back=K.hit(backContent,{text=o.backText or "‹ Home",w=p(74),h=p(52),callback=o.back})
         K.put(c,back,p(20),p(6))
-        K.label(c,o.title,p(110),p(o.subtitle and 9 or 18),o.w-p(240),"medium",{bold=true})
-        if o.subtitle then
-            local subtitle=K.label(c,o.subtitle,p(110),p(35),o.w-p(240),"caption",{muted=true})
-            if o.onSubtitle then o.onSubtitle(subtitle) end
-        end
+        K.label(c,o.title,p(110),p(o.titleY or (o.subtitle and 9 or 18)),o.w-p(240),"medium",{bold=true})
+        local subtitle
+        if o.subtitle then subtitle=K.label(c,o.subtitle,p(110),p(o.subtitleY or 35),o.w-p(240),"caption",{muted=true}) end
         if o.filter then K.action(c,"Filter","filter",o.w-p(126),p(6),p(52),p(52),o.filter,nil,o.filterActive) end
         if o.search then K.action(c,"Search","search",o.w-p(72),p(6),p(52),p(52),o.search) end
         K.separator(c,0,p(63),o.w,true)
-        return back
+        return back,subtitle
     end
     function K.pager(c,o)
         local y=o.h-p(66);local mid=o.w/2
@@ -146,6 +144,17 @@ function CatalogUI.details(sheet)
     sheet.plan={h=h};sheet.sheet_h=h;sheet.sheet_y=0;sheet.sheet_x=0;sheet.too_small=false
     sheet.covers_fullscreen=true;sheet.frame=K.frame(c,{w=w,h=h});sheet[1]=sheet.frame
 end
+-- Keep the existing header label alive so progress changes only its subtitle.
+-- The host enforces visibility and reading; this handle owns no data reads.
+function CatalogUI.header(host,K,c,o)
+    local fallback=o.subtitle or ""
+    o.subtitle=Badge.headerText() or fallback
+    local back,label=K.header(c,o)
+    local y=K.px(o.subtitleY or 35)
+    host.catalog_header={label=label,fallback=fallback,text=o.subtitle,
+        rect={x=K.px(110),y=y,w=o.w-K.px(240),h=K.px(63)-y}}
+    return back
+end
 function CatalogUI.install(host,K,c,metrics)
     local old=host[1];host[1]=K.frame(c,{w=host.dimen.w,h=host.dimen.h})
     host.metrics=metrics;host.changed_rects={{x=0,y=0,w=host.dimen.w,h=host.dimen.h}}
@@ -167,16 +176,8 @@ function CatalogUI.library(host)
     local result=paint:read("window",{source=settings.source,query=settings.query,offset=settings.offset,limit=limit,exclude_current=settings.exclude_current})
     host.list_result,host.list_limit=result,limit
     local c=K.canvas(w,h);local f=host.filter:header(result.total)
-    local subtitle
-    K.header(c,{w=w,title=host.list_title,subtitle=Badge.headerText() or f.subtitle,back=function() host:onClose() end,
-        onSubtitle=function(label) subtitle=label end,filter=f.callback,filterActive=f.active,search=function() host:search() end})
-    host.catalog_header=function()
-        if not subtitle then return end
-        local text=Badge.headerText() or f.subtitle
-        if subtitle.text==text then return end
-        subtitle:setText(text)
-        UIManager:setDirty(host,"ui",require("ui/geometry"):new{x=p(110),y=p(35),w=w-p(240),h=p(28)})
-    end
+    CatalogUI.header(host,K,c,{w=w,title=host.list_title,subtitle=f.subtitle,back=function() host:onClose() end,
+        filter=f.callback,filterActive=f.active,search=function() host:search() end})
     local state,label=SeriesPlan.state(result);host.catalog_state=state
     if label then K.label(c,label,edge,p(68),w-2*edge,"caption",{muted=true}) end
     for i,b in ipairs(result.items or {}) do
@@ -193,7 +194,7 @@ function CatalogUI.library(host)
     end
     K.pager(c,{w=w,h=h,offset=settings.offset or 0,limit=limit,total=result.total,forwardEnabled=result.next~=nil,
         previous=function() host:listPage(-1) end,next=function() host:listPage(1) end})
-    CatalogUI.install(host,K,c,paint:flush());CatalogUI.refresh(host,result.pending)
+    CatalogUI.install(host,K,c,paint:flush())
 end
 function CatalogUI.storage(page)
     local K=CatalogUI.kit();local p=K.px;local w,h=page.dimen.w,page.dimen.h

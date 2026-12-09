@@ -8,8 +8,15 @@ import net.fledgewing.orbitcompanion.LibraryReadModel.Companion.MAX_BATCH
 internal class BookOrbitProjection(private val store: CacheStore, private val clock: () -> Long = { System.currentTimeMillis()/1000 },
     private val fallbackReadingStats: (String) -> RemoteReadingStats? = { BookOrbitLibrary.readingStats(store) },
     private val accountState: () -> Map<String, Any?> = { mapOf("signedIn" to false) },
-    private val accountStats: (String) -> Map<*, *>? = { null }) : ServerAdapter {
+    private val accountStats: (String) -> Map<*, *>? = { null },
+    private val publicationOwner: String? = null,
+    private val readOverrides: (String) -> Map<Long,CatalogStatusOverride> = { CatalogWorkflow.statusOverrides(store,it) },
+    private val readLocalPaths: (String) -> Map<Long,String>? = { BookOrbitLibrary.localPaths(store,it) }) : ServerAdapter {
     override val id = "bookorbit"
+    private val publicationOverrides by lazy { readOverrides(requireNotNull(publicationOwner)) }
+    private val publicationPaths by lazy { readLocalPaths(requireNotNull(publicationOwner)) }
+    override fun forPublication(owner: String): ServerAdapter = BookOrbitProjection(store,clock,
+        fallbackReadingStats,accountState,accountStats,owner,readOverrides,readLocalPaths)
     private var statusOverrides:Map<Long,CatalogStatusOverride> = emptyMap()
     private fun summary(owner:String,raw:Map<*,*>,rank:Long,local:Boolean?):Map<String,Any?> {
         val id=(raw["id"] as? Number)?.toLong()
@@ -126,7 +133,7 @@ internal class BookOrbitProjection(private val store: CacheStore, private val cl
     override fun personalCatalog(owner: String) = projectSaved(owner, mapOf("op" to "window", "source" to "all"), true)
     override fun project(owner: String, a: Map<*, *>): Map<String, Any?> = projectSaved(owner, a, false)
     private fun projectSaved(owner: String, a: Map<*, *>, personal: Boolean): Map<String, Any?> {
-        statusOverrides=CatalogWorkflow.statusOverrides(store,owner)
+        statusOverrides=if(owner==publicationOwner)publicationOverrides else readOverrides(owner)
         if (store.meta("owner") != owner) return mapOf("error" to "unauthorized", "items" to emptyList<Any>())
         val op = a["op"]
         if(op=="account.badges") return AchievementSummary.read(store)
@@ -289,9 +296,15 @@ internal class BookOrbitProjection(private val store: CacheStore, private val cl
         // Secondary contexts are not complete at base publication; never turn an unknown source into an empty list.
         if (kind in setOf("list", "collection", "library") && incomplete) return empty(false)
 
-        val localPaths = BookOrbitLibrary.localPaths(store, owner)
+        val localPaths = if(owner==publicationOwner)publicationPaths else readLocalPaths(owner)
         val local = localPaths?.keys
         if ((a["field"] == "where" || kind == "on-device" || f["where"] in setOf("on-device", "server-only")) && local == null) return empty(false)
+        if (g!=null && !personal && !(kind in setOf("list", "collection", "library") && incomplete)) {
+            IndexedLibrary.project(store,owner,g,a,kind,sourceKey,localPaths,statusOverrides)?.let { result ->
+                return if(op=="groups") result+mapOf("membership_incomplete" to incomplete,
+                    "freshness" to (freshness(true)+mapOf("stale" to incomplete))) else result
+            }
+        }
         val membership = when (kind) {
             "selection" -> {
                 val selection=(source as? Map<*,*>)?.get("selection") as? Map<*,*> ?: emptyMap<Any,Any>()
@@ -342,8 +355,14 @@ internal class BookOrbitProjection(private val store: CacheStore, private val cl
         val currentOrder=LibraryFilter.comparator(mapOf("sort" to "last","dir" to "desc"))
         var after = -1L
         while (true) {
+            // Preserve upgraded page-based caches without a bulk generation.
+            // Named bulk scopes decode only their indexed membership.
             val batch = if(g==null) store.db().query("SELECT id,item FROM books WHERE item IS NOT NULL AND id>? ORDER BY id LIMIT 256",after) { it.long(0)!! to it.bytes(1)!! }
-                else store.db().query("SELECT id,item FROM bulk_books WHERE g=? AND id>? ORDER BY id LIMIT 256", g, after) { it.long(0)!! to it.bytes(1)!! }
+            else if(kind in setOf("list","series","collection","library")) {
+                val id=BookOrbitLibrary.id(owner,kind!!,sourceKey)!!
+                val member=when(kind){"list"->"smartScopeId";"collection"->"collectionId";"library"->"libraryId";else->"seriesId"}
+                store.db().query("SELECT b.id,b.item FROM bulk_members m JOIN bulk_books b ON b.g=m.g AND b.id=m.id WHERE m.g=? AND m.kind=? AND m.value=? AND m.id>? ORDER BY m.id LIMIT 256",g,member,id.toString(),after){it.long(0)!! to it.bytes(1)!!}
+            } else store.db().query("SELECT id,item FROM bulk_books WHERE g=? AND id>? ORDER BY id LIMIT 256", g, after) { it.long(0)!! to it.bytes(1)!! }
             if (batch.isEmpty()) break
             for ((id, bytes) in batch) {
                 val raw = LuaValue.parse(bytes) as? Map<*, *> ?: continue
