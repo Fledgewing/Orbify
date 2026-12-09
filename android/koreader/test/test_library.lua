@@ -12,6 +12,24 @@ return function(test, eq, ok, here, Cache)
         setfenv(assert(loadfile(root .. "ko/library.lua")),e)()
         eq(e.Library.fullRefresh(), true); eq(calls, 1)
     end)
+    test("library: reader use touches the companion's activity marker at most once a second", function()
+        local dir=os.tmpname(); os.remove(dir); assert(os.execute("mkdir -p '"..dir.."/orbit-cache'"))
+        local t,opened=100,0
+        local open=io.open
+        local e=setmetatable({now_s=function() return t end,
+            io={open=function(path,mode) opened=opened+1; return open(path,mode) end},
+            require=function(name)
+                if name=="datastorage" then return {getSettingsDir=function() return dir end} end
+                return require(name)
+            end}, {__index=_G})
+        setfenv(assert(loadfile(root .. "ko/library.lua")),e)()
+        e.Library.userActive(); eq(opened,1)
+        ok(open(dir.."/orbit-cache/reader-active","rb"), "marker written")
+        t=100.5; e.Library.userActive(); eq(opened,1)
+        t=101.2; e.Library.userActive(); eq(opened,2)
+        t=50; e.Library.userActive(); eq(opened,3)
+        os.execute("rm -rf '"..dir.."'")
+    end)
     test("library: one catalog publication invalidates once across poll and event", function()
         local e=setmetatable({}, {__index=_G})
         setfenv(assert(loadfile(root.."ko/library.lua")),e)()

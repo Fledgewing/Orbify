@@ -61,6 +61,8 @@ class CacheWorker(
     data class Creds(val server: String, val user: String, val key: String)
 
     val mirrorDir get() = File(root, "mirror")
+    /** Touched by the plugin while the reader is in use (Library.userActive). */
+    private val readerActivity = ReaderActivity(File(root, "reader-active"))
     private val eventsDir get() = File(root, "events")
 
     val store: CacheStore by lazy { CacheStore(root, log, openSql).also { removeOldFiles() } }
@@ -1050,7 +1052,7 @@ class CacheWorker(
                     r.phaseWrittenMs = clockMs()
                     writeStatus(r, true)
                 }
-            })
+            }, readerBusy = readerActivity::busy)
             val why = fast.run()
             event(mapOf("kind" to "library_source", "owner" to plan.owner, "refresh_run" to plan.run, "refresh_outcome" to why, "refresh_percent" to r.pct))
             if (why == "storage limit") r.limitNote = mapOf("at" to now(), "limit" to plan.limit,

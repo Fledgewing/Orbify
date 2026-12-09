@@ -625,6 +625,18 @@ function Library.positionPreview(args)
     return value
 end
 
+-- The reader is in use: touch orbit-cache/reader-active at most once a second.
+-- While it is fresh the companion's catalog refresh keeps one request in flight
+-- (FastCatalogRefresh ReaderActivity), so bulk work does not crowd the screen.
+local active_at
+function Library.userActive()
+    local t=now_s()
+    if active_at and t>=active_at and t-active_at<1 then return end
+    active_at=t
+    local f=io.open(require("datastorage"):getSettingsDir() .. "/orbit-cache/reader-active","w")
+    if f then f:close() end
+end
+
 -- Neutral lifecycle hooks shared with the independently migrating catalog/finish adapter.
 function Library.backgroundCommand(op,...)
     local args={...}

@@ -31,6 +31,8 @@ class FastCatalogRefresh(
     },
     /** Fingerprints compared per admission window (heap is re-checked per window). */
     private val verifyWindow: Int = 128,
+    /** The reader is being used: keep one request in flight (see [ReaderActivity]). */
+    private val readerBusy: () -> Boolean = { false },
 ) {
     private val db get() = store.db()
     private val base = "/koreader/plugin/catalog"
@@ -95,19 +97,23 @@ class FastCatalogRefresh(
                         poolWidth = width
                     }
                     val transport = pool!!
-                    val futures = window.map { (path, _) ->
+                    val futures = ArrayList<java.util.concurrent.Future<Pair<Long, ByteArray?>>>(window.size)
+                    fun submit(path: String) {
                         requests++
-                        transport.submit<Pair<Long, ByteArray?>> {
+                        futures.add(transport.submit<Pair<Long, ByteArray?>> {
                             try { prefetch.invoke(LuaValue.str(path)).let { it.bytes to it.digest } }
                             catch (e: FetchFailure) {
                                 // A removed scope or invalidated cursor is changed
                                 // input. Re-enumerate; do not pause on a stale URL.
                                 if (e.status in 400..499) e.receivedBytes to null else throw e
                             }
-                        }
+                        })
                     }
                     var matches = true
-                    for ((index, future) in futures.withIndex()) {
+                    for (index in window.indices) {
+                        val ahead = if (readerBusy()) 1 else width
+                        while (futures.size < window.size && futures.size - index < ahead) submit(window[futures.size].first)
+                        val future = futures[index]
                         if (index % 4 == 0) boundary(storage=false)
                         val (bytes, digest) = try {
                             while (!future.isDone) {
@@ -480,7 +486,10 @@ class FastCatalogRefresh(
         try {
             boundary()
             while (queue.isNotEmpty() || pending.isNotEmpty()) {
-                var slots = width
+                // While the reader is in use, one request at a time: on a shared
+                // or small host the server's work for sixteen replies takes the
+                // CPU the reader needs to draw.
+                var slots = if (readerBusy()) 1 else width
                 // Raw transport may briefly own both its output buffer and a
                 // copied body; only one model is decoded on the owner thread.
                 while (slots > 1 && !memoryRoom(reservation(slots))) slots--
@@ -896,5 +905,25 @@ class FastCatalogRefresh(
         work(series.size, total)
         seriesNames(prior, previousSeries)
         work(total, total)
+    }
+}
+
+/**
+ * The plugin touches [marker] (orbit-cache/reader-active, Library.userActive) as the
+ * reader navigates. Busy while it was touched in the last [windowMs]; the file is
+ * looked at no more often than every [recheckMs].
+ */
+class ReaderActivity(private val marker: java.io.File, private val now: () -> Long = System::currentTimeMillis,
+                     private val windowMs: Long = 3000, private val recheckMs: Long = 250) {
+    private var checkedAt = Long.MIN_VALUE
+    private var busy = false
+    @Synchronized fun busy(): Boolean {
+        val t = now()
+        if (checkedAt == Long.MIN_VALUE || t - checkedAt !in 0 until recheckMs) {
+            checkedAt = t
+            val touched = marker.lastModified()
+            busy = touched > 0 && t - touched in 0 until windowMs
+        }
+        return busy
     }
 }

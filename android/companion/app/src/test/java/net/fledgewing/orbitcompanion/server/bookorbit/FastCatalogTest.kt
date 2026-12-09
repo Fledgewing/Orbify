@@ -234,6 +234,56 @@ class FastCatalogTest {
         } finally { root.deleteRecursively() }
     }
 
+    @Test fun readerInUseKeepsOneRequestInFlightAndFullSpeedReturnsAfter() {
+        val root = Files.createTempDirectory("bulk-reader-busy").toFile()
+        val active = java.util.concurrent.atomic.AtomicInteger()
+        val peak = java.util.concurrent.atomic.AtomicInteger()
+        var busy = true
+        try {
+            CacheStore(root, {}, ::JdbcSql).use { store ->
+                fun execute(op: String) = FastCatalogRefresh(store, plan(op), { error("raw transport required") },
+                    {}, {false}, {1000}, {}, {}, parallelism=16, prefetch={ request ->
+                        val count = active.incrementAndGet()
+                        peak.updateAndGet { maxOf(it, count) }
+                        try { Thread.sleep(5) } finally { active.decrementAndGet() }
+                        FastCatalogRefresh.PageReply(4096) { CatalogPageDecoder.decode(request, JSONObject(reply(request)).toString())!! }
+                    }, readerBusy={ busy }).run()
+                // Both the page pipeline (full) and response verification (incremental).
+                assertEquals("finished", execute("full"))
+                val expected = semanticCatalog(store)
+                assertEquals("finished", execute("incremental"))
+                assertEquals(expected, semanticCatalog(store))
+                assertEquals("one request in flight while the reader is in use", 1, peak.get())
+                CacheStore(File(root, "reference").apply { mkdirs() }, {}, ::JdbcSql).use { reference ->
+                    assertEquals("finished", FastCatalogRefresh(reference, plan(), ::reply, {}, {false}, {1000}, {}, {}, parallelism=4).run())
+                    assertEquals(semanticCatalog(reference), expected)
+                }
+                busy = false
+                assertEquals("finished", execute("incremental"))
+                assertTrue("full width once the reader is idle, saw ${peak.get()}", peak.get() > 1)
+            }
+        } finally { root.deleteRecursively() }
+    }
+
+    @Test fun readerActivityIsFreshForAWindowAndReadsTheMarkerSparingly() {
+        val root = Files.createTempDirectory("reader-active").toFile()
+        try {
+            val marker = File(root, "reader-active")
+            var now = 1_000_000L
+            val activity = ReaderActivity(marker, { now }, windowMs = 3000, recheckMs = 250)
+            assertEquals(false, activity.busy())
+            marker.writeText(""); marker.setLastModified(now - 1000)
+            now += 100
+            assertEquals("cached until the recheck interval", false, activity.busy())
+            now += 200
+            assertEquals(true, activity.busy())
+            now += 2900
+            assertEquals("stale after the window", false, activity.busy())
+            marker.setLastModified(now + 60_000); now += 300
+            assertEquals("a marker from the future (clock change) is not activity", false, activity.busy())
+        } finally { root.deleteRecursively() }
+    }
+
     @Test fun responseVerificationNarrowsLaterWindowsWhenTheHeapShrinks() {
         val root = Files.createTempDirectory("bulk-audit-heap").toFile()
         val active = java.util.concurrent.atomic.AtomicInteger()
