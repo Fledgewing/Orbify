@@ -313,7 +313,7 @@ sensitive-endpoint guard throttles only endpoints carrying that metadata
 `server/src/common/guards/sensitive-endpoint-throttler.guard.ts:14-31`). All paths
 above are at pinned commit `c1dd6b4f1947ff50843a155e12e70f1e7d15f0c7`.
 
-Execution uses at most eight concurrent bounded raw transport tasks, reduced
+Execution uses at most sixteen concurrent bounded raw transport tasks, reduced
 when heap admission cannot reserve their worst-case buffers and one decoded body. They inherit
 the existing background thread priority and reading checkpoints. Only the owner
 thread decodes a page, accesses SQLite, publishes status, services queued UI work or advances
@@ -329,7 +329,9 @@ Manifest, membership and rank writes bind batches of at most 100 rows (at most
 and rank records from at most eight pages share one transaction with their
 checkpoints; complete decoded reply trees are never retained for that batch.
 Network and page parsing remain outside writer transactions.
-The complete Recently added source supplies canonical rich fields once per book;
+Global ordering pages stream only ID, title and author columns into the model,
+while retaining their buckets; ignored JSON is still syntax/depth validated.
+Scoped and rich/hydration replies retain every field. The complete Recently added source supplies canonical rich fields once per book;
 ordering and membership pages no longer repeatedly decode and rewrite those
 records. Reading/finished filtered passes had no independent stored selection:
 they enriched a subset of those same rows, so they are unnecessary. A final SQL
@@ -353,6 +355,26 @@ The release-tagged `catalog-full-performance` and
 `catalog-unchanged-performance` scenarios exercise the shipping APK and API;
 budgets are 120 seconds (headroom under the three-minute goal) and 30 seconds.
 The existing contention scenario retains its two-minute reader overlap with a
-six-second injected per-request delay to account for the new request concurrency.
+7.5-second injected per-request delay to account for the new request concurrency.
 Measurements and CI acceptance belong in the PR; host JVM timings are not device
 acceptance, and emulator results are not physical-reader measurements.
+
+A completed catalog run tags its neutral changed event with its run identity.
+The plugin's completion poll uses the same run/outcome/progress identity; the
+library interface invalidates retained views once for either delivery order, with
+eight recent identities bounded per owner. A later completion after a paused
+execution is a distinct publication, even when its durable run ID is unchanged. Other source changes and account events remain
+independent. This avoids two complete Home publication batches delaying the next
+refresh; performance measurement includes actual command admission and completion.
+
+The global jump-bucket index is independent of page/offset
+(`server/src/modules/koreader/koreader-catalog.service.ts:468-492` at the pin).
+Request it on the first fetched page of each title/author ordering source, retain
+it for later pages, and reacquire it on resume. Canonical checkpoint identities
+still match the older executor, so interrupted old runs retain completed pages.
+Unpaged library/collection/SmartScope sections reuse their complete reply and
+encoded rows locally; the persisted projection remains equivalent to the older
+executor. Rich canonical rows are read in guarded 100-ID windows rather than
+one SQLite query per book. New generations skip impossible old-page lookups;
+resumes still consult every durable checkpoint. Storage capacity is reserved
+once per committed compact-record batch.

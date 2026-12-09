@@ -532,7 +532,8 @@ def main():
             for name, tags in SCENARIOS.items():
                 if args.tag in tags and (not args.scenario or args.scenario == name) and name in catalog_performance.SCENARIOS and not scaled and not large_catalog:
                     import catalog_scale
-                    catalog_scale.seed()
+                    shape = catalog_scale.seed()
+                    (run.out/'catalog-performance-shape.json').write_text(json.dumps(shape, indent=2)+'\n')
                     scaled = True
                 if name!='full-refresh-contention':
                     delays[0]['ms']=150;proxy.state.set_rules(delays)

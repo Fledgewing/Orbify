@@ -35,10 +35,11 @@ def run_scenario(run, name):
             run.done(timeout=max(.1, budget - (time.monotonic() - started)), announce=False)
         elapsed = time.monotonic() - started
         assert elapsed < budget, f'{name}: {elapsed:.3f}s exceeds {budget}s'
+        assert run.status().get('catalog_duplicates') == 0, 'duplicate catalog publication invalidation'
         logs = run.logs()
         current = logs.rsplit('bulk: start op=', 1)[-1]
         from release import assert_clean, assert_no_pauses
-        assert_clean(logs, run.app_pids); assert_no_pauses(logs)
+        assert_clean(logs, run.app_pids); assert_no_pauses(current)
         requests = [row for row in run.proxy.state.entries[offset:] if '/plugin/catalog/' in row['path']]
         assert requests and all(row['status'] == 200 for row in requests), 'catalog request failed'
         assert not any('/books/' in row['path'] and not row['path'].endswith('/thumbnail') for row in requests), 'eager book detail'

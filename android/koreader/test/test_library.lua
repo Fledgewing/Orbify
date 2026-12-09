@@ -12,6 +12,35 @@ return function(test, eq, ok, here, Cache)
         setfenv(assert(loadfile(root .. "ko/library.lua")),e)()
         eq(e.Library.fullRefresh(), true); eq(calls, 1)
     end)
+    test("library: one catalog publication invalidates once across poll and event", function()
+        local e=setmetatable({}, {__index=_G})
+        setfenv(assert(loadfile(root.."ko/library.lua")),e)()
+        e.LibraryAdapter.managed_owner="first"
+        local changes,resets=0,0
+        e.Library.changed=function() changes=changes+1 end
+        e.LibraryAdapter.reset=function() resets=resets+1 end
+        e.LibraryAdapter.changed({kind="library_source",owner="first",refresh_run="one"})
+        e.LibraryAdapter.changed({kind="catalog",owner="first",refresh_run="one"})
+        eq(changes,1);eq(resets,1)
+        e.LibraryAdapter.changed({kind="catalog",owner="first",refresh_run="two"})
+        e.LibraryAdapter.changed({kind="library_source",owner="first",refresh_run="two"})
+        e.LibraryAdapter.changed({kind="library_source",owner="first",refresh_run="one"})
+        eq(changes,2);eq(resets,2)
+        e.LibraryAdapter.changed({kind="library_source",owner="first",refresh_run="two",refresh_outcome="unreachable",refresh_percent=85})
+        e.LibraryAdapter.changed({kind="catalog",owner="first",refresh_run="two",refresh_outcome="unreachable",refresh_percent=85})
+        eq(changes,3);eq(resets,3)
+        e.LibraryAdapter.changed({kind="library_source",owner="first",refresh_run="two",refresh_outcome="finished",refresh_percent=100})
+        e.LibraryAdapter.changed({kind="catalog",owner="first",refresh_run="two",refresh_outcome="finished",refresh_percent=100})
+        eq(changes,4);eq(resets,4)
+        e.LibraryAdapter.changed({kind="library_source",owner="first"})
+        e.LibraryAdapter.changed({kind="library",owner="first"})
+        eq(changes,6);eq(resets,5)
+        e.LibraryAdapter.changed({kind="catalog",owner="other",refresh_run="three"})
+        eq(changes,6)
+        e.LibraryAdapter.managed_owner="second"
+        e.LibraryAdapter.changed({kind="catalog",owner="second",refresh_run="one"})
+        eq(changes,7);eq(resets,6)
+    end)
     test("library: cover cache scope follows the current owner without transport", function()
         local owner="first"
         local e=setmetatable({LibraryAdapter={owner=function() return owner end}}, {__index=_G})
@@ -587,6 +616,7 @@ return function(test, eq, ok, here, Cache)
             Badge={start=function() started=started+1 end,expand=function() expanded=expanded+1 end,update=function() end,finish=function() finished=finished+1 end},
             Companion={workerProblem=function() end},
             LibraryAdapter={owner=function() return owner end,fullRefresh=function() return true end,reset=function() end,
+                changed=function(ev) eq(ev.kind,"catalog");eq(ev.owner,"opaque") end,
                 request=function() error("progress must stay local") end,read=function() return status,96 end,
                 command=function(op,args,done)
                     eq(op,"catalog.control");eq(args.owner,"opaque");eq(args.action,"full");eq(args.manual,true)

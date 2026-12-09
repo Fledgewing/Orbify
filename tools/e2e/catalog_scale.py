@@ -8,6 +8,7 @@ Schema: BookOrbit c1dd6b4f, server/src/db/schema/{books,metadata,series,collecti
 """
 import subprocess
 import os
+import json
 import kit
 
 BOOKS = 10020
@@ -58,11 +59,19 @@ INSERT INTO collection_books(collection_id,book_id)
 SELECT 1000001+(n-1)%{COLLECTIONS},1000000+n FROM generate_series(1,{BOOKS}) n ON CONFLICT DO NOTHING;
 COMMIT;
 ANALYZE;
+SELECT json_build_object('books',(SELECT count(*) FROM books WHERE status='present'),
+    'authors',(SELECT count(*) FROM authors),'series',(SELECT count(*) FROM book_series),
+    'collections',(SELECT count(*) FROM collections));
 """
     command = kit.compose_command('exec', '-T', 'postgres', 'sh', '-c',
-                                  'psql -X -q -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"')
-    subprocess.run(command, env={**os.environ, **kit.ENV}, input=sql, text=True, check=True, stdout=subprocess.DEVNULL)
-    print(f'Performance fixture: {BOOKS} extra books, {AUTHORS} authors, {SERIES} series, {COLLECTIONS} collections')
+                                  'psql -X -q -t -A -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"')
+    result = subprocess.run(command, env={**os.environ, **kit.ENV}, input=sql, text=True, check=True, stdout=subprocess.PIPE)
+    shape = json.loads(result.stdout.strip().splitlines()[-1])
+    for key, minimum in dict(books=10000, authors=1500, series=800, collections=800).items():
+        assert shape[key] >= minimum, f'insufficient synthetic {key}'
+    (kit.STATE/'performance-shape.json').write_text(json.dumps(shape, indent=2)+'\n')
+    print('Performance fixture: '+', '.join(f'{count} {kind}' for kind, count in shape.items()))
+    return shape
 
 
 if __name__ == '__main__':

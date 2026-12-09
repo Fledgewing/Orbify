@@ -33,10 +33,11 @@ class FastCatalogRefresh(
     private val db get() = store.db()
     private val base = "/koreader/plugin/catalog"
     private var generation = 0L
+    private var freshStage = false
     private var requests = 0L
     /** Network tasks retain bounded raw bytes; the owner decodes one page at a
      * time outside SQLite transactions. The fallback supports model-only tests. */
-    class PageReply(val bytes: Long, val decode: () -> Map<*, *>)
+    class PageReply(val bytes: Long, val storageBytes: Long = bytes, val decode: () -> Map<*, *>)
     class MemoryPressure : RuntimeException("memory pressure")
     class FetchFailure(val receivedBytes: Long = 0L) : RuntimeException("catalog unavailable")
     private var received = 0L
@@ -76,6 +77,16 @@ class FastCatalogRefresh(
         set("pct", percent)
         progress(percent)
     }
+    private fun requireMemory(growth: Long) {
+        if (memoryRoom(growth)) return
+        // Completed page models may be unreachable before the VM chooses to
+        // collect them. Reclaim once before declaring actual pressure; the same
+        // admission limit still has to pass, and no request/write is retried.
+        val start = clock()
+        System.gc()
+        log("bulk: memory reclamation elapsedMs=${clock()-start}")
+        if (!memoryRoom(growth)) throw MemoryPressure()
+    }
     private fun boundary(storage: Boolean = true) {
         check(!stopped()) { "stopped" }
         val pausedAt = clock()
@@ -83,12 +94,12 @@ class FastCatalogRefresh(
         phasePaused += (clock() - pausedAt).coerceAtLeast(0)
         work()
         check(!stopped()) { "stopped" }
-        if (!memoryRoom(2L * 1024 * 1024)) throw MemoryPressure()
+        requireMemory(2L * 1024 * 1024)
         if (storage) check(dataRoom(1)) { "storage limit" }
     }
     private fun ask(path: String): Map<*, *> {
         boundary()
-        if (!memoryRoom(CacheWorker.MAX_BULK_BODY * 8)) throw MemoryPressure()
+        requireMemory(CacheWorker.MAX_BULK_BODY * 8)
         requests++
         val body = try {
             prefetch?.invoke(path)?.let { reply -> boundary(storage=false); reply.decode() } ?: fetch(path)
@@ -139,9 +150,9 @@ class FastCatalogRefresh(
             context?.let(LuaValue::encode), *ix.toTypedArray())
         IndexedLibrary.putMember(db,g,kind,value,id,context)
     }
-    private fun rich(row: Map<*, *>) {
+    private fun rich(row: Map<*, *>, cached: Map<Long, Pair<ByteArray, Boolean>>? = null) {
         val id = (row["id"] as? Number)?.toLong() ?: error("book id missing")
-        val manifest = db.query("SELECT item,status FROM bulk_books WHERE g=? AND id=?", generation, id) { it.bytes(0)!! to (it.text(1)!=null) }.firstOrNull() ?: run {
+        val manifest = (if (cached != null) cached[id] else db.query("SELECT item,status FROM bulk_books WHERE g=? AND id=?", generation, id) { it.bytes(0)!! to (it.text(1)!=null) }.firstOrNull()) ?: run {
             set("reconcile", true); return
         }
         val canonical = (LuaValue.parse(manifest.first) as Map<*, *>).entries.associate { it.key.toString() to it.value }.toMutableMap()
@@ -164,7 +175,7 @@ class FastCatalogRefresh(
         while (true) {
             boundary()
             val bytes = db.query("SELECT coalesce(sum(n),0) FROM (SELECT length(item)+256 AS n FROM bulk_books WHERE g=? AND id>? ORDER BY id LIMIT 100)", generation, cursor) { it.long(0)!! }.single()
-            if (!memoryRoom(bytes * 8)) throw MemoryPressure()
+            requireMemory(bytes * 8)
             val batch = db.query("SELECT item FROM bulk_books WHERE g=? AND id>? ORDER BY id LIMIT 100", generation, cursor) {
                 LuaValue.parse(it.bytes(0)!!) as Map<*, *>
             }
@@ -186,6 +197,7 @@ class FastCatalogRefresh(
                 for (table in BulkCatalog.tables) db.exec("DELETE FROM $table WHERE g<>? AND g<>?", keep, complete)
                 db.exec("DELETE FROM meta WHERE k LIKE 'bulk_stage_%'")
                 generation = keep + 1
+                freshStage = true
                 set("g", generation); set("identity", identity); set("pct", 0)
             }
         } else generation = meta("g")!!.toLong()
@@ -291,26 +303,30 @@ class FastCatalogRefresh(
     }
     /** Only transport/parse runs concurrently. The owning worker commits each response
      * and its cursor together, and checks the reading/stop gate before every window.
-     * At most eight bounded raw replies and one decoded page are retained, with
+     * At most sixteen bounded raw replies and one decoded page are retained, with
      * a smaller window under pressure. */
     private class PageSource(
         val endpoint: String, val query: Map<String, String>, val tag: String, val g: Long,
         val onPage: (Map<*, *>) -> Unit = {}, val consume: (Map<*, *>, Int) -> Unit,
     ) {
-        var page = 1; var total = 0; var known = false
+        var page = 1; var total = 0; var known = false; var bucketsRequested = false
         var writeBatch: ((List<Map<*, *>>, Int) -> Unit)? = null
         var prepareBatch: ((List<Map<*, *>>, Int) -> (() -> Unit))? = null
+        var replayWholeSection = false
+        var cachedBody: Map<*, *>? = null
+        var cachedStorageBytes = 0L
     }
 
     private fun pageSources(sources: List<PageSource>) {
         if (sources.isEmpty()) return
         val queue = java.util.ArrayDeque<PageSource>()
         for (source in sources.distinctBy { path(it.endpoint, it.query) to it.g }) {
-            source.total = meta("total:${source.tag}")?.toIntOrNull() ?: 0
-            source.known = meta("total:${source.tag}") != null
+            val savedTotal = if (freshStage && source.g == generation) null else meta("total:${source.tag}")
+            source.total = savedTotal?.toIntOrNull() ?: 0
+            source.known = savedTotal != null
             queue.add(source)
         }
-        val width = parallelism.coerceIn(1, 8)
+        val width = parallelism.coerceIn(1, 16)
         val pool = java.util.concurrent.Executors.newFixedThreadPool(width) { task -> threadFactory(task) }
         data class Page(val source: PageSource, val request: String, val number: Int,
             val discovery: Boolean, val answer: java.util.concurrent.Future<PageReply>)
@@ -322,6 +338,7 @@ class FastCatalogRefresh(
         fun flush() {
             if (prepared.isEmpty()) return
             boundary(storage=false)
+            check(dataRoom(reservedGrowth)) { "storage limit" }
             store.transaction {
                 for (page in prepared) {
                     page.write(); mark(page.request, page.source.g); set("total:${page.source.tag}", page.total)
@@ -332,7 +349,7 @@ class FastCatalogRefresh(
             work(completedUnits + units, null)
         }
         fun reservation(n: Int) = CacheWorker.MAX_BULK_BODY *
-            if (prefetch == null) 8L * (n + 1) else 2L * n + 10L
+            if (prefetch == null) 8L * n else 2L * n + 10L
         fun await(page: Page): PageReply = try {
             while (!page.answer.isDone) {
                 try { page.answer.get(100, java.util.concurrent.TimeUnit.MILLISECONDS) }
@@ -348,28 +365,41 @@ class FastCatalogRefresh(
         try {
             boundary()
             while (queue.isNotEmpty() || pending.isNotEmpty()) {
-                boundary(storage=false)
                 var slots = width
                 // Raw transport may briefly own both its output buffer and a
                 // copied body; only one model is decoded on the owner thread.
                 while (slots > 1 && !memoryRoom(reservation(slots))) slots--
-                if (!memoryRoom(reservation(slots))) throw MemoryPressure()
+                requireMemory(reservation(slots))
                 while (queue.isNotEmpty() && pending.size < slots) {
                     val source = queue.removeFirst()
                     var request: String
+                    var completed: Boolean
                     while (true) {
                         request = path(source.endpoint, source.query + mapOf("page" to source.page.toString(), "size" to "100"))
-                        if (!done(request, source.g)) break
+                        completed = !(freshStage && source.g == generation) && done(request, source.g)
+                        if (!completed) break
                         source.page++
                         if ((source.page - 1) * 100 >= source.total) break
                     }
-                    if (done(request, source.g)) continue
+                    if (completed) continue
                     val at = source.page
                     val discovery = !source.known
-                    requests++
-                    val answer = pool.submit<PageReply> {
-                        prefetch?.invoke(request) ?: fetch(request).let { body ->
-                            PageReply((body["_bulkBytes"] as? Number)?.toLong() ?: 0L) { body }
+                    // The bucket index describes the entire ordered source,
+                    // not this page. Keep canonical checkpoint paths compatible
+                    // with interrupted older runs, but fetch that index once.
+                    val wireQuery = if (source.query["buckets"] == "1" && source.bucketsRequested)
+                        source.query - "buckets" else source.query
+                    val wireRequest = path(source.endpoint, wireQuery + mapOf("page" to at.toString(), "size" to "100"))
+                    source.bucketsRequested = true
+                    val cachedBody = source.cachedBody
+                    val answer: java.util.concurrent.Future<PageReply> = if (cachedBody != null) {
+                        java.util.concurrent.CompletableFuture.completedFuture(PageReply(0, source.cachedStorageBytes) { cachedBody })
+                    } else {
+                        requests++
+                        pool.submit<PageReply> {
+                            prefetch?.invoke(wireRequest) ?: fetch(wireRequest).let { body ->
+                                PageReply((body["_bulkBytes"] as? Number)?.toLong() ?: 0L) { body }
+                            }
                         }
                     }
                     pending.add(Page(source, request, at, discovery, answer))
@@ -383,9 +413,11 @@ class FastCatalogRefresh(
                 boundary(storage=false)
                 val body = try { reply.decode() } catch (e: Exception) { failures++; throw e }
                 val growth = (if (prefetch == null) (body["_bulkBytes"] as? Number)?.toLong()
-                    ?: LuaValue.encode(body).size.toLong() else reply.bytes) * 4L + 4096
-                check(dataRoom(growth + reservedGrowth)) { "storage limit" }
+                    ?: LuaValue.encode(body).size.toLong() else reply.storageBytes) * 4L + 4096
                 val source = page.source
+                if (source.replayWholeSection && source.cachedBody == null) {
+                    source.cachedBody = body; source.cachedStorageBytes = reply.storageBytes
+                }
                 val rows = items(body)
                 if (source.endpoint == "$base/books") check(rows.size <= 100) { "oversized book page" }
                 source.total = (body["total"] as? Number)?.toInt() ?: rows.size
@@ -401,6 +433,7 @@ class FastCatalogRefresh(
                     if (prepared.size == 8) flush()
                 } else {
                     flush()
+                    check(dataRoom(growth)) { "storage limit" }
                     store.transaction {
                         source.onPage(body)
                         source.writeBatch?.invoke(rows, start)
@@ -425,10 +458,23 @@ class FastCatalogRefresh(
     private fun sections() {
         val sources = ArrayList<PageSource>()
         for (section in listOf("libraries", "collections", "smart-scopes", "authors", "series")) {
-            sources.add(PageSource("$base/sections/$section", emptyMap(), "section:$section", generation) { row, pos ->
-                db.exec("INSERT OR REPLACE INTO bulk_sections VALUES (?,?,?,?,?,?,?,?,?,?)", generation, section, pos, LuaValue.encode(row),
-                    row["title"]?.let { CacheStore.u(it.toString()) }, row["count"] ?: 0L, row["readingCount"] ?: 0L, row["finishedCount"] ?: 0L, row["id"]?.let { CacheStore.u(it.toString()) }, row["letter"] ?: BulkCatalog.letter(row["title"]?.toString()?.let(LuaValue::utf8)))
-            })
+            val source = PageSource("$base/sections/$section", emptyMap(), "section:$section", generation, consume={ _, _ -> })
+            source.replayWholeSection = section in setOf("libraries", "collections", "smart-scopes")
+            var cachedRows: List<List<Any?>>? = null
+            source.writeBatch = { rows, start ->
+                // These three endpoints return the whole section, ignoring page.
+                // Reuse their one reply/encoding while preserving the established
+                // persisted projection and compatible logical checkpoints.
+                val encoded = cachedRows ?: rows.mapIndexed { index, row ->
+                    listOf(generation, section, index, LuaValue.encode(row),
+                        row["title"]?.let { CacheStore.u(it.toString()) }, row["count"] ?: 0L,
+                        row["readingCount"] ?: 0L, row["finishedCount"] ?: 0L,
+                        row["id"]?.let { CacheStore.u(it.toString()) }, row["letter"] ?: BulkCatalog.letter(row["title"]?.toString()?.let(LuaValue::utf8)))
+                }
+                if (source.replayWholeSection) cachedRows = encoded
+                insertRows("bulk_sections", 10, encoded.mapIndexed { index, values -> values.toMutableList().apply { set(2, start + index) } })
+            }
+            sources.add(source)
         }
         for (section in listOf("authors", "series")) sources.add(PageSource("$base/sections/$section", mapOf("sort" to "name_desc"), "section:$section:name_desc", generation) { row, pos ->
             db.exec("INSERT OR REPLACE INTO bulk_section_ranks VALUES (?,?,?,?,?)", generation, section, "name_desc", row["id"]?.let { CacheStore.u(it.toString()) }, pos)
@@ -447,7 +493,7 @@ class FastCatalogRefresh(
     }
     private fun entries(section: String, g: Long = generation): List<Map<*, *>> {
         val bytes = db.query("SELECT coalesce(sum(length(item)+256),0) FROM bulk_sections WHERE g=? AND section=?", g, section) { it.long(0)!! }.single()
-        if (!memoryRoom(bytes * 8)) throw MemoryPressure()
+        requireMemory(bytes * 8)
         return db.query("SELECT item FROM bulk_sections WHERE g=? AND section=? ORDER BY pos", g, section) { LuaValue.parse(it.bytes(0)!!) as Map<*, *> }
     }
     private fun scopes() {
@@ -473,17 +519,27 @@ class FastCatalogRefresh(
         if (sort == "author" || sort == "title") q["buckets"] = "1"
         var buckets = emptyList<Map<*, *>>()
         return PageSource("$base/books", q, MirrorLogic.encQuery(q), generation, onPage = { body ->
-            buckets = (body["buckets"] as? List<*>)?.mapNotNull { it as? Map<*, *> }.orEmpty()
+            if (body.containsKey("buckets")) buckets = (body["buckets"] as? List<*>)?.mapNotNull { it as? Map<*, *> }.orEmpty()
         }, consume = { _, _ -> }).also { source ->
-            fun records(rows: List<Map<*, *>>, start: Int) = rows.mapIndexed { index, row ->
+            fun records(rows: List<Map<*, *>>, start: Int, cached: Map<Long, Pair<ByteArray, Boolean>>? = null) = rows.mapIndexed { index, row ->
                 // Recently added covers every accessible book and read state.
-                if (enrich) rich(row)
+                if (enrich) rich(row, cached)
                 val pos = start + index
                 val letter = buckets.lastOrNull { ((it["index"] as? Number)?.toInt() ?: Int.MAX_VALUE) <= pos }?.get("key")?.toString()
                     ?: BulkCatalog.letter((if (sort == "title") row["title"] else (row["authors"] as? List<*>)?.firstOrNull())?.toString()?.let(LuaValue::utf8))
                 listOf(generation, sort, direction, (row["id"] as Number).toLong(), pos, letter)
             }
-            if (enrich) source.writeBatch = { rows, start -> insertRows("bulk_ranks", 6, records(rows, start)) }
+            if (enrich) source.writeBatch = { rows, start ->
+                val ids = rows.map { (it["id"] as Number).toLong() }
+                check(ids.distinct().size == ids.size) { "duplicate book page" }
+                val placeholders = ids.joinToString(",") { "?" }
+                val bytes = db.query("SELECT coalesce(sum(length(item)+256),0) FROM bulk_books WHERE g=? AND id IN ($placeholders)", generation, *ids.toTypedArray()) { it.long(0)!! }.single()
+                requireMemory(bytes * 8)
+                val cached = db.query("SELECT id,item,status FROM bulk_books WHERE g=? AND id IN ($placeholders)", generation, *ids.toTypedArray()) {
+                    it.long(0)!! to (it.bytes(1)!! to (it.text(2) != null))
+                }.toMap()
+                insertRows("bulk_ranks", 6, records(rows, start, cached))
+            }
             else source.prepareBatch = { rows, start ->
                 val values = records(rows, start)
                 val write: () -> Unit = { insertRows("bulk_ranks", 6, values) }

@@ -144,18 +144,18 @@ class FastCatalogTest {
         val owner = Thread.currentThread()
         val active = java.util.concurrent.atomic.AtomicInteger()
         val peak = java.util.concurrent.atomic.AtomicInteger()
-        val maximum = CacheWorker.MAX_BULK_BODY * (2 * 8 + 10)
+        val maximum = CacheWorker.MAX_BULK_BODY * (2 * 16 + 10)
         var reservation = 0L
         try {
             CacheStore(root, {}, ::JdbcSql).use { store ->
                 fun execute(op: String) = FastCatalogRefresh(store, plan(op), { error("raw transport required") },
-                    {}, {false}, {1000}, {}, {}, parallelism=8, prefetch={ request ->
+                    {}, {false}, {1000}, {}, {}, parallelism=16, prefetch={ request ->
                         val count = active.incrementAndGet()
                         peak.updateAndGet { maxOf(it, count) }
                         try { Thread.sleep(5) } finally { active.decrementAndGet() }
                         FastCatalogRefresh.PageReply(4096) {
                             assertSame("decode runs on owner", owner, Thread.currentThread())
-                            reply(request)
+                            CatalogPageDecoder.decode(request, JSONObject(reply(request)).toString())!!
                         }
                     }, memoryRoom={ growth ->
                         assertSame("heap admission runs on owner", owner, Thread.currentThread())
@@ -167,9 +167,87 @@ class FastCatalogTest {
                 assertEquals("finished", execute("incremental"))
                 assertEquals(expected, semanticCatalog(store))
                 assertTrue("network must overlap", peak.get() > 1)
-                assertTrue("raw responses bounded by eight", peak.get() <= 8)
+                assertTrue("raw responses bounded by sixteen", peak.get() <= 16)
                 assertEquals(maximum, reservation)
                 assertEquals(0, active.get())
+            }
+        } finally { root.deleteRecursively() }
+    }
+
+    @Test fun globalBucketsAreFetchedOncePerOrderAndReacquiredAfterCheckpointResume() {
+        val root = Files.createTempDirectory("bulk-global-buckets").toFile()
+        val calls = java.util.concurrent.atomic.AtomicInteger()
+        var stopped = false
+        var interrupt = true
+        val n = 501
+        fun book(id: Int) = mapOf("id" to id.toLong(), "title" to if(id<=250) "Alpha $id" else "Zulu $id",
+            "authors" to listOf("Display author"), "formats" to listOf("epub"), "readStatus" to "unread")
+        fun response(request: String): Map<*, *> {
+            val (path, encoded) = MirrorLogic.splitPath(request)
+            val q = MirrorLogic.parseQuery(encoded)
+            if (path.endsWith("/manifest")) {
+                val start = q["cursor"]?.toInt() ?: 0
+                val end = minOf(n, start + 200)
+                return mapOf("items" to (start+1..end).map(::book), "hasNext" to (end<n), "nextCursor" to if(end<n) end.toString() else null)
+            }
+            if (!path.endsWith("/books")) return mapOf("items" to emptyList<Any>(), "total" to 0L)
+            val page = q["page"]!!.toInt()
+            val ids = (1..n).let { if(q["order"]=="desc") it.reversed() else it.toList() }
+            val body = linkedMapOf<String,Any?>("items" to ids.drop((page-1)*100).take(100).map(::book), "total" to n.toLong())
+            if (q["buckets"]=="1") {
+                calls.incrementAndGet()
+                val author = q["sort"]=="author"
+                val descending = q["order"]=="desc"
+                val split = if(!author && descending) 251 else 250
+                body["buckets"] = listOf(mapOf("key" to if(author) "R" else if(descending) "Z" else "A", "index" to 0L, "count" to split.toLong()),
+                    mapOf("key" to if(author) "S" else if(descending) "A" else "Z", "index" to split.toLong(), "count" to (n-split).toLong()))
+            }
+            return body
+        }
+        try {
+            CacheStore(root, {}, ::JdbcSql).use { store ->
+                fun execute(op: String) = FastCatalogRefresh(store, plan(op), ::response, {}, {stopped}, {1000}, {}, {}, parallelism=4,
+                    onWork={ state -> if(interrupt && state["phase"]=="Ordering sequences" && (state["phase_done"] as Int)>=800) { interrupt=false;stopped=true } }).run()
+                assertEquals("stopped", execute("full"))
+                assertEquals(4, calls.get())
+                stopped=false
+                assertEquals("finished", execute("resume"))
+                assertEquals("one current bucket index per resumed ordering source", 8, calls.get())
+                val generation = store.meta("bulk_active")!!.toLong()
+                for (direction in listOf("asc", "desc")) {
+                    val letters = store.db().query("SELECT pos,letter FROM bulk_ranks WHERE g=? AND kind='author' AND direction=? ORDER BY pos",generation,direction) { it.long(0)!! to it.text(1) }
+                    assertEquals(n, letters.size)
+                    for ((index,letter) in letters) assertEquals(if(index<250) "R" else "S", letter)
+                }
+            }
+        } finally { root.deleteRecursively() }
+    }
+
+    @Test fun unpagedSectionsReuseOneReplyAndKeepTheEstablishedProjection() {
+        val root = Files.createTempDirectory("bulk-unpaged-section").toFile()
+        val entries = (1..241).map { mapOf("id" to it.toString(), "title" to "Collection $it", "count" to 0L) }
+        val calls = java.util.concurrent.atomic.AtomicInteger()
+        try {
+            CacheStore(root, {}, ::JdbcSql).use { store ->
+                val result = run(store, request={ request ->
+                    val path = MirrorLogic.splitPath(request).first
+                    when {
+                        path.endsWith("/manifest") -> mapOf("items" to emptyList<Any>(), "hasNext" to false)
+                        path.endsWith("/sections/collections") -> { calls.incrementAndGet(); mapOf("items" to entries) }
+                        else -> mapOf("items" to emptyList<Any>(), "total" to 0L)
+                    }
+                })
+                assertEquals("finished", result)
+                assertEquals("unpaged section is fetched once", 1, calls.get())
+                // Reference the old executor's logical page placement, including
+                // overlaps, so this optimization changes no persisted row.
+                val expected = sortedMapOf<Int,Map<String,Any>>()
+                for (page in 0..2) entries.forEachIndexed { index, row -> expected[page*100+index] = row }
+                val g = store.meta("bulk_active")!!.toLong()
+                val actual = store.db().query("SELECT pos,item FROM bulk_sections WHERE g=? AND section='collections' ORDER BY pos",g) {
+                    it.long(0)!!.toInt() to (LuaValue.parse(it.bytes(1)!!) as Map<*, *>)
+                }.toMap()
+                assertEquals(expected, actual)
             }
         } finally { root.deleteRecursively() }
     }

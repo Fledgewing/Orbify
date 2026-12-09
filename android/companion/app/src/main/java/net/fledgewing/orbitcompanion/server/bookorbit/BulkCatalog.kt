@@ -156,8 +156,17 @@ object BulkCatalog {
         }
         return true
     }
+    private val combiningMarks = Regex("\\p{M}+")
     fun letter(text: String?): String {
-        val folded = java.text.Normalizer.normalize(text.orEmpty().trim(), java.text.Normalizer.Form.NFD).replace(Regex("\\p{M}+"), "").uppercase(java.util.Locale.ROOT)
+        val trimmed = text.orEmpty().trim()
+        val first = trimmed.firstOrNull() ?: return "#"
+        // NFD, mark removal and ROOT uppercase cannot change an ASCII prefix.
+        // Avoid a regex compilation and full-string normalization per rank row.
+        if (first in 'A'..'Z') return first.toString()
+        if (first in 'a'..'z') return first.uppercaseChar().toString()
+        if (first.code < 128) return "#"
+        val folded = java.text.Normalizer.normalize(trimmed, java.text.Normalizer.Form.NFD)
+            .replace(combiningMarks, "").uppercase(java.util.Locale.ROOT)
         return folded.firstOrNull()?.takeIf { it in 'A'..'Z' }?.toString() ?: "#"
     }
     private fun assemble(items: List<*>, total: Int, w: CacheStore.Companion.Win, offset: Int?) = sortedMapOf<String, Any?>(
