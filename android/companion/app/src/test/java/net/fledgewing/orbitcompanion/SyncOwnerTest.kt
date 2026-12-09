@@ -15,6 +15,7 @@ class SyncOwnerTest {
         var document="urn:toy:book"
         val unknown=mutableSetOf<String>()
         var unknownAt="match"
+        val incompatible=mutableSetOf<String>()
         var directions=PositionDirections()
         override fun positionDirections()=directions
         var remote: Map<String,Any?> = emptyMap()
@@ -31,6 +32,7 @@ class SyncOwnerTest {
             "percentage" to capture["percentage"],"position" to capture["position"],"capturedAt" to capture["captured_at"],"finished" to capture["finished"])) }
         override fun lifecyclePhase(entry: LifecycleQueue.Entry,phase: String,checkpoint: ByteArray,openPath: String?): SyncPhaseResult {
             if(phase==unknownAt && entry.document in unknown) throw ServerFailure("missing")
+            if(phase=="annotations" && entry.document in incompatible) throw ServerFailure("incompatible")
             phases+=phase; leases+=openPath; return SyncPhaseResult(checkpoint)
         }
     }
@@ -222,6 +224,18 @@ class SyncOwnerTest {
         val drained=owner.command(a,"sync.drain",emptyMap<Any,Any>())
         assertNull(drained["error"]); assertEquals(0,drained["remaining"])
         assertEquals(listOf(.6),a.writes.map { it["percentage"] })
+        assertEquals(0,q.pending(a.id,a.account))
+    }
+    @Test fun aServerChangedCopySkipsAnnotationsButStillDeliversItsAndLaterPositions() = fixture { _,q,owner,a ->
+        // The server rewrote this book's file: its old hash matches through history, so the
+        // exchange routes answer positionIncompatible. Like the upstream plugin that is a skip.
+        a.document="urn:toy:rewritten"; a.incompatible+=a.document
+        owner.command(a,"sync.capture",args(.3,online=false))
+        a.document="urn:toy:book"
+        owner.command(a,"sync.capture",args(.6,at=2000,online=false))
+        val drained=owner.command(a,"sync.drain",emptyMap<Any,Any>())
+        assertNull(drained["error"]); assertEquals(0,drained["remaining"])
+        assertEquals(listOf(.3,.6),a.writes.map { it["percentage"] })
         assertEquals(0,q.pending(a.id,a.account))
     }
     @Test fun ownerSwitchNeverSendsAnotherAccountsQueueAndPreviewHasNoTransport() = fixture { _,q,owner,a ->

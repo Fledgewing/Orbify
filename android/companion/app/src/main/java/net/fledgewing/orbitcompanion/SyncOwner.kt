@@ -277,6 +277,10 @@ class SyncOwner(private val journal: LifecycleQueue, private val settings: File,
                     // Like the upstream plugin's unmatched book (main.lua finishEntry): a document no
                     // library holds, at match or any later route, is dropped, not retried first forever.
                     if (e.kind=="missing") { journal.drop(entry.id); continue@entries }
+                    // A server-rewritten copy matches through hash history, so the exchange routes
+                    // answer positionIncompatible. Upstream skips that exchange (incompatibleResult);
+                    // the book's other phases, and every later book, still sync.
+                    if (e.kind=="incompatible" && phase!="progress") { journal.acknowledge(entry.id,phase,checkpoint); continue }
                     error=e.kind; break
                 }
                 catch (_: Exception) { error="unavailable"; break }
