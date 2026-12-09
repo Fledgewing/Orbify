@@ -86,6 +86,10 @@ class ReleaseTest(unittest.TestCase):
         for private in ('private-field','synthetic-target','input'):
             self.assertNotIn(private,safe_error(error))
         self.assertNotIn('example.test',safe_error(RuntimeError('failed at https://example.test/private')))
+        named=safe_error(subprocess.CalledProcessError(1,['adb','-s','synthetic-target','shell','fallocate','-l','9','/private/path']))
+        self.assertIn('at fallocate',named)
+        for private in ('synthetic-target','/private/path'):self.assertNotIn(private,named)
+        self.assertNotIn(' at ',safe_error(subprocess.CalledProcessError(1,['adb','-s','synthetic-target','shell','private-tool'])))
 
     def test_touch_uses_painted_bounds_and_android_input(self):
         run=Mock()
@@ -148,6 +152,21 @@ class ReleaseTest(unittest.TestCase):
             ('mv','/dev/booksync-e2e/e2e-pending.lua','/dev/booksync-e2e/e2e-command.lua'),
             ('cat','/dev/booksync-e2e/e2e-result')],
             [call.args for call in device.shell.call_args_list])
+
+    def test_storage_fault_keeps_the_local_server_reachable_after_adb_root(self):
+        # adb root restarts adbd and drops adb reverse; later scenarios then could
+        # not reach the local server. The fault restores every listed mapping.
+        run=Mock()
+        listing=b'synthetic-target tcp:4242 tcp:4242\nsynthetic-target tcp:5000 tcp:6000\n'
+        run.device.adb.side_effect=lambda *a:listing if a==('reverse','--list') else b''
+        run.device.shell.side_effect=AssertionError('stop after adbd restart')
+        with self.assertRaisesRegex(AssertionError,'stop after adbd restart'):parity.storage_full(run)
+        calls=[c.args for c in run.device.adb.call_args_list]
+        root=calls.index(('root',))
+        self.assertLess(calls.index(('reverse','--list')),root)
+        self.assertEqual([('reverse','tcp:4242','tcp:4242'),('reverse','tcp:5000','tcp:6000')],
+                         [c for c in calls[root:] if c[0]=='reverse'])
+        self.assertNotIn('synthetic-target',repr(calls[root:]))
 
     def test_setup_scroll_uses_the_observed_viewport_instead_of_androids_edge(self):
         from setup_flow import Walk

@@ -40,7 +40,13 @@ THREADTIME = re.compile(r'^\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}\.\d+\s+(\d+)\s+\d+\s+
 def safe_error(error):
     # subprocess exceptions include their argv, which may contain typed fields.
     if isinstance(error, subprocess.CalledProcessError):
-        return f'command failed (exit {error.returncode}); inspect sanitized native evidence'
+        # Name the step only from a fixed vocabulary; never echo an argument.
+        argv=[str(x) for x in (error.cmd if isinstance(error.cmd,(list,tuple)) else [])]
+        steps={'root','wait-for-device','pull','push','reverse','fallocate','stat','setenforce','getenforce',
+               'rm','mkdir','chmod','run-as','am','dd','pm','getprop','test','sqlite3'}
+        step=argv[argv.index('shell')+1] if 'shell' in argv and argv.index('shell')+1<len(argv) else argv[3] if len(argv)>3 else ''
+        named=f' at {step}' if step in steps else ''
+        return f'command failed{named} (exit {error.returncode}); inspect sanitized native evidence'
     if isinstance(error, subprocess.TimeoutExpired):
         return 'command deadline expired'
     return re.sub(r'https?://[^\s"\x27]+', '[address]', str(error))

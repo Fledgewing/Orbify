@@ -749,6 +749,11 @@ def sleep_cover_pool(run):
         run.proxy.state.set_rules(run.delays)
 
 
+def restore_reverse(device, reverses):
+    for remote, local in reverses:
+        device.adb('reverse', remote, local)
+
+
 def storage_full(run):
     import shutil
     import subprocess
@@ -757,15 +762,21 @@ def storage_full(run):
     device = run.device
     source = Path(__file__).with_name('driver.lua').read_text()
     cache = '/dev/booksync-e2e'
-    filler = '/sdcard/.booksync-enospc'
+    # Fill the data volume directly: /sdcard is a FUSE view of it that does not
+    # implement fallocate.
+    filler = '/data/local/tmp/.booksync-enospc'
     tail = '/data/user/0/net.fledgewing.orbitcompanion/cache/enospc-tail'
     enforcing = None
     rooted = False
     try:
         # The existing Emulator has already rejected physical serials and checked
         # QEMU. Recheck after adbd changes before any privileged mutation.
+        # adb root restarts adbd, which drops every adb reverse mapping and cuts
+        # later scenarios off the local server. Keep them and put them back.
+        reverses=[line.split()[1:3] for line in device.adb('reverse','--list').decode().splitlines() if len(line.split())>=3]
         device.adb('root');rooted=True
         device.adb('wait-for-device')
+        restore_reverse(device,reverses)
         assert device.shell('getprop','ro.kernel.qemu') == '1', 'storage fault requires QEMU'
         data = device.shell('stat','-f','-c','%a:%S:%i','/data').split(':')
         data_device = device.shell('stat','-c','%d','/data')
