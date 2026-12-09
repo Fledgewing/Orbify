@@ -481,4 +481,25 @@ class ReleaseTest(unittest.TestCase):
             self.assertEqual(1,adb.call_count)
             self.assertEqual(['adb','-s','emulator-5554','shell','getprop','ro.kernel.qemu'],adb.call_args.args[0])
 
+class ParityHarnessTest(unittest.TestCase):
+    def test_home_swipe_stays_on_screen(self):
+        import parity
+        x1, y1, x2, y2, ms = map(int, parity.swipe_left(640, 1280))
+        self.assertTrue(0 < x2 < x1 < 640 and 0 < y1 == y2 < 1280 and ms > 0)
+
+    def test_exception_event_keeps_only_companion_frames(self):
+        import parity
+        caught = ('Exception occurred: java.lang.IllegalArgumentException (to be caught at: '
+                  'net.fledgewing.orbitcompanion.AdapterWorker.catalogAction(), line=88 bci=12)'
+                  '"thread=worker-1", net.fledgewing.orbitcompanion.CatalogWorkflow.load(), line=41 bci=30')
+        event = parity.exception_event(caught)
+        self.assertIn('IllegalArgumentException', event)
+        self.assertIn('CatalogWorkflow.load:41', event)
+        self.assertNotIn('worker-1', event)
+        other = ('Exception occurred: java.io.IOException (to be caught at: android.os.Foo.bar(), line=1 bci=2)'
+                 '"thread=main", android.os.Baz.qux(), line=3 bci=4')
+        self.assertIsNone(parity.exception_event(other))
+        self.assertIsNone(parity.exception_event('Set all java.lang.Throwable'))
+
+
 if __name__=='__main__':unittest.main()

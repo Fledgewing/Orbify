@@ -147,6 +147,20 @@ function E.context()
         visit(w)
     end)
     local input=E.input and {count=E.input.count,settled=E.input.settled,last=E.input.last}
+    -- Capability flags only, never account fields: why a control is or is not offered.
+    local caps
+    pcall(function()
+        local p=Library.paint('reader-top-panel')
+        local c=p:read('capabilities',{limit=1}) or {}
+        p:flush()
+        local acc=type(c.account)=='table' and c.account or {}
+        local cat=type(acc.catalog)=='table' and acc.catalog or {}
+        local function login(k) return type(acc[k])=='table' and acc[k].available==true end
+        caps={download=c.download==true,detail=c.detail==true,
+            sync_current=type(c.progress)=='table' and c.progress.syncCurrent==true,
+            signed_in=acc.signedIn==true,sync_login=login('sync'),opds_login=login('opds'),
+            cached_detail=cat.cachedDetail==true,can_refresh=cat.canRefresh==true}
+    end)
     local errors={unsupported=true,unavailable=true,unauthorized=true,forbidden=true,missing=true,invalid=true,offline=true}
     return encode({settings=SettingsView.active and SettingsView.active.screen,
         storage=StorageUI.active and StorageUI.active.mode,windows=#UI._window_stack,
@@ -157,6 +171,7 @@ function E.context()
         reader_page=ok_pages and reader_page or nil,home_pages=ok_home and home_pages or nil,
         top=E.input and E.input.name(w),painted=painted,input=input,sync_why=E.sync_why,
         download_root=ok_root and place(root) or 'error',
+        caps=caps,
         missing_download_login=title=="No OPDS login, so it can't download",
         acquisition=a and {available=a.available,login=a.login,local_file=a.local_file,
             state=job.state,error=job.error and (errors[job.error] and job.error or 'other')} or nil})

@@ -5,7 +5,96 @@ Navigation entry points may arrange a precondition. A control under test is alwa
 activated by Android input at its painted bounds, never by a Lua callback.
 """
 import json
+import os
+import re
+import shutil
+import socket
+import subprocess
+import threading
 import time
+
+
+# jdb reports an exception event as its class, where it will be caught and the
+# throwing frame. Keep only those names and line numbers: never a message,
+# value or thread name.
+EXCEPTION_EVENT = re.compile(r'Exception occurred: ([\w.$]+) \((?:to be caught at: ([\w.$<>-]+)\(\), line=(-?\d+)[^)]*|uncaught)\)'
+                             r'"thread=[^"]*", ([\w.$<>-]+)\(\), line=(-?\d+)')
+COMPANION = 'net.fledgewing.orbitcompanion'
+
+
+def exception_event(line):
+    m = EXCEPTION_EVENT.search(line)
+    if not m or COMPANION not in (m.group(2) or '')+m.group(4):
+        return None
+    short = lambda name: name.removeprefix(COMPANION+'.')
+    caught = f'{short(m.group(2))}:{m.group(3)}' if m.group(2) else 'uncaught'
+    return f'{m.group(1).rsplit(".",1)[-1]} at {short(m.group(4))}:{m.group(5)} caught {caught}'
+
+
+class CompanionExceptions:
+    """Records where the debuggable companion throws during one step.
+
+    Swallowed exceptions surface only as a generic error kind; the location is
+    the evidence that separates a product defect from a harness problem."""
+
+    def __init__(self, run):
+        self.run, self.found, self.process, self.port = run, [], None, None
+
+    def __enter__(self):
+        home = os.environ.get('JAVA_HOME')
+        jdb = shutil.which('jdb') or (home and shutil.which(os.path.join(home, 'bin', 'jdb')))
+        pid = (self.run.device.shell('pidof', COMPANION) or '').split()
+        if not jdb or not pid:
+            self.found.append('trace unavailable')
+            return self
+        with socket.socket() as s:
+            s.bind(('127.0.0.1', 0))
+            self.port = s.getsockname()[1]
+        self.run.device.adb('forward', f'tcp:{self.port}', f'jdwp:{pid[0]}')
+        self.process = subprocess.Popen([jdb, '-connect', f'com.sun.jdi.SocketAttach:hostname=127.0.0.1,port={self.port}'],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
+        armed = threading.Event()
+
+        def read():
+            for line in self.process.stdout:
+                if 'Set all java.lang.Throwable' in line:
+                    armed.set()
+                if 'Exception occurred:' in line:
+                    event = exception_event(line)
+                    if event and event not in self.found:
+                        self.found.append(event)
+                    self.send('cont')
+            armed.set()
+        threading.Thread(target=read, daemon=True).start()
+        self.send('catch all java.lang.Throwable')
+        if not armed.wait(15):
+            self.found.append('trace not armed')
+        return self
+
+    def send(self, command):
+        try:
+            self.process.stdin.write(command+'\n')
+            self.process.stdin.flush()
+        except (BrokenPipeError, OSError, ValueError):
+            pass
+
+    def __exit__(self, *exc):
+        if self.process:
+            self.send('exit')
+            try:
+                self.process.wait(10)
+            except subprocess.TimeoutExpired:
+                self.process.kill()
+                self.process.wait()
+        if self.port:
+            try:
+                self.run.device.adb('forward', '--remove', f'tcp:{self.port}')
+            except subprocess.CalledProcessError:
+                pass
+        return False
+
+    def summary(self):
+        return '; '.join(self.found[:8]) or 'none'
 
 
 def quoted(value):
@@ -63,6 +152,11 @@ def key(run, code):
     before = inputs(run)
     run.device.shell('input', 'keyevent', code)
     delivered(run, before, code)
+
+
+def swipe_left(w, h):
+    # A leftward swipe across the visible screen; fixed coordinates fall outside small emulators.
+    return [str(int(w*.85)), str(int(h*.5)), str(int(w*.15)), str(int(h*.5)), '350']
 
 
 def turn_page(run):
@@ -174,7 +268,8 @@ def home_touch(run):
     home(run)
     before = int(call(run, 'return HomeHost.active.index'))
     swiped = inputs(run)
-    run.device.shell('input', 'swipe', '1100', '900', '250', '900', '350')
+    size = json.loads(call(run, 'return require("json").encode({w=Device.screen:getWidth(),h=Device.screen:getHeight()})'))
+    run.device.shell('input', 'swipe', *swipe_left(size['w'], size['h']))
     delivered(run, swiped, 'Home swipe')
     wait(run, 'return HomeHost.active.index~='+str(before)+' and "ready" or "pending"', 'Home swipe ignored')
     tap(run, text='BookSync settings')
@@ -251,7 +346,7 @@ def reader_restart(run):
     turn_page(run)
     wait(run, 'return liveUI().document:getXPointer()~='+quoted(before)+' and "ready" or "pending"', 'page tap ignored')
     position = call(run, 'return liveUI().document:getXPointer()')
-    call(run, 'liveUI():onClose();return true')
+    call(run, 'liveUI():onClose();ReleaseE2e.home();return true')
     run.device.shell('am', 'force-stop', 'org.koreader.launcher')
     run.device.shell('am', 'start', '-n', 'org.koreader.launcher/.MainActivity')
     run.device.wait_driver(45)
@@ -259,7 +354,7 @@ def reader_restart(run):
     run.track_apps()
     run.attach()
     open_reader(run)
-    call(run, 'assert(liveUI().document:getXPointer()=='+quoted(position)+',"saved reading position lost");liveUI():onClose();return true')
+    call(run, 'assert(liveUI().document:getXPointer()=='+quoted(position)+',"saved reading position lost");liveUI():onClose();ReleaseE2e.home();return true')
     home(run)
 
 
@@ -278,7 +373,7 @@ def refresh_reading(run):
         position=call(run,'return liveUI().document:getXPointer()')
         call(run,'assert(UI:getTopmostVisibleWidget()==liveUI() and not Badge.widget,"refresh took reader focus");return true')
     time.sleep(2)
-    call(run, 'local u=liveUI();assert(u and u.document,"refresh closed book");assert(u.document:getXPointer()=='+quoted(position)+',"refresh moved reading position");assert(not Badge.widget,"refresh covered reader");assert(UI:getTopmostVisibleWidget()==u,"refresh took reader focus");u:onClose();return true')
+    call(run, 'local u=liveUI();assert(u and u.document,"refresh closed book");assert(u.document:getXPointer()=='+quoted(position)+',"refresh moved reading position");assert(not Badge.widget,"refresh covered reader");assert(UI:getTopmostVisibleWidget()==u,"refresh took reader focus");u:onClose();ReleaseE2e.home();return true')
     home(run)
     finished=run.done(announce=False)
     assert finished['run']==started['run'], 'reader departure replaced the refresh run'
@@ -296,7 +391,7 @@ def signout_touch(run):
     wait(run, 'local a=AccountView.active;return a and not a.busy and not a.state.signedIn and "ready" or "pending"', 'sign-out did not finish')
     call(run, 'AccountView.active:close();return true')
     open_reader(run, '/storage/emulated/0/Books/023 Standalone 12.epub')
-    call(run, 'assert(liveUI().document,"sign-out lost downloaded book");liveUI():onClose();return true')
+    call(run, 'assert(liveUI().document,"sign-out lost downloaded book");liveUI():onClose();ReleaseE2e.home();return true')
     home(run)
 
 
@@ -356,11 +451,16 @@ def acquire_book(run, target):
         tap(run,text='Next');run.device.wait_projection()
     else:raise AssertionError('download fixture absent from bounded catalog pages')
     call(run,'local h=HomeHost.active;for _,r in ipairs(h.list_result.items) do if r.title=='+quoted(target)+' then ReleaseE2e.acquisition={key=r.key,available=h.caps.download,login=AccountPlan.login(h.account or {},"opds").available,local_file=not not r.local_path};return true end end;error("acquisition row disappeared")')
-    tap(run,text=target)
-    try:
-        wait(run,'local w=top();return type(w.title)=="string" and w.title:find("Download",1,true)==1 and w.buttons and "ready" or "pending"','book tap did not open download choices')
-    except AssertionError as error:
-        raise AssertionError(f'{error}; cached record {cached_files(run,target)}') from None
+    with CompanionExceptions(run) as trace:
+        tap(run,text=target)
+        try:
+            wait(run,'local w=top();return type(w.title)=="string" and w.title:find("Download",1,true)==1 and w.buttons and "ready" or "pending"','book tap did not open download choices')
+        except AssertionError as error:
+            failure=error
+        else:
+            failure=None
+    if failure:
+        raise AssertionError(f'{failure}; cached record {cached_files(run,target)}; companion exceptions {trace.summary()}') from None
     point=json.loads(call(run,'assert(top().buttons[1][1].text:lower():find("epub",1,true));return ReleaseE2e.control(nil,top().buttons[1][1].text)'))
     run.device.shell('input','tap',str(point['x']),str(point['y']))
     delivered(run,point['input'],'format tap')
@@ -377,7 +477,7 @@ def book_open_touch(run):
     call(run, 'local found=false;for _,r in ipairs(HomeHost.active.list_result.items or {}) do if r.title=='+quoted(target)+' and r.local_path then found=true end end;assert(found,"On device lost the acquired book");return true')
     tap(run, text=target)
     wait(run, 'local u=liveUI();return u and u.document and "ready" or "pending"', 'book card tap did not open EPUB')
-    call(run, 'assert(UI:getTopmostVisibleWidget()==liveUI(),"book tap left a covering screen");liveUI():onClose();return true')
+    call(run, 'assert(UI:getTopmostVisibleWidget()==liveUI(),"book tap left a covering screen");liveUI():onClose();ReleaseE2e.home();return true')
     home(run)
 
 
@@ -473,7 +573,7 @@ def sync_progress(run):
     assert any(e['method'] == 'PUT' and '/syncs/progress' in e['path'] and e['status'] == 200
                for e in run.proxy.state.entries[count:]), 'position was not accepted by Stage 0'
     key(run, 'KEYCODE_BACK')
-    call(run, 'assert(UI:getTopmostVisibleWidget()==liveUI(),"Sync did not retain the reader");liveUI():onClose();return true')
+    call(run, 'assert(UI:getTopmostVisibleWidget()==liveUI(),"Sync did not retain the reader");liveUI():onClose();ReleaseE2e.home();return true')
     home(run)
 
 
@@ -487,15 +587,23 @@ def sleep_sync(run, offline=False, quick=False, path="/storage/emulated/0/Books/
         run.device.shell('svc', 'data', 'disable')
         wait(run, 'return not NetworkMgr:isConnected() and "ready" or "pending"', 'emulator did not go offline')
     try:
-        run.device.shell('input', 'keyevent', 'KEYCODE_SLEEP')
-        if not quick:time.sleep(2)
-        run.device.shell('input', 'keyevent', 'KEYCODE_WAKEUP')
-        run.device.shell('input', 'keyevent', 'KEYCODE_MENU')
-        run.device.wait_driver(30)
-        call(run, 'assert(liveUI().document:getXPointer()=='+quoted(before)+',"sleep lost reading position");return true')
-        # Read the sole lifecycle owner's persisted snapshot, including while offline.
-        wait(run, 'local u=liveUI();local s=Library.positionCached(u.document.file);return s and "ready" or "pending"',
-             'suspend did not persist position')
+        with CompanionExceptions(run) as trace:
+            run.device.shell('input', 'keyevent', 'KEYCODE_SLEEP')
+            if not quick:time.sleep(2)
+            run.device.shell('input', 'keyevent', 'KEYCODE_WAKEUP')
+            run.device.shell('input', 'keyevent', 'KEYCODE_MENU')
+            run.device.wait_driver(30)
+            call(run, 'assert(liveUI().document:getXPointer()=='+quoted(before)+',"sleep lost reading position");return true')
+            # Read the sole lifecycle owner's persisted snapshot, including while offline.
+            try:
+                wait(run, 'local u=liveUI();local s=Library.positionCached(u.document.file);return s and "ready" or "pending"',
+                     'suspend did not persist position')
+            except AssertionError as error:
+                failure=error
+            else:
+                failure=None
+        if failure:
+            raise AssertionError(f'{failure}; companion exceptions {trace.summary()}') from None
     finally:
         if offline:
             run.device.shell('svc', 'wifi', 'enable')
@@ -504,7 +612,7 @@ def sleep_sync(run, offline=False, quick=False, path="/storage/emulated/0/Books/
     wait(run, 'return ReleaseE2e.syncResult and "ready" or "pending"', 'wake did not finish position delivery', 35)
     assert any(e['method'] == 'PUT' and '/syncs/progress' in e['path'] and e['status'] == 200
                for e in run.proxy.state.entries[count:]), 'sleep position was not delivered'
-    call(run, 'assert(not PositionPrompt.current,"sleep replayed consent");liveUI():onClose();return true')
+    call(run, 'assert(not PositionPrompt.current,"sleep replayed consent");liveUI():onClose();ReleaseE2e.home();return true')
     home(run)
 
 
@@ -567,8 +675,16 @@ def position_decision(run, accept, number, variant=None):
         before = call(run, 'return liveUI().document:getXPointer()')
         run.proxy.state.set_rules([{'match': {'method':'GET', 'path':'/syncs/progress/'+remote['document']+'$'},
             'action':'status','status':200,'body':quoted(remote)}])
-        call(run, 'Library.syncCurrent(function() end);return true')
-        wait(run, 'return PositionPrompt.current and "ready" or "pending"', 'remote-ahead consent never appeared', 35)
+        with CompanionExceptions(run) as trace:
+            call(run, 'Library.syncCurrent(function() end);return true')
+            try:
+                wait(run, 'return PositionPrompt.current and "ready" or "pending"', 'remote-ahead consent never appeared', 35)
+            except AssertionError as error:
+                failure=error
+            else:
+                failure=None
+        if failure:
+            raise AssertionError(f'{failure}; companion exceptions {trace.summary()}') from None
         tap(run, text='Yes' if accept else 'No')
         wait(run, 'return not PositionPrompt.current and "ready" or "pending"', 'consent tap ignored')
         if accept:
