@@ -168,6 +168,8 @@ void publish(const std::string& result, bool paused = false, bool failed = false
 void retryLater(const char* reason) {
   terminalThisBoot.store(true);retryAt.store(0);userAuthorized.store(false);
   const auto failure=fullNetwork.failure.load();
+  if (failure == OrbifyRefreshNetwork::Failure::Memory)
+    OrbifyHeap::noteBulkMemoryFailure("transport allocation");
   const bool local=std::string(reason).find("marker")!=std::string::npos || std::string(reason).find("worker")!=std::string::npos;
   const auto words=local?"Refresh couldn't save its checkpoint. Press Retry":OrbifyRefreshNetwork::message(failure);
   publish(words,true,true);
@@ -643,6 +645,9 @@ void freshRequest() {
 }
 void resumeRequested() {
   if(running.load()){resumeIntent.store(true);stopping.store(true);return;}
+  // Re-admit an explicit retry after a terminal reserve failure. Preserve the
+  // spent restart marker: Retry must never buy another automatic reboot.
+  if (OrbifyRefreshAdmission::failed()) OrbifyRefreshAdmission::cancel();
   userAuthorized.store(true);terminalThisBoot.store(false);sleeping.store(false);
   stopping.store(false);retryAt.store(0);admissionWaitAt.store(0);
   fullNetwork.cancel.store(false);fullNetwork.failure.store(OrbifyRefreshNetwork::Failure::None);

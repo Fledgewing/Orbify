@@ -9,7 +9,7 @@ with tempfile.TemporaryDirectory() as directory:
  files={
  'CrossInkTailnetCuts.h':'#pragma once\n#define CROSSINK_TAILNET_TLS_ARENA 32768\n',
  'Arduino.h':'#pragma once\n#include <cstdint>\n#include <cstdlib>\nextern unsigned now;inline unsigned millis(){return now;}\n',
- 'Logging.h':'#pragma once\n#define LOG_INF(...) ((void)0)\n#define LOG_ERR(...) ((void)0)\n',
+ 'Logging.h':'#pragma once\n#define LOG_INF(...) ((void)sizeof(fakeLog(__VA_ARGS__)))\n#define LOG_ERR(...) ((void)sizeof(fakeLog(__VA_ARGS__)))\ninline int fakeLog(...){return 0;}\n',
  'freertos/FreeRTOS.h':'#pragma once\nusing TaskHandle_t=void*;\n',
  'freertos/task.h':'#pragma once\n#include "FreeRTOS.h"\nextern TaskHandle_t current;inline TaskHandle_t xTaskGetCurrentTaskHandle(){return current;}\n',
  'esp_heap_caps.h':'''#pragma once
@@ -19,6 +19,8 @@ with tempfile.TemporaryDirectory() as directory:
 #define MALLOC_CAP_8BIT 2
 #define MALLOC_CAP_SPIRAM 4
 extern bool fragmented;extern size_t live;
+inline size_t heap_caps_get_free_size(unsigned){return 200000;}
+inline size_t heap_caps_get_largest_free_block(unsigned){return 100000;}
 inline void* heap_caps_malloc(size_t n,unsigned){if(fragmented&&n>2048)return nullptr;auto* p=malloc(n+sizeof(size_t));if(!p)return nullptr;*static_cast<size_t*>(p)=n;live+=n;return static_cast<size_t*>(p)+1;}
 inline void heap_caps_free(void* p){if(p){auto* h=static_cast<size_t*>(p)-1;live-=*h;free(h);}}
 ''',
@@ -56,7 +58,9 @@ inline int wolfSSL_SetAllocators(wolfSSL_Malloc_cb a,wolfSSL_Free_cb b,wolfSSL_R
 #include "RefreshAdmission.h"
 #include "core/FixedArena.h"
 unsigned now=100,restarts=0,failure=0,disconnects=0;size_t live=0;bool fragmented=false;TaskHandle_t current=(void*)1;Store Storage;
-wolfSSL_Malloc_cb get=malloc;wolfSSL_Free_cb put=free;wolfSSL_Realloc_cb resize=realloc;
+size_t spillCalls=0;bool spillFail=false;
+void* previous(size_t n){++spillCalls;return spillFail?nullptr:malloc(n);}
+wolfSSL_Malloc_cb get=previous;wolfSSL_Free_cb put=free;wolfSSL_Realloc_cb resize=realloc;
 extern bool tlsArenaActive();extern void tlsArenaRelease();
 extern "C" void booksync_http_failure(unsigned f){failure=f;}
 extern "C" bool tailnet_refresh_display_park(){return true;}
@@ -68,7 +72,12 @@ int main(int argc,char** argv){
  auto* p=a.allocate(1500);auto* q=a.allocate(1500);assert(p&&q&&reinterpret_cast<uintptr_t>(p)%alignof(std::max_align_t)==0);assert(!a.allocate(2000));a.release(p);a.release(q);assert(a.inUse()==0&&a.allocate(4000));
  initBootHooks();Storage.files["/.crosspoint/orbify/mirror.request"]="1";
  if(argc>1 && std::string(argv[1])=="spent"){
-  Storage.files["/.crosspoint/orbify/refresh.restarted"]="1";fragmented=true;earlyBoot(true);present();assert(failed()&&!pendingBoot());now+=2000;poll();assert(restarts==0);return 0;
+  Storage.files["/.crosspoint/orbify/refresh.restarted"]="1";fragmented=true;earlyBoot(true);present();assert(failed()&&!pendingBoot());now+=2000;poll();assert(restarts==0);
+  // An explicit Retry re-admits the saved checkpoint without resetting the
+  // persistent one-reboot latch. A second failure remains bounded too.
+  cancel();fragmented=false;begin();assert(ready()&&!presented());present();
+  assert(ready()&&Storage.exists("/.crosspoint/orbify/refresh.restarted"));
+  finish();reaped();assert(live==0);return 0;
  }
  if(argc>1 && std::string(argv[1])=="cancel"){
   fragmented=true;earlyBoot(true);present();assert(pendingBoot());cancel();now+=2000;poll();assert(!pendingBoot()&&restarts==0&&live==0);return 0;
@@ -82,17 +91,47 @@ int main(int argc,char** argv){
  }
  earlyBoot(false);assert(!active()&&!ready()); // interrupted refresh never auto starts
  earlyBoot(true);assert(ready());auto reserved=live;assert(reserved>32768);
+ auto* earlyStack=stack();Retry::resumeRequested();assert(ready()&&stack()==earlyStack&&live==reserved);
  fragmented=true;present();workerStarting();bindTask();assert(ready());
  // These allocations cannot come from the fragmented heap. They traverse the
  // exact callbacks registered by production TlsArena.cpp, including realloc.
  p=get(12000);q=get(8000);assert(p&&q);memset(p,42,12000);void* moved=resize(p,13000);if(moved){p=moved;assert(static_cast<unsigned char*>(p)[0]==42);}
- assert(!get(100000)&&failure==9); // no hidden heap fallback
+ if(CROSSINK_TAILNET_TLS_PSRAM){
+  // Device handshakes are not bounded by the host simulator's 24 KiB sample.
+  // Overflow must reach the previously installed PSRAM allocator, including
+  // realloc of an arena pointer, and return cleanly on actual exhaustion.
+  auto calls=spillCalls;void* large=get(100000);assert(large&&spillCalls==calls+1);put(large);
+  large=resize(p,100000);assert(large&&static_cast<unsigned char*>(large)[0]==42);p=large;
+  spillFail=true;assert(!get(100000)&&failure==9);spillFail=false;
+ }else assert(!get(100000)&&failure==9); // C3 remains strict
  current=(void*)2;auto* other=get(128);assert(other);put(other);current=(void*)1;
  put(q);current=(void*)2;q=resize(p,1024);assert(q&&static_cast<unsigned char*>(q)[0]==42);put(q);current=(void*)1;
  if(!CROSSINK_TAILNET_TLS_PSRAM){p=jsonAllocate(1000);assert(p&&jsonOwns(p));memset(p,37,1000);q=jsonReallocate(p,1500);assert(q&&static_cast<unsigned char*>(q)[0]==37);jsonFree(q);assert(!jsonAllocate(4096));}
+ // Start over while a worker drains must reserve again after reaping.
+ newRequest();assert(!presented());
  assert(live==reserved);p=get(4096);assert(p);finish();assert(!ready());assert(tlsArenaActive());reaped();assert(live==reserved);put(p);reaped();assert(live==0);assert(restarts==0);
+ // Model a new request arriving after finish(), before task deletion.
+ begin();present();workerStarting();bindTask();finish();newRequest();
+ assert(!ready());fragmented=false;reaped();begin();assert(ready()&&!presented());
+ present();assert(presented());finish();reaped();assert(live==0);
 }
 '''}
+ runner=(root/'xteink/orbify/RefreshRunner.cpp').read_text()
+ resume=runner[runner.index('void resumeRequested() {'):runner.index('void statusViewOpened() {')]
+ harness=r'''
+#include "Logging.h"
+#include <atomic>
+#include <mutex>
+namespace Retry {
+ std::atomic<bool> running{false},resumeIntent{false},stopping{false},userAuthorized{false},terminalThisBoot{false},sleeping{false};
+ std::atomic<unsigned> retryAt{0},admissionWaitAt{0};
+ namespace OrbifyRefreshNetwork {enum class Failure {None};}
+ struct Network {std::atomic<bool> cancel{false};std::atomic<OrbifyRefreshNetwork::Failure> failure{OrbifyRefreshNetwork::Failure::None};} fullNetwork;
+ struct State {bool retryable=true,finished=true;unsigned failures=1;std::string result;} state;
+ std::mutex stateMutex;
+'''+resume+'}\n'
+ files['test.cpp']=files['test.cpp'].replace('int main(int argc,char** argv){',harness+'int main(int argc,char** argv){')
+ files['test.cpp']=files['test.cpp'].replace('cancel();fragmented=false;begin();','Retry::resumeRequested();fragmented=false;begin();')
  for name,value in files.items():
   p=d/name;p.parent.mkdir(parents=True,exist_ok=True);p.write_text(value)
  for psram in (0,1):

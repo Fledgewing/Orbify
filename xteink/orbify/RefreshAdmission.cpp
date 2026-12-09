@@ -81,6 +81,11 @@ bool reserve() {
       json[i].reset(pages[i], CHUNK);
     }
   if (!good) {
+    LOG_ERR("MEM", "Refresh reserve failed: TLS=%d stack=%d body=%d internal=%u largest=%u psram=%u",
+            tls != nullptr, taskStack != nullptr, transfer != nullptr,
+            unsigned(heap_caps_get_free_size(internal)),
+            unsigned(heap_caps_get_largest_free_block(internal)),
+            unsigned(heap_caps_get_free_size(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)));
     drop();
     heap_caps_free(taskStack);
     taskStack = nullptr;
@@ -161,12 +166,18 @@ void newRequest() {
     reserve();
 }
 void begin() {
-  if (want.exchange(true))
-    return;
-  retried = Storage.exists(SPENT);
-  shown.store(false);
-  bad.store(false);
-  reserve();
+  if (!want.exchange(true)) {
+    retried = Storage.exists(SPENT);
+    shown.store(false);
+    bad.store(false);
+  }
+  // Start over may arrive while the previous worker is still unwinding.
+  // Reserve only after its task has been reaped, with a fresh paint/admission
+  // barrier. An earlier failed reserve must not strand Preparing forever.
+  if (!held.load() && !workerLive.load() && !bad.load() && !restart.load()) {
+    shown.store(false);
+    reserve();
+  }
 }
 bool ready() { return held.load() && !bad.load(); }
 bool active() { return want.load(); }

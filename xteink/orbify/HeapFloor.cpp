@@ -69,7 +69,15 @@ void* tlsRealloc(void* ptr,size_t size) {
 namespace { std::atomic<bool> bulkBlocked{false}; }
 bool bulkMemoryBlocked() { return bulkBlocked.load(); }
 void resetBulkMemory() { bulkBlocked.store(false); }
-void noteBulkMemoryFailure() { bulkBlocked.store(true); }
+void noteBulkMemoryFailure(const char* reason) {
+  if (!bulkBlocked.exchange(true)) {
+    LOG_ERR("MEM", "Refresh memory stop: %s internal=%u largest=%u psram=%u psramLargest=%u",
+            reason, unsigned(heap_caps_get_free_size(INTERNAL_CAPS)),
+            unsigned(heap_caps_get_largest_free_block(INTERNAL_CAPS)),
+            unsigned(heap_caps_get_free_size(PSRAM_CAPS)),
+            unsigned(heap_caps_get_largest_free_block(PSRAM_CAPS)));
+  }
+}
 #ifdef SIMULATOR
 namespace { std::atomic<bool> simulatedArena{false}; }
 void setBulkArenaReserved(bool reserved){simulatedArena.store(reserved);}
@@ -94,7 +102,7 @@ bool roomForStorage(bool initial) {
   const bool ok=CROSSINK_TAILNET_TLS_PSRAM
       ? (free>=32*1024 && block>=16*1024)
       : (free>=12*1024 && block>=2048);
-  if(!ok)noteBulkMemoryFailure();
+  if(!ok)noteBulkMemoryFailure("storage floor");
   return ok;
 }
 bool roomForBulk() {
@@ -104,13 +112,13 @@ bool roomForBulk() {
   const auto external=heap_caps_get_free_size(PSRAM_CAPS),externalBlock=heap_caps_get_largest_free_block(PSRAM_CAPS);
   const bool reserved=bulkArenaReserved();
   const bool fits=reserved ? (free>=8*1024 && block>=2048) : orbify::heap::bulkFits(free,block,external,externalBlock,psram);
-  if(!fits) noteBulkMemoryFailure();
+  if(!fits) noteBulkMemoryFailure("bulk admission floor");
   return fits;
 }
 bool bulkTransferReady() {
   const auto free=heap_caps_get_free_size(INTERNAL_CAPS),block=heap_caps_get_largest_free_block(INTERNAL_CAPS);
   const bool ok=orbify::heap::transferFits(free,block,CROSSINK_TAILNET_TLS_PSRAM||OrbifyRefreshAdmission::ready());
-  if(!ok){LOG_INF("ORB","Bulk transfer reserve: free=%u largest=%u",unsigned(free),unsigned(block));noteBulkMemoryFailure();}return ok;
+  if(!ok){LOG_INF("ORB","Bulk transfer reserve: free=%u largest=%u",unsigned(free),unsigned(block));noteBulkMemoryFailure("transfer floor");}return ok;
 }
 bool roomForRequest(const char* what) {
   const uint32_t free = ESP.getFreeHeap();
@@ -195,7 +203,7 @@ extern "C" uint32_t booksync_http_read_wait(size_t downloaded){
   if(orbify::heap::transferFits(free,block,true))break;
   if(!waiting){waiting=true;OrbifyRefreshNetwork::bufferWait(true);LOG_INF("ORB","Catalog reads paused for memory: free=%u largest=%u timeoutMs=30000",unsigned(free),unsigned(block));}
   if(OrbifyRefreshNetwork::stopped()||OrbifyMirror::cancelCatalogRequest()){OrbifyRefreshNetwork::bufferWait(false,millis()-began);return UINT32_MAX;}
-  if(millis()-began>=30000){OrbifyHeap::noteBulkMemoryFailure();OrbifyRefreshNetwork::fail(OrbifyRefreshNetwork::Failure::Memory);OrbifyRefreshNetwork::bufferWait(false,millis()-began);return UINT32_MAX;}
+  if(millis()-began>=30000){OrbifyHeap::noteBulkMemoryFailure("read floor timeout");OrbifyRefreshNetwork::fail(OrbifyRefreshNetwork::Failure::Memory);OrbifyRefreshNetwork::bufferWait(false,millis()-began);return UINT32_MAX;}
   delay(25);
  }
  const auto elapsed=waiting?millis()-began:0;

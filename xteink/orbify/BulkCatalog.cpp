@@ -348,7 +348,7 @@ bool refresh(bool fresh,bool (*cancelled)(),const std::function<void(unsigned)>&
       fetching.store(xTaskGetCurrentTaskHandle());
       const bool result=BookOrbitCatalogClient::fetchBulk(path+(path.find("/manifest?")!=std::string::npos?"&deviceId="+orbify::bulk::encode(BookOrbitSyncClient::deviceId()):""),out,catalog.ranksOnlyRequest);
       fetching.store(nullptr);OrbifyHeap::logHeap("after bulk HTTP and JSON");return result;
-    },[&]{if(heap_caps_get_free_size(MALLOC_CAP_SPIRAM)<1024*1024)OrbifyHeap::noteBulkMemoryFailure();return cancelled()||OrbifyHeap::bulkMemoryBlocked();},[&](unsigned p){progress(std::min(97u,p));},fresh,manual);
+    },[&]{if(heap_caps_get_free_size(MALLOC_CAP_SPIRAM)<1024*1024)OrbifyHeap::noteBulkMemoryFailure("catalog PSRAM floor");return cancelled()||OrbifyHeap::bulkMemoryBlocked();},[&](unsigned p){progress(std::min(97u,p));},fresh,manual);
     savedStats=catalog.stats;savedError=std::move(catalog.error);releasedScratch=arena.live;
   } // Release completed catalog indexes and scratch before consolidation.
   if(ok){
@@ -370,7 +370,7 @@ bool refresh(bool fresh,bool (*cancelled)(),const std::function<void(unsigned)>&
 #ifdef BOOKSYNC_REFRESH_PROFILE
   RefreshProfile::report();
 #endif
-  if(savedError=="memory"||orbify::bulk::indexMemoryFailed)OrbifyHeap::noteBulkMemoryFailure();
+  if(savedError=="memory"||orbify::bulk::indexMemoryFailed)OrbifyHeap::noteBulkMemoryFailure("catalog scratch allocation/floor");
   // Keep the concrete card/budget cause recorded by the storage adapter.
   if(!ok&&!cancelled()&&!OrbifyHeap::bulkMemoryBlocked()&&savedError!="network"&&OrbifyCache::storageStop()==orbify::mirror::Stop::None)OrbifyCache::setStorageStop(orbify::mirror::Stop::Io);
   if(ok)progress(100);

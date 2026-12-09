@@ -20,7 +20,7 @@ unsigned freeBytes=5552,blockBytes=2292;bool blocked=false,reserved=true;
 unsigned heap_caps_get_free_size(unsigned){return freeBytes;}
 unsigned heap_caps_get_largest_free_block(unsigned){return blockBytes;}
 namespace OrbifyRefreshAdmission {bool ready(){return reserved;}}
-void noteBulkMemoryFailure(){blocked=true;}
+void noteBulkMemoryFailure(const char* = nullptr){blocked=true;}
 bool bulkTransferReady();
 '''+storage+transfer+'''
 int main(){
