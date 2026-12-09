@@ -612,9 +612,9 @@ coverage, not emulator acceptance.
 | `orbismart_override_redated` | position-superseded (new) | no | Redated same position does not replay consent |
 | `orbismart_sleep_prefetch` | position-reading-gate (new) | no | Prefetch never interrupts reading |
 | 0.12 first-run setup / activation | first-run / fresh-setup-install (setup_flow.py) | no | Production Start/Stop plus existing acquisition fixture for full installation |
-| 0.12 connect server / sign-in and invalid credentials | signin.py / new sign-in regression | no | covered by the sign-in fix PR |
-| 0.12 upgrade from previous release | upgrade.py / v0.11.4-rc.4 migration regression | no | covered by the sign-in fix PR |
-| 0.12 stored catalog search | home_edit.py / search regression | no | covered by the sign-in fix PR |
+| 0.12 connect server / sign-in and invalid credentials | sign-in, sign-in-touch (release.py) | yes | covered by the sign-in fix PR (7ac90332, #323): wrong password, bounded congested sign-in, native-tap form |
+| 0.12 upgrade from previous release | legacy-upgrade (release.py) | yes | covered by the sign-in fix PR (7ac90332): v0.11.4-rc.4 keeps sign-in, catalog and Search |
+| 0.12 stored catalog search | stored-search (release.py) | yes | covered by the sign-in fix PR (7ac90332): results and no idle re-queries |
 | 0.12 sign-out / cancel / downloaded books retained | signout-touch (new; settings_v4.py reference) | no | Real confirmation taps; retain local books |
 | 0.12 refresh / catalog / list opening latency | cache-first, normal-refresh (new; catalog_ui.py reference) | no | Record host open times; assert bounded populated windows |
 | 0.12 settings stress and restart persistence | settings-touch / update-channels (new; settings_v4.py reference) | no | Touch each settings group/page; change and reopen setting |
@@ -661,8 +661,9 @@ never a passing skip. Sleep-cover acceptance checks the actual companion's bound
 
 Exhaustive touches on every optional widget/editor leaf remain beyond these user-path
 cases. Existing per-feature fixture galleries remain supporting evidence. The
-three sign-in/upgrade/search regressions belong to the separate sign-in fix PR;
-they must be retained when merging its `SCENARIOS` addition.
+three sign-in/upgrade/search regressions and the native sign-in touch case came
+from the sign-in fix PR (7ac90332, #323) and stay in `SCENARIOS` beside the parity
+cases; `legacy-upgrade` runs last because it replaces the install.
 
 
 ### 0.12 firmware simulator inventory
@@ -676,9 +677,9 @@ acceptance.
 
 | Xteink check | Android scenario (existing file / new) | release-tagged today? | action |
 |---|---|---|---|
-| 0.12 `account.py` | signin.py / upgrade.py; signout-touch | no | covered by the sign-in fix PR; retain sign-out and account-isolation assertions |
-| 0.12 `account_forms.py` | signin.py / upgrade.py; signout-touch | no | covered by the sign-in fix PR; retain sign-out and account-isolation assertions |
-| 0.12 `account_surface.py` | signin.py / upgrade.py; signout-touch | no | covered by the sign-in fix PR; retain sign-out and account-isolation assertions |
+| 0.12 `account.py` | sign-in / sign-in-touch / legacy-upgrade (release.py); signout-touch | yes | covered by the sign-in fix PR (7ac90332, #323); retain sign-out and account-isolation assertions |
+| 0.12 `account_forms.py` | sign-in / sign-in-touch / legacy-upgrade (release.py); signout-touch | yes | covered by the sign-in fix PR (7ac90332, #323); retain sign-out and account-isolation assertions |
+| 0.12 `account_surface.py` | sign-in / sign-in-touch / legacy-upgrade (release.py); signout-touch | yes | covered by the sign-in fix PR (7ac90332, #323); retain sign-out and account-isolation assertions |
 | 0.12 `achievement_source.py` | achievements.py | no | existing native fixture; not yet registered in production-adapter Stage 3 |
 | 0.12 `achievements_widget.py` | achievements.py | no | existing native fixture; not yet registered in production-adapter Stage 3 |
 | 0.12 `acquisition_source.py` | downloads.py / series_downloads.py; sleep-cover-pool | no | existing transfer fixtures; production sleep acquisition is release-gated; full transfer-gallery port remains |
@@ -706,7 +707,7 @@ acceptance.
 | 0.12 `copy_jobs.py` | copy-sleep-sync / storage-full | no | real replacement and preserved reading position; supporting atomic-publication JVM tests |
 | 0.12 `copy_sync.py` | copy-sleep-sync / storage-full | no | real replacement and preserved reading position; supporting atomic-publication JVM tests |
 | 0.12 `cover_jobs.py` | downloads.py / series_downloads.py; sleep-cover-pool | no | existing transfer fixtures; production sleep acquisition is release-gated; full transfer-gallery port remains |
-| 0.12 `credentials.py` | signin.py / upgrade.py; signout-touch | no | covered by the sign-in fix PR; retain sign-out and account-isolation assertions |
+| 0.12 `credentials.py` | sign-in / sign-in-touch / legacy-upgrade (release.py); signout-touch | yes | covered by the sign-in fix PR (7ac90332, #323); retain sign-out and account-isolation assertions |
 | 0.12 `daily_widgets.py` | home.py / home_stats.py / local_decor.py / quick_controls.py / retained_metrics.py | no | existing independent widget fixtures; not yet registered in production-adapter Stage 3 |
 | 0.12 `dated_history.py` | pick_back_up.py / next_stop.py / local_decor.py / retained_metrics.py / home.py | no | existing personal-reading fixtures plus Stage-2 provider tests; fixture release port remains |
 | 0.12 `delivery.py` | sync-progress / sleep-sync / sleep-sync-offline / reader-restart / position cases; SyncOwnerTest.kt | no | native lifecycle smoke plus Stage-2 durable phase/fault matrices; Android ownership differs from firmware HAL |
@@ -726,7 +727,7 @@ acceptance.
 | 0.12 `goal_widgets.py` | home.py / home_stats.py / local_decor.py / quick_controls.py / retained_metrics.py | no | existing independent widget fixtures; not yet registered in production-adapter Stage 3 |
 | 0.12 `highlight_widget.py` | home.py / home_stats.py / local_decor.py / quick_controls.py / retained_metrics.py | no | existing independent widget fixtures; not yet registered in production-adapter Stage 3 |
 | 0.12 `home.py` | first-run / fresh-setup-install / book-open-touch / reader-restart | no | native activation and offline reader entry; supporting retirement/JVM checks stay required |
-| 0.12 `identity_import.py` | signin.py / upgrade.py; signout-touch | no | covered by the sign-in fix PR; retain sign-out and account-isolation assertions |
+| 0.12 `identity_import.py` | sign-in / sign-in-touch / legacy-upgrade (release.py); signout-touch | yes | covered by the sign-in fix PR (7ac90332, #323); retain sign-out and account-isolation assertions |
 | 0.12 `layout.py` | home_edit.py / home-editor-touch / settings-touch / ui_kit.py | no | real picker, selection, move, resize, Done/Back and input ownership; optional component galleries remain supporting fixtures |
 | 0.12 `library_sync.py` | normal-refresh / partial-refresh-saved-pages / cache-first / offline-library / four original refresh cases | no | production adapter and saved generation; protocol fault matrices also run in Stage 2 |
 | 0.12 `lifecycle_annotations.py` | sync-progress / sleep-sync / sleep-sync-offline / reader-restart / position cases; SyncOwnerTest.kt | no | native lifecycle smoke plus Stage-2 durable phase/fault matrices; Android ownership differs from firmware HAL |
@@ -771,8 +772,8 @@ acceptance.
 | 0.12 `time_widgets.py` | home.py / home_stats.py / local_decor.py / quick_controls.py / retained_metrics.py | no | existing independent widget fixtures; not yet registered in production-adapter Stage 3 |
 | 0.12 `update.py` | update-channels / fresh-setup-install; addon.py | no | native channel/installer return plus Stage-2 signed-feed/install policy; BookSync self-update fixture remains |
 | 0.12 `update_install.py` | update-channels / fresh-setup-install; addon.py | no | native channel/installer return plus Stage-2 signed-feed/install policy; BookSync self-update fixture remains |
-| 0.12 `upgrade_notice.py` | signin.py / upgrade.py; signout-touch | no | covered by the sign-in fix PR; retain sign-out and account-isolation assertions |
-| 0.12 `version.py` | signin.py / upgrade.py; signout-touch | no | covered by the sign-in fix PR; retain sign-out and account-isolation assertions |
+| 0.12 `upgrade_notice.py` | sign-in / sign-in-touch / legacy-upgrade (release.py); signout-touch | yes | covered by the sign-in fix PR (7ac90332, #323); retain sign-out and account-isolation assertions |
+| 0.12 `version.py` | sign-in / sign-in-touch / legacy-upgrade (release.py); signout-touch | yes | covered by the sign-in fix PR (7ac90332, #323); retain sign-out and account-isolation assertions |
 | 0.12 `widgets.py` | home.py / home_stats.py / local_decor.py / quick_controls.py / retained_metrics.py | no | existing independent widget fixtures; not yet registered in production-adapter Stage 3 |
 | 0.12 `word_widget.py` | home.py / home_stats.py / local_decor.py / quick_controls.py / retained_metrics.py | no | existing independent widget fixtures; not yet registered in production-adapter Stage 3 |
 | 0.12 `year_ago_widget.py` | home.py / home_stats.py / local_decor.py / quick_controls.py / retained_metrics.py | no | existing independent widget fixtures; not yet registered in production-adapter Stage 3 |
