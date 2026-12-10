@@ -631,8 +631,9 @@ def sync_progress(run):
     home(run)
 
 
-def sleep_sync(run, offline=False, quick=False, path="/storage/emulated/0/Books/021 Standalone 10.epub"):
+def sleep_sync(run, offline=False, quick=False, path="/storage/emulated/0/Books/021 Standalone 10.epub", move=None):
     open_reader(run, path)
+    if move: call(run, move+';return true')
     turn_page(run)
     before = call(run, 'return liveUI().document:getXPointer()')
     count = len(run.proxy.state.entries)
@@ -832,7 +833,10 @@ def copy_sleep_sync(run):
         time.sleep(.5)
     open_reader(run,path)
     call(run, 'assert(liveUI().document:getXPointer()=='+quoted(position)+',"copy replacement lost saved position");return true')
-    sleep_sync(run, path=path)
+    # The server carries this reader's earlier place to the new hash (write-and-rename keeps the
+    # book's history). One page is within the policy's 1% tolerance of it, so the companion rightly
+    # treats it as the same place and sends nothing (PositionPolicy rule1). Read on well past it.
+    sleep_sync(run, path=path, move='local u=liveUI();(u.paging or u.rolling):onGotoPage(math.floor(u.document:getPageCount()/2))')
 
 
 def position_reading_gate(run):
