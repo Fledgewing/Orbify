@@ -50,6 +50,9 @@ def load_env(path: Path = HERE / "e2e.env") -> dict[str, str]:
 
 ENV_FILE = Path(os.environ.get("ORBIFY_E2E_ENV", HERE / "e2e.env"))
 ENV = load_env(ENV_FILE)
+# Independent performance runs must not mutate another worker's stage-0 kit.
+for _port in ("APP_PORT", "BOFAULT_PORT"):
+    ENV[_port] = os.environ.get("ORBIFY_E2E_" + _port, ENV[_port])
 SERVER = f"http://127.0.0.1:{ENV['APP_PORT']}"
 PROXY = f"http://127.0.0.1:{ENV['BOFAULT_PORT']}"
 
@@ -296,9 +299,15 @@ class Device:
 # --- Commands -----------------------------------------------------------------------------------
 
 
+def compose_command(*args: str) -> list[str]:
+    command = ["docker", "compose", "--env-file", str(ENV_FILE), "-f", str(HERE / "compose.yml")]
+    if os.environ.get("ORBIFY_E2E_PROJECT"):
+        command += ["--project-name", os.environ["ORBIFY_E2E_PROJECT"]]
+    return command + list(args)
+
+
 def compose(*args: str) -> None:
-    subprocess.check_call(["docker", "compose", "--env-file", str(ENV_FILE), "-f", str(HERE / "compose.yml"), *args],
-                          stdin=subprocess.DEVNULL)
+    subprocess.check_call(compose_command(*args), env={**os.environ, **ENV}, stdin=subprocess.DEVNULL)
 
 
 def seed() -> dict:

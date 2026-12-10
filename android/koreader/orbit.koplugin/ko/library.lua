@@ -162,8 +162,22 @@ function LibraryAdapter.watch(enabled)
     LibraryAdapter.watching = enabled
     if enabled then LibraryAdapter.reset(); Library.watchEvents() end
 end
+local catalog_event_owner,catalog_event_runs,catalog_event_order=nil,{},{}
 function LibraryAdapter.changed(ev)
     if ev.owner and ev.owner ~= LibraryAdapter.owner() then return end
+    -- The acknowledged companion event and completion poll report the same
+    -- catalog publication. Retained views need one invalidation for that run.
+    local run=ev.refresh_run
+    if (ev.kind=="library_source" or ev.kind=="catalog") and type(run)=="string" and #run>0 and #run<=256 then
+        local owner=ev.owner or LibraryAdapter.owner()
+        if catalog_event_owner~=owner then
+            catalog_event_owner,catalog_event_runs,catalog_event_order=owner,{},{}
+        end
+        local publication=run..":"..tostring(ev.refresh_outcome or "")..":"..tostring(ev.refresh_percent or "")
+        if catalog_event_runs[publication] then return end
+        catalog_event_runs[publication]=true;catalog_event_order[#catalog_event_order+1]=publication
+        if #catalog_event_order>8 then catalog_event_runs[table.remove(catalog_event_order,1)]=nil end
+    end
     if ev.kind ~= "library" then LibraryAdapter.reset() end
     Library.changed(ev)
 end
@@ -611,6 +625,18 @@ function Library.positionPreview(args)
     return value
 end
 
+-- The reader is in use: touch orbit-cache/reader-active at most once a second.
+-- While it is fresh the companion's catalog refresh keeps one request in flight
+-- (FastCatalogRefresh ReaderActivity), so bulk work does not crowd the screen.
+local active_at
+function Library.userActive()
+    local t=now_s()
+    if active_at and t>=active_at and t-active_at<1 then return end
+    active_at=t
+    local f=io.open(require("datastorage"):getSettingsDir() .. "/orbit-cache/reader-active","w")
+    if f then f:close() end
+end
+
 -- Neutral lifecycle hooks shared with the independently migrating catalog/finish adapter.
 function Library.backgroundCommand(op,...)
     local args={...}
@@ -1053,8 +1079,7 @@ function Library.refreshCatalog(action,manual)
                 if status.running~=true or stale then
                     finish()
                     if Badge.running then Badge.finish(status.pause_label or (stale or status.why and status.why~="finished") and _("Paused · it goes on when the server answers") or nil,status) end
-                    LibraryAdapter.reset()
-                    Library.changed({kind="catalog",owner=owner})
+                    LibraryAdapter.changed({kind="catalog",owner=owner,refresh_run=status.run,refresh_outcome=status.why,refresh_percent=status.pct})
                     if Library.catalogFinished then Library.catalogFinished(status) end
                     return
                 end

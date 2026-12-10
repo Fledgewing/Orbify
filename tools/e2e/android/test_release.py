@@ -502,9 +502,15 @@ class ReleaseTest(unittest.TestCase):
         self.assertTrue({'sign-in-touch','sign-in','stored-search','legacy-upgrade',
             'full-refresh-contention','resume','leave-return','network-drop',
             'ui-home','ui-all','ui-authors','ui-series','ui-collections','ui-search','ui-details','ui-idle',
+            'catalog-full-performance','catalog-unchanged-performance',
             'connect-library','normal-refresh','cache-first','offline-library','home-touch',
             'settings-touch','update-channels','reader-restart','refresh-reading','signout-touch'} <= set(SCENARIOS))
-        self.assertEqual('legacy-upgrade',[n for n,t in SCENARIOS.items() if t=={'release'} and not n.startswith('ui-')][-1])
+        import catalog_performance
+        # legacy-upgrade still follows every parity case; the refresh performance
+        # gates keep their place after the responsiveness cases, as on the base.
+        self.assertEqual('legacy-upgrade',[n for n,t in SCENARIOS.items() if t=={'release'} and not n.startswith('ui-') and n not in catalog_performance.SCENARIOS][-1])
+        names=list(SCENARIOS)
+        self.assertTrue(all(names.index(n)>names.index('ui-idle') for n in catalog_performance.SCENARIOS))
         self.assertTrue(all('release' in tags for tags in SCENARIOS.values()))
 
     def test_account_touch_uses_android_input_and_only_observes_the_native_control(self):
@@ -536,7 +542,8 @@ class GroupTest(unittest.TestCase):
         from release import GROUPS, SCENARIOS
         self.assertEqual(set(SCENARIOS), set(GROUPS))
         self.assertEqual({n for n,g in GROUPS.items() if g=='parity'}, set(parity.SCENARIOS))
-        self.assertTrue({'sign-in','full-refresh-contention','legacy-upgrade'} <= {n for n,g in GROUPS.items() if g=='core'})
+        self.assertTrue({'sign-in','full-refresh-contention','legacy-upgrade',
+            'catalog-full-performance','catalog-unchanged-performance'} <= {n for n,g in GROUPS.items() if g=='core'})
 
     def test_group_filter_runs_only_that_group(self):
         from release import Release, GROUPS
@@ -544,6 +551,27 @@ class GroupTest(unittest.TestCase):
         ran=[];run.run=lambda name:ran.append(name)
         run.run_all()
         self.assertTrue(ran);self.assertTrue(all(GROUPS[n]=='parity' for n in ran))
+
+    def test_core_group_seeds_the_performance_catalog_once_before_its_first_case(self):
+        import catalog_performance
+        from release import Release
+        with tempfile.TemporaryDirectory() as directory:
+            run=Release.__new__(Release);run.rows=[];run.delays=[{'ms':0}];run.proxy=Mock();run.group='core'
+            run.large_catalog=False;run.out=Path(directory);order=[]
+            run.run=lambda name:order.append(name)
+            seed=Mock(side_effect=lambda:order.append('seed') or {'books':10020})
+            with patch('catalog_scale.seed',seed):run.run_all()
+            seed.assert_called_once()
+            first=min(order.index(n) for n in catalog_performance.SCENARIOS)
+            self.assertEqual('seed',order[first-1])
+            self.assertTrue((Path(directory)/'catalog-performance-shape.json').exists())
+
+    def test_parity_group_never_seeds_the_performance_catalog(self):
+        from release import Release
+        run=Release.__new__(Release);run.rows=[];run.delays=[{'ms':0}];run.proxy=Mock();run.group='parity'
+        run.large_catalog=False;run.run=lambda name:None
+        with patch('catalog_scale.seed') as seed:run.run_all()
+        seed.assert_not_called()
 
 
 class LogcatCaptureTest(unittest.TestCase):

@@ -126,6 +126,19 @@ class ProxyTest(unittest.TestCase):
     def entries(self):
         return [json.loads(line) for line in get(f"{self.base}/__bofault/log")[1].decode().splitlines()]
 
+    def test_catalog_burst_has_an_accept_queue_for_every_transport(self):
+        self.assertGreaterEqual(self.proxy.request_queue_size, 16)
+        from concurrent.futures import ThreadPoolExecutor
+        barrier = threading.Barrier(16)
+        def request(_):
+            barrier.wait(timeout=5)
+            return get(f"{self.base}/burst")[0]
+        # The stub must accept the same burst as the production server.
+        self.upstream.socket.listen(64)
+        with ThreadPoolExecutor(max_workers=16) as pool:
+            self.assertEqual(list(pool.map(request, range(16))), [200]*16)
+        self.assertEqual(len([x for x in self.entries() if x['path']=='/burst']), 16)
+
     def test_forwards_and_logs(self):
         status, body = get(f"{self.base}/api/v1/x?limit=50")
         self.assertEqual((status, json.loads(body)["path"]), (200, "/api/v1/x?limit=50"))

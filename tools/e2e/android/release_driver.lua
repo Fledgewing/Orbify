@@ -1,7 +1,7 @@
 -- SPDX-License-Identifier: MIT
 -- Loaded through the existing emulator command driver. Observes real production
 -- methods; never replaces an adapter, database, network transport or clock.
-local E={starts=0,finishes=0,browses=0}
+local E={starts=0,finishes=0,browses=0,catalog_duplicates=0}
 local json=require('json')
 local events_path=(e2e_root or '/sdcard/koreader')..'/release-events.jsonl'
 -- Companion Lua snapshots carry byte strings. Emit ASCII JSON so native labels
@@ -12,6 +12,24 @@ end
 local function event(kind,value)
     local f=assert(io.open(events_path,'a'))
     f:write(encode({kind=kind,value=value,at=os.time()}),'\n');f:close()
+end
+-- Observe accepted catalog invalidations; the real interface still decides
+-- whether the completion poll and companion event describe one publication.
+if Library and Library.changed then
+    local changed=Library.changed
+    local owner,seen,order=nil,{},{}
+    Library.changed=function(ev)
+        if ev and ev.refresh_run and (ev.kind=='catalog' or ev.kind=='library_source') then
+            if owner~=ev.owner then owner,seen,order=ev.owner,{},{} end
+            local key=ev.refresh_run..':'..tostring(ev.refresh_outcome or '')..':'..tostring(ev.refresh_percent or '')
+            if seen[key] then E.catalog_duplicates=E.catalog_duplicates+1
+            else
+                seen[key]=true;order[#order+1]=key
+                if #order>8 then seen[table.remove(order,1)]=nil end
+            end
+        end
+        return changed(ev)
+    end
 end
 -- Observe the production UI boundary in memory. The owned client no longer
 -- reads Store at all. The legacy source still exposes its cached Store read.
@@ -211,7 +229,7 @@ function E.status()
     if Mirror then v.retry_at=Mirror.retry_at;v.pause_label=Mirror.retry_text end
     v.active=(Library and Library.catalog_active or Mirror and Mirror.busy)==true
     E.phase=s.phase
-    v.starts=E.starts;v.finishes=E.finishes;v.browses=E.browses;v.cache_reads=E.cache_reads
+    v.starts=E.starts;v.finishes=E.finishes;v.browses=E.browses;v.cache_reads=E.cache_reads;v.catalog_duplicates=E.catalog_duplicates
     event('status',v)
     return encode(v)
 end

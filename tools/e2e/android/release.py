@@ -21,6 +21,7 @@ import kit
 import bofault
 import responsiveness
 import parity
+import catalog_performance
 
 HARNESS_ROOT = ROOT
 
@@ -31,11 +32,13 @@ SCENARIOS = {name: {'release'} for name in (
     'sign-in-touch', 'sign-in', 'full-refresh-contention', 'stored-search', 'resume',
     'leave-return', 'network-drop', *parity.SCENARIOS, 'legacy-upgrade')}
 SCENARIOS.update(responsiveness.SCENARIOS)
+SCENARIOS.update(catalog_performance.SCENARIOS)
 SCENARIOS['first-run'].add('pre-auth')
 SCENARIOS['fresh-setup-install'].add('setup-fixture')
 # Stage 3 runs as two emulator jobs so the whole set fits the job timeout:
-# 'core' holds the ten-thousand-book responsiveness/contention gates, 'parity'
-# the Xteink user-path parity cases on the ordinary catalog (prepare.py).
+# 'core' holds the ten-thousand-book responsiveness/contention gates and the
+# catalog refresh performance gates, 'parity' the Xteink user-path parity cases
+# on the ordinary catalog (prepare.py).
 GROUPS = {name: 'parity' if name in parity.SCENARIOS else 'core' for name in SCENARIOS}
 LOCK = re.compile(r'SQLITE_BUSY|database (?:is )?locked|SQLiteDatabaseLockedException', re.I)
 APP_PACKAGES = (PACKAGE, 'org.koreader.launcher')
@@ -424,6 +427,9 @@ class Release:
         self.call('assert(HomeHost.active.list_result.total==10020,"account sign-in discarded the upgraded catalog");return true')
 
     def run(self, name):
+        if name in catalog_performance.SCENARIOS:
+            self.ensure_attached()
+            return catalog_performance.run_scenario(self, name)
         if name in ('sign-in-touch','sign-in','stored-search','legacy-upgrade'):
             return self.contract_case(name)
         self.name = name
@@ -564,6 +570,13 @@ class Release:
                 continue
             if self.group and GROUPS[name] != self.group:
                 continue
+            if name in catalog_performance.SCENARIOS and not self.large_catalog and not getattr(self, 'catalog_scaled', False):
+                # The refresh performance gates need the ten-thousand-book shape;
+                # seed it once, only before the first selected performance case.
+                import catalog_scale
+                shape = catalog_scale.seed()
+                (self.out/'catalog-performance-shape.json').write_text(json.dumps(shape, indent=2)+'\n')
+                self.catalog_scaled = True
             if name != 'full-refresh-contention':
                 self.delays[0]['ms'] = 150
             self.proxy.state.set_rules(self.delays)
