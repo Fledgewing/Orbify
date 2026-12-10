@@ -369,6 +369,11 @@ The release-tagged `catalog-full-performance` and
 budgets are 120 seconds (headroom under the three-minute goal) and 60 seconds
 (the 30-second goal is measured on an ARM64 AVD; the shared CI runner is server-bound
 at ~31 seconds for the same ~2,200 verification requests).
+Response verification keeps every admitted transport busy: one pool for the
+whole audit, replies compared in completion order, heap and reader admission
+before each request. Per-window in-order waits made slow deep-offset pages
+idle about a third of the transports and pushed the scenario past its budget
+on a slower runner (`FastCatalogTest.aSlowVerificationReplyDoesNotHoldBackTheRest`).
 The existing contention scenario retains its two-minute reader overlap with a
 7.5-second injected per-request delay to account for the new request concurrency.
 Measurements and CI acceptance belong in the PR; host JVM timings are not device

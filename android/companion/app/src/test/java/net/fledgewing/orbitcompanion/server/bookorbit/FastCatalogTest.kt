@@ -289,11 +289,14 @@ class FastCatalogTest {
         val active = java.util.concurrent.atomic.AtomicInteger()
         val peakAfterShrink = java.util.concurrent.atomic.AtomicInteger()
         val fetched = java.util.concurrent.atomic.AtomicInteger()
+        val sinceShrink = java.util.concurrent.atomic.AtomicInteger()
         var shrunk = false
         var limit = Long.MAX_VALUE
         fun fetch(path: String): FastCatalogRefresh.PageReply {
             val count = active.incrementAndGet()
-            if (shrunk) peakAfterShrink.updateAndGet { maxOf(it, count) }
+            // Up to eight requests admitted before the shrink may still start
+            // late; every request after them was admitted under the new limit.
+            if (shrunk && sinceShrink.incrementAndGet() > 8) peakAfterShrink.updateAndGet { maxOf(it, count) }
             try { Thread.sleep(1) } finally { active.decrementAndGet() }
             fetched.incrementAndGet()
             val bytes = LuaValue.encode(reply(path))
@@ -302,8 +305,8 @@ class FastCatalogTest {
         try {
             CacheStore(root, {}, ::JdbcSql).use { store ->
                 fun refresh(op: String, logs: MutableList<String> = arrayListOf()) = FastCatalogRefresh(store, plan(op), ::reply, {}, {false}, {1000}, {}, logs::add,
-                    parallelism=16, prefetch=::fetch, memoryRoom={ growth -> growth <= limit }, verifyWindow=4, onWork={ state ->
-                        // After the first verification window the heap only fits two transports.
+                    parallelism=8, prefetch=::fetch, memoryRoom={ growth -> growth <= limit }, verifyWindow=4, onWork={ state ->
+                        // After the first verification progress the heap only fits two transports.
                         if (state["phase"] == "Response verification" && (state["phase_done"] as Int) > 0 && !shrunk) {
                             shrunk = true; limit = CacheWorker.MAX_BULK_BODY * (2L * 2 + 10)
                         }
@@ -311,13 +314,46 @@ class FastCatalogTest {
                 assertEquals("finished", refresh("full"))
                 val active0 = store.meta("bulk_active")
                 val pages = store.db().query("SELECT count(*) FROM bulk_wire WHERE g=?", active0) { it.long(0)!! }.single()
-                assertTrue("fixture must span several verification windows, has $pages", pages > 8)
+                assertTrue("fixture must outlast the requests admitted before the shrink, has $pages", pages > 16)
                 val logs = arrayListOf<String>()
                 assertEquals("finished", refresh("incremental", logs))
                 assertTrue("heap shrink must narrow, not pause", logs.any { it.contains("unchanged verified") })
                 assertEquals(active0, store.meta("bulk_active"))
                 assertTrue(shrunk)
-                assertTrue("later windows use at most two transports", peakAfterShrink.get() in 1..2)
+                assertTrue("later requests use at most two transports, saw ${peakAfterShrink.get()}", peakAfterShrink.get() in 1..2)
+            }
+        } finally { root.deleteRecursively() }
+    }
+
+    @Test fun aSlowVerificationReplyDoesNotHoldBackTheRest() {
+        // Response verification must keep every transport busy: one slow page
+        // (a deep sorted offset on the server) may not stop later pages from
+        // being requested. The slow reply is released only once more requests
+        // than the pool is wide have started behind it.
+        val root = Files.createTempDirectory("bulk-audit-slow").toFile()
+        val armed = java.util.concurrent.atomic.AtomicBoolean(false)
+        val slow = java.util.concurrent.atomic.AtomicReference<String?>(null)
+        val behind = java.util.concurrent.atomic.AtomicInteger()
+        val release = java.util.concurrent.CountDownLatch(1)
+        var releasedByProgress = false
+        fun fetch(path: String): FastCatalogRefresh.PageReply {
+            if (armed.get()) {
+                if (slow.compareAndSet(null, path)) releasedByProgress = release.await(10, java.util.concurrent.TimeUnit.SECONDS)
+                else if (behind.incrementAndGet() > 4) release.countDown()
+            }
+            val bytes = LuaValue.encode(reply(path))
+            return FastCatalogRefresh.PageReply(bytes.size.toLong(), digest=java.security.MessageDigest.getInstance("SHA-256").digest(bytes)) { reply(path) }
+        }
+        try {
+            CacheStore(root, {}, ::JdbcSql).use { store ->
+                val logs = arrayListOf<String>()
+                fun refresh(op: String) = FastCatalogRefresh(store, plan(op), ::reply, {}, {false}, {1000}, {}, logs::add,
+                    parallelism=4, prefetch=::fetch, verifyWindow=4).run()
+                assertEquals("finished", refresh("full"))
+                armed.set(true); logs.clear()
+                assertEquals("finished", refresh("incremental"))
+                assertTrue("later pages must be requested while one reply is slow", releasedByProgress)
+                assertTrue(logs.joinToString("\n"), logs.any { it.contains("unchanged verified") })
             }
         } finally { root.deleteRecursively() }
     }

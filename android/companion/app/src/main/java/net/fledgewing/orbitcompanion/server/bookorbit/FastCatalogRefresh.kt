@@ -29,7 +29,7 @@ class FastCatalogRefresh(
         val runtime = Runtime.getRuntime()
         runtime.maxMemory() - (runtime.totalMemory() - runtime.freeMemory()) >= growth + 8L * 1024 * 1024
     },
-    /** Fingerprints compared per admission window (heap is re-checked per window). */
+    /** Fingerprint rows buffered per read of the audit (heap is re-checked per request). */
     private val verifyWindow: Int = 128,
     /** The reader is being used: keep one request in flight (see [ReaderActivity]). */
     private val readerBusy: () -> Boolean = { false },
@@ -67,73 +67,65 @@ class FastCatalogRefresh(
             store.meta("bulk_complete")?.toLongOrNull() != prior ||
             store.meta("bulk_wire_complete")?.toLongOrNull() != prior) return false
         fun reservation(width: Int) = CacheWorker.MAX_BULK_BODY * (2L * width + 10)
-        // Size every window to the heap that is free now. A width chosen once
-        // at the start can stop fitting after the first window and must narrow
-        // the next window instead of pausing the whole refresh.
-        fun admit(): Int {
-            var width = parallelism.coerceIn(1,16)
-            while (width > 1 && !memoryRoom(reservation(width))) width--
-            requireMemory(reservation(width))
-            return width
+        val width = parallelism.coerceIn(1,16)
+        // Admit before every submission: one request while the reader is in
+        // use, otherwise the widest transport the heap that is free now fits.
+        // A shrinking heap narrows later submissions instead of pausing.
+        fun admitted(): Int {
+            if (readerBusy()) return 1
+            var w = width
+            while (w > 1 && !memoryRoom(reservation(w))) w--
+            return w
         }
+        // One pool for the whole audit, fed continuously and drained in
+        // completion order: a slow page never holds back the next submissions
+        // and there is no barrier between fingerprint windows. Only bounded
+        // path/fingerprint metadata is buffered; replies return fingerprints.
         var pool: java.util.concurrent.ExecutorService? = null
-        var poolWidth = 0
         var cursor = ""
         var checked = 0
         try {
+            val transport = java.util.concurrent.Executors.newFixedThreadPool(width) { task -> threadFactory(task) }
+            pool = transport
+            val replies = java.util.concurrent.ExecutorCompletionService<Pair<Long, ByteArray?>>(transport)
+            val expected = HashMap<java.util.concurrent.Future<Pair<Long, ByteArray?>>, ByteArray>()
+            val pending = ArrayDeque<Pair<String, ByteArray>>()
+            var exhausted = false
             while (true) {
-                boundary()
-                val rows = db.query("SELECT path,digest FROM bulk_wire WHERE g=? AND path>? ORDER BY path LIMIT ?", prior, cursor, verifyWindow) { it.text(0)!! to it.bytes(1)!! }
-                if (rows.isEmpty()) break
-                // Verification tasks return only the fingerprint. Their transport
-                // buffers are released immediately, never decoded or queued.
-                // Queue only bounded path/fingerprint metadata. Keep the worker
-                // pool fed instead of waiting for the slowest of every 16 replies.
-                for (window in rows.chunked(verifyWindow)) {
-                    val width = admit()
-                    if (width != poolWidth) {
-                        pool?.let { it.shutdownNow(); check(it.awaitTermination(90, java.util.concurrent.TimeUnit.SECONDS)) { "catalog transport did not stop" } }
-                        pool = java.util.concurrent.Executors.newFixedThreadPool(width) { task -> threadFactory(task) }
-                        poolWidth = width
-                    }
-                    val transport = pool!!
-                    val futures = ArrayList<java.util.concurrent.Future<Pair<Long, ByteArray?>>>(window.size)
-                    fun submit(path: String) {
+                if (!exhausted && pending.size < width) {
+                    boundary()
+                    val rows = db.query("SELECT path,digest FROM bulk_wire WHERE g=? AND path>? ORDER BY path LIMIT ?", prior, cursor, verifyWindow) { it.text(0)!! to it.bytes(1)!! }
+                    if (rows.isEmpty()) exhausted = true else { pending.addAll(rows); cursor = rows.last().first }
+                }
+                if (pending.isNotEmpty()) {
+                    if (expected.isEmpty()) requireMemory(reservation(1))
+                    val allowed = admitted()
+                    while (pending.isNotEmpty() && expected.size < allowed) {
+                        val (path, digest) = pending.removeFirst()
                         requests++
-                        futures.add(transport.submit<Pair<Long, ByteArray?>> {
+                        expected[replies.submit {
                             try { prefetch.invoke(LuaValue.str(path)).let { it.bytes to it.digest } }
                             catch (e: FetchFailure) {
                                 // A removed scope or invalidated cursor is changed
                                 // input. Re-enumerate; do not pause on a stale URL.
                                 if (e.status in 400..499) e.receivedBytes to null else throw e
                             }
-                        })
+                        }] = digest
                     }
-                    var matches = true
-                    for (index in window.indices) {
-                        val ahead = if (readerBusy()) 1 else width
-                        while (futures.size < window.size && futures.size - index < ahead) submit(window[futures.size].first)
-                        val future = futures[index]
-                        if (index % 4 == 0) boundary(storage=false)
-                        val (bytes, digest) = try {
-                            while (!future.isDone) {
-                                try { future.get(100, java.util.concurrent.TimeUnit.MILLISECONDS) }
-                                catch (_: java.util.concurrent.TimeoutException) { boundary(storage=false) }
-                            }
-                            future.get()
-                        } catch (e: java.util.concurrent.ExecutionException) {
-                            failures++; val cause=e.cause
-                            if (cause is FetchFailure) received += cause.receivedBytes
-                            throw (cause as? Exception ?: e)
-                        }
-                        received += bytes
-                        matches = matches && digest != null && digest.contentEquals(window[index].second)
-                    }
-                    if (!matches) return false
-                    checked += window.size
-                    work(checked, null)
                 }
-                cursor = rows.last().first
+                if (expected.isEmpty()) { if (exhausted && pending.isEmpty()) break else continue }
+                val future = replies.poll(100, java.util.concurrent.TimeUnit.MILLISECONDS)
+                if (future == null) { boundary(storage=false); continue }
+                val want = expected.remove(future)!!
+                val (bytes, digest) = try { future.get() } catch (e: java.util.concurrent.ExecutionException) {
+                    failures++; val cause=e.cause
+                    if (cause is FetchFailure) received += cause.receivedBytes
+                    throw (cause as? Exception ?: e)
+                }
+                received += bytes
+                if (digest == null || !digest.contentEquals(want)) return false
+                checked++
+                if (checked % 4 == 0) { work(checked, null); boundary(storage=false) }
             }
             if (checked == 0) return false
             generation = prior
