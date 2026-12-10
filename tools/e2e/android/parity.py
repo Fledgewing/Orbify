@@ -657,11 +657,7 @@ def sleep_sync(run, offline=False, quick=False, path="/storage/emulated/0/Books/
             else:
                 failure=None
         if failure:
-            # Book-content digests only: which document the rule served versus what was asked.
-            asked = [e['path'].rsplit('/',1)[-1][:8]+':'+e['action'] for e in run.proxy.state.entries[seen:]
-                if e['method']=='GET' and '/syncs/progress/' in e['path']]
-            raise AssertionError(f'{failure}; rule document {remote["document"][:8]}, progress reads {asked}; '
-                f'companion exceptions {trace.summary()}') from None
+            raise AssertionError(f'{failure}; companion exceptions {trace.summary()}') from None
     finally:
         if offline:
             run.device.shell('svc', 'wifi', 'enable')
@@ -743,7 +739,11 @@ def position_decision(run, accept, number, variant=None):
             else:
                 failure=None
         if failure:
-            raise AssertionError(f'{failure}; companion exceptions {trace.summary()}') from None
+            # Book-content digests only: which document the rule served versus what was asked.
+            asked = [e['path'].rsplit('/',1)[-1][:8]+':'+e['action'] for e in run.proxy.state.entries[seen:]
+                if e['method']=='GET' and '/syncs/progress/' in e['path']]
+            raise AssertionError(f'{failure}; rule document {remote["document"][:8]}, progress reads {asked}; '
+                f'companion exceptions {trace.summary()}') from None
         tap(run, text='Yes' if accept else 'No')
         wait(run, 'return not PositionPrompt.current and "ready" or "pending"', 'consent tap ignored')
         if accept:
