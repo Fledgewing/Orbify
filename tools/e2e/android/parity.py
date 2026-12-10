@@ -12,6 +12,7 @@ import socket
 import subprocess
 import threading
 import time
+from pathlib import Path
 
 
 # jdb reports an exception event as its class, where it will be caught and the
@@ -773,6 +774,10 @@ def position_decision(run, accept, number, variant=None):
             elif variant == 'offline':
                 run.device.shell('svc', 'wifi', 'disable')
                 run.device.shell('svc', 'data', 'disable')
+                # The server is gone too, not just the radio: the JIT sleep sync below turns Wi-Fi
+                # back on by design, and must find no server rather than the future-dated place
+                # that would retire the override as stale before the reconnect check.
+                run.proxy.state.set_rules(json.loads((Path(__file__).resolve().parents[3]/'shared/fixtures/e2e/faults/offline.json').read_text())['rules'])
                 wait(run, 'return not NetworkMgr:isConnected() and "ready" or "pending"', 'override fixture did not go offline')
                 call(run, 'assert(Library.readerGo(liveUI(),"2",false));Library.readFromHere("e2e");return true')
                 wait(run, 'return not ReadingSync.busy and "ready" or "pending"', 'offline override was not checkpointed', 35)
