@@ -1,4 +1,18 @@
 -- SPDX-License-Identifier: AGPL-3.0-or-later
+-- KOReader keeps a new book's digest on the ReaderUI class: showReader is called on the class and
+-- sets self.md5_checksum there (readerui.lua:646), while init clears only the instance field
+-- (readerui.lua:502). A book whose sidecar exists without partial_md5_checksum (a status set from
+-- the file browser, a companion sidecar write) then takes the last new book's digest
+-- (readerui.lua:497-500) and keeps it, so its position syncs as another book. Plugins start inside
+-- ReaderUI:init before that step (readerui.lua:464), so this book's own digest goes on the instance.
+local function pinBookDigest(ui)
+    local settings, file = ui.doc_settings, ui.document and ui.document.file
+    if type(file) ~= "string" or not settings or settings:readSetting("partial_md5_checksum") ~= nil then return end
+    local ok, util = pcall(require, "util")
+    if not ok or type(util) ~= "table" or type(util.partialMD5) ~= "function" then return end
+    local okm, digest = pcall(util.partialMD5, file)
+    if okm and type(digest) == "string" then rawset(ui, "md5_checksum", digest) end
+end
 function Library.initializePlugin(self)
     state.module = self
     Library.backgroundCommand("views.install","init")
@@ -11,6 +25,7 @@ function Library.initializePlugin(self)
     self:onDispatcherRegisterActions()
     if self.ui and self.ui.menu then self.ui.menu:registerToMainMenu(self) end
     local in_reader = self.ui ~= nil and self.ui.document ~= nil
+    if in_reader then pinBookDigest(self.ui) end
     self.schedule = Schedule.new(S.reading_schedule, now_s())
     -- A Sync while reading change from the companion (Shared.refresh) restarts this counter.
     Shared.onSchedule = function(id)
