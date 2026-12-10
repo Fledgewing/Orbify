@@ -626,4 +626,63 @@ class ParityHarnessTest(unittest.TestCase):
             'w[1]   [4] net.fledgewing.orbitcompanion.server.bookorbit.CatalogWorkflow.load (CatalogWorkflow.kt:553)'))
 
 
+class CatalogCalibrationTest(unittest.TestCase):
+    """The catalog performance gates measure the product relative to the test server."""
+
+    def setUp(self):
+        import catalog_performance
+        self.cp = catalog_performance
+        self.NORMAL = catalog_performance.NORMAL_CALIBRATION_MS
+
+    def test_today_thresholds_hold_on_a_normal_runner(self):
+        for name, seconds in self.cp.BUDGETS.items():
+            self.assertAlmostEqual(seconds, self.cp.gate(name, 1, self.NORMAL)['budget_seconds'], places=2)
+
+    # Measured ratios (refresh ms / calibration median ms) on CI, d9a455f9/134cdcf7.
+    MEASURED = {'catalog-unchanged-performance': 1325, 'catalog-full-performance': 1812}
+
+    def test_runner_speed_alone_does_not_fail_the_gate(self):
+        # A faster or slower runner moves the product and the calibration alike.
+        for name, ratio in self.MEASURED.items():
+            for calibration in (25.0, 37.5, 47.0, 60.0):
+                self.assertTrue(self.cp.gate(name, ratio*calibration/1000, calibration)['pass'], (name, calibration))
+
+    def test_a_one_and_a_half_times_unchanged_slowdown_fails_on_fast_and_slow_calibrations(self):
+        name = 'catalog-unchanged-performance'
+        for calibration in (25.0, 60.0):  # a fast and a slow runner
+            verdict = self.cp.gate(name, self.MEASURED[name]*1.5*calibration/1000, calibration)
+            self.assertFalse(verdict['pass'], verdict)
+            self.assertGreater(verdict['ratio'], verdict['gate_ratio'])
+
+    def test_a_doubled_full_refresh_fails_on_fast_and_slow_calibrations(self):
+        # Full keeps today's looser 120 s budget (~1.8x headroom).
+        name = 'catalog-full-performance'
+        for calibration in (25.0, 60.0):
+            self.assertFalse(self.cp.gate(name, self.MEASURED[name]*2*calibration/1000, calibration)['pass'])
+
+    def test_calibration_takes_the_median_of_the_fixed_sorted_pages(self):
+        fetched = []
+        durations = iter([0.2]*20 + [5.0] + [0.3]*12)
+        now = [0.0]
+        def tick():
+            return now[0]
+        def fetch(path):
+            fetched.append(path)
+            if len(fetched) > len(self.cp.CALIBRATION_ORDERS):
+                now[0] += next(durations)
+        result = self.cp.calibrate(fetch, clock=tick)
+        timed = fetched[len(self.cp.CALIBRATION_ORDERS):]
+        self.assertEqual(self.cp.calibration_paths(), timed)
+        self.assertEqual(33, result['requests'])
+        self.assertEqual(200.0, result['median_ms'])
+        self.assertEqual(5000.0, result['max_ms'])
+        self.assertTrue(all('sort=' in p and 'size=100' in p for p in fetched))
+
+    def test_results_record_calibration_raw_time_ratio_and_gate(self):
+        verdict = self.cp.gate('catalog-unchanged-performance', 47.9, self.NORMAL)
+        self.assertEqual({'raw_seconds', 'calibration_ms', 'ratio', 'gate_ratio', 'budget_seconds', 'pass'}, set(verdict))
+        self.assertEqual(round(47.9*1000/self.NORMAL, 2), verdict['ratio'])
+        self.assertEqual(60, verdict['budget_seconds'])
+
+
 if __name__=='__main__':unittest.main()
