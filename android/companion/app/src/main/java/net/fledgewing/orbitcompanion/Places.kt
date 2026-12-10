@@ -17,6 +17,13 @@ object Places {
     }
 
     /**
+     * Where a book a command names may live: the shared-storage volume KOReader reads books from
+     * (Books/, Download/, KOReader's home folder…). A book command reads that file and its
+     * KOReader sidecar; it is still confined to the volume by [inside].
+     */
+    fun books(ext: File = Environment.getExternalStorageDirectory()): List<File> = listOf(ext)
+
+    /**
      * [path] resolved, when it is absolute, has no `..` part and lies inside one of [roots] (or is
      * one); else null. Resolution follows symlinks, so a link that points out is refused.
      */

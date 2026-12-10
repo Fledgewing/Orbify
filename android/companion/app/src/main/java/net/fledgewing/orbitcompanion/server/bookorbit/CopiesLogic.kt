@@ -12,9 +12,16 @@ object CopiesLogic {
         val rows=files.mapNotNull { it as? Map<*,*> }.filter { (it["format"] as? String)?.lowercase() in setOf("epub","pdf","cbz","fb2","mobi","azw3","djvu","txt","html","rtf","doc") }
         return rows.firstOrNull { id!=null && it["id"]==id } ?: rows.firstOrNull { it["role"]=="primary" } ?: rows.firstOrNull()
     }
-    fun decide(local: String, file: Map<*,*>): String {
+    /** recorded: the contentVersion of the delivery the reader holds. An audioless EPUB delivery
+     * carries no fileHash until that version was delivered (koreader-catalog.service.ts:642), so
+     * its contentVersion is then the only change signal. */
+    fun decide(local: String, file: Map<*,*>, recorded: Any? = null): String {
         val hash=file["fileHash"] as? String
-        return if(hash.isNullOrBlank()) "unknown" else if(hash.equals(local,true)) "same" else "replace"
+        if(hash.isNullOrBlank()) {
+            val version=file["contentVersion"] as? String
+            return if(recorded is String && version!=null && version!=recorded) "replace" else "unknown"
+        }
+        return if(hash.equals(local,true)) "same" else "replace"
     }
 
     /** A saved book detail's files, and when it was saved (os.time seconds). */
@@ -43,10 +50,13 @@ object CopiesLogic {
                 for (f in details[id.toString()]?.files ?: emptyList<Any?>()) {
                     val m = f as? Map<*, *> ?: continue
                     val hash = m["fileHash"] as? String
-                    if (m["id"] == b["file_id"] && hash != null && hash != md5) why = "hash"
+                    if (m["id"] != b["file_id"]) continue
+                    if (hash != null && hash != md5) why = "hash"
+                    else if (hash == null && decide(md5, m, b["content_version"]) == "replace") why = "version"
                 }
             }
-            if (why != null) out.add(sortedMapOf("md5" to md5, "path" to path, "book_id" to id, "file_id" to b["file_id"], "why" to why))
+            if (why != null) out.add(sortedMapOf("md5" to md5, "path" to path, "book_id" to id, "file_id" to b["file_id"],
+                "content_version" to b["content_version"], "why" to why))
         }
         return out.sortedBy { it["path"] as String }
     }

@@ -838,6 +838,31 @@ class FastCatalogTest {
         }
     }
 
+    @Test fun fullDeviceStorageWithoutALimitPausesAndKeepsTheSavedCatalog() {
+        val root=Files.createTempDirectory("bulk-device-full").toFile()
+        var free=Long.MAX_VALUE
+        var requests=0
+        val worker=CacheWorker(root,{url,_,_,_->
+            requests++
+            CacheWorker.Reply(200,JSONObject(reply(url.substringAfter("/api/v1"))).toString().toByteArray())
+        },log={},openSql=::JdbcSql,freeBytes={free})
+        val creds=CacheWorker.Creds("https://books.example/api/v1","reader","key")
+        fun saved()=worker.store.db().query("SELECT id FROM bulk_books ORDER BY id") { it.long(0) }
+        try {
+            assertEquals("finished",worker.run(plan(),creds))
+            val before=saved()
+            assertTrue(before.isNotEmpty())
+            // No storage limit is set; the device itself has no room left.
+            free=0L;requests=0
+            assertEquals("storage limit",worker.run(plan(),creds))
+            assertEquals(0,requests)
+            assertEquals(before,saved())
+            val status=CatalogPlan.status(worker.store)
+            assertEquals("Refresh paused: storage is full. Try Full refresh again.",status["pause_label"])
+            assertEquals(status["pause_label"],status["notice_label"])
+        } finally {worker.store.close();root.deleteRecursively()}
+    }
+
     @Test fun contextualSeriesTiesUseTheServerTitleRank() {
         val root=Files.createTempDirectory("bulk-title-ties").toFile()
         CacheStore(root,{},::JdbcSql).use {store->

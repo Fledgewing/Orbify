@@ -138,7 +138,7 @@ internal class BookOrbitProjection(private val store: CacheStore, private val cl
         val op = a["op"]
         if(op=="account.badges") return AchievementSummary.read(store)
         if (op == "copies.state") {
-            val state=CatalogWorkflow.load(java.io.File(store.root,"workflows/${BookOrbitLibrary.namespace(owner)}.lua"))
+            val state=CatalogWorkflow.load(CatalogWorkflow.stateFile(store.root,owner))
             return mapOf("pending" to (state["copies"] as? List<*>).orEmpty().size,"row_count" to 1)
         }
         if (op == "reader.finish") return FinishLogic.snapshot(store,owner,a)
@@ -182,7 +182,7 @@ internal class BookOrbitProjection(private val store: CacheStore, private val cl
             val opds = (server["opds"] as? Map<*, *>)?.get("available") == true
             val sync = (server["sync"] as? Map<*, *>)?.get("available") == true
             return mapOf("collections" to (!managed || cachedDetail), "catalog" to (!managed || opds || cachedDetail), "detail" to (!managed || cachedDetail), "download" to opds,
-                "lists" to mapOf("read" to (!managed || cachedDetail), "save" to false), "progress" to mapOf("read" to (!managed || sync || cachedDetail), "write" to sync, "syncCurrent" to (!managed || cachedDetail)),
+                "lists" to mapOf("read" to (!managed || cachedDetail), "save" to false), "progress" to mapOf("read" to (!managed || sync || cachedDetail), "write" to sync, "syncCurrent" to (!managed || sync || cachedDetail)),
                 "status" to mapOf("read" to true, "write" to ((server["catalog"] as? Map<*,*>)?.get("canWriteStatus")==true)), "ratings" to mapOf("read" to true, "write" to false),
                 "account" to server,
                 "stats" to mapOf("days" to (a["days"] != null || remote?.days != null), "streak" to (remote?.streak != null),

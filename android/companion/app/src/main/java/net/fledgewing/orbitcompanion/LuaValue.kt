@@ -218,7 +218,12 @@ object LuaValue {
     /** Loads a Lua literal of the cache's kind (what `Cache.encode` writes); null when it isn't one. */
     fun parse(bytes: ByteArray): Any? = try { Parser(bytes).run { val v = value(); ws(); if (i == b.size) v else null } } catch (e: Exception) { null }
 
-    private class Parser(val b: ByteArray) {
+    /** Loads a file KOReader wrote (a book's metadata sidecar), keeping its key types: `[1]=` stays a
+     * number key and a 1..n sequence a list, so writing it back gives KOReader the same table.
+     * [parse] folds keys to text, which is right for the cache but turns arrays into string-keyed tables. */
+    fun parseNative(bytes: ByteArray): Any? = try { Parser(bytes, native = true).run { val v = value(); ws(); if (i == b.size) v else null } } catch (e: Exception) { null }
+
+    private class Parser(val b: ByteArray, val native: Boolean = false) {
         var i = 0
         fun ws() { while (i < b.size && (b[i].toInt() and 0xff) <= 32) i++ }
         fun peek(): Int { ws(); return if (i < b.size) b[i].toInt() and 0xff else -1 }
@@ -284,6 +289,7 @@ object LuaValue {
         }
 
         fun table(depth: Int): Any {
+            if (native) return nativeTable(depth)
             expect('{')
             val list = ArrayList<Any?>()
             val map = java.util.TreeMap<String, Any?>()
@@ -306,6 +312,31 @@ object LuaValue {
             if (!keyed) return list
             // A mixed table (positional items and keys): the items under their positions.
             list.forEachIndexed { n, v -> if (v != null) map[(n + 1).toString()] = v }
+            return map
+        }
+
+        fun nativeTable(depth: Int): Any {
+            expect('{')
+            val map = LinkedHashMap<Any, Any?>()
+            var position = 0L
+            while (true) {
+                if (peek() == '}'.code) { i++; break }
+                if (peek() == '['.code) {
+                    i++
+                    val k = value(depth + 1) ?: error("nil key at $i")
+                    expect(']'); expect('=')
+                    val v = value(depth + 1)
+                    if (v != null) map[k] = v else map.remove(k)
+                } else {
+                    val v = value(depth + 1)
+                    position++
+                    if (v != null) map[position] = v
+                }
+                val c = peek()
+                if (c == ','.code || c == ';'.code) i++
+            }
+            val n = map.size.toLong()
+            if ((1L..n).all { map.containsKey(it) }) return (1L..n).map { map[it] }
             return map
         }
     }

@@ -12,7 +12,13 @@ internal class BookOrbitSync(private val settings: File,
     private val request: (String,Map<String,Any?>)->Map<*, *>,
     private val journal: Sql,
     private val openSql: (File)->Sql = { AndroidSql(it,readOnly=true) },
-    private val allowed: (File)->Boolean = { Places.inside(it,Places.roots())!=null }) {
+    private val allowed: (File)->Boolean = { Places.inside(it,Places.books())!=null },
+    version: String = net.fledgewing.orbitcompanion.BuildConfig.VERSION_NAME,
+    /** The server file a document was downloaded from, by (owner, document); null when unknown. */
+    private val fileReference: (String,String)->Long? = { _,_ -> null }) {
+    /** The server's plugin device DTO requires `pluginVersion` (at most 20 characters) on every
+     * plugin route; BookSync reports its own version core, which always fits. */
+    private val clientVersion=Regex("\\d+\\.\\d+\\.\\d+").find(version)?.value ?: "0.0.0"
     private fun map(value: Any?) = (value as? Map<*, *>)?.entries?.associate { it.key.toString() to it.value }.orEmpty()
     private fun list(value: Any?) = value as? List<*> ?: emptyList<Any>()
     private fun text(value: Any?) = value as? String
@@ -65,7 +71,7 @@ internal class BookOrbitSync(private val settings: File,
         var nativeToken=args["native_status_token"] ?: data["booksync_status_token"]
         var manualStatusPending=false
         (args["catalog_owner"] as? String)?.let { owner ->
-            val state=CatalogWorkflow.load(File(settings,"orbit-cache/workflows/${BookOrbitLibrary.namespace(owner)}.lua"))
+            val state=CatalogWorkflow.load(CatalogWorkflow.stateFile(File(settings,"orbit-cache"),owner))
             val manual=(state["finishes"] as? Map<*,*>).orEmpty().values.mapNotNull { it as? Map<*,*> }
                 .firstOrNull { it["hash"]==digest && it["manual_status"]!=null }
             if(manual!=null) {
@@ -105,7 +111,7 @@ internal class BookOrbitSync(private val settings: File,
         if (digest in list(body["positionIncompatible"])) throw ServerFailure("incompatible")
         return map(list(body["results"]).firstOrNull())
     }
-    private fun device(body: Map<String,Any?>) = body+mapOf("deviceId" to deviceId(),"deviceModel" to "BookSync",
+    private fun device(body: Map<String,Any?>) = body+mapOf("deviceId" to deviceId(),"deviceModel" to "BookSync","pluginVersion" to clientVersion,
         "deviceTime" to LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")))
     fun deviceId(): String {
         val path=File(settings,"booksync-sync-device")
@@ -116,11 +122,13 @@ internal class BookOrbitSync(private val settings: File,
     fun phase(entry: LifecycleQueue.Entry, phase: String, encoded: ByteArray, openPath: String?): SyncPhaseResult {
         val snap=map(LuaValue.parse(entry.payload)); val checkpoint=map(LuaValue.parse(encoded)).toMutableMap()
         val book=file(snap); val isOpen=snap["file"]==openPath
-        fun done(complete: Boolean=true) = SyncPhaseResult(LuaValue.encode(checkpoint),complete)
+        fun done(complete: Boolean=true,awaitingClose: Boolean=false) = SyncPhaseResult(LuaValue.encode(checkpoint),complete,awaitingClose)
         when(phase) {
             "match" -> {
-                val match=request("/koreader/plugin/match-check",device(mapOf("hashes" to listOf(entry.document),"books" to listOf(mapOf(
-                    "hash" to entry.document,"title" to snap["title"],"authors" to snap["authors"],"lastOpen" to snap["last_open"],"source" to "current_file")))))
+                // A delivery the server never hashed (audioless) is linked only by the file it came from.
+                val candidate=mapOf("hash" to entry.document,"title" to snap["title"],"authors" to snap["authors"],"lastOpen" to snap["last_open"],"source" to "current_file")+
+                    (fileReference(entry.owner,entry.document)?.let { mapOf("bookFileId" to it) } ?: emptyMap())
+                val match=request("/koreader/plugin/match-check",device(mapOf("hashes" to listOf(entry.document),"books" to listOf(candidate))))
                 val found=list(match["matches"]).map(::map).firstOrNull { it["hash"]==entry.document } ?: throw ServerFailure("missing")
                 checkpoint["match"]=found
                 return done()
@@ -163,6 +171,8 @@ internal class BookOrbitSync(private val settings: File,
                 val enabled=map(checkpoint["legacy"])["annotation_sync"]!=false && snap["annotation_sync"]!=false
                 if(!enabled && pending["annotations"]==null && pending["bookmarks"]==null) return done()
                 var incomplete=false
+                // Work left besides writing the answer into the open book (more chunks, no book file).
+                var outstanding=false
                 if(!isOpen && book!=null && book.isFile) cleanVerified(entry.owner,entry.document,book)
                 for ((kind,bookmark) in listOf("annotations" to false,"bookmarks" to true)) {
                     val key="exchange_$kind"
@@ -170,7 +180,7 @@ internal class BookOrbitSync(private val settings: File,
                     if(progress["done"]==true && pending[kind]==null) continue
                     val existing=map(pending[kind])
                     if(existing.isNotEmpty()) {
-                        if(book==null || !book.isFile || isOpen) { incomplete=true; continue }
+                        if(book==null || !book.isFile || isOpen) { incomplete=true; if(book==null || !book.isFile) outstanding=true; continue }
                         val ack=applyRemote(entry,book,kind,map(existing["to_apply"]))
                         request("/koreader/plugin/$kind/exchange-ack",device(mapOf("books" to listOf(mapOf("hash" to entry.document)+ack))))
                         pending.remove(kind)
@@ -191,16 +201,16 @@ internal class BookOrbitSync(private val settings: File,
                     val toApply=map(response["toApply"])
                     if(toApply.values.any { list(it).isNotEmpty() }) {
                         pending[kind]=mapOf("to_apply" to toApply,"more" to response["more"])
-                        incomplete=true
+                        incomplete=true; if(!isOpen) outstanding=true
                     }
                     progress["cursor"]=cursor+chunk.size
                     progress["done"]=cursor+chunk.size>=changes.size && response["more"]!=true
-                    if(progress["done"]!=true) incomplete=true
+                    if(progress["done"]!=true) { incomplete=true; outstanding=true }
                     checkpoint[key]=progress
                 }
                 checkpoint["remote_pending"]=pending
                 if(enabled && !incomplete && !isOpen && book!=null && book.isFile) writeSidecar(book,readSidecar(book)+("booksync_sync_known" to true))
-                return done(!incomplete)
+                return done(!incomplete,awaitingClose=incomplete && !outstanding && isOpen)
             }
             "state" -> {
                 val pending=map(checkpoint["remote_pending"]).toMutableMap()
@@ -208,12 +218,16 @@ internal class BookOrbitSync(private val settings: File,
                 if(state.isEmpty()) {
                     val known=journal.query("SELECT body FROM adapter_sync_books WHERE owner=? AND document=?",entry.owner,entry.document) { map(LuaValue.parse(it.bytes(0)!!)) }.firstOrNull().orEmpty()
                     val sent=mutableMapOf<String,Any?>("hash" to entry.document)
-                    if(snap["status"]!=null && snap["manual_status_pending"]!=true) { sent["status"]=snap["status"]; if(snap["status_modified"]!=null) sent["statusModified"]=snap["status_modified"] }
+                    // The server's BookStateDto, like the upstream plugin's normalizeSummary: KOReader's
+                    // "new" and a modified that is not date-only are not sent.
+                    fun day(value: Any?)=(value as? String)?.takeIf { it.matches(Regex("\\d{4}-\\d{2}-\\d{2}")) }
+                    val status=snap["status"]?.takeIf { it in setOf("reading","complete","abandoned") }
+                    if(status!=null && snap["manual_status_pending"]!=true) { sent["status"]=status; day(snap["status_modified"])?.let { sent["statusModified"]=it } }
                     if(snap["rating"]!=null) sent["rating"]=snap["rating"]
                     else if(known["ratingSyncedKnown"]==true && known["ratingSynced"]!=null) sent["ratingCleared"]=true
                     if(snap["review_note"]!=null) sent["reviewNote"]=snap["review_note"]
                     else if(known["reviewSyncedKnown"]==true && known["reviewSyncedNote"]!=null) sent["reviewCleared"]=true
-                    if(snap["review_modified"]!=null || snap["status_modified"]!=null) sent["reviewModified"]=snap["review_modified"] ?: snap["status_modified"]
+                    (day(snap["review_modified"]) ?: day(snap["status_modified"]))?.let { sent["reviewModified"]=it }
                     val reply=result(request("/koreader/plugin/book-states",device(mapOf("books" to listOf(sent)))),entry.document)
                     state=mapOf("status_known" to (reply["statusSet"]==true),"status" to reply["status"],"status_modified" to (reply["statusUpdatedAt"] as? String)?.take(10),
                         "rating_known" to (reply["ratingSet"] is Boolean),"rating" to reply["rating"].takeIf { reply["ratingSet"]==true },
@@ -223,7 +237,7 @@ internal class BookOrbitSync(private val settings: File,
                         "ratingSyncedKnown" to state["rating_known"],"ratingSynced" to state["rating"],"reviewSyncedKnown" to state["review_known"],"reviewSyncedNote" to state["review_note"])))
                     pending["state"]=state; checkpoint["remote_pending"]=pending
                 }
-                if(book==null || !book.isFile || isOpen) return done(false)
+                if(book==null || !book.isFile || isOpen) return done(false,awaitingClose=isOpen && book!=null && book.isFile)
                 val data=readSidecar(book); val summary=map(data["summary"]).toMutableMap()
                 // A late application from an older capture cannot replace a newer explicit mark/Undo.
                 if(state["status_known"]==true && snap["manual_status_pending"]!=true && data["booksync_status_token"]==snap["native_status_token"]) {
