@@ -203,31 +203,34 @@ class ReleaseTest(unittest.TestCase):
             device.shell.assert_called_once_with('input','swipe','600','1380','600','420','350')
 
     def test_row_action_brings_a_row_cut_by_the_fold_into_view(self):
-        # Regression (fresh-setup-install): the BookSync plugin label sat at the viewport's
-        # bottom edge, so uiautomator omitted its off-screen Install button and the row read
-        # as having no action.
+        # Regression (fresh-setup-install): a label on the viewport's bottom edge left its
+        # Install button off screen, which uiautomator omits, so the row read as action-less.
+        # A flick to reveal it flung the label off the top (parity run 48573974537), so the
+        # fake flings 1.5x any fast drag.
         from setup_flow import Walk
-        state={'down':0};taps=[]
+        state={'offset':0};taps=[];drags=[]
+        def visible(top,bottom):return bottom>211 and top<1280
         def xml():
-            top=1240-700*state['down']
-            button=(f'<node text="Install" clickable="true" enabled="true" package="{PACKAGE}" bounds="[453,{top+10}][591,{top+115}]" />'
-                    if state['down'] else '')
-            bottom=min(1280,top+181)
-            return (f'<hierarchy><node scrollable="true" package="{PACKAGE}" bounds="[0,0][640,1280]">'
-                    f'<node package="{PACKAGE}" bounds="[38,{top}][602,{bottom}]"><node package="{PACKAGE}" bounds="[128,{top}][423,{bottom}]">'
-                    f'<node text="BookSync plugin" enabled="true" package="{PACKAGE}" bounds="[128,{top+6}][423,{min(1280,top+36)}]" />'
-                    f'</node>{button}</node></node></hierarchy>')
+            top=1022-state['offset'];row=f'[38,{max(211,top)}][602,{min(1280,top+361)}]'
+            label=f'<node text="Screen lock" enabled="true" package="{PACKAGE}" bounds="[128,{max(211,top)}][432,{min(1280,top+53)}]" />' if visible(top,top+53) else ''
+            button=f'<node text="Allow" clickable="true" enabled="true" package="{PACKAGE}" bounds="[453,{top+250}][591,{top+355}]" />' if visible(top+250,top+355) else ''
+            inner=f'<node package="{PACKAGE}" bounds="{row}"><node package="{PACKAGE}" bounds="{row}">{label}</node>{button}</node>' if visible(top,top+361) else ''
+            return f'<hierarchy><node scrollable="true" package="{PACKAGE}" bounds="[0,211][640,1280]">{inner}</node></hierarchy>'
         def shell(*args):
-            if args[:2]==('input','swipe') and int(args[3])>int(args[5]):state['down']+=1
+            if args[:2]==('input','swipe'):
+                distance=int(args[3])-int(args[5]);fast=abs(distance)*3>int(args[6])
+                drags.append(distance)
+                if distance>0:state['offset']+=int(distance*(1.5 if fast else 1))
             elif args[:2]==('input','tap'):taps.append((int(args[2]),int(args[3])))
             elif args[:2]==('dumpsys','window'):return f'  mCurrentFocus=Window{{1 u0 {PACKAGE}/{PACKAGE}.SetupActivity}}'
             return ''
         with tempfile.TemporaryDirectory() as directory:
             device=Mock();device.shell.side_effect=shell;device.adb.side_effect=lambda *a:xml()
             walk=Walk(device,Path(directory),record_native=False)
-            self.assertTrue(walk.row_action('BookSync plugin'))
-        self.assertEqual('Install',walk.last_action);self.assertEqual(1,state['down'])
-        self.assertEqual([(522,602)],taps)
+            self.assertTrue(walk.row_action('Screen lock'))
+        self.assertEqual('Allow',walk.last_action)
+        self.assertEqual([1022-211-106],[d for d in drags if d>0])
+        self.assertEqual(1,len(taps))
 
     def test_android_11_battery_for_another_app_is_set_from_its_app_info(self):
         # API 30 has no battery page Settings opens for another app, so BookSync opens App info.

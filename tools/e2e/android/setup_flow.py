@@ -136,15 +136,25 @@ class Walk:
         tree=self.ui()
         for _ in range(5):
             if not self.scroll(up=True,tree=tree):break
-    def cut_by_fold(self,tree,label):
-        """Whether a row holding `label` reaches the scrolling viewport's bottom edge."""
+    def reveal(self,tree,label):
+        """Drag a row whose label is on screen but whose bottom reaches the viewport's edge up
+        until the label sits near the viewport top. Returns whether it dragged.
+        A flick (scroll()) flings ~50% past its drag, which can carry the label off the top;
+        this drag is slow (250 px/s), so the view settles where the finger stops."""
         viewport=self.viewport(tree)
         if viewport is None:return False
+        x,y,r,b=viewport;margin=(b-y)//10
         parents={child:parent for parent in tree.iter() for child in parent}
         for target in (n for n in tree.iter('node') if n.get('text')==label):
             row=parents.get(parents.get(target))
             bounds=list(map(int,re.findall(r'\d+',(row if row is not None else target).get('bounds',''))))
-            if len(bounds)==4 and bounds[3]>=viewport[3]:return True
+            top=int(re.findall(r'\d+',target.get('bounds'))[1])
+            if len(bounds)!=4 or bounds[3]<b:continue
+            distance=top-(y+margin)
+            if distance<=0:return False
+            start=b-margin;end=max(y+1,start-distance)
+            self.d.shell('input','swipe',str((x+r)//2),str(start),str((x+r)//2),str(end),str(max(350,(start-end)*4)))
+            return True
         return False
     def row_action(self,label,required=True):
         self.top()
@@ -153,7 +163,7 @@ class Walk:
         # find() stops at the first visible label. A row cut by the viewport's bottom edge has
         # its label on screen but its action below the fold, and uiautomator omits off-screen
         # nodes. Bring the whole row into view before reading its controls.
-        if self.cut_by_fold(tree,label):self.scroll(tree=tree);self.find(label);tree=self.ui()
+        if self.reveal(tree,label):self.find(label);tree=self.ui()
         targets=[n for n in tree.iter('node') if n.get('text')==label]
         # Click the row's action instead of assuming all verbs are unique.
         parents={child:parent for parent in tree.iter() for child in parent}
