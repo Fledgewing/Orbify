@@ -202,6 +202,36 @@ class ReleaseTest(unittest.TestCase):
             self.assertTrue(walk.scroll(tree=tree))
             device.shell.assert_called_once_with('input','swipe','600','1380','600','420','350')
 
+    def test_row_action_brings_a_row_cut_by_the_fold_into_view(self):
+        # Regression (fresh-setup-install): a label on the viewport's bottom edge left its
+        # Install button off screen, which uiautomator omits, so the row read as action-less.
+        # A flick to reveal it flung the label off the top (parity run 48573974537), so the
+        # fake flings 1.5x any fast drag.
+        from setup_flow import Walk
+        state={'offset':0};taps=[];drags=[]
+        def visible(top,bottom):return bottom>211 and top<1280
+        def xml():
+            top=1022-state['offset'];row=f'[38,{max(211,top)}][602,{min(1280,top+361)}]'
+            label=f'<node text="Screen lock" enabled="true" package="{PACKAGE}" bounds="[128,{max(211,top)}][432,{min(1280,top+53)}]" />' if visible(top,top+53) else ''
+            button=f'<node text="Allow" clickable="true" enabled="true" package="{PACKAGE}" bounds="[453,{top+250}][591,{top+355}]" />' if visible(top+250,top+355) else ''
+            inner=f'<node package="{PACKAGE}" bounds="{row}"><node package="{PACKAGE}" bounds="{row}">{label}</node>{button}</node>' if visible(top,top+361) else ''
+            return f'<hierarchy><node scrollable="true" package="{PACKAGE}" bounds="[0,211][640,1280]">{inner}</node></hierarchy>'
+        def shell(*args):
+            if args[:2]==('input','swipe'):
+                distance=int(args[3])-int(args[5]);fast=abs(distance)*3>int(args[6])
+                drags.append(distance)
+                if distance>0:state['offset']+=int(distance*(1.5 if fast else 1))
+            elif args[:2]==('input','tap'):taps.append((int(args[2]),int(args[3])))
+            elif args[:2]==('dumpsys','window'):return f'  mCurrentFocus=Window{{1 u0 {PACKAGE}/{PACKAGE}.SetupActivity}}'
+            return ''
+        with tempfile.TemporaryDirectory() as directory:
+            device=Mock();device.shell.side_effect=shell;device.adb.side_effect=lambda *a:xml()
+            walk=Walk(device,Path(directory),record_native=False)
+            self.assertTrue(walk.row_action('Screen lock'))
+        self.assertEqual('Allow',walk.last_action)
+        self.assertEqual([1022-211-106],[d for d in drags if d>0])
+        self.assertEqual(1,len(taps))
+
     def test_android_11_battery_for_another_app_is_set_from_its_app_info(self):
         # API 30 has no battery page Settings opens for another app, so BookSync opens App info.
         from setup_flow import Walk
@@ -601,6 +631,24 @@ class ParityHarnessTest(unittest.TestCase):
         import parity
         x1, y1, x2, y2, ms = map(int, parity.swipe_left(640, 1280))
         self.assertTrue(0 < x2 < x1 < 640 and 0 < y1 == y2 < 1280 and ms > 0)
+
+    def test_opening_a_book_waits_through_the_reader_loading_gap(self):
+        # Regression: copy-sleep-sync failed with "plugin not loaded" because open_reader's
+        # readiness poll treated the reader's loading moment (no plugin owner yet) as a failure.
+        import parity
+        run = Mock()
+        run.call = Mock(side_effect=['true', RuntimeError('driver.lua:34: plugin not loaded'), 'pending', 'ready'])
+        with patch.object(parity, 'home'), patch('time.sleep'):
+            parity.open_reader(run, '/storage/emulated/0/Books/x.epub')
+        self.assertEqual(4, run.call.call_count)
+        run.call = Mock(side_effect=['true', RuntimeError('driver.lua:40: broken renderer')])
+        with patch.object(parity, 'home'), patch('time.sleep'):
+            with self.assertRaisesRegex(RuntimeError, 'broken renderer'):
+                parity.open_reader(run, '/storage/emulated/0/Books/x.epub')
+        run.call = Mock(side_effect=['true'] + [RuntimeError('plugin not loaded')] * 3)
+        with patch.object(parity, 'home'), patch('time.sleep'), patch('time.monotonic', side_effect=[0, 1, 2, 31]):
+            with self.assertRaisesRegex(AssertionError, 'book did not open'):
+                parity.open_reader(run, '/storage/emulated/0/Books/x.epub')
 
     def test_exception_event_keeps_only_companion_frames(self):
         import parity

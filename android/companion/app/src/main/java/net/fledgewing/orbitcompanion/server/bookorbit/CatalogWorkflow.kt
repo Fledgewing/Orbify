@@ -71,9 +71,10 @@ internal class CatalogWorkflow(private val worker: CacheWorker, private val cred
         val f=File(worker.root.parentFile?.parentFile,"settings.reader.lua")
         if(!f.isFile || f.length()>4194304) return null
         // Settings contains executable headers in some KOReader versions. Parse literals only.
+        // KOReader writes strings with %q (double quotes); the literal alone is what LuaValue reads.
         val text=f.readText(Charsets.ISO_8859_1)
-        val field=Regex("\\[\\s*[\"']"+Regex.escape(key)+"[\"']\\s*]\\s*=\\s*(\"(?:\\\\.|[^\"\\\\])*\"|'(?:\\\\.|[^'\\\\])*')").find(text)?.groupValues?.get(1) ?: return null
-        return LuaValue.parse(("return {value="+field+"}").toByteArray(Charsets.ISO_8859_1)).let { (it as? Map<*,*>)?.get("value") }
+        val field=Regex("\\[\\s*[\"']"+Regex.escape(key)+"[\"']\\s*]\\s*=\\s*(\"(?:\\\\.|[^\"\\\\])*\")").find(text)?.groupValues?.get(1) ?: return null
+        return LuaValue.parse(field.toByteArray(Charsets.ISO_8859_1))
     }
 
     private fun detail(id:Long,variant:String?=null):Map<*,*> {

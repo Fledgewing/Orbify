@@ -70,17 +70,22 @@ class Walk:
         x,y,r,b=map(int,re.findall(r'\d+',node.get('bounds')))
         assert r>x and b>y
         self.d.shell('input','tap',str((x+r)//2),str((y+b)//2))
-    def scroll(self,up=False,tree=None):
-        # Android's gesture-navigation edge can consume x=20 swipes. Use the
-        # observed scrolling viewport, with both endpoints inside its bounds.
+    @staticmethod
+    def viewport(tree):
+        """The largest scrolling container's on-screen bounds, or None."""
         containers=[]
-        for n in (tree if tree is not None else self.ui()).iter('node'):
+        for n in tree.iter('node'):
             if n.get('scrollable')!='true':continue
             bounds=list(map(int,re.findall(r'\d+',n.get('bounds',''))))
             if len(bounds)==4 and bounds[2]-bounds[0]>200 and bounds[3]-bounds[1]>200:
                 containers.append(bounds)
-        if not containers:return False
-        x,y,r,b=max(containers,key=lambda d:(d[2]-d[0])*(d[3]-d[1]))
+        return max(containers,key=lambda d:(d[2]-d[0])*(d[3]-d[1])) if containers else None
+    def scroll(self,up=False,tree=None):
+        # Android's gesture-navigation edge can consume x=20 swipes. Use the
+        # observed scrolling viewport, with both endpoints inside its bounds.
+        viewport=self.viewport(tree if tree is not None else self.ui())
+        if viewport is None:return False
+        x,y,r,b=viewport
         center=(x+r)//2; low=y+(b-y)*4//5; high=y+(b-y)//5
         start,end=(high,low) if up else (low,high)
         self.d.shell('input','swipe',str(center),str(start),str(center),str(end),'350')
@@ -131,10 +136,34 @@ class Walk:
         tree=self.ui()
         for _ in range(5):
             if not self.scroll(up=True,tree=tree):break
+    def reveal(self,tree,label):
+        """Drag a row whose label is on screen but whose bottom reaches the viewport's edge up
+        until the label sits near the viewport top. Returns whether it dragged.
+        A flick (scroll()) flings ~50% past its drag, which can carry the label off the top;
+        this drag is slow (250 px/s), so the view settles where the finger stops."""
+        viewport=self.viewport(tree)
+        if viewport is None:return False
+        x,y,r,b=viewport;margin=(b-y)//10
+        parents={child:parent for parent in tree.iter() for child in parent}
+        for target in (n for n in tree.iter('node') if n.get('text')==label):
+            row=parents.get(parents.get(target))
+            bounds=list(map(int,re.findall(r'\d+',(row if row is not None else target).get('bounds',''))))
+            top=int(re.findall(r'\d+',target.get('bounds'))[1])
+            if len(bounds)!=4 or bounds[3]<b:continue
+            distance=top-(y+margin)
+            if distance<=0:return False
+            start=b-margin;end=max(y+1,start-distance)
+            self.d.shell('input','swipe',str((x+r)//2),str(start),str((x+r)//2),str(end),str(max(350,(start-end)*4)))
+            return True
+        return False
     def row_action(self,label,required=True):
         self.top()
         node=self.find(label)
         tree=self.ui()
+        # find() stops at the first visible label. A row cut by the viewport's bottom edge has
+        # its label on screen but its action below the fold, and uiautomator omits off-screen
+        # nodes. Bring the whole row into view before reading its controls.
+        if self.reveal(tree,label):self.find(label);tree=self.ui()
         targets=[n for n in tree.iter('node') if n.get('text')==label]
         # Click the row's action instead of assuming all verbs are unique.
         parents={child:parent for parent in tree.iter() for child in parent}
