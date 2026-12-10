@@ -76,7 +76,7 @@ object Reading {
         val was = now(app)
         p.readingAt = if (reading) System.currentTimeMillis() else 0
         BulkWork.changed()
-        if (was != reading) OLog.d("reading gate: ${if (reading) "reading" else "not reading"} ($why)")
+        if (was != reading) OLog.i("reading gate: ${if (reading) "reading" else "not reading"} ($why)")
         if (reading) {
             main.removeCallbacks(releaseTask)
             scheduleExpiry(app)
