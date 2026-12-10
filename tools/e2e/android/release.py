@@ -61,6 +61,28 @@ def safe_error(error):
     return re.sub(r'https?://[^\s"\x27]+', '[address]', str(error))
 
 
+def dump_companion_threads(run, name):
+    """First failure only: the companion's Java thread stacks (ART format, no request data),
+    so a silent worker shows where it waits. adb root drops reverse mappings; put them back."""
+    device = run.device
+    pids = run.companion_pids()
+    if not pids:
+        return
+    reverses = [line.split()[1:3] for line in device.adb('reverse', '--list').decode().splitlines() if len(line.split()) >= 3]
+    device.adb('root'); device.adb('wait-for-device')
+    try:
+        parity.restore_reverse(device, reverses)
+        samples = []
+        for n in range(3):  # Three samples 10 s apart: CPU deltas tell a spin from a wait.
+            if n: time.sleep(10)
+            samples.extend(device.shell('debuggerd', '-j', str(pid)) for pid in sorted(pids))
+        text = '\n'.join(samples)
+        (run.out/f'companion-threads-{name}.txt').write_text(re.sub(r'https?://[^\s"\x27]+', '[address]', text))
+    finally:
+        device.adb('unroot'); device.adb('wait-for-device')
+        parity.restore_reverse(device, reverses)
+
+
 def redact_evidence(out):
     """Keep synthetic account fields and target identifiers out of uploaded text."""
     sensitive={'server','server_url','username','user','password','token','userkey',
@@ -466,6 +488,12 @@ class Release:
                 row['context']=json.loads(self.call('return ReleaseE2e.context()'))
             except Exception:
                 pass  # The original failure remains the verdict if the driver is gone.
+            if not getattr(self, 'threads_dumped', False):
+                self.threads_dumped = True
+                try:
+                    dump_companion_threads(self, name)
+                except Exception:
+                    pass  # Diagnostics never replace the original failure.
             if isinstance(error, SystemExit):
                 raise RuntimeError(safe_error(error)) from None
             raise
