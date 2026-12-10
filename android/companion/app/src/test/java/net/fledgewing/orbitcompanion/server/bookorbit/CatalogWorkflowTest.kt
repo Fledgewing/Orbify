@@ -193,6 +193,15 @@ class CatalogWorkflowTest {
         w.worker.store.putDetail(7,w.detail()+mapOf("files" to listOf(original+mapOf("downloadVariant" to "original"))),100)
         assertTrue((w.run("download.prepare",mapOf("key" to key))["items"] as List<*>).isEmpty())
     }
+    @Test fun catalogDetailRequestsCarryTheReaderDeviceIdFromGlobalSettings()=World().use { w ->
+        // KOReader's settings.reader.lua: a dumped table whose strings are written with %q.
+        File(w.root.parentFile!!.parentFile,"settings.reader.lua").writeText("-- we can read Lua syntax here!\nreturn {\n    [\"device_id\"] = \"F00D\\\"7\",\n    [\"other\"] = 1,\n}\n")
+        val key=BookOrbitLibrary.key(w.owner,"book",7)
+        val option=(w.run("download.prepare",mapOf("key" to key))["items"] as List<*>).single() as Map<*,*>
+        w.run("finish.download",mapOf("reference" to 7L,"destination" to option["destination"],"file_reference" to option["file_reference"],"variant" to option["variant"]))
+        val get=w.calls.single { it.startsWith("GET /koreader/plugin/catalog/books/7?") }
+        assertTrue(get,get.contains("deviceId=F00D%227"))
+    }
     @Test fun aServerChangedAudiolessDeliveryIsReplacedByItsContentVersion()=World().use { w ->
         // The default delivery is audioless_epub, whose detail carries no fileHash until that
         // version was delivered: contentVersion is the only signal the library copy changed.
