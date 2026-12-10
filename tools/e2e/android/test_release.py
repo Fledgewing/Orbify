@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MIT
 """Regression checks for the release oracle and emulator-only boundary."""
 import json
+import shutil
 import subprocess
 import sys
 sys.dont_write_bytecode = True
@@ -615,15 +616,42 @@ class ParityHarnessTest(unittest.TestCase):
         self.assertIsNone(parity.exception_event(other))
         self.assertIsNone(parity.exception_event('Set all java.lang.Throwable'))
 
-    def test_platform_throw_names_the_first_companion_caller(self):
-        import parity
-        line = ('Exception occurred: java.io.FileNotFoundException (to be caught at: '
-                'net.fledgewing.orbitcompanion.server.bookorbit.AdapterWorker.run(), line=243 bci=5)'
-                '"thread=w", libcore.io.IoBridge.open(), line=494 bci=10')
-        self.assertTrue(parity.thrown_outside(line))
-        self.assertIsNone(parity.companion_frame('  [1] libcore.io.IoBridge.open (IoBridge.java:494)'))
-        self.assertEqual('server.bookorbit.CatalogWorkflow.load:553', parity.companion_frame(
-            'w[1]   [4] net.fledgewing.orbitcompanion.server.bookorbit.CatalogWorkflow.load (CatalogWorkflow.kt:553)'))
+    @unittest.skipUnless(shutil.which('java'), 'needs a JDK')
+    def test_exception_trace_never_stops_the_traced_vm(self):
+        # Regression: jdb's suspend-all catch parked the companion's bulk worker at a
+        # caught throw for the rest of the parity run. The watcher must record the
+        # throw while the traced VM keeps running.
+        import socket, time
+        with tempfile.TemporaryDirectory() as d:
+            src = Path(d)/'Spin.java'; ticks = Path(d)/'ticks'
+            src.write_text('package net.fledgewing.orbitcompanion;\n'
+                'public class Spin { public static void main(String[] a) throws Exception {\n'
+                '  for (long n = 0;; n++) { try { if (n >= 0) throw new IllegalStateException(); } catch (IllegalStateException e) { }\n'
+                '    java.nio.file.Files.writeString(java.nio.file.Path.of(a[0]), Long.toString(n)); Thread.sleep(20); } } }\n')
+            with socket.socket() as s:
+                s.bind(('127.0.0.1', 0)); port = s.getsockname()[1]
+            target = subprocess.Popen(['java', f'-agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=127.0.0.1:{port}',
+                str(src), str(ticks)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            trace = None
+            try:
+                for _ in range(200):
+                    if ticks.exists(): break
+                    time.sleep(0.05)
+                trace = subprocess.Popen(['java', str(Path(parity.__file__).with_name('ExceptionTrace.java')), str(port)],
+                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+                lines = []
+                for line in trace.stdout:
+                    lines.append(line)
+                    if parity.exception_event(line): break
+                event = next(filter(None, map(parity.exception_event, lines)), None)
+                self.assertEqual('IllegalStateException at Spin.main:3 caught Spin.main:3', event)
+                before = int(ticks.read_text() or 0); time.sleep(1)
+                self.assertGreater(int(ticks.read_text() or 0), before + 10, 'traced VM stopped while the trace was attached')
+                trace.stdin.write('exit\n'); trace.stdin.flush()
+                self.assertEqual(0, trace.wait(15))
+            finally:
+                for p in (trace, target):
+                    if p and p.poll() is None: p.kill(); p.wait()
 
 
 class CatalogCalibrationTest(unittest.TestCase):
