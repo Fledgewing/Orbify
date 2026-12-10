@@ -91,6 +91,17 @@ class ReleaseTest(unittest.TestCase):
         for private in ('synthetic-target','/private/path'):self.assertNotIn(private,named)
         self.assertNotIn(' at ',safe_error(subprocess.CalledProcessError(1,['adb','-s','synthetic-target','shell','private-tool'])))
 
+    def test_closing_the_reader_returns_home_in_the_same_command(self):
+        # open_reader closes Home; a reader closed with nothing beneath exits KOReader and the
+        # next driver call never answers (position-decline teardown, run 48417850688).
+        import re
+        from pathlib import Path
+        source=Path(parity.__file__).read_text()
+        commands=[c for c in re.findall(r"'([^'\n]*onClose\(\)[^'\n]*)'",source) if 'u:onClose()' in c or 'liveUI():onClose()' in c]
+        self.assertTrue(commands)
+        for command in commands:
+            self.assertTrue('ReleaseE2e.home()' in command or 'HomeHost.show()' in command,command)
+
     def test_touch_uses_painted_bounds_and_android_input(self):
         run=Mock()
         run.call.side_effect=['{"x":123,"y":456,"input":7}','ready']
@@ -108,6 +119,15 @@ class ReleaseTest(unittest.TestCase):
         run.device.shell.assert_called_once_with('input','tap','123','456')
         run.call.side_effect=RuntimeError('ambiguous painted control')
         with self.assertRaisesRegex(RuntimeError,'ambiguous'):parity.tap(run,id='done')
+
+    def test_book_tap_waits_through_the_reader_load_gap_with_one_tap(self):
+        run=Mock()
+        run.call.side_effect=['{"x":12,"y":34,"input":5}',RuntimeError('2-booksync-e2e.lua:34: plugin not loaded'),'pending','ready','ready']
+        with patch('time.sleep'):parity.tap_open_book(run,'Standalone 100','book card tap did not open EPUB')
+        run.device.shell.assert_called_once_with('input','tap','12','34')
+        self.assertEqual('return ReleaseE2e.settled(5)',run.call.call_args_list[-1].args[0])
+        run.call.side_effect=['{"x":12,"y":34,"input":5}',RuntimeError('broken renderer')]
+        with self.assertRaisesRegex(RuntimeError,'broken renderer'):parity.tap_open_book(run,'Standalone 100','x')
 
     def test_undelivered_input_fails_instead_of_racing_the_next_assertion(self):
         run=Mock()
@@ -180,6 +200,35 @@ class ReleaseTest(unittest.TestCase):
             tree=ET.fromstring('<hierarchy><node scrollable="true" bounds="[100,100][1100,1700]" /></hierarchy>')
             self.assertTrue(walk.scroll(tree=tree))
             device.shell.assert_called_once_with('input','swipe','600','1380','600','420','350')
+
+    def test_android_11_battery_for_another_app_is_set_from_its_app_info(self):
+        # API 30 has no battery page Settings opens for another app, so BookSync opens App info.
+        from setup_flow import Walk
+        dont='Don\u2019t optimize'
+        screens=[['App info','KOReader','Advanced'],['App info','KOReader','Battery'],['Battery usage','Battery optimization'],
+            # The filter, then BookSync's row (already allowed) whose summary repeats the filter's label.
+            ['Battery optimization','Not optimized','BookSync Companion','Not optimized'],['Not optimized','All apps'],['All apps','Calendar','KOReader'],
+            ['KOReader','Optimize',dont,'Cancel','Done'],['All apps','KOReader','Not optimized'],
+            ['BookSync Companion','Optimize',dont,'Cancel','Done']]
+        state={'screen':0,'backs':0};taps=[]
+        def xml():
+            nodes=''.join(f'<node text="{t}" enabled="true" bounds="[0,{i*100}][100,{i*100+50}]" />' for i,t in enumerate(screens[state['screen']]))
+            return f'<hierarchy>{nodes}</hierarchy>'
+        def shell(*args):
+            if args[:2]==('input','tap'):
+                index=int(args[3])//100;label=screens[state['screen']][index];taps.append(label)
+                if state['screen']==3 and index==3:state['screen']=len(screens)-1
+                elif label!=dont:state['screen']+=1
+            elif args[:2]==('input','keyevent'):state['backs']+=1
+            elif args[:2]==('dumpsys','window'):
+                return f'  mCurrentFocus=Window{{1 u0 {PACKAGE}/{PACKAGE}.SetupActivity}}' if state['backs']>=3 else '  mCurrentFocus=Window{1 u0 com.android.settings/com.android.settings.SubSettings}'
+            return ''
+        with tempfile.TemporaryDirectory() as directory,patch('setup_flow.time.sleep'):
+            device=Mock();device.shell.side_effect=shell;device.adb.side_effect=lambda *a:xml()
+            walk=Walk(device,Path(directory),record_native=False)
+            walk.optimize_from_app_info('KOReader')
+            self.assertEqual(['Advanced','Battery','Battery optimization','Not optimized','All apps','KOReader',dont,'Done'],taps)
+            self.assertEqual(3,state['backs']);self.assertEqual('Setup',walk.sample())
 
     def test_every_case_runs_once_and_failure_stays_fatal(self):
         run=object.__new__(Release)

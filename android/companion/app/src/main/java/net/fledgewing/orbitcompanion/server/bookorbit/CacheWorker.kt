@@ -28,7 +28,7 @@ class CacheWorker(
     val root: File,
     private val http: Http,
     private val now: () -> Long = { System.currentTimeMillis() / 1000 },
-    private val log: (String) -> Unit = { OLog.i(it) },
+    internal val log: (String) -> Unit = { OLog.i(it) },
     private val sleep: (Int) -> Unit = { Thread.sleep(it * 1000L) },
     /** Queue capacity, capped at [PARALLEL] even for callers requesting the former high fan-out. */
     parallel: Int = PARALLEL,
@@ -46,6 +46,8 @@ class CacheWorker(
     private val threadFactory: (String, Runnable) -> Thread = { name, task -> Thread(task, name).apply { isDaemon = true; priority = Thread.MIN_PRIORITY } },
     private val bookRoots: List<File> = places,
     private val batterySnapshot: () -> Map<String, Any?> = { BatteryEstimate.snapshot(emptyMap(), emptyList(), null, emptyList(), now()*1000, java.time.ZoneOffset.UTC) },
+    /** Bytes the device still lets this app write next to [root]. */
+    private val freeBytes: (File) -> Long = { it.usableSpace },
 ) {
     private val parallel = parallel.coerceIn(1, PARALLEL)
 
@@ -216,7 +218,7 @@ class CacheWorker(
             val protected = protectedIds()
             val keep = if (mirrorCovers) st.coversKept() else emptySet()
             val files = dir.listFiles().orEmpty().flatMap { entry ->
-                if (entry.isDirectory && entry.name.matches(Regex("bo:[0-9a-f]{24}")) && allowed(entry.path) != null)
+                if (entry.isDirectory && entry.name.matches(Regex("bo[:-][0-9a-f]{24}")) && allowed(entry.path) != null)
                     entry.listFiles().orEmpty().toList()
                 else listOf(entry)
             }
@@ -226,7 +228,7 @@ class CacheWorker(
                 if (!f.name.endsWith(".jpg") || !f.isFile || allowed(f.path) == null) continue
                 val etag = File(f.path + ".etag")
                 val relative = f.relativeTo(dir).path
-                val currentAccount = f.parentFile == dir || f.parentFile?.name == store.meta("owner")?.let(BookOrbitLibrary::namespace)
+                val currentAccount = f.parentFile == dir || store.meta("owner")?.let { f.parentFile?.name in setOf(BookOrbitLibrary.storageName(it),BookOrbitLibrary.namespace(it)) } == true
                 items.add(StorageLogic.Item("c:$relative", f.length() + (if (etag.isFile) etag.length() else 0L), f.lastModified() / 1000,
                     if (currentAccount && f.name.substringBefore('_').toLongOrNull() in protected) "kept" else if (relative in keep || currentAccount && (f.name in keep || "${f.parentFile.name}/${f.name}" in keep)) "mirror_cover" else "cover"))
             }
@@ -416,8 +418,10 @@ class CacheWorker(
         if (current!=null && current!=owner) throw ServerFailure("unauthorized")
         val root=allowed(directory.path) ?: throw ServerFailure("forbidden")
         val requested=allowed(reference) ?: throw ServerFailure("forbidden")
-        val owned=allowed(File(root,BookOrbitLibrary.namespace(owner)).path) ?: throw ServerFailure("forbidden")
-        if (requested.parentFile != root && requested.parentFile != owned) throw ServerFailure("forbidden")
+        val owned=allowed(File(root,BookOrbitLibrary.storageName(owner)).path) ?: throw ServerFailure("forbidden")
+        // A pre-0.12.1 folder named with ':' only exists where the filesystem allowed it.
+        val legacy=allowed(File(root,BookOrbitLibrary.namespace(owner)).path)
+        if (requested.parentFile != root && requested.parentFile != owned && (legacy == null || requested.parentFile != legacy)) throw ServerFailure("forbidden")
         val match=Regex("(a?)([1-9][0-9]{0,9})_([0-9]{1,32})\\.jpg").matchEntire(requested.name) ?: throw ServerFailure("missing")
         val id=match.groupValues[2].toLong().also { require(it<=2147483647L) }
         val portrait=match.groupValues[1]=="a"
@@ -544,6 +548,8 @@ class CacheWorker(
         var startedMs = 0L; var batches = 0L; var writeMs = 0L; var writeMax = 0L
         var limitNote: Map<String, Any?>? = null
         var storageBlocked = false
+        /** The device itself ran out of room (no BookSync limit involved). */
+        var deviceFull = false
         var errors = 0L
         val changed = ArrayList<String>()
         val written = ArrayList<Map<String, Any?>>()
@@ -863,6 +869,17 @@ class CacheWorker(
     }
 
     /** Committed bytes plus net growth, never the transient rollback journal's duplicate pages. */
+    /**
+     * The device's own free space, whether or not a BookSync storage limit is set. A full
+     * device stops the refresh before it writes, so the published catalog stays as it was.
+     */
+    private fun deviceRoom(r: Run, growth: Long): Boolean {
+        if (freeBytes(root) >= maxOf(0L, growth) + DEVICE_RESERVE) return true
+        if (!r.deviceFull) log("storage: device full; refresh paused, saved catalog kept")
+        r.deviceFull = true
+        return false
+    }
+
     private fun room(r: Run, growth: Long, covers: Boolean, databaseBytes: Long): Boolean {
         val limit = r.plan.limit ?: return true
         if (growth <= 0) return true
@@ -1034,7 +1051,7 @@ class CacheWorker(
                 body.entries.associate { it.key.toString() to it.value } + ("_bulkBytes" to reply.body.size.toLong())
             }, { yieldTo(); checkpoint() }, { File(mirrorDir, "stop").isFile || st.meta("owner")!=plan.owner }, now, { pct ->
                 r.pct = pct.toLong(); r.done = pct.toLong(); writeStatus(r, true)
-            }, log, dataRoom={growth -> plan.limit==null || room(r,growth,false,st.fileBytes())}, onWork={ phase ->
+            }, log, dataRoom={growth -> deviceRoom(r,growth) && (plan.limit==null || room(r,growth,false,st.fileBytes()))}, onWork={ phase ->
                 val changed = r.phase["phase"] != phase["phase"]
                 r.phase = phase
                 if (changed || clockMs() - r.phaseWrittenMs >= STATUS_EVERY_MS) {
@@ -1044,7 +1061,7 @@ class CacheWorker(
             })
             val why = fast.run()
             event(mapOf("kind" to "library_source", "owner" to plan.owner))
-            if (why == "storage limit") r.limitNote = mapOf("at" to now(), "limit" to plan.limit,
+            if (why == "storage limit" && !r.deviceFull) r.limitNote = mapOf("at" to now(), "limit" to plan.limit,
                 "text" to "Storage limit reached. Protected offline data is kept. Raise the limit in BookSync settings, then try Full refresh again.")
             if (why != "finished") r.errors++
             CatalogPlan.recordOutcome(st, why, now())
@@ -1275,7 +1292,7 @@ class CacheWorker(
                             if (r.plan.coversOn && l.cover in setOf("ok", "not_modified", "kept")) (st.bookItem(j.id) as? Map<*, *>)?.let { coverName(it) }
                                 ?.let { name ->
                                     val scope=allowed(r.plan.coverDir)?.name
-                                    val kept=if(scope==BookOrbitLibrary.namespace(r.plan.owner)) "$scope/$name" else name
+                                    val kept=if(scope==BookOrbitLibrary.storageName(r.plan.owner) || scope==BookOrbitLibrary.namespace(r.plan.owner)) "$scope/$name" else name
                                     st.db().exec("INSERT OR IGNORE INTO cover_keep (name) VALUES (?)",kept)
                                 }
                             st.db().exec("UPDATE jobs SET state = 1 WHERE kind = ? AND ref = ?", j.kind, ref)
@@ -1391,6 +1408,8 @@ class CacheWorker(
         const val PROGRESS_EVERY_MS = 10_000L
         /** Paged bulk metadata needs bounded parse headroom; other legacy replies retain their limit. */
         const val MAX_BULK_BODY = 4L * 1024 * 1024
+        /** Room kept free on the device for SQLite journals and the status files. */
+        const val DEVICE_RESERVE = 16L * 1024 * 1024
         const val MAX_BODY = 32L * 1024 * 1024
         const val MAX_COVER = 4L * 1024 * 1024
         const val MB = 1048576.0

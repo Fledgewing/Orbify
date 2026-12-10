@@ -67,6 +67,12 @@ class LifecycleQueue(val sql: Sql) {
     }
     fun finish(id: String) {
         check(sql.query("SELECT COUNT(*) FROM lifecycle_acks WHERE id=?",id) { it.long(0)!! }.single()==PHASES.size.toLong())
+        close(id)
+    }
+    /** A job the server has no book for: nothing of it can be delivered, so it leaves the window
+     * like a delivered one instead of holding back every later book. */
+    fun drop(id: String) = close(id)
+    private fun close(id: String) {
         // Imported payloads and provenance remain as a migration backup after delivery.
         sql.transaction {
             val imported=sql.query("SELECT source FROM lifecycle_jobs WHERE id=?",id) { it.text(0) }.firstOrNull()!=null
@@ -103,4 +109,6 @@ class LifecycleQueue(val sql: Sql) {
 }
 
 /** Opaque adapter checkpoint returned after one phase. A deferred phase remains unacknowledged. */
-data class SyncPhaseResult(val checkpoint: ByteArray, val complete: Boolean = true)
+/** awaitingClose: the server exchange is done; only applying its answer to the open book's
+ * sidecar waits for the book to close. Such an entry stays queued but is not pending delivery. */
+data class SyncPhaseResult(val checkpoint: ByteArray, val complete: Boolean = true, val awaitingClose: Boolean = false)

@@ -16,8 +16,9 @@ internal class CatalogWorkflow(private val worker: CacheWorker, private val cred
     private val retainPartial:()->Boolean = { false }, private val staging:String?=null,
     private val localIntent: (String,String,Boolean,String?,Long)->Unit = { document,token,complete,undo,order -> LibraryLocalReading.catalogIntent(worker.root.parentFile!!,document,token,complete,undo,order) }) {
     private val store get()=worker.store
-    private val file=File(worker.root,"workflows/${BookOrbitLibrary.namespace(owner)}.lua")
-    private val state=load(file).toMutableMap()
+    private val file=File(worker.root,"workflows/${BookOrbitLibrary.storageName(owner)}.lua")
+    private val legacyFile=File(worker.root,"workflows/${BookOrbitLibrary.namespace(owner)}.lua")
+    private val state=load(stateFile(worker.root,owner)).toMutableMap()
     private val jobs=(state["finishes"] as? Map<*,*>).orEmpty().entries.associate { it.key.toString() to (it.value as Map<*,*>).toMutableMap() }.toMutableMap()
     private val copies=(state["copies"] as? List<*>).orEmpty().mapNotNull { it as? Map<*,*> }.toMutableList()
     private val downloads=(state["downloads"] as? Map<*,*>).orEmpty().toMutableMap()
@@ -28,6 +29,8 @@ internal class CatalogWorkflow(private val worker: CacheWorker, private val cred
         file.parentFile?.mkdirs(); val tmp=File(file.path+".new")
         tmp.outputStream().use { it.write(LuaValue.encode(state)); it.fd.sync() }
         check(); check(tmp.renameTo(file))
+        // The state now lives under the portable name; the pre-0.12.1 file is superseded.
+        if(legacyFile.exists()) legacyFile.delete()
     }
     private fun yearPending(book:Long?,date:String?) {
         if(book==null) return
@@ -358,17 +361,21 @@ internal class CatalogWorkflow(private val worker: CacheWorker, private val cred
                 val book=number(job["book_id"]) ?: continue
                 val d=detail(book)
                 val f=CopiesLogic.pick((d["files"] as? List<*>).orEmpty(),job["file_id"]) ?: continue
-                if(CopiesLogic.decide(before,f)!="replace") { copies.remove(job);save();continue }
+                val decision=CopiesLogic.decide(before,f,job["content_version"])
+                worker.log("copies.check why=${job["why"]} decision=$decision")
+                if(decision!="replace") { copies.remove(job);save();continue }
                 // Save replacement identity before changing bytes. A crash after rename can
                 // finish identity repair from this checkpoint without downloading again.
                 val token=java.util.UUID.randomUUID().toString()
-                val prepared=job+mapOf("token" to token,"old" to before,"new" to f["fileHash"],"file_id" to f["id"],"phase" to "transfer")
+                val prepared=job+mapOf("token" to token,"old" to before,"new" to f["fileHash"],"file_id" to f["id"],
+                    "content_version" to f["contentVersion"],"phase" to "transfer")
                 copies[copies.indexOf(job)]=prepared;save()
                 download(book,path,f)
-                val landed=prepared+mapOf("phase" to "identity")
+                // An audioless delivery names no hash up front; its identity is what landed.
+                val landed=prepared+mapOf("phase" to "identity","new" to (f["fileHash"] as? String ?: partial(bookFile(path))))
                 copies[copies.indexOf(prepared)]=landed;save()
                 copyEvent(landed)
-            } catch(_:Exception) { /* durable retry; the old file remains until verified rename */ }
+            } catch(e:Exception) { worker.log("copies.check retry later (${e.javaClass.simpleName})") /* durable retry; the old file remains until verified rename */ }
         }
     }
     private fun repair(job:Map<*,*>) {
@@ -380,7 +387,7 @@ internal class CatalogWorkflow(private val worker: CacheWorker, private val cred
         repair(job)
         val book=number(job["book_id"]) ?: throw ServerFailure("missing")
         val path=job["path"] as String;val hash=job["new"] as String
-        recordLocal(book,job["file_id"],path,hash)
+        recordLocal(book,job["file_id"],path,hash,version=job["content_version"])
         worker.event(mapOf("kind" to "copy.identity","owner" to owner,"path" to path,"before" to job["old"],"after" to hash,
             "reference" to book,"file_reference" to job["file_id"],"token" to job["token"]))
     }
@@ -416,7 +423,7 @@ internal class CatalogWorkflow(private val worker: CacheWorker, private val cred
         val book=id(args) ?: throw ServerFailure("missing")
         val d=(store.detail(book)?.first as? Map<*,*>) ?: if(cachedOnly) throw ServerFailure("changed") else detail(book)
         val files=(d["files"] as? List<*>).orEmpty().mapNotNull { it as? Map<*,*> }.filter {
-            CopiesLogic.pick(listOf(it),it["id"])!=null && (it["fileHash"] as? String)?.matches(Regex("[a-fA-F0-9]{32}"))==true
+            CopiesLogic.pick(listOf(it),it["id"])!=null && deliverable(it)
         }
         require(files.size<=8)
         val root=args["root"] as? String
@@ -430,17 +437,26 @@ internal class CatalogWorkflow(private val worker: CacheWorker, private val cred
         }
         return mapOf("items" to rows,"root" to LuaValue.str(downloadDirectory(root).path),"row_count" to rows.size)
     }
+    /** A file BookSync can deliver and verify: the server names its partial MD5, or it is an
+     * audioless EPUB artifact, whose hash the server leaves null (koreader-catalog.service.ts
+     * detail files) because it exists only once delivered; that hash comes from the bytes. */
+    private fun deliverable(f:Map<*,*>):Boolean = when(val hash=f["fileHash"]) {
+        is String -> Regex("[a-fA-F0-9]{32}").matches(hash)
+        null -> f["downloadVariant"]=="audioless_epub"
+        else -> false
+    }
     private fun download(book:Long,target:String?,selected:Map<*,*>?=null,deferred:Boolean=false,catalog:Boolean=false,root:String?=null):String {
         val local=BookOrbitLibrary.localPaths(store,owner)?.get(book)
         if(target==null && local!=null) return local
         val d=if(selected==null) detail(book) else null
         val f=selected ?: CopiesLogic.pick((d?.get("files") as? List<*>).orEmpty(),null) ?: throw ServerFailure("missing")
-        val expected=f["fileHash"] as? String ?: throw ServerFailure("invalid")
-        require(Regex("[a-fA-F0-9]{32}").matches(expected))
+        if(!deliverable(f)) throw ServerFailure("invalid")
+        val expected=f["fileHash"] as? String
         val destination=if(target!=null) bookFile(target) else destination(book,f,d.orEmpty(),root)
         if((target==null || catalog) && destination.isFile) {
-            if(!partial(destination).equals(expected,true)) throw ServerFailure("exists")
-            recordDownload(book,f,destination,expected,deferred,d?.get("title"))
+            val present=partial(destination)
+            if(!present.equals(expected,true)) throw ServerFailure("exists")
+            recordDownload(book,f,destination,present,deferred,d?.get("title"))
             return LuaValue.str(destination.path)
         }
         require(staging==null || staging.matches(Regex("[a-f0-9-]{36}")))
@@ -452,12 +468,13 @@ internal class CatalogWorkflow(private val worker: CacheWorker, private val cred
             val ok=transport.download(creds.server,"/koreader/plugin/catalog/files/${f["id"]}/download?"+MirrorLogic.encQuery(params),
                 mapOf("x-auth-user" to creds.user,"x-auth-key" to creds.key,"Accept" to "application/octet-stream"),part)
             if(!ok || !part.isFile) throw ServerFailure("retryable")
-            if(!partial(part).equals(expected,true)) {
+            val delivered=partial(part)
+            if(expected!=null && !delivered.equals(expected,true)) {
                 part.delete();File(part.path+".http-resume").delete();throw ServerFailure("invalid")
             }
             check(); if(reading() && target!=null) throw ServerFailure("reading")
             check(part.renameTo(destination))
-            if(target==null || catalog) recordDownload(book,f,destination,expected,deferred,d?.get("title"))
+            if(target==null || catalog) recordDownload(book,f,destination,delivered,deferred,d?.get("title"))
             return LuaValue.str(destination.path)
         } finally { if(!retainPartial() || !part.isFile) { part.delete();File(part.path+".http-resume").delete() } }
     }
@@ -466,18 +483,24 @@ internal class CatalogWorkflow(private val worker: CacheWorker, private val cred
         require(Places.inside(file,listOf(worker.root.parentFile!!.parentFile!!.parentFile!!))!=null)
         return file
     }
-    private fun recordLocal(book:Long,fileReference:Any?,path:String,hash:String,ownedSync:Boolean=true) {
+    private fun recordLocal(book:Long,fileReference:Any?,path:String,hash:String,ownedSync:Boolean=true,version:Any?=null) {
         check()
         val ask=load(File(worker.root,"copies/ask.lua"))
         val rows=if(ask["owner"]==owner) (ask["books"] as? List<*>).orEmpty().mapNotNull { it as? Map<*,*> } else emptyList()
-        val kept=rows.filter { it["path"]!=path }+mapOf("md5" to hash,"path" to path,"book_id" to book,"file_id" to fileReference,"awaiting_native" to !ownedSync,"owned_sync" to ownedSync)
+        // An observation of the same delivered copy (a sync match) names no version: keep the
+        // recorded one, the only change signal an audioless delivery has (CopiesLogic.decide).
+        val known=version as? String ?: rows.firstOrNull { it["path"]==path && it["md5"]==hash && number(it["book_id"])==book &&
+            number(it["file_id"])==number(fileReference) }?.get("content_version") as? String
+        val row=mapOf("md5" to hash,"path" to path,"book_id" to book,"file_id" to fileReference,"awaiting_native" to !ownedSync,"owned_sync" to ownedSync)+
+            (if(known!=null) mapOf("content_version" to known) else emptyMap())
+        val kept=rows.filter { it["path"]!=path }+listOf(row)
         val dest=File(worker.root,"copies/ask.lua");dest.parentFile?.mkdirs();val tmp=File(dest.path+".new")
         tmp.outputStream().use { it.write(LuaValue.encode(mapOf("owner" to owner,"books" to kept)));it.fd.sync() }
         check();check(tmp.renameTo(dest))
     }
     private fun recordDownload(book:Long,f:Map<*,*>,destination:File,hash:String,deferred:Boolean,title:Any?) {
         val path=LuaValue.str(destination.path)
-        recordLocal(book,f["id"],path,hash)
+        recordLocal(book,f["id"],path,hash,version=f["contentVersion"])
         worker.libraryReadModel().refreshLocalFiles(owner)
         worker.libraryReadModel().refreshLocalFiles(DeviceLibrary.OWNER)
         worker.event(mapOf("kind" to "library_source","owner" to owner))
@@ -530,8 +553,17 @@ internal class CatalogWorkflow(private val worker: CacheWorker, private val cred
         }
     }
     companion object {
+        /** The account's workflow state under [root] (orbit-cache). Before 0.12.1 the name held
+         * [BookOrbitLibrary.namespace]'s ':', which shared storage refuses; such a file is still
+         * read until the sole writer saves the state under [BookOrbitLibrary.storageName]. */
+        internal fun stateFile(root:File,owner:String):File {
+            val file=File(root,"workflows/${BookOrbitLibrary.storageName(owner)}.lua")
+            if(file.exists()) return file
+            val legacy=File(root,"workflows/${BookOrbitLibrary.namespace(owner)}.lua")
+            return if(legacy.isFile) legacy else file
+        }
         internal fun statusOverrides(store:CacheStore,owner:String):Map<Long,CatalogStatusOverride> {
-            val state=load(File(store.root,"workflows/${BookOrbitLibrary.namespace(owner)}.lua"))
+            val state=load(stateFile(store.root,owner))
             val generation=store.meta("bulk_active")
             val out=mutableMapOf<Long,CatalogStatusOverride>()
             for((id,raw) in (state["status_undo"] as? Map<*,*>).orEmpty()) {

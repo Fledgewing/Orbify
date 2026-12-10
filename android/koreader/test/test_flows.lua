@@ -721,6 +721,31 @@ test("plugin: main.lua returns the module; it leaves KOReader's plugin list alon
     ok(#PluginLoader:genPluginManagerSubItem() == 1, "plugin manager list untouched")
 end)
 
+test("plugin: a book whose sidecar has no digest opens with its own, not the last new book's", function()
+    -- KOReader's showReader leaves the previous new book's digest on the ReaderUI class
+    -- (readerui.lua:646, cleared only on the instance at :502); init would take it at :499.
+    local saved = package.loaded.util
+    package.loaded.util = { partialMD5 = function(file) return "digest of " .. file end }
+    ReaderUI.md5_checksum = "digest of /earlier-new-book.epub"
+    local real = ReaderUI.instance
+    local okr, err = pcall(function()
+        local ui = { menu = { registerToMainMenu = function() end }, document = { file = "/b.epub" },
+            doc_settings = { readSetting = function() return nil end } }
+        setmetatable(ui, { __index = ReaderUI })
+        ReaderUI.instance = ui
+        Orbit:new{ ui = ui }
+        eq(rawget(ui, "md5_checksum"), "digest of /b.epub", "this book's digest shadows the class one")
+        local hashed = { menu = ui.menu, document = { file = "/c.epub" },
+            doc_settings = { readSetting = function(_, k) return k == "partial_md5_checksum" and "stored" or nil end } }
+        setmetatable(hashed, { __index = ReaderUI })
+        ReaderUI.instance = hashed
+        Orbit:new{ ui = hashed }
+        eq(rawget(hashed, "md5_checksum"), nil, "a stored digest is left to KOReader")
+    end)
+    ReaderUI.md5_checksum, ReaderUI.instance, package.loaded.util = nil, real, saved
+    assert(okr, err)
+end)
+
 test("plugin: stays off while the old patch is loaded (nothing hooked twice)", function()
     local stock = PluginLoader.loadPlugins
     -- What the patch leaves behind: PluginLoader.loadPlugins defined in koreader/patches/.

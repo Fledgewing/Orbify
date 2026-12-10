@@ -20,8 +20,13 @@ function Widget:handleEvent(e)
 end
 function Widget:free() end
 local Container=class(Widget)
-function Container:handleEvent(e)
+-- WidgetContainer at the pinned KOReader commit: children first to last, then itself.
+function Container:propagateEvent(e)
     for _,child in ipairs(self) do if child:handleEvent(e) then return true end end
+    return false
+end
+function Container:handleEvent(e)
+    if self:propagateEvent(e) then return true end
     return Widget.handleEvent(self,e)
 end
 function Container:paintTo(bb,x,y)
@@ -145,4 +150,21 @@ assert(outer:handleEvent{name="Gesture",args={{ges="tap",pos={x=100,y=130}}}});e
 eq(outer:handleEvent{name="Gesture",args={{ges="tap",pos={x=16,y=23}}}},nil)
 outer:paintTo(nil,117,123)
 assert(outer:handleEvent{name="Gesture",args={{ges="tap",pos={x=200,y=230}}}});eq(hits,2)
-print((passed+1).." touch tests passed")
+-- A sheet over a full-screen scrim blocker (Home widget picker): canvases offer input in
+-- z-order, so the sheet's Close gets its tap and the blocker only sees taps outside.
+local screen=K.canvas(702,1000);local closed,dismissed,under=0,0,0
+K.put(screen,K.button{text="Under",w=100,callback=function() under=under+1 end},20,20)
+local blocker=K.hit(K.canvas(702,1000),{w=702,h=1000,callback=function() dismissed=dismissed+1 end})
+function blocker:onKitTap(_,ges)
+    if ges.pos.y>=122 then return true end
+    self.callback();return true
+end
+K.put(screen,blocker,0,0)
+local sheet=K.canvas(678,868)
+K.put(sheet,K.button{text="Close",w=52,callback=function() closed=closed+1 end},612,14)
+K.put(screen,sheet,12,122)
+screen:paintTo(nil,0,0)
+assert(screen:handleEvent{name="Gesture",args={{ges="tap",pos={x=12+612+26,y=122+14+26}}}});eq(closed,1);eq(dismissed,0)
+assert(screen:handleEvent{name="Gesture",args={{ges="tap",pos={x=300,y=500}}}});eq(closed,1);eq(dismissed,0)
+assert(screen:handleEvent{name="Gesture",args={{ges="tap",pos={x=70,y=46}}}});eq(dismissed,1);eq(under,0)
+print((passed+2).." touch tests passed")

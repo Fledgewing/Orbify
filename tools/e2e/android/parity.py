@@ -12,6 +12,7 @@ import socket
 import subprocess
 import threading
 import time
+from pathlib import Path
 
 
 # jdb reports an exception event as its class, where it will be caught and the
@@ -147,6 +148,31 @@ def wait(run, code, message, timeout=30):
 
 
 def tap(run, *, id=None, text=None):
+    point=locate(run, id=id, text=text)
+    # Readiness polling emits no input. There is exactly one native tap.
+    run.device.shell('input', 'tap', str(point['x']), str(point['y']))
+    delivered(run, point['input'], 'tap')
+
+
+def tap_open_book(run, text, message, timeout=30):
+    # A book tap retires Home before KOReader's reader coroutine has a document,
+    # so for that moment no plugin owner exists and the driver answers
+    # "plugin not loaded" (driver.lua:34). That state means the reader is still
+    # loading; any other driver failure is real. One native tap, no retry.
+    point=locate(run, text=text)
+    run.device.shell('input', 'tap', str(point['x']), str(point['y']))
+    deadline=time.monotonic()+timeout
+    while True:
+        try:
+            if call(run, 'local u=liveUI();return u and u.document and "ready" or "pending"')=='ready':break
+        except RuntimeError as error:
+            if not str(error).endswith('plugin not loaded'):raise
+        if time.monotonic()>=deadline:raise AssertionError(message)
+        time.sleep(.2)
+    delivered(run, point['input'], 'tap')
+
+
+def locate(run, *, id=None, text=None):
     deadline=time.monotonic()+15
     while True:
         try:
@@ -158,9 +184,7 @@ def tap(run, *, id=None, text=None):
             if time.monotonic()>=deadline:
                 raise AssertionError('painted control did not become available') from None
             time.sleep(.2)
-    # Readiness polling emits no input. There is exactly one native tap.
-    run.device.shell('input', 'tap', str(point['x']), str(point['y']))
-    delivered(run, point['input'], 'tap')
+    return point
 
 
 def delivered(run, before, what):
@@ -507,8 +531,7 @@ def book_open_touch(run):
     call(run, 'HomeHost.active:showList("On device","on-device",{sort="title"});return true')
     run.device.wait_projection()
     call(run, 'local found=false;for _,r in ipairs(HomeHost.active.list_result.items or {}) do if r.title=='+quoted(target)+' and r.local_path then found=true end end;assert(found,"On device lost the acquired book");return true')
-    tap(run, text=target)
-    wait(run, 'local u=liveUI();return u and u.document and "ready" or "pending"', 'book card tap did not open EPUB')
+    tap_open_book(run, target, 'book card tap did not open EPUB')
     call(run, 'assert(UI:getTopmostVisibleWidget()==liveUI(),"book tap left a covering screen");liveUI():onClose();ReleaseE2e.home();return true')
     home(run)
 
@@ -609,8 +632,9 @@ def sync_progress(run):
     home(run)
 
 
-def sleep_sync(run, offline=False, quick=False, path="/storage/emulated/0/Books/021 Standalone 10.epub"):
+def sleep_sync(run, offline=False, quick=False, path="/storage/emulated/0/Books/021 Standalone 10.epub", move=None):
     open_reader(run, path)
+    if move: call(run, move+';return true')
     turn_page(run)
     before = call(run, 'return liveUI().document:getXPointer()')
     count = len(run.proxy.state.entries)
@@ -707,6 +731,7 @@ def position_decision(run, accept, number, variant=None):
         before = call(run, 'return liveUI().document:getXPointer()')
         run.proxy.state.set_rules([{'match': {'method':'GET', 'path':'/syncs/progress/'+remote['document']+'$'},
             'action':'status','status':200,'body':quoted(remote)}])
+        seen = len(run.proxy.state.entries)
         with CompanionExceptions(run) as trace:
             call(run, 'Library.syncCurrent(function() end);return true')
             try:
@@ -716,7 +741,11 @@ def position_decision(run, accept, number, variant=None):
             else:
                 failure=None
         if failure:
-            raise AssertionError(f'{failure}; companion exceptions {trace.summary()}') from None
+            # Book-content digests only: which document the rule served versus what was asked.
+            asked = [e['path'].rsplit('/',1)[-1][:8]+':'+e['action'] for e in run.proxy.state.entries[seen:]
+                if e['method']=='GET' and '/syncs/progress/' in e['path']]
+            raise AssertionError(f'{failure}; rule document {remote["document"][:8]}, progress reads {asked}; '
+                f'companion exceptions {trace.summary()}') from None
         tap(run, text='Yes' if accept else 'No')
         wait(run, 'return not PositionPrompt.current and "ready" or "pending"', 'consent tap ignored')
         if accept:
@@ -745,6 +774,10 @@ def position_decision(run, accept, number, variant=None):
             elif variant == 'offline':
                 run.device.shell('svc', 'wifi', 'disable')
                 run.device.shell('svc', 'data', 'disable')
+                # The server is gone too, not just the radio: the JIT sleep sync below turns Wi-Fi
+                # back on by design, and must find no server rather than the future-dated place
+                # that would retire the override as stale before the reconnect check.
+                run.proxy.state.set_rules(json.loads((Path(__file__).resolve().parents[3]/'shared/fixtures/e2e/faults/offline.json').read_text())['rules'])
                 wait(run, 'return not NetworkMgr:isConnected() and "ready" or "pending"', 'override fixture did not go offline')
                 call(run, 'assert(Library.readerGo(liveUI(),"2",false));Library.readFromHere("e2e");return true')
                 wait(run, 'return not ReadingSync.busy and "ready" or "pending"', 'offline override was not checkpointed', 35)
@@ -773,7 +806,9 @@ def position_decision(run, accept, number, variant=None):
             run.device.shell('svc', 'wifi', 'enable')
             run.device.shell('svc', 'data', 'enable')
         run.proxy.state.set_rules(run.delays)
-        call(run, 'Library.settings.set("sync_mode",'+quoted(original_mode)+');if liveUI() and liveUI().document then liveUI():onClose() end;return true')
+        # Closing the reader that open_reader left alone exits KOReader unless Home returns
+        # in the same command (as home() does).
+        call(run, 'Library.settings.set("sync_mode",'+quoted(original_mode)+');PositionPrompt.close();if liveUI() and liveUI().document then liveUI():onClose() end;ReleaseE2e.home();return true')
     home(run)
 
 
@@ -803,7 +838,10 @@ def copy_sleep_sync(run):
         time.sleep(.5)
     open_reader(run,path)
     call(run, 'assert(liveUI().document:getXPointer()=='+quoted(position)+',"copy replacement lost saved position");return true')
-    sleep_sync(run, path=path)
+    # The server carries this reader's earlier place to the new hash (write-and-rename keeps the
+    # book's history). One page is within the policy's 1% tolerance of it, so the companion rightly
+    # treats it as the same place and sends nothing (PositionPolicy rule1). Read on well past it.
+    sleep_sync(run, path=path, move='local u=liveUI();(u.paging or u.rolling):onGotoPage(math.floor(u.document:getPageCount()/2))')
 
 
 def position_reading_gate(run):
