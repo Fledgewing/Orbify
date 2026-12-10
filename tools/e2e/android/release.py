@@ -72,7 +72,11 @@ def dump_companion_threads(run, name):
     device.adb('root'); device.adb('wait-for-device')
     try:
         parity.restore_reverse(device, reverses)
-        text = '\n'.join(device.shell('debuggerd', '-j', str(pid)) for pid in sorted(pids))
+        samples = []
+        for n in range(3):  # Three samples 10 s apart: CPU deltas tell a spin from a wait.
+            if n: time.sleep(10)
+            samples.extend(device.shell('debuggerd', '-j', str(pid)) for pid in sorted(pids))
+        text = '\n'.join(samples)
         (run.out/f'companion-threads-{name}.txt').write_text(re.sub(r'https?://[^\s"\x27]+', '[address]', text))
     finally:
         device.adb('unroot'); device.adb('wait-for-device')
