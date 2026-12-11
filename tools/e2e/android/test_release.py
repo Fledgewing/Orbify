@@ -127,6 +127,12 @@ class ReleaseTest(unittest.TestCase):
         with patch('time.sleep'):parity.tap_open_book(run,'Standalone 100','book card tap did not open EPUB')
         run.device.shell.assert_called_once_with('input','tap','12','34')
         self.assertEqual('return ReleaseE2e.settled(5)',run.call.call_args_list[-1].args[0])
+        self.assertIn('plugin==R.orbit',run.call.call_args_list[3].args[0])
+        # The gap after the reader first looks ready is still loading, not a failure.
+        run.call.reset_mock();run.device.shell.reset_mock()
+        run.call.side_effect=['{"x":12,"y":34,"input":5}','ready',RuntimeError('2-booksync-e2e.lua:34: plugin not loaded'),'ready']
+        with patch('time.sleep'):parity.tap_open_book(run,'Standalone 100','book card tap did not open EPUB')
+        run.device.shell.assert_called_once_with('input','tap','12','34')
         run.call.side_effect=['{"x":12,"y":34,"input":5}',RuntimeError('broken renderer')]
         with self.assertRaisesRegex(RuntimeError,'broken renderer'):parity.tap_open_book(run,'Standalone 100','x')
 

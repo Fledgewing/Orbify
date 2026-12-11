@@ -126,10 +126,18 @@ def tap_open_book(run, text, message, timeout=30):
     # so for that moment no plugin owner exists and the driver answers
     # "plugin not loaded" (driver.lua:34). That state means the reader is still
     # loading; any other driver failure is real. One native tap, no retry.
+    # "Ready" means the driver itself resolved the new reader's own plugin: a
+    # document alone was seen before that owner existed, and the next call
+    # then hit the gap (parity run 48743147976). Delivery is awaited across the
+    # same gap.
     point=locate(run, text=text)
     run.device.shell('input', 'tap', str(point['x']), str(point['y']))
-    wait_reader(run, 'local u=liveUI();return u and u.document and "ready" or "pending"', message, timeout)
-    delivered(run, point['input'], 'tap')
+    wait_reader(run, READER_OWNED, message, timeout)
+    wait_reader(run, 'return ReleaseE2e.settled('+str(int(point['input']))+')', 'KOReader did not receive the tap', 10)
+
+
+READER_OWNED=('local R=require("apps/reader/readerui").instance;'
+              'return R and R.document and plugin==R.orbit and "ready" or "pending"')
 
 
 def wait_reader(run, code, message, timeout=30):
