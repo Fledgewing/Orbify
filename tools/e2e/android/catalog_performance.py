@@ -7,25 +7,30 @@ import statistics
 import time
 
 SCENARIOS = {'catalog-full-performance': {'release'}, 'catalog-unchanged-performance': {'release'}}
-# Both refreshes are bound by the test server's CPU (sorted pages cost hundreds
-# of milliseconds each under the refresh's load), and GitHub runners differ in
-# speed, so an absolute deadline measured the runner. Each gate is instead a
-# ratio: refresh milliseconds over the median calibration request (below),
-# measured on the same server in the same run.
+# Both refreshes are bound partly by the test server's CPU (sorted pages cost
+# hundreds of milliseconds each under the refresh's load) and partly by the
+# device (indexing, fingerprinting, publication), and GitHub runners differ in
+# server speed, so an absolute deadline measured the runner. A pure ratio over
+# the calibration failed the other way: the device part does not shrink on a
+# fast server, so a 28 ms calibration shrank the unchanged budget to 44.8 s while
+# the same code needed 45.9 s (fix 7042d608).
 #
-# BUDGETS are today's thresholds in seconds on a normal-speed runner; the gate
-# ratio is that budget over NORMAL_CALIBRATION_MS. Dispatches of d9a455f9 and
-# 134cdcf7 measured the unchanged refresh at 1276-1325 calibration requests
-# (calibration 44-47 ms, raw 58.5-59.8 s), so a normal runner's 46-50 s
-# corresponds to a ~37.5 ms calibration (one run measured 36.1 ms). Full
-# measured 1689-1812, so its 120 s budget leaves ~1.8x headroom: Full keeps its
-# old regression budget below the three-minute goal (preview 83 took ~177 s).
-# The unchanged refresh fingerprints every page of the last Full (~2,200
-# requests; 10-13 s on an ARM64 AVD), still far below preview 83's ~200 s
-# rebuild; its gate leaves ~1.2x headroom, so a 1.5x slowdown fails.
-BUDGETS = {'catalog-full-performance': 120, 'catalog-unchanged-performance': 60}
-NORMAL_CALIBRATION_MS = 37.5
-GATE_RATIOS = {name: seconds*1000/NORMAL_CALIBRATION_MS for name, seconds in BUDGETS.items()}
+# Each budget is therefore DEVICE_SECONDS plus SERVER_SECONDS_PER_MS times the
+# calibration median. Fitted to every core run of the 0.12.1 line from 12-08 to
+# 12-11 (14 runs, calibrations 28-62 ms; e.g. base e6794c96: full 59.0 s and
+# unchanged 43.5 s at 31.5 ms; eink-pass: 116.0 s and 88.9 s at 57.3 ms), each
+# budget sits just above the slowest run seen at its calibration, so a run 25%
+# slower than base fails both gates (full 73.7 s over a 72.9 s budget, unchanged
+# 54.4 s over 53.4 s). Unchanged has no measurable fixed part: its
+# ~2,200 fingerprint requests are almost all server time.
+DEVICE_SECONDS = {'catalog-full-performance': 13.0, 'catalog-unchanged-performance': 3.0}
+SERVER_SECONDS_PER_MS = {'catalog-full-performance': 1.9, 'catalog-unchanged-performance': 1.6}
+# The calibration is taken before and again after each refresh and the gate
+# uses the median of both sets pooled: one pre-run median moved with the
+# runner's load (single-run min/max 16-91 ms), and the refresh runs between.
+# The abort deadline is a hang guard, not the verdict: the verdict waits for
+# the post-run calibration, so the deadline allows twice the pre-run budget.
+DEADLINE_FACTOR = 2
 # The calibration fetches the same sorted pages the unchanged audit verifies,
 # straight from the host to the test server (no proxy, no companion), one at a
 # time, after one untimed request per order. Its median is the server's speed.
@@ -40,38 +45,58 @@ def calibration_paths():
             for sort, order in CALIBRATION_ORDERS for page in CALIBRATION_PAGES]
 
 
-def calibrate(fetch, clock=time.monotonic):
-    """Time the fixed server workload; fetch(path) performs one request."""
-    for sort, order in CALIBRATION_ORDERS:
-        fetch(f'/plugin/catalog/books?page=1&size=100&sort={sort}&order={order}')
-    samples = []
-    for path in calibration_paths():
-        started = clock()
-        fetch(path)
-        samples.append((clock()-started)*1000)
+CALIBRATION_ROUNDS = 2
+
+
+def summary(samples):
     return {'median_ms': round(statistics.median(samples), 1), 'requests': len(samples),
             'min_ms': round(min(samples), 1), 'max_ms': round(max(samples), 1)}
 
 
+def calibrate(fetch, clock=time.monotonic, rounds=CALIBRATION_ROUNDS):
+    """Time the fixed server workload; fetch(path) performs one request."""
+    for sort, order in CALIBRATION_ORDERS:
+        fetch(f'/plugin/catalog/books?page=1&size=100&sort={sort}&order={order}')
+    samples = []
+    for _ in range(rounds):
+        for path in calibration_paths():
+            started = clock()
+            fetch(path)
+            samples.append((clock()-started)*1000)
+    return {**summary(samples), 'samples': [round(x, 1) for x in samples]}
+
+
+def pooled(*calibrations):
+    """One median over every sample taken around a refresh."""
+    return summary([x for c in calibrations if c for x in c['samples']])
+
+
+def budget_seconds(name, calibration_ms):
+    return DEVICE_SECONDS[name] + SERVER_SECONDS_PER_MS[name]*calibration_ms
+
+
 def gate(name, seconds, calibration_ms):
-    """The machine-relative verdict: elapsed time over the calibration median."""
-    ratio = seconds*1000/calibration_ms
+    """The machine-relative verdict: a fixed device part plus a server-scaled part."""
+    budget = budget_seconds(name, calibration_ms)
     return {'raw_seconds': round(seconds, 3), 'calibration_ms': calibration_ms,
-            'ratio': round(ratio, 2), 'gate_ratio': round(GATE_RATIOS[name], 2),
-            'budget_seconds': round(GATE_RATIOS[name]*calibration_ms/1000, 3),
-            'pass': ratio < GATE_RATIOS[name]}
+            'budget_seconds': round(budget, 3), 'pass': seconds < budget}
 
 
-def server_calibration(run):
-    if getattr(run, 'calibration', None) is None:
-        import kit
-        device = kit.Device()
-        def fetch(path):
-            # A calibration over empty pages would measure nothing.
-            assert len(device.call('GET', path).get('items') or ()) == 100, 'calibration page was not a full sorted page'
-        run.calibration = calibrate(fetch)
-        (run.out/'catalog-calibration.json').write_text(json.dumps(run.calibration, indent=2)+'\n')
-    return run.calibration['median_ms']
+def server_calibration(run, name, when):
+    """Calibrate before or after a refresh; the latest one also serves as the next 'before'."""
+    import kit
+    device = kit.Device()
+    def fetch(path):
+        # A calibration over empty pages would measure nothing.
+        assert len(device.call('GET', path).get('items') or ()) == 100, 'calibration page was not a full sorted page'
+    result = calibrate(fetch)
+    run.calibration = result
+    log = getattr(run, 'calibrations', None)
+    if log is None:
+        log = run.calibrations = []
+    log.append({'scenario': name, 'when': when, **{k: v for k, v in result.items() if k != 'samples'}})
+    (run.out/'catalog-calibration.json').write_text(json.dumps(log, indent=2)+'\n')
+    return result
 
 
 def run_scenario(run, name):
@@ -85,13 +110,15 @@ def run_scenario(run, name):
     before = run.status()
     run.before_finishes = before['finishes']
     try:
-        calibration_ms = server_calibration(run)
+        # The previous refresh's after-calibration is this one's before.
+        before_cal = getattr(run, 'calibration', None) or server_calibration(run, name, 'before')
     except Exception as error:
         run.rows.append({'scenario': name, 'tags': ['release'], 'verdict': 'FAIL', 'error': 'calibration: '+str(error)})
         (run.out/'results.json').write_text(json.dumps(run.rows, indent=2)+'\n')
         raise
     offset = len(run.proxy.state.entries)
-    budget = GATE_RATIOS[name]*calibration_ms/1000
+    budget = DEADLINE_FACTOR*budget_seconds(name, before_cal['median_ms'])
+    after_cal = None
     started = time.monotonic()
     try:
         if name == 'catalog-full-performance':
@@ -103,9 +130,11 @@ def run_scenario(run, name):
             run.wait(lambda state: state.get('run') != before.get('run') and state.get('running'), budget)
             run.done(timeout=max(.1, budget - (time.monotonic() - started)), announce=False)
         elapsed = time.monotonic() - started
+        after_cal = server_calibration(run, name, 'after')
+        calibration_ms = pooled(before_cal, after_cal)['median_ms']
         verdict = gate(name, elapsed, calibration_ms)
-        assert verdict.pop('pass'), (f"{name}: ratio {verdict['ratio']} ({elapsed:.3f}s over a {calibration_ms} ms "
-                                     f"calibration) exceeds {verdict['gate_ratio']}")
+        assert verdict.pop('pass'), (f"{name}: {elapsed:.3f}s exceeds the {verdict['budget_seconds']}s budget "
+                                     f"(calibration {calibration_ms} ms before and after)")
         assert run.status().get('catalog_duplicates') == 0, 'duplicate catalog publication invalidation'
         logs = run.logs()
         current = logs.rsplit('bulk: start op=', 1)[-1]
@@ -123,6 +152,12 @@ def run_scenario(run, name):
                          'requests': len(requests), 'bytes': sum(row['bytes'] for row in requests)})
     except Exception as error:
         elapsed = time.monotonic()-started
+        if after_cal is None:
+            try:
+                after_cal = server_calibration(run, name, 'after')
+            except Exception:
+                run.calibration = None
+        calibration_ms = pooled(before_cal, after_cal)['median_ms']
         verdict = gate(name, elapsed, calibration_ms); verdict.pop('pass')
         run.rows.append({'scenario': name, 'tags': ['release'], 'verdict': 'FAIL',
                          'seconds': round(elapsed, 3), **verdict, 'error': str(error)})
