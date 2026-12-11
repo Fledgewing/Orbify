@@ -256,8 +256,10 @@ class Release:
             time.sleep(.2)
 
     def submit_account(self, password):
-        # Submit through the same native form callback as the reader.
-        self.call('Library.companion.setupLater();AccountView.open("account");local v=AccountView.active;v.server='+json.dumps('http://localhost:'+kit.ENV['BOFAULT_PORT'])+';v.username='+json.dumps(kit.ENV['E2E_USER'])+';v.password='+json.dumps(password)+';v:paint();v.dialog:getButtonById("save").callback();return true')
+        # Submit through the same native form callback as the reader. The fields count as
+        # typed (edited), as after the keyboard: a repaint while the account state is still
+        # pending (just after an upgrade) must not reset them to the stored, empty values.
+        self.call('Library.companion.setupLater();AccountView.open("account");local v=AccountView.active;v.server='+json.dumps('http://localhost:'+kit.ENV['BOFAULT_PORT'])+';v.username='+json.dumps(kit.ENV['E2E_USER'])+';v.password='+json.dumps(password)+';v.edited.server=true;v.edited.username=true;v:paint();v.dialog:getButtonById("save").callback();return true')
         self.account_done()
 
     def wait_ui(self, predicate, message, timeout=10):
