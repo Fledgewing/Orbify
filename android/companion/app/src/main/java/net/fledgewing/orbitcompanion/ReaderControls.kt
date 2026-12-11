@@ -31,7 +31,7 @@ object ReaderControls {
             "chapter_title" to title?.let { LuaValue.str("$chapter · ${LuaValue.utf8(it)}") },
             "markers_reduced" to (chapterTotal > 64), "chapters" to chapters, "bookmarks" to markers("bookmarks"), "marked" to (native["marked"] == true))))
     }
-    fun read(native:Map<*,*>,file:java.io.File,now:Long,open:(java.io.File)->Sql={AndroidSql(it,readOnly=true)}):Map<String,Any?> {
+    fun read(native:Map<*,*>,file:java.io.File,now:Long,open:(java.io.File)->Sql={BorrowedSql.open(it)}):Map<String,Any?> {
         val md5=(native["md5"] as? String)?.takeIf { Regex("[0-9a-f]{32}").matches(it) }
         val page=(native["page"] as? Number)?.toDouble()
         val total=(native["total"] as? Number)?.toDouble()?.takeIf { it>0 }

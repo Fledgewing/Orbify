@@ -36,7 +36,7 @@ object NextStop {
             "source" to LuaValue.str(if(pace!=null) "Measured pace · this reader" else "On this reader · pace unavailable"))
         require(LuaValue.encode(result).size<=16384);return result
     }
-    fun read(native:Map<*,*>,statistics:File,now:Long,open:(File)->Sql={AndroidSql(it,readOnly=true)}):Map<String,Any?> {
+    fun read(native:Map<*,*>,statistics:File,now:Long,open:(File)->Sql={BorrowedSql.open(it)}):Map<String,Any?> {
         val total=whole(native["total"],1);val page=whole(native["page"],1)
         val fraction=if(total!=null && page!=null && page<=total) page.toDouble()/total else null
         val md5=(native["md5"] as? String)?.takeIf { Regex("[0-9a-f]{32}").matches(it) }
