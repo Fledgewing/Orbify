@@ -308,10 +308,25 @@ def home_touch(run):
     call(run, 'assert(top()==HomeHost.active,"settings Back did not restore Home");return true')
 
 
+def swipe_up_from_bottom(w, h):
+    # Starts inside the bottom eighth (HomePlan.EDGE) and ends mid-screen.
+    return [str(int(w*.5)), str(int(h*.95)), str(int(w*.5)), str(int(h*.45)), '350']
+
+
 def settings_touch(run):
     # Fixed stress sequence, not retries: any failed tap aborts the case.
     for _ in range(3):
         settings_pass(run)
+    # A bottom-edge swipe up goes Home from Settings and from a Settings subpage (one shared rule).
+    size = json.loads(call(run, 'return require("json").encode({w=Device.screen:getWidth(),h=Device.screen:getHeight()})'))
+    for group in ('nil', quoted('sync')):
+        home(run)
+        call(run, 'plugin:showSettings('+group+');assert(SettingsView.active and top()==SettingsView.active.dialog,"settings did not open");return true')
+        swiped = inputs(run)
+        run.device.shell('input', 'swipe', *swipe_up_from_bottom(size['w'], size['h']))
+        delivered(run, swiped, 'bottom-edge swipe up')
+        wait(run, 'return top()==HomeHost.active and "ready" or "pending"', 'bottom-edge swipe up did not go Home from Settings', 10)
+    home(run)
 
 
 def settings_pass(run):

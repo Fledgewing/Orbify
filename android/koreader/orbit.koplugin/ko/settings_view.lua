@@ -135,12 +135,12 @@ function SettingsView:paint(attempt)
     end
     local pageOptions={title=self.title,subtitle=self.notice or (self.screen=="settings" and "Everything day to day, without the companion" or "BookSync settings"),
         root=self.screen=="settings",backText=self.screen=="settings" and "Home" or "Back",rows=display,onBack=function() self:back() end,
-        content=function(K,c,w,y,put)
+        content=function(K,c,w,y,put,register)
             if #pages>1 then
-                local p=K.px
-                put(K.button{text="‹",w=p(56),h=p(56),variant="outline",enabled=self.offset>0,callback=nav[2].callback},w/2-p(100),screen:getHeight()-p(66),"previous")
-                K.label(c,string.format("Page %d of %d",pageIndex,#pages),w/2-p(38),screen:getHeight()-p(48),p(98),"caption",{bold=true})
-                put(K.button{text="›",w=p(56),h=p(56),variant="outline",enabled=self.offset+pageSize<#items,callback=nav[4].callback},w/2+p(60),screen:getHeight()-p(66),"next")
+                -- The same centred pager as Library, Series and Battery (CatalogUI kit).
+                local previous,next=CatalogUI.kit().pager(c,{w=w,h=screen:getHeight(),offset=self.offset,limit=pageSize,page=pageIndex,total=#items,
+                    previous=nav[2].callback,next=nav[4].callback,forwardEnabled=self.offset+pageSize<#items})
+                register("previous",previous);register("next",next)
             end
         end}
     local dialog=self.screen:match("^reminders") and RemindersUI.page(self,items,buttons,nav,pageSize) or SettingsPage.new(pageOptions)

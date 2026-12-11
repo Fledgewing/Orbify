@@ -279,6 +279,34 @@ end
 
 -- :2521-2525). If anything is left over it, or the plugin lacks goDashboard: close the catalog
 function OrbitAndroid:onOrbitGoHome() return HomeHost.show() end
+
+-- The bottom-edge swipe up to Home, for every BookSync screen at once (HomePlan.edgeHome).
+function OrbitAndroid.edgeHome(ges)
+    local stack={}
+    local top=topWidget()
+    for _,w in ipairs(visibleStack()) do
+        if #stack>0 or w==top then
+            stack[#stack+1]={name=w.name,fullscreen=w.covers_fullscreen==true or w==liveUI(),
+                home_main=w==HomeHost.active and not w.list_layout and not w.series_key}
+        end
+    end
+    if not HomePlan.edgeHome(ges,Device.screen:getHeight(),stack) then return false end
+    log("edge swipe: Home from", tostring(stack[1].name))
+    HomeHost.show()
+    return true
+end
+-- On sendEvent, where every gesture reaches the window stack, before any screen sees it.
+if UIManager.sendEvent and not UIManager.booksync_edge_home then
+    UIManager.booksync_edge_home=true
+    local stock=UIManager.sendEvent
+    function UIManager:sendEvent(ev,...)
+        if type(ev)=="table" and ev.handler=="onGesture" then
+            local ok,handled=pcall(OrbitAndroid.edgeHome,ev.args and ev.args[1])
+            if ok and handled then return true end
+        end
+        return stock(self,ev,...)
+    end
+end
 function OrbitAndroid:finishHome()
     if Library.launch.finishPendingHome() then return HomeHost.show() end
 end
