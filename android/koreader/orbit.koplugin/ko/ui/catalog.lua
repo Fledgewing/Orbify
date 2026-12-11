@@ -23,17 +23,10 @@ function CatalogUI.kit()
         local hit=K.hit(frame,{text=text,w=w,h=h,callback=callback,enabled=enabled});K.put(c,hit,x,y);return hit
     end
     function K.header(c,o)
-        local backContent=K.canvas(p(74),p(52))
-        K.action(backContent,"Back icon","chevL",0,0,p(22),p(52))
-        K.label(backContent,(o.backText or "‹ Home"):gsub("‹ ",""),p(24),p(15),p(58),"small",{bold=true})
-        local back=K.hit(backContent,{text=o.backText or "‹ Home",w=p(74),h=p(52),callback=o.back})
-        K.put(c,back,p(20),p(6))
-        K.label(c,o.title,p(110),p(o.titleY or (o.subtitle and 9 or 18)),o.w-p(240),"medium",{bold=true})
-        local subtitle
-        if o.subtitle then subtitle=K.label(c,o.subtitle,p(110),p(o.subtitleY or 35),o.w-p(240),"caption",{muted=true}) end
+        -- The shared screen header; catalog screens add their filter/search actions.
+        local back,subtitle=K.screenHeader(c,{w=o.w,title=o.title,subtitle=o.subtitle or false,backText=o.backText or "‹ Home",onBack=o.back,titleY=o.titleY,subtitleY=o.subtitleY,trailing=(o.filter and 140) or (o.search and 84) or 22})
         if o.filter then K.action(c,"Filter","filter",o.w-p(126),p(6),p(52),p(52),o.filter,nil,o.filterActive) end
         if o.search then K.action(c,"Search","search",o.w-p(72),p(6),p(52),p(52),o.search) end
-        K.separator(c,0,p(63),o.w,true)
         return back,subtitle
     end
     function K.pager(c,o)
@@ -153,7 +146,7 @@ function CatalogUI.header(host,K,c,o)
     local back,label=K.header(c,o)
     local y=K.px(o.subtitleY or 35)
     host.catalog_header={label=label,fallback=fallback,text=o.subtitle,
-        rect={x=K.px(110),y=y,w=o.w-K.px(240),h=K.px(63)-y}}
+        rect={x=K.px(K.headerMetrics.x),y=y,w=o.w-K.px(K.headerMetrics.x+140),h=K.px(63)-y}}
     return back
 end
 function CatalogUI.install(host,K,c,metrics)

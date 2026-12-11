@@ -26,13 +26,7 @@ function SettingsPage.new(o)
         K.label(c,o.title,edge,p(20),w-2*edge,20,{serif=true,bold=true})
         if o.subtitle then K.label(c,o.subtitle,edge,p(52),w-2*edge,"caption") end
     else
-        local back=K.canvas(p(88),p(58))
-        K.put(back,icon("settings-chevL",p(18)),p(9),p(20))
-        K.label(back,o.backText or "Back",p(30),p(18),p(58),"small",{bold=true})
-        put(K.hit(back,{w=p(88),h=p(58),text=o.backText or "Back",callback=o.onBack}),p(15),p(3),"back")
-        K.label(c,o.title,p(103),p(o.subtitle==false and 18 or 9),w-p(125),"medium",{bold=true})
-        if o.subtitle~=false then K.label(c,o.subtitle or "BookSync settings",p(103),p(35),w-p(125),"caption",{muted=true}) end
-        put(K.frame(K.canvas(w,p(1)),{w=w,h=p(1),ink=true}),0,p(63))
+        widgets.back=K.screenHeader(c,{w=w,title=o.title,subtitle=o.subtitle,backText=o.backText,onBack=o.onBack})
     end
     local y=o.startY or p(o.modal and 92 or o.root and 63 or 67)
     if o.intro then

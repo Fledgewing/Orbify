@@ -205,6 +205,24 @@ function BookSyncUI.new(scale)
         local h=subtle and math.max(1,K.px(1)) or K.px(K.tokens.line.hair)
         return K.frame(K.canvas(w,h),{w=w,h=h,background=subtle and K.line or K.black})
     end
+    -- The one full-screen header: Back (88x58 target), bold medium title, secondary
+    -- subtitle, ink rule at 63. Settings, catalog and reminder screens all draw it, so
+    -- the title, Back and the content start line up on every screen.
+    K.headerMetrics={x=103,rule=63}
+    function K.screenHeader(c,o)
+        local p=K.px;local w=o.w or c.dimen.w
+        local back=K.canvas(p(88),p(58))
+        K.put(back,require("ui/widget/imagewidget"):new{file=SOURCE_DIR.."/ko/ui/icons/settings-chevL.svg",width=p(18),height=p(18),is_icon=true,alpha=true},p(9),p(20))
+        local text=o.backText or "Back"
+        K.label(back,(text:gsub("^‹ ","")),p(30),p(18),p(58),"small",{bold=true})
+        local hit=K.hit(back,{w=p(88),h=p(58),text=text,callback=o.onBack});K.put(c,hit,p(15),p(3))
+        local tw=w-p(K.headerMetrics.x)-p(o.trailing or 22)
+        K.label(c,o.title,p(K.headerMetrics.x),p(o.titleY or (o.subtitle==false and 18 or 9)),tw,"medium",{bold=true})
+        local subtitle
+        if o.subtitle~=false then subtitle=K.label(c,o.subtitle or "BookSync settings",p(K.headerMetrics.x),p(o.subtitleY or 35),tw,"caption",{muted=true}) end
+        K.put(c,K.frame(K.canvas(w,p(1)),{w=w,h=p(1),ink=true}),0,p(K.headerMetrics.rule))
+        return hit,subtitle
+    end
     function K.row(o)
         local h=o.h or K.px(64);local c=K.canvas(o.w,h);local x=0
         if o.icon then
