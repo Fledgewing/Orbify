@@ -85,11 +85,15 @@ object LibraryAccount {
             begin()
             if (label != "command") OLog.i("server.$label started waited ms=${(start-queued)/1_000_000}")
             var error: String? = null
+            var cause = ""
             try { if (current()) work(adapter(app)) else error = "timeout" } catch (e: ServerFailure) { error = e.kind }
-            catch (_: Exception) { error = "unavailable" }
+            catch (_: IllegalArgumentException) { error = "invalid" }
+            catch (e: Exception) { error = "unavailable"; cause = " cause=${e.javaClass.simpleName}" }
             finally { cleanup(); if (lane === queue) runCatching { retrySync(app) } }
             runCatching { adapter?.let(::publish) }.onFailure { published = Published(); error = "unavailable" }
             if (invalidate) Worker.accountChanged(app)
+            // Outcome class only: a neutral kind (ok, unauthorized, http-503…), never an entry.
+            if (label != "command") OLog.i("server.$label outcome=${error ?: "ok"}$cause")
             OLog.i("server.command ms=${(System.nanoTime()-start)/1_000_000}")
             main.post { done(error) }
         }

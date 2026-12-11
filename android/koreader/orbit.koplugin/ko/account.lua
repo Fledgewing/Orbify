@@ -16,9 +16,24 @@ function AccountView.open(kind)
     v:paint();if kind then v:form(kind) end
     return v
 end
+-- KOReader's keyboard is a separate modal window that stays above every page. With no
+-- editor open, a keyboard above this form is left over: close it, then report whether the
+-- form is what the reader sees. Completion may redraw only that still-visible form.
+function AccountView:surface()
+    local stack=UIManager._window_stack
+    if not self.editor and self.dialog and stack then
+        for i=#stack,1,-1 do
+            local w=stack[i].widget
+            if w==self.dialog then break end
+            if w.name=="VirtualKeyboard" then UIManager:close(w) end
+        end
+    end
+    return self.dialog~=nil and UIManager:getTopmostVisibleWidget()==self.dialog
+end
 function AccountView:close()
     self.alive=false; self:retireCommand(); self.password=nil
     if self.editor then self.editor._input_widget:onCloseKeyboard(); UIManager:close(self.editor);self.editor=nil end
+    self:surface()
     if self.dialog then UIManager:close(self.dialog); self.dialog=nil end
     if self.backdrop then UIManager:close(self.backdrop);self.backdrop=nil end
     if AccountView.active==self then AccountView.active=nil end
@@ -51,11 +66,15 @@ function AccountView:command(op,args)
     self.password=nil
     self:paint()
     local accepted,retire=Library.accountCommand(op,args,function(result)
+        -- Outcome class only (ok or a neutral failure kind), never an entry.
+        local outcome=result.error and tostring(result.error) or "ok"
+        log("account.result op=" .. op .. " outcome=" .. (outcome:match("^[%w%-]+$") and outcome:sub(1,32) or "other") .. (self.alive and "" or " closed"))
         if not self.alive then return end
         self.busy=false
         if result.error then
             self.error=AccountPlan.error(result.error); self.focus=self.error[3]
-            if UIManager:getTopmostVisibleWidget()==self.dialog then self:paint() end
+            -- An open editor repaints the form when it closes.
+            if not self.editor and self:surface() then self:paint() end
             return
         end
         self.state=result.state or self.state
@@ -64,7 +83,7 @@ function AccountView:command(op,args)
             self.result,self.returnFocus=AccountPlan.result(before,self.state); self.page="result"; self.focus="done"
         else self.page="summary"; self.focus=op=="account.signOut" and "account" or self.kind end
         -- Completion may update only the still-visible, explicitly opened form.
-        if UIManager:getTopmostVisibleWidget()==self.dialog then self:paint() end
+        if not self.editor and self:surface() then self:paint() end
     end)
     self.pending_cancel=retire
     args.password=nil
@@ -88,7 +107,8 @@ function AccountView.notice(K,c,error,x,y,w)
     return y+bottom
 end
 function AccountView:edit(field)
-    if self.busy then return end
+    -- One editor at a time: a second would leave the first one's keyboard behind.
+    if self.busy or self.editor then return end
     local dialog,input
     local K=BookSyncUI.new();local p=K.px
     local label=({server="Server",username="User name",password="Password"})[field]
@@ -163,8 +183,14 @@ function AccountView:paint()
             row("account","Sign in again…",function() self:form("account") end,true,{sub="If your password changed or sync says you are signed out"})
             row("signout","Sign out",function() self.page="signout"; self.focus="keep"; self:paint() end,true,{sub="Asks first. Keeps your downloaded books and progress"})
         else
-            row("account",AccountPlan.login(a,"sync").available and "Sign in for account statistics" or "Sign in to your server",function() self:form("account") end,true,{sub=AccountPlan.login(a,"sync").available and "Your sync login is active. This optional account adds statistics from your other devices." or "Once, with your server account. BookSync then sets up sync and OPDS for you"})
-            row("until","Until you sign in",nil,false,{info=true,sub=AccountPlan.login(a,"sync").available and "Stats come from this reader only. Your own sync login still works." or "Stats come from this reader only, and your place doesn’t sync"})
+            if AccountPlan.login(a,"sync").available then
+                -- Sync already works; the account only adds statistics. Say that first.
+                row("until","Sync is working",nil,false,{info=true,sub="Your sync login keeps your place in step across devices. Nothing else is needed."})
+                row("account","Add stats from your other devices",function() self:form("account") end,true,{sub="Optional. Sign in with your server account. Until then, stats come from this reader only."})
+            else
+                row("account","Sign in to your server",function() self:form("account") end,true,{sub="Once, with your server account. BookSync then sets up sync and OPDS for you"})
+                row("until","Until you sign in",nil,false,{info=true,sub="Stats come from this reader only, and your place doesn’t sync"})
+            end
         end
         if a.signedIn or AccountPlan.login(a,"sync").set or AccountPlan.login(a,"opds").set then
             row("logins","LOGINS",nil,false,{info=true,section=true})
@@ -241,9 +267,10 @@ function AccountView:paint()
             if hasActions then
                 local p=K.px
                 if self.page=="form" then
-                    K.label(c,heading or title,p(24),p(88),w-p(48),20,{serif=true,bold=true})
-                    K.label(c,"Use your server account, once.",p(24),p(120),w-p(48),"caption")
-                    K.label(c,"BookSync then sets up sync and OPDS for you.",p(24),p(140),w-p(48),"caption")
+                    local optional=self.kind=="account" and not a.signedIn and AccountPlan.login(a,"sync").available
+                    K.label(c,optional and "Add stats from your other devices" or heading or title,p(24),p(88),w-p(48),20,{serif=true,bold=true})
+                    K.label(c,optional and "Optional. Sync already works with your sync login." or "Use your server account, once.",p(24),p(120),w-p(48),"caption")
+                    K.label(c,optional and "Use your server account, which may differ from it." or "BookSync then sets up sync and OPDS for you.",p(24),p(140),w-p(48),"caption")
                     if self.error then AccountView.notice(K,c,self.error,p(24),p(170),w-p(48)) end
                     K.label(c,"Tap a field to edit it. Done or Back keeps your entry.",p(24),y+p(7),w-p(48),"caption",{muted=true})
                 elseif self.page=="result" then
@@ -284,7 +311,7 @@ function AccountView:paint()
         end}
     dialog.buttons=buttons
     dialog.focus=focus
-    if self.dialog then UIManager:close(self.dialog) end
+    if self.dialog then self:surface();UIManager:close(self.dialog) end
     if self.backdrop then UIManager:close(self.backdrop);self.backdrop=nil end
     self.drawnPage=self.page
     self.dialog=dialog
@@ -292,7 +319,7 @@ function AccountView:paint()
     if self.state.pending and (self.attempt or 0)<6 then
         self.attempt=(self.attempt or 0)+1
         UIManager:scheduleIn(0.5,function()
-            if self.alive and (self.page=="summary" or self.page=="form") and UIManager:getTopmostVisibleWidget()==self.dialog then self:paint() end
+            if self.alive and (self.page=="summary" or self.page=="form") and not self.editor and self:surface() then self:paint() end
         end)
     end
     finish()

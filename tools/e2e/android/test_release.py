@@ -536,7 +536,7 @@ class ReleaseTest(unittest.TestCase):
         self.assertNotIn('networkSecurityConfig',(root/'main/AndroidManifest.xml').read_text())
 
     def test_release_tag_selects_every_required_scenario(self):
-        self.assertTrue({'sign-in-touch','sign-in','stored-search','legacy-upgrade',
+        self.assertTrue({'sign-in-touch','sign-in','sign-in-errors-touch','stored-search','legacy-upgrade',
             'full-refresh-contention','resume','leave-return','network-drop',
             'ui-home','ui-all','ui-authors','ui-series','ui-collections','ui-search','ui-details','ui-idle',
             'catalog-full-performance','catalog-unchanged-performance',
