@@ -97,6 +97,12 @@ function SettingsPage.new(o)
     -- VirtualKeyboard is a separate top-level window. Like native InputDialog,
     -- keep receiving unconsumed input so placed controls and InputText remain touchable.
     local Input=require("ui/widget/container/inputcontainer"):extend{name="booksync_settings_page",is_always_active=true,covers_fullscreen=not o.modal,modal=o.modal}
+    -- Always-active pages below also see unconsumed input. A touch on this page's own
+    -- surface that no control took ends here, so it can't act on a page it covers
+    -- (on the M8C, a tap beside the account editor's field opened a second editor).
+    local Geom,Gesture=require("ui/geometry"),require("ui/gesturerange")
+    local surface=o.modal and Geom:new{x=0,y=0,w=sw,h=sh} or Geom:new{x=0,y=0,w=w,h=h}
+    function Input:onPageSurface() return true end
     function Input:onClose() if o.onBack then o.onBack() end;return true end
     function Input:getButtonById(id) return widgets[id] end
     function Input:moveFocusTo(x,y) self.focus={x,y} end
@@ -111,5 +117,6 @@ function SettingsPage.new(o)
         K.put(overlay,require("ui/widget/container/alphacontainer"):new{alpha=.62,white},0,0)
         K.put(overlay,frame,0,0);frame=overlay
     end
-    return Input:new{title=o.title,dimen=require("ui/geometry"):new{w=sw,h=sh},key_events={Close={{"Back"}}},frame}
+    return Input:new{title=o.title,dimen=Geom:new{w=sw,h=sh},key_events={Close={{"Back"}}},
+        ges_events={PageSurface={Gesture:new{ges="tap",range=surface},Gesture:new{ges="hold",range=surface}}},frame}
 end

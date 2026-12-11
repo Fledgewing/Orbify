@@ -140,6 +140,25 @@ for _,field in ipairs({"server","username","password"}) do
     assert(UI:sendEvent{name="KeyPress",args={"Enter"}});eq(v.editor,nil)
     passed=passed+1
 end
+-- M8C 0.12.1-preview.92: a tap on the editor page that no control takes must stop
+-- there. Before, it reached the always-active form below, whose row opened a second
+-- editor; that editor's keyboard then stayed over the form and hid the sign-in result.
+do
+    local v,d,input=editor("password")
+    local opened=0
+    local under=E.SettingsPage.new{title="Your server",rows={}}
+    local rows=E.SettingsPage.new{title="Your server",rows={{id="username",text="User name",h=1000,callback=function() opened=opened+1 end}}}
+    table.insert(stack,1,rows);table.insert(stack,1,under)
+    local f,done=d:getButtonById("field").dimen,d:getButtonById("done").dimen
+    assert(tap(f.x+f.w/2,math.floor((f.y+f.h+done.y)/2)),"blank editor tap must be consumed by the editor page")
+    assert(UI:sendEvent{name="Gesture",args={{ges="hold",pos={x=f.x+f.w/2,y=done.y+done.h+40}}}},"hold on the page surface must stop there")
+    eq(opened,0);eq(v.editor,d);eq(stack[#stack],input.keyboard)
+    -- Only the page's own surface: a non-modal page smaller than the screen passes the rest on.
+    local small=E.SettingsPage.new{title="Small",rows={},w=300,h=300}
+    stack={rows,small}
+    eq(tap(500,600),true);eq(opened,1)
+    passed=passed+1
+end
 -- Exercise hit geometry through nested placement and repaint at a different origin.
 local K=E.BookSyncUI.new(1)
 local outer=K.canvas(400,400);local inner=K.canvas(200,150);local hits=0

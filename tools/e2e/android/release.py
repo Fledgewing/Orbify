@@ -29,7 +29,7 @@ HARNESS_ROOT = ROOT
 # replaces the install with v0.11.4-rc.4, so it runs after every parity case;
 # the responsiveness cases keep their place after it.
 SCENARIOS = {name: {'release'} for name in (
-    'sign-in-touch', 'sign-in', 'full-refresh-contention', 'stored-search', 'resume',
+    'sign-in-touch', 'sign-in', 'sign-in-errors-touch', 'full-refresh-contention', 'stored-search', 'resume',
     'leave-return', 'network-drop', *parity.SCENARIOS, 'legacy-upgrade', 'legacy-sign-in')}
 SCENARIOS.update(responsiveness.SCENARIOS)
 SCENARIOS.update(catalog_performance.SCENARIOS)
@@ -328,6 +328,70 @@ class Release:
             'cursor_before':before,'cursor_after':after,'cancel_closed_without_commit':True,
             'done_committed_fields':3,'authenticated_against_stage0':True},indent=2)+'\n')
 
+    def login_budget(self, needed):
+        # The pinned server allows five logins a minute per address (auth.controller.ts
+        # @Throttle on POST login). Wait for room rather than read a 429 this case did not cause.
+        while True:
+            now=time.time()
+            recent=sorted(e['t'] for e in self.proxy.state.entries if e['path'].endswith('/auth/login') and now-e['t']<60)
+            over=len(recent)+needed-5
+            if over<=0: return
+            time.sleep(max(.5,recent[over-1]+61-now))
+
+    KEYBOARDS='local n=0;for _,w in ipairs(UI._window_stack) do if w.widget.name=="VirtualKeyboard" then n=n+1 end end;return tostring(n)'
+
+    def sign_in_errors_touch(self):
+        # M8C 0.12.1-preview.92: a tap beside the editor's field fell through to the form and
+        # opened a second editor; its keyboard stayed over the form, so the sign-in result was
+        # never drawn and the keyboard stayed up after the form closed. Every step is a real
+        # Android tap; Lua only observes and fills disposable kit text into native InputText.
+        self.call('Library.companion.setupLater();AccountView.open("account");AccountView.active:command("account.signOut",{});return true')
+        self.account_done()
+        self.call('local v=AccountView.active;assert(not v.state.signedIn);v:form("account");return true')
+        for field,text in (('server','http://localhost:'+kit.ENV['BOFAULT_PORT']),('username',kit.ENV['E2E_USER'])):
+            self.touch_editor(field,text)
+            self.tap_account('done',editor=True)
+            self.wait_ui('AccountView.active.editor==nil','touch Done did not close account editor')
+        self.touch_editor('password','synthetic-wrong-password')
+        editor=self.call('return tostring(AccountView.active.editor)')
+        point=self.call('local e=AccountView.active.editor;local f=assert(e:getButtonById("field").dimen);'
+            'local d=assert(e:getButtonById("done").dimen);assert(d.y-(f.y+f.h)>4,"no blank gap under the field");'
+            'return math.floor(f.x+f.w/2)..","..math.floor((f.y+f.h+d.y)/2)')
+        x,y=point.split(',')
+        self.device.shell('input','tap',x,y)
+        time.sleep(1)
+        self.call('assert(tostring(AccountView.active.editor)=='+json.dumps(editor)+',"blank tap opened another editor");return true')
+        assert self.call(self.KEYBOARDS)=='1', 'blank editor tap left a second keyboard'
+        self.tap_account('done',editor=True)
+        self.wait_ui('AccountView.active.editor==nil','touch Done did not close password editor')
+        self.wait_ui('top()==AccountView.active.dialog','form is not the top window after its editor closed')
+        assert self.call(self.KEYBOARDS)=='0', 'keyboard stayed open after the editor closed'
+        self.login_budget(2)
+        logins=sum(e['path'].endswith('/auth/login') for e in self.proxy.state.entries)
+        self.tap_account('save')
+        self.account_done()
+        self.wait_ui('top()==AccountView.active.dialog','sign-in error was not drawn on the form')
+        self.call('local v=AccountView.active;assert(not v.state.signedIn);assert(v.page=="form");'
+            'assert(v.error and v.error[1]=="Wrong user name or password",v.error and v.error[1]);return true')
+        assert self.call(self.KEYBOARDS)=='0', 'keyboard open over the sign-in error'
+        self.device.shot(self.out/'sign-in-error.png')
+        statuses=[e['status'] for e in self.proxy.state.entries if e['path'].endswith('/auth/login')][logins:]
+        assert statuses==[401], f'wrong password must reach the server once: {statuses}'
+        assert 'server.account.signIn outcome=unauthorized' in self.logs(), 'companion did not log the outcome class'
+        assert 'account.result op=account.signIn outcome=unauthorized' in self.logs(), 'plugin did not log the outcome class'
+        self.touch_editor('password',kit.ENV['E2E_PASSWORD'])
+        self.tap_account('done',editor=True)
+        self.wait_ui('AccountView.active.editor==nil','touch Done did not close password editor')
+        self.tap_account('save')
+        self.account_done()
+        self.wait_ui('top()==AccountView.active.dialog','sign-in result was not drawn')
+        self.call('local v=AccountView.active;assert(v.state.signedIn,v.error and v.error[1]);assert(v.page=="result");return true')
+        assert self.call(self.KEYBOARDS)=='0', 'keyboard open over the sign-in result'
+        self.device.shot(self.out/'sign-in-result.png')
+        self.call('AccountView.active:close();HomeHost.show();return true')
+        assert self.call(self.KEYBOARDS)=='0', 'keyboard left open after the form closed'
+        assert 'server.account.signIn outcome=ok' in self.logs(), 'companion did not log a successful outcome'
+
     def stored_search(self, query, timeout=30):
         self.call('if AccountView.active then AccountView.active:close() end;HomeHost.show();HomeHost.active:showList("Search","search",{q='+json.dumps(query)+',sort="match"});return true')
         self.device.wait_projection(timeout)
@@ -344,6 +408,8 @@ class Release:
         try:
             if name=='sign-in-touch':
                 self.sign_in_touch()
+            elif name=='sign-in-errors-touch':
+                self.sign_in_errors_touch()
             elif name=='sign-in':
                 self.call('Library.companion.setupLater();AccountView.open("account");return true')
                 # Sign-out intentionally preserves independent logins. Remove those
@@ -470,7 +536,7 @@ class Release:
         if name in catalog_performance.SCENARIOS:
             self.ensure_attached()
             return catalog_performance.run_scenario(self, name)
-        if name in ('sign-in-touch','sign-in','stored-search','legacy-upgrade','legacy-sign-in'):
+        if name in ('sign-in-touch','sign-in','sign-in-errors-touch','stored-search','legacy-upgrade','legacy-sign-in'):
             return self.contract_case(name)
         self.name = name
         started = time.monotonic()
@@ -760,7 +826,7 @@ def main():
                 pass  # Recorded failure stays fatal after the remaining cases run once.
             run.name='setup'
             # Without the sign-in cases in this run, sign in once through the reader's form.
-            signs_in = (args.scenario in ('sign-in-touch','sign-in','legacy-upgrade','legacy-sign-in') if args.scenario
+            signs_in = (args.scenario in ('sign-in-touch','sign-in','sign-in-errors-touch','legacy-upgrade','legacy-sign-in') if args.scenario
                         else (args.group or 'core') == 'core')
             if (ROOT/'android/koreader/orbit.koplugin/ko/library.lua').exists() and not signs_in:
                 run.call('Library.companion.setupLater();AccountView.open("account");return true')
