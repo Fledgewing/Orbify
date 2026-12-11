@@ -537,9 +537,9 @@ class ReleaseTest(unittest.TestCase):
             'connect-library','normal-refresh','cache-first','offline-library','home-touch',
             'settings-touch','update-channels','reader-restart','refresh-reading','signout-touch'} <= set(SCENARIOS))
         import catalog_performance
-        # legacy-upgrade still follows every parity case; the refresh performance
+        # The legacy installs still follow every parity case; the refresh performance
         # gates keep their place after the responsiveness cases, as on the base.
-        self.assertEqual('legacy-upgrade',[n for n,t in SCENARIOS.items() if t=={'release'} and not n.startswith('ui-') and n not in catalog_performance.SCENARIOS][-1])
+        self.assertEqual(['legacy-upgrade','legacy-sign-in'],[n for n,t in SCENARIOS.items() if t=={'release'} and not n.startswith('ui-') and n not in catalog_performance.SCENARIOS][-2:])
         names=list(SCENARIOS)
         self.assertTrue(all(names.index(n)>names.index('ui-idle') for n in catalog_performance.SCENARIOS))
         self.assertTrue(all('release' in tags for tags in SCENARIOS.values()))
@@ -573,7 +573,7 @@ class GroupTest(unittest.TestCase):
         from release import GROUPS, SCENARIOS
         self.assertEqual(set(SCENARIOS), set(GROUPS))
         self.assertEqual({n for n,g in GROUPS.items() if g=='parity'}, set(parity.SCENARIOS))
-        self.assertTrue({'sign-in','full-refresh-contention','legacy-upgrade',
+        self.assertTrue({'sign-in','full-refresh-contention','legacy-upgrade','legacy-sign-in',
             'catalog-full-performance','catalog-unchanged-performance'} <= {n for n,g in GROUPS.items() if g=='core'})
 
     def test_group_filter_runs_only_that_group(self):

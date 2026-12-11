@@ -39,7 +39,6 @@ object StatusMarginRepair {
     internal val bookKeys = setOf("copt_t_page_margin", "copt_b_page_margin", "copt_sync_t_b_page_margins")
     // The only global key written by the old status controller (onToggleFooterMode).
     internal val footerKeys = setOf("reader_footer_mode")
-    private val longOpen = Regex("\\[(=*)\\[")
     private data class Token(val text: String, val start: Int, val end: Int)
     private data class Entry(val start: Int, val end: Int, val value: String)
     private data class Table(val entries: Map<String, Entry>, val end: Int)
@@ -48,11 +47,18 @@ object StatusMarginRepair {
     private fun tokens(s: String): List<Token> {
         val out = ArrayList<Token>()
         var i = 0
+        // A Lua long bracket "[", "="*, "[" opens at [at]. Scanned by hand: Android's ICU regex
+        // copies the whole input for every matcher and region, so one regex probe per "[" made
+        // tokenizing a large settings.reader.lua quadratic (minutes on an e-reader).
         fun longEnd(at: Int): Int? {
-            val m = longOpen.matchAt(s, at) ?: return null
-            val end = s.indexOf("]${m.groupValues[1]}]", m.range.last + 1)
+            if (at >= s.length || s[at] != '[') return null
+            var open = at + 1
+            while (open < s.length && s[open] == '=') open++
+            if (open >= s.length || s[open] != '[') return null
+            val level = open - at - 1
+            val end = s.indexOf("]" + "=".repeat(level) + "]", open + 1)
             require(end >= 0)
-            return end + m.groupValues[1].length + 2
+            return end + level + 2
         }
         while (i < s.length) {
             val start = i

@@ -155,6 +155,8 @@ class CoverReferenceTest {
             file.writeBytes(bytes)
             val account=LegacyCoverSource.read(file)!!
             assertEquals(k.owner,account.owner); assertEquals(k.creds.key,account.credentials.key)
+            // Unchanged bytes are parsed once: adapter state and identity read this file per call.
+            assertSame(account,LegacyCoverSource.read(file))
             assertNotNull(LegacyCoverSource.read(file,k.owner))
             assertNull(LegacyCoverSource.read(file,"different-originating-account"))
             assertFalse(account.toString().contains(k.creds.key)); assertArrayEquals(bytes,file.readBytes())
