@@ -69,6 +69,13 @@ local function breadcrumb(now,s)
         surface=ReaderPanel and ReaderPanel.sheet and "details" or StorageUI and StorageUI.active and "collections"
             or h and (h.series_key and "series" or h.list_layout and "list" or "home") or "other"}
 end
+-- Each open is measured cold, as on its first visit: drop the reader's memory
+-- snapshots and sent markers (a restarted KOReader has neither), so the open
+-- waits for the companion's projection exactly as the first sample does.
+function P.cold()
+    LibraryAdapter.snapshots,LibraryAdapter.snapshot_order={},{}
+    LibraryAdapter.reset()
+end
 function P.begin(op)
     assert(not P.active,'measurement already active')
     local s={operation=op,started=now_s(),max_stall_ms=0,reads=0,sqlite_reads=0,store_reads=0,lookups=0,probes=0,paints=0,store_file_reads=0,patches=0,max_draw_ms=0}

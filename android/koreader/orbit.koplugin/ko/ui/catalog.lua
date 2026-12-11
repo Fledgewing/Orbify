@@ -38,12 +38,13 @@ function CatalogUI.kit()
     end
     function K.pager(c,o)
         local y=o.h-p(66);local mid=o.w/2
-        K.action(c,"Previous",o.offset>0 and "chevL" or "disabled-chevL",mid-p(101),y,p(52),p(52),o.previous,o.offset>0,true)
+        local previous=K.action(c,"Previous",o.offset>0 and "chevL" or "disabled-chevL",mid-p(101),y,p(52),p(52),o.previous,o.offset>0,true)
         local pages=o.total and math.max(1,math.ceil(o.total/o.limit))
         local page=o.page or math.floor(o.offset/o.limit)+1
         local t=K.text{text="Page "..page..(pages and " of "..pages or ""),w=p(92),size="caption",bold=true}
         K.put(c,t,mid-t:getSize().w/2,y+p(17))
-        K.action(c,"Next",o.forwardEnabled and "chevR" or "disabled-chevR",mid+p(49),y,p(52),p(52),o.next,o.forwardEnabled,true)
+        local next=K.action(c,"Next",o.forwardEnabled and "chevR" or "disabled-chevR",mid+p(49),y,p(52),p(52),o.next,o.forwardEnabled,true)
+        return previous,next,t
     end
     function K.jacket(o)
         local cover=K.cover(o);local draw=cover.paintTo

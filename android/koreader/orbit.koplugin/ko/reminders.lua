@@ -72,9 +72,10 @@ function RemindersUI.page(view,items,buttons,nav,pageSize)
     end
     if #items>pageSize then
         local py=math.max(y+p(16),sh-p(118))
-        put(K.button{text="‹",w=p(52),variant="outline",callback=nav[2].callback,enabled=nav[2].enabled},p(130),py,"previous")
-        K.label(c,string.format("%d / %d",math.floor(view.offset/pageSize)+1,math.ceil(#items/pageSize)),p(212),py+p(14),p(80),14)
-        put(K.button{text="›",w=p(52),variant="outline",callback=nav[4].callback,enabled=nav[4].enabled},p(298),py,"next")
+        -- The same centred pager as Settings and Library (CatalogUI kit).
+        local previous,next=CatalogUI.kit().pager(c,{w=sw,h=py+p(66),offset=view.offset,limit=pageSize,total=#items,
+            previous=nav[2].callback,next=nav[4].callback,forwardEnabled=nav[4].enabled})
+        widgets.previous,widgets.next=previous,next
     end
     put(K.frame(K.canvas(sw,p(1)),{w=sw,h=p(1),ink=true}),0,sh-p(49));K.label(c,"Tap a choice",p(16),sh-p(33),p(300),12)
     local stamp=K.text{text="BookSync "..PATCH_VERSION,w=p(250),size=12}

@@ -16,6 +16,25 @@ local function eq(a, b, what)
     if a ~= b then error((what or "value") .. ": expected " .. tostring(b) .. ", got " .. tostring(a), 2) end
 end
 
+test("a bottom-edge swipe up goes Home from every BookSync screen, never inside a book", function()
+    local H = 1872
+    local up = {ges="swipe", direction="north", pos={x=700, y=1800}}
+    local settings = {name="booksync_settings_page", fullscreen=true}
+    local home = {name="booksync_home", fullscreen=true, home_main=true}
+    local reader = {name="ReaderUI", fullscreen=true}
+    ok(HomePlan.edgeHome(up, H, {settings, home}), "Settings")
+    ok(HomePlan.edgeHome(up, H, {{name="booksync_settings_page"}, settings, home}), "a form over a Settings subpage")
+    ok(HomePlan.edgeHome(up, H, {{name="booksync_home", fullscreen=true}}), "a Library list")
+    ok(HomePlan.edgeHome(up, H, {{name="booksync_storage", fullscreen=true}, reader}), "Storage over a book")
+    ok(not HomePlan.edgeHome(up, H, {home}), "Home itself")
+    ok(not HomePlan.edgeHome(up, H, {{name="booksync_reader_panel"}, reader}), "a reader sheet")
+    ok(not HomePlan.edgeHome(up, H, {reader}), "the book")
+    ok(not HomePlan.edgeHome(up, H, {{name="VirtualKeyboard"}, settings}), "the keyboard")
+    ok(not HomePlan.edgeHome({ges="swipe", direction="north", pos={x=700, y=900}}, H, {settings}), "mid-screen")
+    ok(not HomePlan.edgeHome({ges="swipe", direction="south", pos={x=700, y=1800}}, H, {settings}), "down")
+    ok(not HomePlan.edgeHome({ges="tap", pos={x=700, y=1800}}, H, {settings}), "tap")
+end)
+
 test("cache values retain their literal format", function()
     local bytes = {}
     for i=0,255 do bytes[#bytes+1]=string.char(i) end

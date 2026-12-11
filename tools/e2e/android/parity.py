@@ -126,10 +126,18 @@ def tap_open_book(run, text, message, timeout=30):
     # so for that moment no plugin owner exists and the driver answers
     # "plugin not loaded" (driver.lua:34). That state means the reader is still
     # loading; any other driver failure is real. One native tap, no retry.
+    # "Ready" means the driver itself resolved the new reader's own plugin: a
+    # document alone was seen before that owner existed, and the next call
+    # then hit the gap (parity run 48743147976). Delivery is awaited across the
+    # same gap.
     point=locate(run, text=text)
     run.device.shell('input', 'tap', str(point['x']), str(point['y']))
-    wait_reader(run, 'local u=liveUI();return u and u.document and "ready" or "pending"', message, timeout)
-    delivered(run, point['input'], 'tap')
+    wait_reader(run, READER_OWNED, message, timeout)
+    wait_reader(run, 'return ReleaseE2e.settled('+str(int(point['input']))+')', 'KOReader did not receive the tap', 10)
+
+
+READER_OWNED=('local R=require("apps/reader/readerui").instance;'
+              'return R and R.document and plugin==R.orbit and "ready" or "pending"')
 
 
 def wait_reader(run, code, message, timeout=30):
@@ -308,10 +316,25 @@ def home_touch(run):
     call(run, 'assert(top()==HomeHost.active,"settings Back did not restore Home");return true')
 
 
+def swipe_up_from_bottom(w, h):
+    # Starts inside the bottom eighth (HomePlan.EDGE) and ends mid-screen.
+    return [str(int(w*.5)), str(int(h*.95)), str(int(w*.5)), str(int(h*.45)), '350']
+
+
 def settings_touch(run):
     # Fixed stress sequence, not retries: any failed tap aborts the case.
     for _ in range(3):
         settings_pass(run)
+    # A bottom-edge swipe up goes Home from Settings and from a Settings subpage (one shared rule).
+    size = json.loads(call(run, 'return require("json").encode({w=Device.screen:getWidth(),h=Device.screen:getHeight()})'))
+    for group in ('nil', quoted('sync')):
+        home(run)
+        call(run, 'plugin:showSettings('+group+');assert(SettingsView.active and top()==SettingsView.active.dialog,"settings did not open");return true')
+        swiped = inputs(run)
+        run.device.shell('input', 'swipe', *swipe_up_from_bottom(size['w'], size['h']))
+        delivered(run, swiped, 'bottom-edge swipe up')
+        wait(run, 'return top()==HomeHost.active and "ready" or "pending"', 'bottom-edge swipe up did not go Home from Settings', 10)
+    home(run)
 
 
 def settings_pass(run):

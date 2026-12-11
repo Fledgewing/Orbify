@@ -30,7 +30,7 @@ HARNESS_ROOT = ROOT
 # the responsiveness cases keep their place after it.
 SCENARIOS = {name: {'release'} for name in (
     'sign-in-touch', 'sign-in', 'full-refresh-contention', 'stored-search', 'resume',
-    'leave-return', 'network-drop', *parity.SCENARIOS, 'legacy-upgrade')}
+    'leave-return', 'network-drop', *parity.SCENARIOS, 'legacy-upgrade', 'legacy-sign-in')}
 SCENARIOS.update(responsiveness.SCENARIOS)
 SCENARIOS.update(catalog_performance.SCENARIOS)
 SCENARIOS['first-run'].add('pre-auth')
@@ -44,6 +44,11 @@ LOCK = re.compile(r'SQLITE_BUSY|database (?:is )?locked|SQLiteDatabaseLockedExce
 APP_PACKAGES = (PACKAGE, 'org.koreader.launcher')
 LOGCAT_TIME = re.compile(r'^(\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}\.\d+)\s')
 THREADTIME = re.compile(r'^\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}\.\d+\s+(\d+)\s+\d+\s+[VDIWEF]\s+')
+
+
+# 0.11.4 kept its catalog detail cache in settings.reader.lua: tens of thousands
+# of ["key"] = { ... } entries, a bracket on every line (megabytes on a device).
+LEGACY_DETAIL_CACHE='(function() local c={};for i=1,30000 do c["book-"..i]={title="t",description="d"} end;return c end)()'
 
 
 def safe_error(error):
@@ -251,8 +256,10 @@ class Release:
             time.sleep(.2)
 
     def submit_account(self, password):
-        # Submit through the same native form callback as the reader.
-        self.call('Library.companion.setupLater();AccountView.open("account");local v=AccountView.active;v.server='+json.dumps('http://localhost:'+kit.ENV['BOFAULT_PORT'])+';v.username='+json.dumps(kit.ENV['E2E_USER'])+';v.password='+json.dumps(password)+';v:paint();v.dialog:getButtonById("save").callback();return true')
+        # Submit through the same native form callback as the reader. The fields count as
+        # typed (edited), as after the keyboard: a repaint while the account state is still
+        # pending (just after an upgrade) must not reset them to the stored, empty values.
+        self.call('Library.companion.setupLater();AccountView.open("account");local v=AccountView.active;v.server='+json.dumps('http://localhost:'+kit.ENV['BOFAULT_PORT'])+';v.username='+json.dumps(kit.ENV['E2E_USER'])+';v.password='+json.dumps(password)+';v.edited.server=true;v.edited.username=true;v:paint();v.dialog:getButtonById("save").callback();return true')
         self.account_done()
 
     def wait_ui(self, predicate, message, timeout=10):
@@ -351,22 +358,20 @@ class Release:
                 self.call('assert(AccountView.active.error);assert(not AccountView.active.busy);AccountView.active:close();return true')
                 self.submit_account(kit.ENV['E2E_PASSWORD'])
                 self.call('assert(AccountView.active.state.signedIn,AccountView.active.error and AccountView.active.error[1]);AccountView.active:close();HomeHost.show();return true')
-                # Exercise a real congested account/sync worker. Four bounded sync
-                # reads hold that sole queue; the proxy answers nothing. No fake
-                # adapter, executor, clock, callback or UI state is substituted.
+                # Exercise a real congested sync worker. Four bounded sync reads hold
+                # the sync queue; the proxy answers nothing. Sign-in has its own lane
+                # and must complete while they wait. No fake adapter, executor, clock,
+                # callback or UI state is substituted.
+                self.call('AccountView.open("account");AccountView.active:command("account.signOut",{});return true')
+                self.account_done()
+                self.call('AccountView.active:close();return true')
                 self.proxy.state.set_rules([{'match':{'path':'^/api/v1/koreader/syncs/progress/'},'action':'timeout'}])
-                starts=self.logs().count('server.account.signIn started')
-                logins=sum(e['path'].endswith('/auth/login') for e in self.proxy.state.entries)
-                self.call('for i=1,4 do Library.syncPosition(string.rep("a",32),nil,function() end) end;return true')
                 try:
-                    self.submit_account('synthetic-expired-attempt')
-                    self.call('assert(AccountView.active.error and AccountView.active.error[1]=="Sign-in took too long");assert(not AccountView.active.busy);AccountView.active:close();HomeHost.show();return true')
+                    self.call('for i=1,4 do Library.syncPosition(string.rep("a",32),nil,function() end) end;return true')
+                    self.submit_account(kit.ENV['E2E_PASSWORD'])
+                    self.call('assert(AccountView.active.state.signedIn,AccountView.active.error and AccountView.active.error[1]);AccountView.active:close();HomeHost.show();return true')
                 finally: self.proxy.state.set_rules(self.delays)
-                deadline=time.monotonic()+45
-                while self.logs().count('server.account.signIn started')==starts:
-                    if time.monotonic()>=deadline: raise TimeoutError('expired queued sign-in was not retired')
-                    time.sleep(.5)
-                assert sum(e['path'].endswith('/auth/login') for e in self.proxy.state.entries)==logins, 'expired queued sign-in reached the server'
+                assert 'server.account.signIn started waited ms=' in self.logs(), 'sign-in did not run on the account lane'
 
             elif name=='stored-search':
                 if self.args.scenario=='stored-search':
@@ -375,6 +380,8 @@ class Release:
                 else:
                     manifest=json.loads((kit.STATE/'manifest.json').read_text())
                     self.stored_search(manifest['books'][0]['title'])
+            elif name=='legacy-sign-in':
+                self.legacy_upgrade(sign_in_first=True)
             else:
                 self.legacy_upgrade()
             assert_clean(self.logs(),self.app_pids)
@@ -385,7 +392,7 @@ class Release:
         finally:
             (self.out/'results.json').write_text(json.dumps(self.rows,indent=2)+'\n')
 
-    def legacy_upgrade(self):
+    def legacy_upgrade(self, sign_in_first=False):
         import gzip,hashlib,sqlite3,tempfile
         import run as driver
         from upgrade import reset_profile
@@ -416,13 +423,24 @@ class Release:
             self.device.push(db,'/sdcard/koreader/settings/orbit-cache/orbit.db')
         self.device.shell('am','start','-n','org.koreader.launcher/.MainActivity')
         self.device.wait_driver(45);self.device.wait_companion(30)
-        self.call('local p=assert(bookorbit(liveUI()));p.settings.server_url='+json.dumps(base)+';p.settings.username='+json.dumps(user)+';p.settings.userkey='+json.dumps(key)+';p.settings.catalog_detail_cache={description=string.rep("x",70000)};G_reader_settings:saveSetting("bookorbit",p.settings);G_reader_settings:flush();assert(p:isLoggedIn());return true')
+        self.call('local p=assert(bookorbit(liveUI()));p.settings.server_url='+json.dumps(base)+';p.settings.username='+json.dumps(user)+';p.settings.userkey='+json.dumps(key)+';p.settings.catalog_detail_cache='+(LEGACY_DETAIL_CACHE if sign_in_first else '{description=string.rep("x",70000)}')+';G_reader_settings:saveSetting("bookorbit",p.settings);G_reader_settings:flush();assert(p:isLoggedIn());return true')
         # Give the legacy companion a real authenticated operation before replacing
         # its APK and the entire plugin folder. No credentials are logged.
         self.call('local p=assert(bookorbit(liveUI()));assert(p:isLoggedIn());return true')
         self.device.shot(self.out/'legacy-signed-in.png')
         setup(self.device,args.apk,args.koreader,args.apksigner,release=True)
         self.device.wait_driver(45);self.device.wait_companion(30);self.track_apps();self.attach()
+        if sign_in_first:
+            # Preview 91 on a device: signed out after the upgrade, KOReader resumes
+            # (sync activation + catalog refresh) and the user signs in at once. The
+            # sign-in must complete, not queue behind the upgrade's import.
+            self.call('Library.companion.setupLater();S.news_012_pending=false;saveSettings();HomeHost.show();LibraryAdapter.networkRestored();return true')
+            self.call('local a=Library.cachedAccountState();assert(not (a.account and a.account.set),"upgrade arrived signed in");return true')
+            self.submit_account(kit.ENV['E2E_PASSWORD'])
+            self.call('assert(AccountView.active.state.signedIn,AccountView.active.error and AccountView.active.error[1]);AccountView.active:close();HomeHost.show();return true')
+            # 0.11.4's own sync login is still recovered from KOReader's settings.
+            self.wait_ui('(function() local s=Library.cachedAccountState().sync;return s and s.available and s.origin=="user" end)()','upgrade lost the 0.11.4 sync login',timeout=30)
+            return
         deadline=time.monotonic()+30
         while self.call('local a=Library.cachedAccountState();return a.sync and a.sync.available and "ready" or "pending"')!='ready':
             if time.monotonic()>=deadline: raise TimeoutError('upgrade lost the existing sync login')
@@ -452,7 +470,7 @@ class Release:
         if name in catalog_performance.SCENARIOS:
             self.ensure_attached()
             return catalog_performance.run_scenario(self, name)
-        if name in ('sign-in-touch','sign-in','stored-search','legacy-upgrade'):
+        if name in ('sign-in-touch','sign-in','stored-search','legacy-upgrade','legacy-sign-in'):
             return self.contract_case(name)
         self.name = name
         started = time.monotonic()
@@ -707,7 +725,7 @@ def main():
     args = p.parse_args()
     import run as driver
     ROOT=driver.ROOT=args.source.resolve()
-    if (not args.scenario or args.scenario in ('sign-in','stored-search','legacy-upgrade')) and not (args.legacy_source and args.legacy_apk):
+    if (not args.scenario or args.scenario in ('sign-in','stored-search','legacy-upgrade','legacy-sign-in')) and not (args.legacy_source and args.legacy_apk):
         p.error('release upgrade scenarios require --legacy-source and --legacy-apk from v0.11.4-rc.4')
     device = Emulator(args.serial)  # reject physical targets before any setup/server mutation
     args.out.mkdir(parents=True, exist_ok=True)
@@ -722,7 +740,7 @@ def main():
     device.adb('logcat', '-c')
     device.shell('wm', 'size', '1404x1872')
     device.shell('wm', 'density', '300')
-    if not args.scenario or args.scenario in ('sign-in-touch','sign-in','stored-search','legacy-upgrade'):
+    if not args.scenario or args.scenario in ('sign-in-touch','sign-in','stored-search','legacy-upgrade','legacy-sign-in'):
         from upgrade import reset_profile
         reset_profile(device)
         if 'package:'+PACKAGE in device.shell('pm','list','packages').splitlines(): device.adb('uninstall',PACKAGE)
@@ -742,7 +760,7 @@ def main():
                 pass  # Recorded failure stays fatal after the remaining cases run once.
             run.name='setup'
             # Without the sign-in cases in this run, sign in once through the reader's form.
-            signs_in = (args.scenario in ('sign-in-touch','sign-in','legacy-upgrade') if args.scenario
+            signs_in = (args.scenario in ('sign-in-touch','sign-in','legacy-upgrade','legacy-sign-in') if args.scenario
                         else (args.group or 'core') == 'core')
             if (ROOT/'android/koreader/orbit.koplugin/ko/library.lua').exists() and not signs_in:
                 run.call('Library.companion.setupLater();AccountView.open("account");return true')

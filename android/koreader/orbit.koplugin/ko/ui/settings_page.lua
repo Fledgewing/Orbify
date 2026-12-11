@@ -91,7 +91,7 @@ function SettingsPage.new(o)
         if row.rule~=false then rule(y+rh) end
         y=y+rh
     end
-    local contentEnd=o.content and o.content(K,c,w,y,put)
+    local contentEnd=o.content and o.content(K,c,w,y,put,function(id,widget) widgets[id]=widget end)
     if o.fitContent then
         h=math.min(sh,(contentEnd or y)+p(24))
         -- OverlapGroup caches its size at init. Build a canvas at the measured height

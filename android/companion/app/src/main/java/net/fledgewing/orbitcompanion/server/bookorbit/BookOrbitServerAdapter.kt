@@ -32,9 +32,10 @@ internal class BookOrbitServerAdapter(private val credentials: ServerCredentials
         }
         fun download(server: String, path: String, headers: Map<String, String>, destination: File): Boolean
     }
-    private var dashboardUnavailableOwner: String? = null
-    private var dashboard: Pair<String,RemoteReadingStats>? = null
-    private val artifacts = linkedMapOf<String, String>()
+    // Account commands (LibraryAccount's account lane) and sync/catalog work run on separate threads.
+    @Volatile private var dashboardUnavailableOwner: String? = null
+    @Volatile private var dashboard: Pair<String,RemoteReadingStats>? = null
+    private val artifacts = java.util.Collections.synchronizedMap(linkedMapOf<String, String>())
     private var sync: BookOrbitSync? = null
     override fun importLifecycle(queue: LifecycleQueue, settings: File, quiesced: Boolean): Int {
         check(quiesced)
@@ -310,8 +311,10 @@ internal class BookOrbitServerAdapter(private val credentials: ServerCredentials
         val rows = parsed.items.map { book ->
             val id = java.net.URI(book.href).path.split('/')[2].toLong().also { require(it > 0) }
             val key = BookOrbitLibrary.key(c.owner(),"book",id)
-            artifacts[key] = book.href
-            while (artifacts.size > 200) artifacts.remove(artifacts.keys.first())
+            synchronized(artifacts) {
+                artifacts[key] = book.href
+                while (artifacts.size > 200) artifacts.remove(artifacts.keys.first())
+            }
             mapOf("key" to key, "title" to LuaValue.str(book.title), "authors" to book.authors.map(LuaValue::str), "formats" to listOf(book.format), "downloadable" to true)
         }
         val result = mapOf("items" to rows, "next" to (page + 1).takeIf { parsed.hasNext }, "freshness" to mapOf("saved" to true, "origin" to "cached-remote"))

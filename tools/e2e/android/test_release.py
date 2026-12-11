@@ -127,6 +127,12 @@ class ReleaseTest(unittest.TestCase):
         with patch('time.sleep'):parity.tap_open_book(run,'Standalone 100','book card tap did not open EPUB')
         run.device.shell.assert_called_once_with('input','tap','12','34')
         self.assertEqual('return ReleaseE2e.settled(5)',run.call.call_args_list[-1].args[0])
+        self.assertIn('plugin==R.orbit',run.call.call_args_list[3].args[0])
+        # The gap after the reader first looks ready is still loading, not a failure.
+        run.call.reset_mock();run.device.shell.reset_mock()
+        run.call.side_effect=['{"x":12,"y":34,"input":5}','ready',RuntimeError('2-booksync-e2e.lua:34: plugin not loaded'),'ready']
+        with patch('time.sleep'):parity.tap_open_book(run,'Standalone 100','book card tap did not open EPUB')
+        run.device.shell.assert_called_once_with('input','tap','12','34')
         run.call.side_effect=['{"x":12,"y":34,"input":5}',RuntimeError('broken renderer')]
         with self.assertRaisesRegex(RuntimeError,'broken renderer'):parity.tap_open_book(run,'Standalone 100','x')
 
@@ -537,9 +543,9 @@ class ReleaseTest(unittest.TestCase):
             'connect-library','normal-refresh','cache-first','offline-library','home-touch',
             'settings-touch','update-channels','reader-restart','refresh-reading','signout-touch'} <= set(SCENARIOS))
         import catalog_performance
-        # legacy-upgrade still follows every parity case; the refresh performance
+        # The legacy installs still follow every parity case; the refresh performance
         # gates keep their place after the responsiveness cases, as on the base.
-        self.assertEqual('legacy-upgrade',[n for n,t in SCENARIOS.items() if t=={'release'} and not n.startswith('ui-') and n not in catalog_performance.SCENARIOS][-1])
+        self.assertEqual(['legacy-upgrade','legacy-sign-in'],[n for n,t in SCENARIOS.items() if t=={'release'} and not n.startswith('ui-') and n not in catalog_performance.SCENARIOS][-2:])
         names=list(SCENARIOS)
         self.assertTrue(all(names.index(n)>names.index('ui-idle') for n in catalog_performance.SCENARIOS))
         self.assertTrue(all('release' in tags for tags in SCENARIOS.values()))
@@ -573,7 +579,7 @@ class GroupTest(unittest.TestCase):
         from release import GROUPS, SCENARIOS
         self.assertEqual(set(SCENARIOS), set(GROUPS))
         self.assertEqual({n for n,g in GROUPS.items() if g=='parity'}, set(parity.SCENARIOS))
-        self.assertTrue({'sign-in','full-refresh-contention','legacy-upgrade',
+        self.assertTrue({'sign-in','full-refresh-contention','legacy-upgrade','legacy-sign-in',
             'catalog-full-performance','catalog-unchanged-performance'} <= {n for n,g in GROUPS.items() if g=='core'})
 
     def test_group_filter_runs_only_that_group(self):
@@ -675,7 +681,10 @@ class ParityHarnessTest(unittest.TestCase):
             src.write_text('package net.fledgewing.orbitcompanion;\n'
                 'public class Spin { public static void main(String[] a) throws Exception {\n'
                 '  for (long n = 0;; n++) { try { if (n >= 0) throw new IllegalStateException(); } catch (IllegalStateException e) { }\n'
-                '    java.nio.file.Files.writeString(java.nio.file.Path.of(a[0]), Long.toString(n)); Thread.sleep(20); } } }\n')
+                # Replace the file atomically: a plain write truncates first, and a read in
+                # that gap saw "" (0 ticks) and failed the check below.
+                '    java.nio.file.Path t = java.nio.file.Path.of(a[0] + ".tmp"); java.nio.file.Files.writeString(t, Long.toString(n));\n'
+                '    java.nio.file.Files.move(t, java.nio.file.Path.of(a[0]), java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE); Thread.sleep(20); } } }\n')
             with socket.socket() as s:
                 s.bind(('127.0.0.1', 0)); port = s.getsockname()[1]
             target = subprocess.Popen(['java', f'-agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=127.0.0.1:{port}',
@@ -708,37 +717,47 @@ class CatalogCalibrationTest(unittest.TestCase):
     def setUp(self):
         import catalog_performance
         self.cp = catalog_performance
-        self.NORMAL = catalog_performance.NORMAL_CALIBRATION_MS
 
-    def test_today_thresholds_hold_on_a_normal_runner(self):
-        for name, seconds in self.cp.BUDGETS.items():
-            self.assertAlmostEqual(seconds, self.cp.gate(name, 1, self.NORMAL)['budget_seconds'], places=2)
+    FULL, UNCHANGED = 'catalog-full-performance', 'catalog-unchanged-performance'
+    # (calibration ms, full s, unchanged s) from CI core runs of the 0.12.1 line.
+    BASE = (31.5, 58.968, 43.536)  # e6794c96, run 48597556553
+    MEASURED = [(38.7, 77.785, 48.997), (39.5, 71.848, 47.938), (32.7, 69.906, 47.826),
+                (38.2, 70.963, 48.891), (54.6, 112.89, 77.787), (47.5, 98.16, 67.44),
+                (62.2, 108.956, 80.698), (47.2, 98.271, 71.987), (31.4, 72.336, 49.646),
+                (33.0, 61.42, 44.483), BASE, (57.3, 116.041, 88.873), (38.1, 77.319, 54.291),
+                (28.0, 62.867, 45.87),  # 7042d608, which the ratio gate failed
+                # #335 probe runs; each takes the lower of its two calibrations.
+                (54.5, 123.683, 95.216),  # run 48757042053, which the unmargined model failed
+                (42.2, 76.064, 57.787), (32.4, 67.347, 50.496), (64.2, 121.738, 92.797),
+                (57.5, 120.06, 94.027), (43.8, 83.251, 64.302), (37.5, 79.6, 55.758),
+                (38.0, 72.102, 54.11), (35.5, 79.519, 56.837), (34.9, 73.44, 50.547)]
 
-    # Measured ratios (refresh ms / calibration median ms) on CI, d9a455f9/134cdcf7.
-    MEASURED = {'catalog-unchanged-performance': 1325, 'catalog-full-performance': 1812}
+    def test_every_measured_run_passes_both_gates(self):
+        for calibration, full, unchanged in self.MEASURED:
+            self.assertTrue(self.cp.gate(self.FULL, full, calibration)['pass'], (calibration, full))
+            self.assertTrue(self.cp.gate(self.UNCHANGED, unchanged, calibration)['pass'], (calibration, unchanged))
 
-    def test_runner_speed_alone_does_not_fail_the_gate(self):
-        # A faster or slower runner moves the product and the calibration alike.
-        for name, ratio in self.MEASURED.items():
-            for calibration in (25.0, 37.5, 47.0, 60.0):
-                self.assertTrue(self.cp.gate(name, ratio*calibration/1000, calibration)['pass'], (name, calibration))
-
-    def test_a_one_and_a_half_times_unchanged_slowdown_fails_on_fast_and_slow_calibrations(self):
-        name = 'catalog-unchanged-performance'
-        for calibration in (25.0, 60.0):  # a fast and a slow runner
-            verdict = self.cp.gate(name, self.MEASURED[name]*1.5*calibration/1000, calibration)
+    def test_a_run_twice_as_slow_as_base_fails_both_gates(self):
+        calibration, full, unchanged = self.BASE
+        for name, seconds in ((self.FULL, full), (self.UNCHANGED, unchanged)):
+            verdict = self.cp.gate(name, seconds*2, calibration)
             self.assertFalse(verdict['pass'], verdict)
-            self.assertGreater(verdict['ratio'], verdict['gate_ratio'])
+            self.assertGreater(verdict['raw_seconds'], verdict['budget_seconds'])
 
-    def test_a_doubled_full_refresh_fails_on_fast_and_slow_calibrations(self):
-        # Full keeps today's looser 120 s budget (~1.8x headroom).
-        name = 'catalog-full-performance'
-        for calibration in (25.0, 60.0):
-            self.assertFalse(self.cp.gate(name, self.MEASURED[name]*2*calibration/1000, calibration)['pass'])
+    def test_twice_as_slow_fails_on_a_slow_server_too(self):
+        calibration, full, unchanged = 57.3, 116.041, 88.873
+        self.assertFalse(self.cp.gate(self.FULL, full*2, calibration)['pass'])
+        self.assertFalse(self.cp.gate(self.UNCHANGED, unchanged*2, calibration)['pass'])
+
+    def test_the_device_part_does_not_shrink_with_a_fast_server(self):
+        for name in (self.FULL, self.UNCHANGED):
+            self.assertGreater(self.cp.budget_seconds(name, 0), 0)
+            self.assertAlmostEqual(self.cp.budget_seconds(name, 30)-self.cp.budget_seconds(name, 20),
+                                   self.cp.MARGIN*self.cp.SERVER_SECONDS_PER_MS[name]*10)
 
     def test_calibration_takes_the_median_of_the_fixed_sorted_pages(self):
         fetched = []
-        durations = iter([0.2]*20 + [5.0] + [0.3]*12)
+        durations = iter([0.2]*40 + [5.0] + [0.3]*25)
         now = [0.0]
         def tick():
             return now[0]
@@ -748,17 +767,24 @@ class CatalogCalibrationTest(unittest.TestCase):
                 now[0] += next(durations)
         result = self.cp.calibrate(fetch, clock=tick)
         timed = fetched[len(self.cp.CALIBRATION_ORDERS):]
-        self.assertEqual(self.cp.calibration_paths(), timed)
-        self.assertEqual(33, result['requests'])
+        self.assertEqual(self.cp.calibration_paths()*2, timed)
+        self.assertEqual(66, result['requests'])
         self.assertEqual(200.0, result['median_ms'])
         self.assertEqual(5000.0, result['max_ms'])
         self.assertTrue(all('sort=' in p and 'size=100' in p for p in fetched))
 
-    def test_results_record_calibration_raw_time_ratio_and_gate(self):
-        verdict = self.cp.gate('catalog-unchanged-performance', 47.9, self.NORMAL)
-        self.assertEqual({'raw_seconds', 'calibration_ms', 'ratio', 'gate_ratio', 'budget_seconds', 'pass'}, set(verdict))
-        self.assertEqual(round(47.9*1000/self.NORMAL, 2), verdict['ratio'])
-        self.assertEqual(60, verdict['budget_seconds'])
+    def test_before_and_after_calibrations_are_pooled(self):
+        # A fast window before the refresh no longer sets the whole budget.
+        before = {'samples': [20.0]*66}
+        after = {'samples': [40.0]*60 + [45.0]*6}
+        result = self.cp.pooled(before, after)
+        self.assertEqual(132, result['requests'])
+        self.assertEqual(30.0, result['median_ms'])
+        self.assertEqual(20.0, self.cp.pooled(before, None)['median_ms'])
 
+    def test_results_record_calibration_raw_time_and_budget(self):
+        verdict = self.cp.gate(self.UNCHANGED, 47.9, 31.5)
+        self.assertEqual({'raw_seconds', 'calibration_ms', 'budget_seconds', 'pass'}, set(verdict))
+        self.assertEqual(round(1.25*(3.0+1.6*31.5), 3), verdict['budget_seconds'])
 
 if __name__=='__main__':unittest.main()

@@ -177,4 +177,19 @@ return {
             assertTrue(source.indexOf("BulkWork.executor.execute") < source.indexOf("val complete = run(android.os.Environment"))
         } finally { root.deleteRecursively() }
     }
+
+    @Test fun longBracketsOfEveryLevelAreSkippedAndBracketHeavySettingsReadInOnePass() {
+        val book = "return {\n    [\"a\"] = [[ [\"bookorbit\"] = { } ]],\n    [\"b\"] = [==[ ]=] ]] [\"bookorbit\"] ]==],\n" +
+            "    -- [=[ comment with [\"bookorbit\"] ]=]\n    [\"bookorbit\"] = { [\"username\"] = \"u\" },\n}\n"
+        assertEquals("{ [\"username\"] = \"u\" }", StatusMarginRepair.literalTable(book, "bookorbit"))
+        assertNull(StatusMarginRepair.literalTable("return { [\"x\"] = [=[ never closed ]] }", "x"))
+        // 0.11.4 kept its catalog cache in settings.reader.lua: tens of thousands of ["key"]= entries.
+        val big = StringBuilder("return {\n    [\"cache\"] = {\n")
+        for (n in 0 until 60000) big.append("        [\"k").append(n).append("\"] = { [\"t\"] = \"v\" },\n")
+        big.append("    },\n    [\"bookorbit\"] = { [\"username\"] = \"u\" },\n}\n")
+        assertEquals("{ [\"username\"] = \"u\" }", StatusMarginRepair.literalTable(big.toString(), "bookorbit"))
+        // Android's regex copies its whole input per match; the tokenizer must not probe one per "[".
+        val source = File("src/main/java/net/fledgewing/orbitcompanion/StatusMarginRepair.kt").readText()
+        assertFalse(source.contains("matchAt("))
+    }
 }
