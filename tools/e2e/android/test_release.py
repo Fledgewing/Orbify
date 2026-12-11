@@ -675,7 +675,10 @@ class ParityHarnessTest(unittest.TestCase):
             src.write_text('package net.fledgewing.orbitcompanion;\n'
                 'public class Spin { public static void main(String[] a) throws Exception {\n'
                 '  for (long n = 0;; n++) { try { if (n >= 0) throw new IllegalStateException(); } catch (IllegalStateException e) { }\n'
-                '    java.nio.file.Files.writeString(java.nio.file.Path.of(a[0]), Long.toString(n)); Thread.sleep(20); } } }\n')
+                # Replace the file atomically: a plain write truncates first, and a read in
+                # that gap saw "" (0 ticks) and failed the check below.
+                '    java.nio.file.Path t = java.nio.file.Path.of(a[0] + ".tmp"); java.nio.file.Files.writeString(t, Long.toString(n));\n'
+                '    java.nio.file.Files.move(t, java.nio.file.Path.of(a[0]), java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE); Thread.sleep(20); } } }\n')
             with socket.socket() as s:
                 s.bind(('127.0.0.1', 0)); port = s.getsockname()[1]
             target = subprocess.Popen(['java', f'-agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=127.0.0.1:{port}',
