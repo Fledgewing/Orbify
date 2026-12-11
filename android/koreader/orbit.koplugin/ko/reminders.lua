@@ -199,7 +199,9 @@ function RemindersUI.timePicker(minute,twelve,done)
         if self.model.twelve then button("period",self.model.pm and "PM" or "AM",344,p(195)-dy,76,50,function() self.model:key("period");self:rebuild() end,{radius=p(6),size=20}) end
         H.label(c,self.model.twelve and "12-hour time" or "24-hour time",p(18),p(278)-dy,p(444),"caption")
         H.label(c,"Tap a field to enter digits.",p(18),p(306)-dy,p(444),"caption")
-        button("done","Done",18,p(345)-dy,444,51,function() self:submit() end,{variant="solid",enabled=self.model:text()~=nil,size=H.tokens.type.small*H.scale/K.scale,bold=true})
+        -- Shared button: same tap height, width and label size as every other screen.
+        local done=H.button{text="Done",w=sw-q(50),variant="solid",enabled=self.model:text()~=nil,callback=function() self:submit() end}
+        H.put(c,done,q(25),p(345)-dy);self.controls.done=done
         -- 16-unit top inset + four 45-unit keys + three 5-unit gaps + 5-unit bottom inset.
         self.keypad_h=p(216);self.keypad_y=sh-self.keypad_h
         K.put(c,K.frame(K.canvas(sw,p(1)),{w=sw,h=p(1),ink=true}),0,self.keypad_y)
