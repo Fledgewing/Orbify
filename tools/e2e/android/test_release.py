@@ -725,30 +725,35 @@ class CatalogCalibrationTest(unittest.TestCase):
                 (38.2, 70.963, 48.891), (54.6, 112.89, 77.787), (47.5, 98.16, 67.44),
                 (62.2, 108.956, 80.698), (47.2, 98.271, 71.987), (31.4, 72.336, 49.646),
                 (33.0, 61.42, 44.483), BASE, (57.3, 116.041, 88.873), (38.1, 77.319, 54.291),
-                (28.0, 62.867, 45.87)]  # last: 7042d608, which the ratio gate failed
+                (28.0, 62.867, 45.87),  # 7042d608, which the ratio gate failed
+                # #335 probe runs; each takes the lower of its two calibrations.
+                (54.5, 123.683, 95.216),  # run 48757042053, which the unmargined model failed
+                (42.2, 76.064, 57.787), (32.4, 67.347, 50.496), (64.2, 121.738, 92.797),
+                (57.5, 120.06, 94.027), (43.8, 83.251, 64.302), (37.5, 79.6, 55.758),
+                (38.0, 72.102, 54.11), (35.5, 79.519, 56.837), (34.9, 73.44, 50.547)]
 
     def test_every_measured_run_passes_both_gates(self):
         for calibration, full, unchanged in self.MEASURED:
             self.assertTrue(self.cp.gate(self.FULL, full, calibration)['pass'], (calibration, full))
             self.assertTrue(self.cp.gate(self.UNCHANGED, unchanged, calibration)['pass'], (calibration, unchanged))
 
-    def test_a_run_a_quarter_slower_than_base_fails_both_gates(self):
+    def test_a_run_twice_as_slow_as_base_fails_both_gates(self):
         calibration, full, unchanged = self.BASE
         for name, seconds in ((self.FULL, full), (self.UNCHANGED, unchanged)):
-            verdict = self.cp.gate(name, seconds*1.25, calibration)
+            verdict = self.cp.gate(name, seconds*2, calibration)
             self.assertFalse(verdict['pass'], verdict)
             self.assertGreater(verdict['raw_seconds'], verdict['budget_seconds'])
 
-    def test_a_quarter_slower_fails_on_a_slow_server_too(self):
+    def test_twice_as_slow_fails_on_a_slow_server_too(self):
         calibration, full, unchanged = 57.3, 116.041, 88.873
-        self.assertFalse(self.cp.gate(self.FULL, full*1.25, calibration)['pass'])
-        self.assertFalse(self.cp.gate(self.UNCHANGED, unchanged*1.25, calibration)['pass'])
+        self.assertFalse(self.cp.gate(self.FULL, full*2, calibration)['pass'])
+        self.assertFalse(self.cp.gate(self.UNCHANGED, unchanged*2, calibration)['pass'])
 
     def test_the_device_part_does_not_shrink_with_a_fast_server(self):
         for name in (self.FULL, self.UNCHANGED):
             self.assertGreater(self.cp.budget_seconds(name, 0), 0)
             self.assertAlmostEqual(self.cp.budget_seconds(name, 30)-self.cp.budget_seconds(name, 20),
-                                   self.cp.SERVER_SECONDS_PER_MS[name]*10)
+                                   self.cp.MARGIN*self.cp.SERVER_SECONDS_PER_MS[name]*10)
 
     def test_calibration_takes_the_median_of_the_fixed_sorted_pages(self):
         fetched = []
@@ -780,6 +785,6 @@ class CatalogCalibrationTest(unittest.TestCase):
     def test_results_record_calibration_raw_time_and_budget(self):
         verdict = self.cp.gate(self.UNCHANGED, 47.9, 31.5)
         self.assertEqual({'raw_seconds', 'calibration_ms', 'budget_seconds', 'pass'}, set(verdict))
-        self.assertEqual(round(3.0+1.6*31.5, 3), verdict['budget_seconds'])
+        self.assertEqual(round(1.25*(3.0+1.6*31.5), 3), verdict['budget_seconds'])
 
 if __name__=='__main__':unittest.main()

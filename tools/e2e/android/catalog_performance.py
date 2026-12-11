@@ -15,16 +15,20 @@ SCENARIOS = {'catalog-full-performance': {'release'}, 'catalog-unchanged-perform
 # fast server, so a 28 ms calibration shrank the unchanged budget to 44.8 s while
 # the same code needed 45.9 s (fix 7042d608).
 #
-# Each budget is therefore DEVICE_SECONDS plus SERVER_SECONDS_PER_MS times the
-# calibration median. Fitted to every core run of the 0.12.1 line from 12-08 to
-# 12-11 (14 runs, calibrations 28-62 ms; e.g. base e6794c96: full 59.0 s and
-# unchanged 43.5 s at 31.5 ms; eink-pass: 116.0 s and 88.9 s at 57.3 ms), each
-# budget sits just above the slowest run seen at its calibration, so a run 25%
-# slower than base fails both gates (full 73.7 s over a 72.9 s budget, unchanged
-# 54.4 s over 53.4 s). Unchanged has no measurable fixed part: its
-# ~2,200 fingerprint requests are almost all server time.
+# Each budget is therefore MARGIN times (DEVICE_SECONDS plus
+# SERVER_SECONDS_PER_MS times the calibration median). The model is fitted to
+# the core runs of the 0.12.1 line from 12-08 to 12-11 (calibrations 28-65 ms;
+# e.g. base e6794c96: full 59.0 s and unchanged 43.5 s at 31.5 ms). Unchanged
+# has no measurable fixed part: its ~2,200 fingerprint requests are almost all
+# server time. Shared runners cannot resolve a 25% change: the model alone
+# failed a good slow-runner run by 6% (full 123.7 s over 116.7 s at 54.6 ms,
+# release-tests run 48757042053), so the gates catch the 2x slowdowns users
+# hit on device instead. MARGIN passes every measured run with room and still
+# fails a run 2x slower than base (full 117.9 s over 91.1 s, unchanged 87.1 s
+# over 66.8 s).
 DEVICE_SECONDS = {'catalog-full-performance': 13.0, 'catalog-unchanged-performance': 3.0}
 SERVER_SECONDS_PER_MS = {'catalog-full-performance': 1.9, 'catalog-unchanged-performance': 1.6}
+MARGIN = 1.25
 # The calibration is taken before and again after each refresh and the gate
 # uses the median of both sets pooled: one pre-run median moved with the
 # runner's load (single-run min/max 16-91 ms), and the refresh runs between.
@@ -72,11 +76,11 @@ def pooled(*calibrations):
 
 
 def budget_seconds(name, calibration_ms):
-    return DEVICE_SECONDS[name] + SERVER_SECONDS_PER_MS[name]*calibration_ms
+    return MARGIN*(DEVICE_SECONDS[name] + SERVER_SECONDS_PER_MS[name]*calibration_ms)
 
 
 def gate(name, seconds, calibration_ms):
-    """The machine-relative verdict: a fixed device part plus a server-scaled part."""
+    """The machine-relative verdict: a margin over a fixed device part plus a server-scaled part."""
     budget = budget_seconds(name, calibration_ms)
     return {'raw_seconds': round(seconds, 3), 'calibration_ms': calibration_ms,
             'budget_seconds': round(budget, 3), 'pass': seconds < budget}
