@@ -4,7 +4,7 @@ CatalogUI = {}
 function CatalogUI.kit()
     local K=BookSyncUI.new();local p=K.px
     function K.separator(c,x,y,w,heavy)
-        K.put(c,require("ui/widget/linewidget"):new{dimen=require("ui/geometry"):new{w=w,h=p(heavy and 1.5 or 1)},background=heavy and K.black or K.light},x,y)
+        K.put(c,require("ui/widget/linewidget"):new{dimen=require("ui/geometry"):new{w=w,h=p(heavy and 1.5 or 1)},background=heavy and K.black or K.line},x,y)
     end
     function K.action(c,text,icon,x,y,w,h,callback,enabled,border)
         local area=K.canvas(w,h)
@@ -16,24 +16,17 @@ function CatalogUI.kit()
             else glyph=K.icon{name=icon,w=iconSize} end
             K.put(area,glyph,(w-iconSize)/2,(h-iconSize)/2)
         else
-            local t=K.text{text=text,w=w-p(8),size="small",bold=true,muted=enabled==false}
+            local t=K.text{text=text,w=w-p(8),size="small",bold=true,dim=enabled==false}
             K.put(area,t,(w-t:getSize().w)/2,(h-t:getSize().h)/2)
         end
         local frame=border and K.frame(area,{w=w,h=h,border=p(1),radius=h/2,color=enabled==false and K.light or K.black}) or area
         local hit=K.hit(frame,{text=text,w=w,h=h,callback=callback,enabled=enabled});K.put(c,hit,x,y);return hit
     end
     function K.header(c,o)
-        local backContent=K.canvas(p(74),p(52))
-        K.action(backContent,"Back icon","chevL",0,0,p(22),p(52))
-        K.label(backContent,(o.backText or "‹ Home"):gsub("‹ ",""),p(24),p(15),p(58),"small",{bold=true})
-        local back=K.hit(backContent,{text=o.backText or "‹ Home",w=p(74),h=p(52),callback=o.back})
-        K.put(c,back,p(20),p(6))
-        K.label(c,o.title,p(110),p(o.titleY or (o.subtitle and 9 or 18)),o.w-p(240),"medium",{bold=true})
-        local subtitle
-        if o.subtitle then subtitle=K.label(c,o.subtitle,p(110),p(o.subtitleY or 35),o.w-p(240),"caption",{muted=true}) end
+        -- The shared screen header; catalog screens add their filter/search actions.
+        local back,subtitle=K.screenHeader(c,{w=o.w,title=o.title,subtitle=o.subtitle or false,backText=o.backText or "‹ Home",onBack=o.back,titleY=o.titleY,subtitleY=o.subtitleY,trailing=(o.filter and 140) or (o.search and 84) or 22})
         if o.filter then K.action(c,"Filter","filter",o.w-p(126),p(6),p(52),p(52),o.filter,nil,o.filterActive) end
         if o.search then K.action(c,"Search","search",o.w-p(72),p(6),p(52),p(52),o.search) end
-        K.separator(c,0,p(63),o.w,true)
         return back,subtitle
     end
     function K.pager(c,o)
@@ -153,7 +146,7 @@ function CatalogUI.header(host,K,c,o)
     local back,label=K.header(c,o)
     local y=K.px(o.subtitleY or 35)
     host.catalog_header={label=label,fallback=fallback,text=o.subtitle,
-        rect={x=K.px(110),y=y,w=o.w-K.px(240),h=K.px(63)-y}}
+        rect={x=K.px(K.headerMetrics.x),y=y,w=o.w-K.px(K.headerMetrics.x+140),h=K.px(63)-y}}
     return back
 end
 function CatalogUI.install(host,K,c,metrics)

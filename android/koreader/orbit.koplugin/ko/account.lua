@@ -74,7 +74,7 @@ function AccountView.paragraph(K,c,text,x,y,w,size,options)
     options=options or {}
     local sample=K.text{text="",w=w,size=size or "small",serif=options.serif}
     local textWidget=require("ui/widget/textboxwidget"):new{text=text,width=w,face=sample.face,
-        bold=options.bold or false,fgcolor=options.muted and K.gray or K.black}
+        bold=options.bold or false,fgcolor=options.muted and K.secondary or K.black}
     sample:free();K.put(c,textWidget,x,y)
     return y+textWidget:getSize().h
 end
@@ -260,7 +260,7 @@ function AccountView:paint()
                             or "Found the login already on your server."
                         K.label(card,AccountPlan.names[kind],p(20),bottom,p(150),"small",{bold=true})
                         bottom=AccountView.paragraph(K,card,what,p(180),bottom,cw-p(200),"small")+p(12)
-                        local line=K.frame(K.canvas(cw-p(40),p(1)),{w=cw-p(40),h=p(1),background=K.light})
+                        local line=K.frame(K.canvas(cw-p(40),p(1)),{w=cw-p(40),h=p(1),background=K.line})
                         K.put(card,line,p(20),bottom);bottom=bottom+p(16)
                     end
                     if AccountPlan.login(a,"sync").origin=="user" or AccountPlan.login(a,"opds").origin=="user" then

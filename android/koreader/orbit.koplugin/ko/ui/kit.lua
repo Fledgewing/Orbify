@@ -12,13 +12,17 @@ function BookSyncUI.new(scale)
     local Input=require("ui/widget/container/inputcontainer")
     local Geom=require("ui/geometry")
     local Gesture=require("ui/gesturerange")
-    K.tokens={type={caption=12,small=14,body=16,medium=19,title=25,heading=31,number=40},
+    K.tokens={type={caption=13.5,small=15,body=17,medium=19,title=25,heading=31,number=40},
         space={xs=4,sm=8,gap=12,pad=16,edge=20},line={hair=1.5,control=1.5,card=2,focus=3},
         radius={cover=3,small=10,card=16,sheet=20},tap=52,coverRatio=2/3,
         face={display="NotoSerif-Regular.ttf",ui="NotoSans-Regular.ttf"}}
     K.icons={sun=true,moon=true,chevR=true,search=true,home=true,play=true,more=true,check=true,sync=true,feather=true,sparkle=true,calendar=true,stack=true,clock=true,books=true,toc=true,bookmark=true,["goto"]=true,info=true,kmenu=true,plus=true,minus=true,x=true,edit=true,trash=true,resize=true,arrowL=true,arrowR=true,arrowU=true,arrowD=true}
     K.black,K.white,K.gray,K.light=BB.COLOR_BLACK,BB.COLOR_WHITE,BB.Color8(0x55),BB.Color8(0xcf)
     K.tile,K.rule=BB.Color8(0xec),K.black
+    -- E-ink: secondary copy is solid black (hierarchy comes from size and weight);
+    -- grey is kept only for state cues (disabled, inactive, finished) via `dim`.
+    -- Separators are 1 CSS px (2 native px on the M8C) at a grey e-ink can resolve.
+    K.secondary,K.line=K.black,BB.Color8(0x77)
     function K.px(n) return math.floor(n*K.scale+.5) end
     -- OverlapGroup paints children first to last (the last is on top) but KOReader's
     -- WidgetContainer offers input first to last, so a scrim or sheet placed over
@@ -46,7 +50,7 @@ function BookSyncUI.new(scale)
         end
         face=face or Font:getFace(K.tokens.face[o.serif and "display" or "ui"],points)
         return Text:new{text=tostring(o.text or ""),face=face,max_width=math.max(1,o.w),
-            fgcolor=o.ink and K.white or o.muted and K.gray or K.black,bold=o.bold or false}
+            fgcolor=o.ink and K.white or o.dim and K.gray or o.muted and K.secondary or K.black,bold=o.bold or false}
     end
     function K.label(c,text,x,y,w,size,opts)
         opts=opts or {};opts.text,opts.w,opts.size=text,w,size
@@ -78,7 +82,7 @@ function BookSyncUI.new(scale)
         local count=o.count~=nil and (o.countText or K.formatCount(o.count)..(o.countSuffix or "")) or nil
         local detail=count and K.text{text=count,w=w-K.px(32),size=o.size or "body",muted=true} or nil
         local detailW=detail and detail:getSize().w+K.px(9) or 0
-        local t=K.text{text=o.text,w=w-K.px(32)-iconW-gap-detailW-endW-endGap,size=o.size or "body",bold=o.bold~=false,ink=ink,muted=o.enabled==false}
+        local t=K.text{text=o.text,w=w-K.px(32)-iconW-gap-detailW-endW-endGap,size=o.size or "body",bold=o.bold~=false,ink=ink,dim=o.enabled==false}
         local left=o.align=="left" and K.px(13) or math.max(K.px(8),(w-t:getSize().w-iconW-gap-detailW-endW-endGap)/2)
         if o.icon then K.put(c,K.icon{name=o.icon,w=iconW,ink=ink},left,(h-iconW)/2) end
         K.put(c,t,left+iconW+gap,(h-t:getSize().h)/2)
@@ -198,8 +202,26 @@ function BookSyncUI.new(scale)
     -- Settings targets: 112 native px at M8C scale 2 = 9.48 mm at 300 dpi.
     K.settings={row=56,root=70,section=30,card=160}
     function K.divider(w,subtle)
-        local h=subtle and 1 or K.px(K.tokens.line.hair)
-        return K.frame(K.canvas(w,h),{w=w,h=h,background=subtle and BB.Color8(0xa0) or K.black})
+        local h=subtle and math.max(1,K.px(1)) or K.px(K.tokens.line.hair)
+        return K.frame(K.canvas(w,h),{w=w,h=h,background=subtle and K.line or K.black})
+    end
+    -- The one full-screen header: Back (88x58 target), bold medium title, secondary
+    -- subtitle, ink rule at 63. Settings, catalog and reminder screens all draw it, so
+    -- the title, Back and the content start line up on every screen.
+    K.headerMetrics={x=103,rule=63}
+    function K.screenHeader(c,o)
+        local p=K.px;local w=o.w or c.dimen.w
+        local back=K.canvas(p(88),p(58))
+        K.put(back,require("ui/widget/imagewidget"):new{file=SOURCE_DIR.."/ko/ui/icons/settings-chevL.svg",width=p(18),height=p(18),is_icon=true,alpha=true},p(9),p(20))
+        local text=o.backText or "Back"
+        K.label(back,(text:gsub("^‹ ","")),p(30),p(18),p(58),"small",{bold=true})
+        local hit=K.hit(back,{w=p(88),h=p(58),text=text,callback=o.onBack});K.put(c,hit,p(15),p(3))
+        local tw=w-p(K.headerMetrics.x)-p(o.trailing or 22)
+        K.label(c,o.title,p(K.headerMetrics.x),p(o.titleY or (o.subtitle==false and 18 or 9)),tw,"medium",{bold=true})
+        local subtitle
+        if o.subtitle~=false then subtitle=K.label(c,o.subtitle or "BookSync settings",p(K.headerMetrics.x),p(o.subtitleY or 35),tw,"caption",{muted=true}) end
+        K.put(c,K.frame(K.canvas(w,p(1)),{w=w,h=p(1),ink=true}),0,p(K.headerMetrics.rule))
+        return hit,subtitle
     end
     function K.row(o)
         local h=o.h or K.px(64);local c=K.canvas(o.w,h);local x=0

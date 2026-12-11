@@ -271,7 +271,7 @@ function HomeHost.create()
             arrow(left,-1,self.index>1)
             for i,pg in ipairs(resolved.pages) do
                 local index=i;local active=i==self.index;local c=K.canvas(cell,px(52))
-                local label=K.text{text=pg.name or pg.tab,w=cell-px(30),size="caption",bold=active,muted=not active}
+                local label=K.text{text=pg.name or pg.tab,w=cell-px(30),size="caption",bold=active,dim=not active}
                 local x=(cell-px(15)-label:getSize().w)/2
                 K.put(c,K.frame(K.canvas(px(8),px(8)),{w=px(8),h=px(8),radius=px(4),border=px(1.5),ink=active}),x,px(22))
                 K.put(c,label,x+px(15),(px(52)-label:getSize().h)/2)

@@ -519,7 +519,8 @@ return function(here, test, ok, eq, audit)
             local baseline=title.y+title.node:getBaseline()
             eq(subtitle.y+subtitle.node:getBaseline(),baseline)
             eq(edit.y+edit.node:getBaseline(),baseline)
-            eq(subtitle.node.bold,false);ok(subtitle.node.fgcolor~=title.node.fgcolor)
+            -- E-ink: the subtitle is set apart by weight, never by a mid-grey ink.
+            eq(subtitle.node.bold,false);ok(title.node.bold);eq(subtitle.node.fgcolor,title.node.fgcolor)
             ok(subtitle.x>title.x+title.node:getSize().w,"subtitle follows measured title")
             local p=E.BookSyncUI.new().px
             eq(edit.x+edit.node:getSize().w,p(660),"Edit presets ends at right margin")

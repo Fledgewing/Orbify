@@ -9,28 +9,27 @@ end
 local function visible(view)
     return view and view.alive and UIManager:getTopmostVisibleWidget()==view.dialog
 end
--- Reminder mockups use the approved 480-unit viewport; the shared kit owns
--- type, native font scaling, hit targets, borders and pill actions.
+-- Reminder settings pages are BookSync settings screens: the shared kit's 702-unit
+-- scale, screen header, type scale, row rules, 52-unit buttons and centred pager.
 function RemindersUI.page(view,items,buttons,nav,pageSize)
-    local K=BookSyncUI.new(Device.screen:getWidth()/480);local p=K.px
+    local K=BookSyncUI.new();local p=K.px
     local sw,sh=Device.screen:getWidth(),Device.screen:getHeight()
     local c=K.canvas(sw,sh);local widgets={}
+    local edge=p(25);local rw=sw-2*edge
     local function put(widget,x,y,id) K.put(c,widget,x,y);if id then widgets[id]=widget end end
-    local function label(text,x,y,w,size,opts) return K.label(c,text,p(x),p(y),p(w),size,opts) end
-    local function rule(y) put(K.frame(K.canvas(sw-p(36),p(1)),{w=sw-p(36),h=p(1),background=K.light}),p(18),y) end
-    put(K.button{text="‹ Back",w=p(84),h=p(40),size=14,variant="outline",callback=function() view:back() end},p(16),p(10),"back")
-    label("BookSync",116,10,340,18,{bold=true});label("Reader settings",116,33,340,12)
-    put(K.frame(K.canvas(sw,p(1)),{w=sw,h=p(1),ink=true}),0,p(60));label(view.title,18,94,444,28,{serif=true,bold=true})
-    local function paragraph(parent,text,x,y,w,size)
-        local sample=K.text{text="",w=w,size=size}
-        local block=require("ui/widget/textboxwidget"):new{text=text,width=w,face=sample.face}
+    local function rule(y) put(K.divider(rw,true),edge,y-1) end
+    widgets.back=K.screenHeader(c,{w=sw,title=view.title,onBack=function() view:back() end})
+    local function paragraph(parent,text,x,y,w,size,opts)
+        opts=opts or {}
+        local sample=K.text{text="",w=w,size=size,bold=opts.bold}
+        local block=require("ui/widget/textboxwidget"):new{text=text,width=w,face=sample.face,bold=opts.bold,fgcolor=opts.dim and K.gray or K.black}
         K.put(parent,block,x,y);sample:free();return block:getSize().h
     end
     local interval=view.title=="Interval" and view.screen=="reminders-editor"
-    local y=p(148)
-    if interval then label("While reading",18,145,444,17);y=p(191) end
+    local y=p(K.headerMetrics.rule+4)
+    if interval then K.label(c,"While reading",edge,y+p(12),rw,"caption",{bold=true});y=y+p(K.settings.section+8) end
     if view.notice then
-        y=p(137)+paragraph(c,view.notice,p(18),p(137),p(444),14)+p(12)
+        y=y+p(16)+paragraph(c,view.notice,edge,y+p(16),rw,"body")+p(8)
     end
     local actions={}
     for j,line in ipairs(buttons) do
@@ -38,48 +37,56 @@ function RemindersUI.page(view,items,buttons,nav,pageSize)
             local row=items[view.offset+j];local b=line[1]
             if row.action then actions[#actions+1]={row=row,button=b}
             else
-                local h=p(row.height or (row.note_func and 71 or 65))
-                local rc=K.canvas(p(444),h)
                 local title=row.kitText or row.text or ""
                 local note=row.note_func and row.note_func() or row.kitSub
                 local detail=row.kitDetail
                 if row.checked_func then detail=interval and (row.checked_func() and "Selected" or "") or (row.checked_func() and "●" or "○") end
-                local textHeight=paragraph(rc,title,p(9),p(note and 12 or 22),p(detail and 290 or 420),17)
-                if note then textHeight=textHeight+p(8)+paragraph(rc,note,p(9),p(39),p(411),14) end
-                h=math.max(h,textHeight+p(28));rc.dimen.h=h
-                if detail then
-                    local t=K.text{text=detail..(b.enabled and row.callback and not row.noChevron and not interval and " · ›" or ""),w=p(150),size=16}
-                    K.put(rc,t,p(435)-t:getSize().w,p(23))
+                local chevron=b.enabled and row.callback and not row.noChevron and not interval and detail
+                local dw=0
+                if detail and detail~="" then
+                    local t=K.text{text=detail,w=rw*.4,size="small",bold=chevron and true or false}
+                    dw=t:getSize().w+(chevron and p(25) or 0);t:free()
                 end
-                local hit=K.hit(rc,{w=p(444),h=h,text=b.text,callback=b.callback,enabled=b.enabled})
-                put(hit,p(18),y,b.id);y=y+h;rule(y)
+                local tw=rw-dw-p(detail and 16 or 30)
+                local measure=K.canvas(rw,sh)
+                local th=paragraph(measure,title,0,0,tw,"small",{bold=true})
+                local nh=note and paragraph(measure,note,0,0,tw,"caption") or 0
+                local h=math.max(p(K.settings.row),th+(note and nh+p(6) or 0)+p(30))
+                local rc=K.canvas(rw,h)
+                local top=(h-th-(note and nh+p(6) or 0))/2
+                paragraph(rc,title,0,top,tw,"small",{bold=true})
+                if note then paragraph(rc,note,0,top+th+p(6),tw,"caption") end
+                if detail and detail~="" then
+                    local t=K.text{text=detail,w=rw*.4,size="small",bold=chevron and true or false}
+                    K.put(rc,t,rw-dw,(h-t:getSize().h)/2)
+                    if chevron then K.put(rc,require("ui/widget/imagewidget"):new{file=SOURCE_DIR.."/ko/ui/icons/settings-chevR.svg",width=p(17),height=p(17),is_icon=true,alpha=true},rw-p(17),(h-p(17))/2) end
+                end
+                local hit=K.hit(rc,{w=rw,h=h,text=b.text,callback=b.callback,enabled=b.enabled})
+                put(hit,edge,y,b.id);y=y+h;rule(y)
                 if row.kitWarning then
-                    local wc=K.canvas(p(444),p(78))
-                    paragraph(wc,row.kitWarning,p(14),p(14),p(416),14)
-                    put(K.frame(wc,{w=p(444),h=p(78),border=p(1)}),p(18),y+p(8));y=y+p(94)
+                    local wc=K.canvas(rw,sh)
+                    local wh=paragraph(wc,row.kitWarning,p(14),p(12),rw-p(28),"small")+p(24)
+                    local fitted=K.canvas(rw,wh);for _,child in ipairs(wc) do fitted[#fitted+1]=child end
+                    put(K.frame(fitted,{w=rw,h=wh,border=p(1),radius=p(10)}),edge,y+p(12));y=y+wh+p(24)
                 end
             end
         end
     end
     if view.reminderMeta then
         local info=view.reminderMeta()
-        if info then y=y+p(10)+paragraph(c,info,p(18),y+p(10),p(444),14)+p(10) end
+        if info then y=y+p(12)+paragraph(c,info,edge,y+p(12),rw,"caption")+p(4) end
     end
     for _,action in ipairs(actions) do
         y=y+p(14);local row,b=action.row,action.button
-        put(K.button{text=row.kitText or b.text,w=p(444),h=p(51),size=17,variant=row.primary and "solid" or "outline",enabled=b.enabled,callback=b.callback},p(18),y,b.id)
-        y=y+p(51)
+        put(K.button{text=row.kitText or b.text,w=rw,variant=row.primary and "solid" or "outline",enabled=b.enabled,callback=b.callback},edge,y,b.id)
+        y=y+p(K.tokens.tap)
     end
     if #items>pageSize then
-        local py=math.max(y+p(16),sh-p(118))
         -- The same centred pager as Settings and Library (CatalogUI kit).
-        local previous,next=CatalogUI.kit().pager(c,{w=sw,h=py+p(66),offset=view.offset,limit=pageSize,total=#items,
+        local previous,next=CatalogUI.kit().pager(c,{w=sw,h=sh,offset=view.offset,limit=pageSize,total=#items,
             previous=nav[2].callback,next=nav[4].callback,forwardEnabled=nav[4].enabled})
         widgets.previous,widgets.next=previous,next
     end
-    put(K.frame(K.canvas(sw,p(1)),{w=sw,h=p(1),ink=true}),0,sh-p(49));K.label(c,"Tap a choice",p(16),sh-p(33),p(300),12)
-    local stamp=K.text{text="BookSync "..PATCH_VERSION,w=p(250),size=12}
-    K.put(c,stamp,sw-p(16)-stamp:getSize().w,sh-p(33))
     local Input=require("ui/widget/container/inputcontainer"):extend{name="booksync_reminders",covers_fullscreen=true}
     function Input:onClose() view:back();return true end
     function Input:getButtonById(id) return widgets[id] end
@@ -176,22 +183,25 @@ function RemindersUI.timePicker(minute,twelve,done)
             if opts.border then b[1].bordersize=opts.border;b[1].padding=-opts.border end
             K.put(c,b,p(x),y);self.controls[id]=b
         end
-        button("back","‹ Back",16,p(10),84,40,function() self:onClose() end,{size=14})
-        K.label(c,"BookSync",p(116),p(10),p(340),18,{bold=true});K.label(c,"Reader settings",p(116),p(33),p(340),12)
-        K.put(c,K.frame(K.canvas(sw,p(1)),{w=sw,h=p(1),ink=true}),0,p(60))
-        K.label(c,"Time",p(18),p(94),p(444),28,{serif=true,bold=true})
-        K.label(c,"When should this reminder appear?",p(18),p(143),p(444),16)
+        -- Shared screen header and type scale; the time fields and keypad keep the
+        -- reminder design's 480-unit geometry (larger digit targets).
+        local H=BookSyncUI.new();local q=H.px
+        self.controls.back=H.screenHeader(c,{w=sw,title="Time",subtitle="Reminders",onBack=function() self:onClose() end})
+        local top=q(H.headerMetrics.rule+20);local dy=p(143)-top -- content follows the header, not the old 60-unit bar
+        H.label(c,"When should this reminder appear?",q(25),top,sw-q(50),"body")
         local function select(field) self.model:select(field);self:rebuild() end
         local x=self.model.twelve and 100 or 142
         for i,field in ipairs({"hour","minute"}) do
-            button(field,self.model[field]=="" and "—" or string.format("%02d",tonumber(self.model[field])),x+(i-1)*122,p(184),78,74,function() select(field) end,
+            button(field,self.model[field]=="" and "—" or string.format("%02d",tonumber(self.model[field])),x+(i-1)*122,p(184)-dy,78,74,function() select(field) end,
                 {radius=p(8),size=38,border=p(self.model.field==field and 2 or 1)})
         end
-        K.label(c,":",p(x+92),p(188),p(28),36,{bold=true})
-        if self.model.twelve then button("period",self.model.pm and "PM" or "AM",344,p(195),76,50,function() self.model:key("period");self:rebuild() end,{radius=p(6),size=20}) end
-        K.label(c,self.model.twelve and "12-hour time" or "24-hour time",p(18),p(278),p(444),14)
-        K.label(c,"Tap a field to enter digits.",p(18),p(310),p(444),14)
-        button("done","Done",18,p(345),444,51,function() self:submit() end,{variant="solid",enabled=self.model:text()~=nil,size=17})
+        K.label(c,":",p(x+92),p(188)-dy,p(28),36,{bold=true})
+        if self.model.twelve then button("period",self.model.pm and "PM" or "AM",344,p(195)-dy,76,50,function() self.model:key("period");self:rebuild() end,{radius=p(6),size=20}) end
+        H.label(c,self.model.twelve and "12-hour time" or "24-hour time",p(18),p(278)-dy,p(444),"caption")
+        H.label(c,"Tap a field to enter digits.",p(18),p(306)-dy,p(444),"caption")
+        -- Shared button: same tap height, width and label size as every other screen.
+        local done=H.button{text="Done",w=sw-q(50),variant="solid",enabled=self.model:text()~=nil,callback=function() self:submit() end}
+        H.put(c,done,q(25),p(345)-dy);self.controls.done=done
         -- 16-unit top inset + four 45-unit keys + three 5-unit gaps + 5-unit bottom inset.
         self.keypad_h=p(216);self.keypad_y=sh-self.keypad_h
         K.put(c,K.frame(K.canvas(sw,p(1)),{w=sw,h=p(1),ink=true}),0,self.keypad_y)

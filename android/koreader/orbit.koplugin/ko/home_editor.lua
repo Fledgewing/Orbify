@@ -219,7 +219,7 @@ function HomeEditor.create(host)
                     wtr="Book list preset: books you marked to read next, as a cover shelf.",
                     ondevice="Book list preset: the books on this reader, last read first."}
                 local face=K.text{text="",w=tw,size="caption"}.face
-                K.put(c,require("ui/widget/textboxwidget"):new{text=descriptions[id] or contract.description or "Book list preset",width=tw,height=px(40),face=face,fgcolor=K.gray},tx,y+px(20))
+                K.put(c,require("ui/widget/textboxwidget"):new{text=descriptions[id] or contract.description or "Book list preset",width=tw,height=px(40),face=face,fgcolor=K.secondary},tx,y+px(20))
                 local sizes={};for _,size in ipairs(contract.sizes["android-tablet"]) do sizes[#sizes+1]=size[1].."×"..size[2] end
                 K.label(c,"Sizes "..table.concat(sizes," · "),tx,y+px(51),tw,"caption",{bold=true})
                 local add=K.canvas(px(76),px(52))
