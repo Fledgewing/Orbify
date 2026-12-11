@@ -17,7 +17,7 @@ function RemindersUI.page(view,items,buttons,nav,pageSize)
     local c=K.canvas(sw,sh);local widgets={}
     local function put(widget,x,y,id) K.put(c,widget,x,y);if id then widgets[id]=widget end end
     local function label(text,x,y,w,size,opts) return K.label(c,text,p(x),p(y),p(w),size,opts) end
-    local function rule(y) put(K.frame(K.canvas(sw-p(36),p(1)),{w=sw-p(36),h=p(1),background=K.light}),p(18),y) end
+    local function rule(y) put(K.frame(K.canvas(sw-p(36),p(1)),{w=sw-p(36),h=p(1),background=K.line}),p(18),y) end
     put(K.button{text="‹ Back",w=p(84),h=p(40),size=14,variant="outline",callback=function() view:back() end},p(16),p(10),"back")
     label("BookSync",116,10,340,18,{bold=true});label("Reader settings",116,33,340,12)
     put(K.frame(K.canvas(sw,p(1)),{w=sw,h=p(1),ink=true}),0,p(60));label(view.title,18,94,444,28,{serif=true,bold=true})

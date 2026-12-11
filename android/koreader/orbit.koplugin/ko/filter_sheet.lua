@@ -137,7 +137,7 @@ function FilterView:paint(attempt)
         local y=p(76)+(i-1)*rh
         if b.text=="Group & sort" then K.separator(c,p(22),y-p(8),sw-p(44),true) end
         local row=K.canvas(sw-p(44),rh)
-        K.label(row,b.text,0,math.floor((rh-p(24))/2),b.detail and p(200) or sw-p(74),"body",{bold=b.font_bold or b.detail~=nil,muted=b.muted})
+        K.label(row,b.text,0,math.floor((rh-p(24))/2),b.detail and p(200) or sw-p(74),"body",{bold=b.font_bold or b.detail~=nil,dim=b.muted})
         if b.detail then
             local t=K.text{text=b.detail,w=sw-p(264),size="small",bold=b.font_bold}
             K.put(row,t,sw-p(74)-t:getSize().w,math.floor((rh-t:getSize().h)/2))

@@ -69,8 +69,8 @@ function SettingsPage.new(o)
             if measure.free then measure:free() end
         end
         local labelY=row.sub and (rh-p(42))/2 or (rh-p(23))/2
-        if row.card then labelY=p(15) end
-        K.label(rc,row.text,x,labelY,rw-x-dw-p(row.callback and detail and 43 or 18),row.size or (row.section and "caption" or o.root and "body" or "small"),{bold=row.bold~=false,serif=row.serif,face_func=row.face_func,muted=row.enabled==false})
+        if row.card then labelY=p(15);x=p(12) end -- card title shares the segments' inset
+        K.label(rc,row.text,x,labelY,rw-x-dw-p(row.callback and detail and 43 or 18),row.size or (row.section and "caption" or o.root and "body" or "small"),{bold=row.bold~=false,serif=row.serif,face_func=row.face_func,dim=row.enabled==false})
         if row.card then
             local lines={};for line in (row.sub or ""):gmatch("[^\n]+") do lines[#lines+1]=line end
             K.put(rc,K.segments{w=rw-p(24),h=p(58),items={"Battery saver","Balanced","Always current"},selected=({["Battery saver"]=1,Balanced=2,["Always up to date"]=3})[lines[1]],onChange=row.cardChange},p(12),p(42))
@@ -80,11 +80,11 @@ function SettingsPage.new(o)
             K.put(rc,K.toggle{value=row.toggle,enabled=row.enabled,onChange=function() if row.callback then row.callback() end end},rw-p(56),(rh-p(32))/2)
         elseif detail then
             local inset=(row.keyboard or row.callback) and p(25) or 0
-            K.label(rc,detail,rw-dw-inset,(rh-p(23))/2,dw,"small",{bold=row.callback~=nil and not row.keyboard,muted=row.enabled==false})
+            K.label(rc,detail,rw-dw-inset,(rh-p(23))/2,dw,"small",{bold=row.callback~=nil and not row.keyboard,dim=row.enabled==false})
             if row.keyboard then K.put(rc,icon("settings-keyboard",p(17)),rw-p(17),(rh-p(17))/2)
             elseif row.callback then K.put(rc,icon("settings-chevR",p(17)),rw-p(17),(rh-p(17))/2) end
         elseif row.callback and row.radio==nil and not row.card then K.put(rc,icon("settings-chevR",p(17)),rw-p(20),(rh-p(17))/2) end
-        if row.card then rc=K.frame(rc,{w=rw,h=rh,radius=p(16),border=p(1),color=K.light}) end
+        if row.card then rc=K.frame(rc,{w=rw,h=rh,radius=p(16),border=p(1),color=K.line}) end
         local hit=K.hit(rc,{w=rw,h=rh,text=row.text,callback=row.callback,enabled=row.enabled})
         hit.callback=row.callback;hit.enabled=row.enabled~=false
         put(hit,edge,y,row.id or tostring(i))

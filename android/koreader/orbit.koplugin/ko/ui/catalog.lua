@@ -4,7 +4,7 @@ CatalogUI = {}
 function CatalogUI.kit()
     local K=BookSyncUI.new();local p=K.px
     function K.separator(c,x,y,w,heavy)
-        K.put(c,require("ui/widget/linewidget"):new{dimen=require("ui/geometry"):new{w=w,h=p(heavy and 1.5 or 1)},background=heavy and K.black or K.light},x,y)
+        K.put(c,require("ui/widget/linewidget"):new{dimen=require("ui/geometry"):new{w=w,h=p(heavy and 1.5 or 1)},background=heavy and K.black or K.line},x,y)
     end
     function K.action(c,text,icon,x,y,w,h,callback,enabled,border)
         local area=K.canvas(w,h)
@@ -16,7 +16,7 @@ function CatalogUI.kit()
             else glyph=K.icon{name=icon,w=iconSize} end
             K.put(area,glyph,(w-iconSize)/2,(h-iconSize)/2)
         else
-            local t=K.text{text=text,w=w-p(8),size="small",bold=true,muted=enabled==false}
+            local t=K.text{text=text,w=w-p(8),size="small",bold=true,dim=enabled==false}
             K.put(area,t,(w-t:getSize().w)/2,(h-t:getSize().h)/2)
         end
         local frame=border and K.frame(area,{w=w,h=h,border=p(1),radius=h/2,color=enabled==false and K.light or K.black}) or area
