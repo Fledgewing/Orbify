@@ -11,7 +11,7 @@ import java.time.format.DateTimeFormatter
 internal class BookOrbitSync(private val settings: File,
     private val request: (String,Map<String,Any?>)->Map<*, *>,
     private val journal: Sql,
-    private val openSql: (File)->Sql = { AndroidSql(it,readOnly=true) },
+    private val openSql: (File)->Sql = { BorrowedSql.open(it) },
     private val allowed: (File)->Boolean = { Places.inside(it,Places.books())!=null },
     version: String = net.fledgewing.orbitcompanion.BuildConfig.VERSION_NAME,
     /** The server file a document was downloaded from, by (owner, document); null when unknown. */

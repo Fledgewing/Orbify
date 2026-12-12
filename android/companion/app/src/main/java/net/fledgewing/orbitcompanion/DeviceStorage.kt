@@ -34,7 +34,7 @@ class DeviceStorage(private val store: ProjectionStore, private val adapter: Ser
             val md5=book.md5?.takeIf { Regex("[0-9a-f]{32}").matches(it) } ?: return null
             val file=File(root.parentFile,"statistics.sqlite3")
             if (!file.isFile) return null
-            return runCatching { AndroidSql(file,readOnly=true).use { sql ->
+            return runCatching { BorrowedSql.open(file).use { sql ->
                 sql.query("SELECT MAX(p.start_time) FROM page_stat p JOIN book b ON b.id=p.id_book WHERE b.md5=?",md5) { it.long(0) }.singleOrNull()
             } }.getOrNull()
         }

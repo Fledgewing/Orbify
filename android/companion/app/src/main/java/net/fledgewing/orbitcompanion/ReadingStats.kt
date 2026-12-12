@@ -24,7 +24,7 @@ object ReadingStats {
     fun read(file: File, now: Long, zone: ZoneId = ZoneId.systemDefault(), includedThrough: Long? = null): Map<String, Any?> {
         if (!file.isFile) return unavailable("not-saved")
         return runCatching {
-            AndroidSql(file, readOnly = true).use { db -> aggregate(db, now, zone, includedThrough) }
+            BorrowedSql.open(file).use { db -> aggregate(db, now, zone, includedThrough) }
         }.getOrElse { if (it is InterruptedException) throw it; unavailable("error") }
     }
     /** Battery's trailing fourteen local days, using KOReader's layout-normalized
@@ -33,7 +33,7 @@ object ReadingStats {
     fun dailyPages(file: File, now: Long, zone: ZoneId): Map<Long, Long>? {
         if (!file.isFile) return null
         BulkWork.checkpoint()
-        return runCatching { AndroidSql(file, readOnly=true).use { dailyPages(it,now,zone) } }
+        return runCatching { BorrowedSql.open(file).use { dailyPages(it,now,zone) } }
             .getOrElse { if (it is InterruptedException) throw it; null }
     }
     internal fun dailyPages(db: Sql, now: Long, zone: ZoneId): Map<Long, Long> {

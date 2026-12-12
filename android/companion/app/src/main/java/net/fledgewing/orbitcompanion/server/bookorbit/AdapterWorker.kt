@@ -376,7 +376,7 @@ object AdapterWorker : ServerRuntime {
                     val year = LuaValue.parse(LuaValue.str(encoded).toByteArray(Charsets.ISO_8859_1)) as? Map<*, *>
                     val stats = File(root().parentFile, "statistics.sqlite3")
                     val daily = if (stats.isFile) runCatching {
-                        AndroidSql(stats, readOnly = true).use { db ->
+                        BorrowedSql.open(stats).use { db ->
                             db.query("SELECT date(start_time, 'unixepoch', 'localtime'), SUM(MIN(duration, 86400)) FROM page_stat_data WHERE start_time >= ? GROUP BY 1", at - 371 * 86400) {
                                 (it.text(0) ?: "") to (it.long(1) ?: 0L)
                             }.toMap()
