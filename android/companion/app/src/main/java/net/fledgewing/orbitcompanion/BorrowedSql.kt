@@ -51,11 +51,20 @@ class BorrowedReaders(private val connect: (File) -> Sql, private val identity: 
     }
 
     private inner class Handle(private val file: File) : Sql {
-        override fun exec(sql: String, vararg args: Any?) = use(file) { it.exec(sql, *args) }
+        override fun exec(sql: String, vararg args: Any?) {
+            // BEGIN IMMEDIATE/EXCLUSIVE fails on a read-only connection ("attempt to write a
+            // readonly database"); any BEGIN would hold a snapshot past this statement.
+            if (TRANSACTION.containsMatchIn(sql)) throw UnsupportedOperationException(READ_ONE)
+            use(file) { it.exec(sql, *args) }
+        }
         override fun <T> query(sql: String, vararg args: Any?, row: (Sql.Row) -> T): List<T> =
             use(file) { it.query(sql, *args, row = row) }
-        override fun <T> transaction(block: () -> T): T =
-            throw UnsupportedOperationException("borrowed KOReader databases are read one statement at a time")
+        override fun <T> transaction(block: () -> T): T = throw UnsupportedOperationException(READ_ONE)
         override fun close() {}
+    }
+
+    private companion object {
+        const val READ_ONE = "borrowed KOReader databases are read one statement at a time"
+        val TRANSACTION = Regex("""^\s*(BEGIN|SAVEPOINT)\b""", RegexOption.IGNORE_CASE)
     }
 }

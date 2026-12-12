@@ -77,4 +77,43 @@ class BorrowedSqlTest {
             .map { it.name }.toList()
         assertEquals("open KOReader's databases with BorrowedSql.open", emptyList<String>(), offenders)
     }
+
+    /** Device 2026-12-11 (release run 48890102644): ReadingStats.aggregate wrapped its reads in
+     * BEGIN IMMEDIATE on the read-only connection, "attempt to write a readonly database" on every
+     * read, so local reading stats always showed an error. */
+    @Test fun koreaderReadersNeverOpenATransaction() {
+        val begin = Regex("""\.transaction\s*[{(]|beginTransaction|BEGIN\s+(IMMEDIATE|EXCLUSIVE)""")
+        val offenders = File("src/main/java").walkTopDown().filter { it.isFile && it.extension == "kt" && it.name != "BorrowedSql.kt" }
+            .filter { val text = it.readText(); "BorrowedSql.open" in text && begin.containsMatchIn(text) }
+            .map { it.name }.toList()
+        assertEquals("KOReader's databases are read-only here: no BEGIN IMMEDIATE/EXCLUSIVE or transaction", emptyList<String>(), offenders)
+    }
+
+    @Test fun borrowedHandlesRefuseTransactions() {
+        val file = fixture()
+        val opened = mutableListOf<Counting>()
+        val readers = BorrowedReaders({ Counting(it).also(opened::add) }) { "inode-1" }
+        val sql = readers.open(file)
+        for (begin in listOf("BEGIN IMMEDIATE", "BEGIN EXCLUSIVE", "  begin immediate transaction", "BEGIN", "SAVEPOINT s")) {
+            try { sql.exec(begin); fail("$begin was allowed") } catch (_: UnsupportedOperationException) {}
+        }
+        try { sql.transaction { 1 }; fail("transaction() was allowed") } catch (_: UnsupportedOperationException) {}
+        assertTrue("refused before reaching the connection", opened.isEmpty())
+        assertEquals(listOf("a"), sql.query("SELECT md5 FROM book") { it.text(0) })
+    }
+
+    @Test fun localReadingStatsAggregateOnAReadOnlyBorrowedConnection() {
+        val file = fixture()
+        val now = 1_796_000_000L
+        JdbcSql(file).use { db ->
+            db.exec("CREATE TABLE page_stat_data(id_book INTEGER, page INTEGER, start_time INTEGER, duration INTEGER)")
+            for (i in 1..300) db.exec("INSERT INTO page_stat_data VALUES(1,?,?,60)", i, now - 86400 + i * 60)
+        }
+        val zone = java.time.ZoneOffset.UTC
+        // Through BorrowedSql's handle over a read-only connection, as ReadingStats.read uses it.
+        val readers = BorrowedReaders({ JdbcSql(it, readOnly = true) }) { "inode-1" }
+        val v = ReadingStats.aggregate(readers.open(file), now, zone)
+        assertEquals("ready", v["state"])
+        assertEquals(300L, (v["records"] as Map<*, *>)["recorded_pages"])
+    }
 }
