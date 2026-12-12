@@ -13,10 +13,13 @@ internal class BookOrbitServerAdapter(private val credentials: ServerCredentials
     private val legacyAccount: () -> LegacyCoverSource.Account? = { null },
     private val actionJob: (CacheWorker.Creds, String, String, Map<*,*>, (Map<String,Any?>?,String?) -> Unit) -> Unit = { _,_,_,_,done -> done(null,"unsupported") },
     private val catalogJob: (CacheWorker.Creds, String, String, Boolean, (Map<String,Any?>?,String?) -> Unit) -> Unit = { _,_,_,_,done -> done(null,"unsupported") },
+    private val localFileReference: (String, String) -> Long? = { _, _ -> null },
     private val coverJob: (CacheWorker.Creds, String, Long, (Map<String, Any?>?, String?) -> Unit) -> Unit =
         { _, _, _, done -> done(null,"unsupported") }) : ServerAdapter {
     override fun recommendedSettings()=RecommendedSettings.items
     override val id = "bookorbit"
+    internal var refreshLogins: () -> Unit = {}
+    internal var cachedCatalogOwner: () -> String? = { null }
     internal interface ConnectorTransport {
         fun request(server: String, path: String, method: String, body: Map<String, Any?>?, headers: Map<String, String>): BookOrbitAccount.Reply
         fun transfer(server:String,path:String,headers:Map<String,String>,destination:File,
@@ -29,9 +32,10 @@ internal class BookOrbitServerAdapter(private val credentials: ServerCredentials
         }
         fun download(server: String, path: String, headers: Map<String, String>, destination: File): Boolean
     }
-    private var dashboardUnavailableOwner: String? = null
-    private var dashboard: Pair<String,RemoteReadingStats>? = null
-    private val artifacts = linkedMapOf<String, String>()
+    // Account commands (LibraryAccount's account lane) and sync/catalog work run on separate threads.
+    @Volatile private var dashboardUnavailableOwner: String? = null
+    @Volatile private var dashboard: Pair<String,RemoteReadingStats>? = null
+    private val artifacts = java.util.Collections.synchronizedMap(linkedMapOf<String, String>())
     private var sync: BookOrbitSync? = null
     override fun importLifecycle(queue: LifecycleQueue, settings: File, quiesced: Boolean): Int {
         check(quiesced)
@@ -46,7 +50,31 @@ internal class BookOrbitServerAdapter(private val credentials: ServerCredentials
             @Suppress("UNCHECKED_CAST")
             val reply=transport.request(c.server,path,"POST",native(body) as Map<String,Any?>,headers(c,"sync"))
             check(reply); reply.value as? Map<*, *> ?: throw ServerFailure("invalid-response")
-        },queue.sql)
+        },queue.sql,fileReference=localFileReference)
+        // Preview 83 could rescue the key after its first import rejected a large
+        // native cache, but give that key a fresh namespace. Correct only an exact
+        // credential match with a retained native catalog; never switch accounts.
+        val native=legacyAccount()
+        val rescued=credentials.login("sync")
+        if (native!=null && rescued!=null && !rescued.adopted && rescued.origin=="user" &&
+            rescued.server==native.credentials.server && rescued.user==native.credentials.user && rescued.secret==native.credentials.key &&
+            rescued.owner()!=native.owner && cachedCatalogOwner()==native.owner) {
+            val previous=rescued.owner()
+            val conflict=listOf("adapter_sync_books","adapter_sync_verifications").any { table ->
+                val key=if(table=="adapter_sync_verifications") " AND a.k=b.k" else ""
+                queue.sql.query("SELECT 1 FROM $table a JOIN $table b ON a.document=b.document$key WHERE a.owner=? AND b.owner=? LIMIT 1",previous,native.owner) { true }.isNotEmpty()
+            }
+            val moved=!conflict && queue.rebindOwner(id,previous,native.owner) {
+                for (table in listOf("adapter_sync_books","adapter_sync_verifications")) {
+                    queue.sql.exec("UPDATE $table SET owner=? WHERE owner=?",native.owner,previous)
+                }
+            }
+            if (moved) {
+                // SQL commits before the encrypted identity. A crash here retries
+                // the idempotent rebind before any replacement writer activates.
+                credentials.set("sync",ServerCredentials.Login(rescued.server,rescued.user,rescued.secret,"user",native.owner,true))
+            }
+        }
         var legacyOwner: String? = null
         val stateFiles=settings.listFiles().orEmpty().filter { it.name.matches(Regex("bookorbit_sync_state(?:_[a-f0-9]{32})?\\.lua")) }
         require(stateFiles.size<=128 && stateFiles.sumOf { it.length() }<=LifecycleQueue.MAX_BYTES)
@@ -165,6 +193,7 @@ internal class BookOrbitServerAdapter(private val credentials: ServerCredentials
         return c
     }
     override fun state(): Map<String,Any?> {
+        refreshLogins()
         val accountState = account.state()
         val sourceOwner=owner()
         val legacy=legacyAccount()?.takeIf { it.owner==sourceOwner }
@@ -234,7 +263,14 @@ internal class BookOrbitServerAdapter(private val credentials: ServerCredentials
             }
         }
     }
-    override fun owner(): String? = (credentials.login("opds") ?: credentials.login("sync"))?.owner() ?: account.identity() ?: legacyAccount()?.owner
+    override fun owner(): String? {
+        val sync=credentials.login("sync");val opds=credentials.login("opds")
+        // Signing in for optional account statistics must not move an upgraded
+        // reader's catalog to an automatically created OPDS identity. Explicit
+        // independently entered OPDS identities retain their existing precedence.
+        val selected=if(sync?.adopted==true && sync.origin=="user" && opds?.origin=="account") sync else opds ?: sync
+        return selected?.owner() ?: account.identity() ?: legacyAccount()?.owner
+    }
     override fun positionOwner(): String? = credentials.login("sync")?.takeIf {
         it.origin == "user" || account.state()["signedIn"] == true
     }?.owner()
@@ -275,8 +311,10 @@ internal class BookOrbitServerAdapter(private val credentials: ServerCredentials
         val rows = parsed.items.map { book ->
             val id = java.net.URI(book.href).path.split('/')[2].toLong().also { require(it > 0) }
             val key = BookOrbitLibrary.key(c.owner(),"book",id)
-            artifacts[key] = book.href
-            while (artifacts.size > 200) artifacts.remove(artifacts.keys.first())
+            synchronized(artifacts) {
+                artifacts[key] = book.href
+                while (artifacts.size > 200) artifacts.remove(artifacts.keys.first())
+            }
             mapOf("key" to key, "title" to LuaValue.str(book.title), "authors" to book.authors.map(LuaValue::str), "formats" to listOf(book.format), "downloadable" to true)
         }
         val result = mapOf("items" to rows, "next" to (page + 1).takeIf { parsed.hasNext }, "freshness" to mapOf("saved" to true, "origin" to "cached-remote"))
@@ -299,7 +337,7 @@ internal class BookOrbitServerAdapter(private val credentials: ServerCredentials
         val saved=credentials.login("sync")?.takeIf { it.owner()==owner }?.let { login("sync") }
         val c=saved?.let { CacheWorker.Creds(it.server,it.user,it.secret) }
             ?: legacyAccount()?.takeIf { it.owner==owner }?.credentials ?: throw ServerFailure("canceled")
-        catalogJob(c,owner,action,manual,done)
+        catalogJob(c,owner,action,manual) { result,error -> done(result?.let(CatalogPlan::wireStatus),error) }
     }
     override fun acquireCoverReference(reference: String, refresh: Boolean, owner: String, done: (Map<String, Any?>?, String?) -> Unit) {
         require(reference.length in 1..4096)

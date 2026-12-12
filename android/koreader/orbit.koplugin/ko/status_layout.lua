@@ -33,12 +33,13 @@ function RS.refreshGeometry(s)
     local face = s.Font:getFace("ffont", size)
     local bold = StatusLayout.fontBold(Library.settings.read("status_orbit_size"))
     local text = s.Text:new{ text="Ag", face=face, bold=bold, padding=0, fgcolor=s.BB.COLOR_BLACK }
-    local height = StatusLayout.stripHeight(text:getSize().h, math.max(1, Device.screen:scaleBySize(1)))
+    local line = text:getSize().h
+    local height = StatusLayout.stripHeight(line, math.max(1, Device.screen:scaleBySize(1)))
     text:free()
     local function lane(available)
         -- EPUB reserves only missing space in the engine, never in saved margins.
         local safe = not s.ui.paging and s.view.view_mode ~= "scroll" or available >= height
-        return {size=size, height=safe and height or 0, face=face, bold=bold}
+        return {size=size, height=safe and height or 0, line=line, face=face, bold=bold}
     end
     s.top = lane(top)
     if s.top_visible==false or s.ui.rolling and s.ui.rolling.cre_top_bar_enabled then s.top.height = 0 end
@@ -98,7 +99,7 @@ function RS.paint(s, bb, x, y, bottom_only)
     s.battery = battery
     local icon = "▱"
     local glyph = s.battery_program
-    local icon_size = math.max(0, (lane.height - 2 * Device.screen:scaleBySize(1)) / glyph.height)
+    local icon_size = BatteryGlyph.textSize(glyph, lane.face.size, lane.line)
     local icon_w = glyph.width * icon_size
     local battery_text = string.format("%d%%", battery)
     local percent_w = measure(battery_text)

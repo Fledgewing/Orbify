@@ -21,6 +21,7 @@ function looper()
 end
 
 function Channel.close(why)
+    local reconnect=Channel.up and why=="the companion went away"
     if Channel.sock then
         local lp = looper()
         if lp and Channel.fd then pcall(function() android.lib.ALooper_removeFd(lp, Channel.fd) end) end
@@ -29,6 +30,10 @@ function Channel.close(why)
     if Channel.up then log("clicks: channel closed (" .. why .. "); KOReader's own key path is on") end
     Channel.sock, Channel.fd, Channel.up, Channel.service_on, Channel.buf = nil, nil, false, false, ""
     Channel.proof, Channel.proven = nil, false
+    if Library and Library.transportClosed then Library.transportClosed() end
+    -- One recovery attempt after an observed disconnect; no idle retry loop.
+    -- Resume and the next explicit read retry if the service is still unavailable.
+    if reconnect then UIManager:scheduleIn(.25,function() Channel.connect("disconnect") end) end
 end
 
 function Channel.onLine(line)
@@ -38,17 +43,39 @@ function Channel.onLine(line)
         local proof = line:match("^ORBIT%s+(%S+)")
         if proof and proof == Channel.proof then
             Channel.proven = true
-            return false
+            UIManager:nextTick(function() if Library and Library.transportOpened then Library.transportOpened() end end)
+            return true
         end
         if proof or line:match("^SETTINGS") or line:match("^SERVICE") or line:match("^CLICK") then
             Channel.close("it is not BookSync Companion")
         end
         return false
     end
+    -- Durable event delivery shares the authenticated local channel. Decode at
+    -- most one mailbox batch; dispatch remains behind Library's reading gate.
+    local events=line:match("^EVENTS ([0-9a-f]+)$")
+    if events then
+        if #events<=131072 and #events%2==0 then
+            local encoded=events:gsub("..",function(pair) return string.char(tonumber(pair,16)) end)
+            UIManager:nextTick(function() Library.receiveEvents(encoded) end)
+        end
+        return true
+    end
     -- "SETTINGS <ms>": a setting changed in the companion; read /status now (companion-settings §4.5).
     local sat = line:match("^SETTINGS%s+(%d+)")
     if sat then
         UIManager:nextTick(function() pcall(Shared.refresh, "channel") end)
+        return true
+    end
+    local owner,request,body=line:match("^LIBRARY ([0-9a-f]+) ([0-9a-f]+) ([0-9a-f]+)$")
+    if owner then
+        if #owner>512 or #request>16384 or #body>32768 then return false end
+        local function unhex(s)
+            if #s%2~=0 then return nil end
+            return (s:gsub("..",function(pair) return string.char(tonumber(pair,16)) end))
+        end
+        owner,request,body=unhex(owner),unhex(request),unhex(body)
+        if owner and request and body and Library then Library.receiveSnapshot(owner,request,body) end
         return true
     end
     local kind, v = Clicks.parseLine(line)
@@ -75,17 +102,32 @@ function Channel.drain()
     if not sock then return false end
     local got = false
     for _i = 1, 16 do
+        -- Consume buffered records before accepting more. A large burst must not
+        -- overflow the buffer merely because earlier records are small.
+        if Channel.buf:find("\n",1,true) then break end
+        if #Channel.buf>=140000 then break end
         local data, err, partial = sock:receive(4096)
         local chunk = data or partial
         if chunk and #chunk > 0 then Channel.buf = Channel.buf .. chunk end
         if err == "closed" then Channel.close("the companion went away") break end
         if not data then break end
     end
-    while true do
+    -- Bursts of catalog/widget replies yield between four bounded records. Keep
+    -- any complete buffered lines alive without waiting for a second socket wake.
+    for _i=1,4 do
         local line, rest = Channel.buf:match("^([^\n]*)\n(.*)$")
         if not line then break end
         Channel.buf = rest
         if Channel.onLine((line:gsub("\r$", ""))) then got = true end
+    end
+    if #Channel.buf>=140000 then Channel.close("frame exceeds budget");return got end
+    if Channel.buf:find("\n",1,true) and not Channel.continuation then
+        Channel.continuation=function()
+            Channel.continuation=nil
+            Channel.drain()
+        end
+        UIManager:nextTick(Channel.continuation)
+        got=true
     end
     return got
 end
@@ -110,12 +152,24 @@ function wrapWait()
     return true
 end
 
+function Channel.unavailable(reason,why)
+    if Channel.blocked~=reason then
+        Channel.blocked=reason
+        log("clicks: no channel ("..tostring(why).."): "..reason)
+    end
+    return false
+end
 function Channel.connect(why)
-    if Channel.up or not (Companion.has("clicker") or Companion.has("settings2")) then return Channel.up end
+    if Channel.up then return true end
+    -- Library publications are mandatory transport, independent of optional
+    -- clicker/settings capabilities or whether their cold metadata has arrived.
+    -- Package trust and the caller-checked key/proof still authenticate the peer.
+    if Companion.state()~="ok" then return Channel.unavailable("trusted companion unavailable",why) end
     local lp = looper()
-    if not lp or not wrapWait() then return false end
+    if not lp then return Channel.unavailable("Android event loop unavailable",why) end
+    if not wrapWait() then return Channel.unavailable("Android input hook unavailable",why) end
     local oks, socket = pcall(require, "socket")
-    if not oks or type(socket.tcp) ~= "function" then return false end
+    if not oks or type(socket.tcp) ~= "function" then return Channel.unavailable("local socket unavailable",why) end
     -- The key opens the channel; the proof, the channel's first line, shows it is the companion.
     local keys = Jni.call(Companion.AUTHORITY, Companion.CLICKS, {})
     if not keys or keys.ok ~= "1" or not keys.key or not keys.proof then
@@ -141,6 +195,7 @@ function Channel.connect(why)
     sock:settimeout(0)
     Channel.sock, Channel.fd, Channel.up, Channel.buf = sock, fd, true, ""
     Channel.proof, Channel.proven = keys.proof, false
+    Channel.blocked=nil
     log("clicks: channel open (" .. why .. ")")
     return true
 end

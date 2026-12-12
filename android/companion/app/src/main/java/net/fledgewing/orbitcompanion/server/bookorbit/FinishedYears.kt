@@ -60,7 +60,7 @@ internal object FinishedYears {
         val saved=store.db().query("SELECT year,body FROM $TABLE WHERE owner=? ORDER BY year DESC",BookOrbitLibrary.namespace(owner)) {
             it.long(0)!!.toInt() to ((it.bytes(1)?.let(LuaValue::parse)) as? Map<*,*>).orEmpty()
         }.toMap()
-        val workflow=CatalogWorkflow.load(java.io.File(store.root,"workflows/${BookOrbitLibrary.namespace(owner)}.lua"))
+        val workflow=CatalogWorkflow.load(CatalogWorkflow.stateFile(store.root,owner))
         val localYears=(workflow["year_pending"] as? Map<*,*>).orEmpty().values.mapNotNull { raw -> ((raw as? Map<*,*>)?.get("date") as? String)?.let { runCatching { LocalDate.parse(it).year }.getOrNull() } }.filter { it in 2000..2100 }
         return (saved.keys+current+localYears).distinct().sortedDescending().map { year -> mapOf("src" to "year:$year","title" to "Finished in $year","count" to saved[year]?.get("finished_total"),"default_sort" to 0) }
     }
@@ -70,7 +70,7 @@ internal object FinishedYears {
         val data=store.db().query("SELECT body FROM $TABLE WHERE owner=? AND year=?",BookOrbitLibrary.namespace(owner),year) { it.bytes(0)?.let(LuaValue::parse) as? Map<*,*> }.firstOrNull()
         val query=args["query"] as? Map<*,*> ?: emptyMap<Any,Any>();LibraryFilter.validate(query)
         val rows=(data?.get("items") as? List<*>).orEmpty().mapNotNull { it as? Map<*,*> }.map { raw -> raw.entries.associate { it.key.toString() to it.value } }
-        val state=CatalogWorkflow.load(java.io.File(store.root,"workflows/${BookOrbitLibrary.namespace(owner)}.lua"))
+        val state=CatalogWorkflow.load(CatalogWorkflow.stateFile(store.root,owner))
         val pending=(state["year_pending"] as? Map<*,*>).orEmpty().values.mapNotNull { it as? Map<*,*> }.mapNotNull { proof ->
             val date=(proof["date"] as? String)?.takeIf { runCatching { LocalDate.parse(it).year==year }.getOrDefault(false) } ?: return@mapNotNull null
             val id=count(proof["book_id"]) ?: return@mapNotNull null

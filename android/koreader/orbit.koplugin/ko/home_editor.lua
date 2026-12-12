@@ -219,7 +219,7 @@ function HomeEditor.create(host)
                     wtr="Book list preset: books you marked to read next, as a cover shelf.",
                     ondevice="Book list preset: the books on this reader, last read first."}
                 local face=K.text{text="",w=tw,size="caption"}.face
-                K.put(c,require("ui/widget/textboxwidget"):new{text=descriptions[id] or contract.description or "Book list preset",width=tw,height=px(40),face=face,fgcolor=K.gray},tx,y+px(20))
+                K.put(c,require("ui/widget/textboxwidget"):new{text=descriptions[id] or contract.description or "Book list preset",width=tw,height=px(40),face=face,fgcolor=K.secondary},tx,y+px(20))
                 local sizes={};for _,size in ipairs(contract.sizes["android-tablet"]) do sizes[#sizes+1]=size[1].."×"..size[2] end
                 K.label(c,"Sizes "..table.concat(sizes," · "),tx,y+px(51),tw,"caption",{bold=true})
                 local add=K.canvas(px(76),px(52))
@@ -230,9 +230,10 @@ function HomeEditor.create(host)
                 end}),sw-pad-px(76),y+px(12))
                 K.put(c,K.frame(K.canvas(sw-2*pad,px(1)),{w=sw-2*pad,h=px(1),background=K.light}),pad,y+rowH-px(8))
             end
-            K.put(c,K.button{text="‹",w=px(52),variant="outline",callback=function() self.picker=math.max(1,self.picker-1);self:action(function() return true end) end},pad,sh-px(64))
-            K.label(c,"Page "..self.picker.." of "..pages,sw/2-px(50),sh-px(44),px(120),"caption",{bold=true})
-            K.put(c,K.button{text="›",w=px(52),variant="outline",callback=function() self.picker=math.min(pages,self.picker+1);self:action(function() return true end) end},sw-pad-px(52),sh-px(64))
+            -- The same centred pager as Settings and Library (CatalogUI kit).
+            CatalogUI.kit().pager(c,{w=sw,h=sh+px(2),offset=self.picker-1,limit=1,page=self.picker,total=pages,forwardEnabled=self.picker<pages,
+                previous=function() self.picker=math.max(1,self.picker-1);self:action(function() return true end) end,
+                next=function() self.picker=math.min(pages,self.picker+1);self:action(function() return true end) end})
             local Scrim=require("ui/widget/widget"):extend{}
             local scrim=Scrim:new{dimen=require("ui/geometry"):new{w=w,h=h}}
             function scrim:paintTo(bb,x,y) bb:lightenRect(x,y,w,h) end

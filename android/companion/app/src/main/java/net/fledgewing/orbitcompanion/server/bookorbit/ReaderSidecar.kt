@@ -24,7 +24,14 @@ internal class ReaderSidecar(private val settings: File, private val hash: (File
     fun read(book: File): Map<String,Any?> {
         val source=path(book)
         if(!source.isFile) return emptyMap()
-        val parsed=LegacyLifecycleImport.literal(source) ?: throw ServerFailure("invalid-sidecar")
+        if(source.length()>LifecycleQueue.MAX_BYTES) throw ServerFailure("invalid-sidecar")
+        // KOReader writes arrays as `[1]=`: parse keeping key types, or writing back breaks the book.
+        val text=String(source.readBytes(),Charsets.ISO_8859_1).replaceFirst(Regex("\\A(?:\\s*--[^\\n]*\\n)*\\s*(?:return\\s+)?"),"")
+        val parsed=when(val value=LuaValue.parseNative(text.toByteArray(Charsets.ISO_8859_1))) {
+            is Map<*,*> -> value
+            is List<*> -> if(value.isEmpty()) emptyMap<Any,Any?>() else throw ServerFailure("invalid-sidecar")
+            else -> throw ServerFailure("invalid-sidecar")
+        }
         return parsed.entries.associate { it.key.toString() to it.value }
     }
     fun write(book: File, data: Map<String,Any?>) {

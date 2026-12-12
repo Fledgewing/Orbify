@@ -721,6 +721,31 @@ test("plugin: main.lua returns the module; it leaves KOReader's plugin list alon
     ok(#PluginLoader:genPluginManagerSubItem() == 1, "plugin manager list untouched")
 end)
 
+test("plugin: a book whose sidecar has no digest opens with its own, not the last new book's", function()
+    -- KOReader's showReader leaves the previous new book's digest on the ReaderUI class
+    -- (readerui.lua:646, cleared only on the instance at :502); init would take it at :499.
+    local saved = package.loaded.util
+    package.loaded.util = { partialMD5 = function(file) return "digest of " .. file end }
+    ReaderUI.md5_checksum = "digest of /earlier-new-book.epub"
+    local real = ReaderUI.instance
+    local okr, err = pcall(function()
+        local ui = { menu = { registerToMainMenu = function() end }, document = { file = "/b.epub" },
+            doc_settings = { readSetting = function() return nil end } }
+        setmetatable(ui, { __index = ReaderUI })
+        ReaderUI.instance = ui
+        Orbit:new{ ui = ui }
+        eq(rawget(ui, "md5_checksum"), "digest of /b.epub", "this book's digest shadows the class one")
+        local hashed = { menu = ui.menu, document = { file = "/c.epub" },
+            doc_settings = { readSetting = function(_, k) return k == "partial_md5_checksum" and "stored" or nil end } }
+        setmetatable(hashed, { __index = ReaderUI })
+        ReaderUI.instance = hashed
+        Orbit:new{ ui = hashed }
+        eq(rawget(hashed, "md5_checksum"), nil, "a stored digest is left to KOReader")
+    end)
+    ReaderUI.md5_checksum, ReaderUI.instance, package.loaded.util = nil, real, saved
+    assert(okr, err)
+end)
+
 test("plugin: stays off while the old patch is loaded (nothing hooked twice)", function()
     local stock = PluginLoader.loadPlugins
     -- What the patch leaves behind: PluginLoader.loadPlugins defined in koreader/patches/.
@@ -1699,7 +1724,8 @@ test("clicker: one path; the service's clicks arrive over /clicks, no double pag
     local wait = require("ffi/input_android").waitForEvent
     table.insert(inbox, "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\r\nORBIT p1\nSERVICE on\n")
     local okw = wait()
-    ok(okw == false, "no click yet: the stock result")
+    ok(okw == true, "buffered channel records wake UIManager for bounded continuation")
+    run(0)
     -- The service is on: a key that still reaches KOReader is not turned into a second page turn.
     local Input = require("device/input")
     W.stock_keys = 0
@@ -2054,8 +2080,9 @@ test("update: the menu's check asks BookSync Companion; the plugin fetches nothi
     run(5)
     UE.Companion.workerProblem = real
     ok(updateBroadcasts() == 1, "one UPDATE: " .. updateBroadcasts())
-    local b = W.broadcasts[#W.broadcasts]
-    ok(b.package == "net.fledgewing.orbitcompanion" and b.extras.reason == "menu", "to the companion, with the reason")
+    local b
+    for _,sent in ipairs(W.broadcasts) do if sent.action==RE.Companion.ACTION.UPDATE then b=sent end end
+    ok(b and b.package == "net.fledgewing.orbitcompanion" and b.extras.reason == "menu", "to the companion, with the reason")
     ok(b.extras.userkey == nil and b.extras.server == nil, "no login with it")
     ok(count(W.fetched, function(u) return u:find("github", 1, true) ~= nil end) == 0, "no GitHub request")
     ok(#W.children == children, "no background process")
@@ -3340,7 +3367,7 @@ test("main-loop diagnostics: slow callbacks log, preserve returns/errors and can
     ok(table.concat(W.logs, "\n"):find("booksync: main-loop stall 125 ms in test callback", 1, true), "persistent stall diagnostic")
     local bad = RE.MainLoop.wrap(function() W.clock = W.clock + 0.125; error("timing regression") end, "test error")
     local good, err = pcall(bad)
-    ok(not good and tostring(err):find("timing regression", 1, true), "errors propagate")
+    ok(not good and type(err)=="string" and err:find("Lua failure", 1, true), "errors propagate without arbitrary message values")
     local slow = setfenv(function() W.clock = W.clock + 0.125 end, RE)
     local nlogs = #W.logs
     UIManager:nextTick(slow)
@@ -3353,7 +3380,22 @@ test("main-loop diagnostics: slow callbacks log, preserve returns/errors and can
     run(0.1)
 end)
 
-test("main-loop fatal: original Lua traceback is logged, persisted and rethrown", function()
+test("main-loop diagnostics never retain arbitrary error values", function()
+    local write,dir=RE.Store.writeFile,RE.Store.dir
+    local marker="private-fixture-value"
+    local saved
+    RE.Store.dir=function() return "/fixture" end
+    RE.Store.writeFile=function(_,text) saved=text;return true end
+    local before=#W.logs
+    W.handle_input=function() error(marker) end
+    local success,err=pcall(UIManager.handleInput,UIManager)
+    eq(success,false);ok(not err:find(marker,1,true),"rethrown diagnostic must not leak an error value")
+    ok(saved and not saved:find(marker,1,true),"persisted diagnostic must not leak an error value")
+    for i=before+1,#W.logs do ok(not W.logs[i]:find(marker,1,true),"logged diagnostic must not leak an error value") end
+    RE.Store.writeFile,RE.Store.dir=write,dir;W.handle_input=nil
+end)
+
+test("main-loop fatal: safe Lua traceback is logged, persisted and rethrown", function()
     local write,dir=RE.Store.writeFile,RE.Store.dir
     local path,saved
     RE.Store.dir=function() return "/fixture" end
@@ -3363,11 +3405,11 @@ test("main-loop fatal: original Lua traceback is logged, persisted and rethrown"
     eq(a,nil);eq(b,false);eq(c,2)
     W.handle_input=function() error("fixture main loop cause") end
     local success,err=pcall(UIManager.handleInput,UIManager)
-    eq(success,false);ok(err:find("fixture main loop cause",1,true));ok(err:find("stack traceback:",1,true))
-    eq(path,"/fixture/koreader-crash.txt");ok(saved:find("fixture main loop cause",1,true));ok(#saved<=4096)
+    eq(success,false);ok(err:find("Lua failure",1,true));ok(err:find("stack traceback:",1,true))
+    eq(path,"/fixture/koreader-crash.txt");ok(saved:find("Lua failure",1,true));ok(#saved<=4096)
     RE.Store.writeFile=function() error("unwritable diagnostics") end
     success,err=pcall(UIManager.handleInput,UIManager)
-    eq(success,false);ok(err:find("fixture main loop cause",1,true),"diagnostic failure preserves cause")
+    eq(success,false);ok(err:find("Lua failure",1,true),"diagnostic failure preserves the failure signal")
     RE.Store.writeFile,RE.Store.dir=write,dir
     W.handle_input=nil
 end)
@@ -3800,7 +3842,7 @@ test("library command results: catalog and sync state never replace account iden
     ok(success,err)
 end)
 
-test("reader surface: cold bounded SQLite snapshots work without allowing background reading IO", function()
+test("reader surface: bounded stream snapshots work without any foreground storage IO", function()
     local dir,st=fixtureStore()
     st:run("CREATE TABLE library_views(owner TEXT,request TEXT,body BLOB,at INTEGER,PRIMARY KEY(owner,request))")
     local owner,reading,decode=RE.LibraryAdapter.owner,RE.reading,RE.Cache.decode
@@ -3814,6 +3856,7 @@ test("reader surface: cold bounded SQLite snapshots work without allowing backgr
         RE.Cache.decode=function(raw) decoded=decoded+#raw;return decode(raw) end
         eq(RE.LibraryAdapter.read(request,"reader",#body-1,"reader-top-panel"),nil)
         eq(decoded,0,"explicit reader access retains the caller's pre-decode byte allowance")
+        RE.Library.receiveSnapshot(DBFX.owner,request,body)
         local p=RE.Library.paint("reader-top-panel")
         local row=p:widget("reader-progress"):read("reader",{path="/books/cold.epub",limit=1})
         eq(row.items[1].title,"Cold reader");eq(p.metrics.bytes,#body);eq(p.metrics.rows,1)
@@ -3823,7 +3866,7 @@ test("reader surface: cold bounded SQLite snapshots work without allowing backgr
     st:close();os.execute("rm -rf '"..dir.."'");ok(success,err)
 end)
 
-test("library ready model: real SQLite reads stay bounded and batch once", function()
+test("library ready model: streamed snapshots stay bounded and batch once", function()
     local dir, st = fixtureStore()
     st:run("CREATE TABLE library_views(owner TEXT,request TEXT,body BLOB,at INTEGER,PRIMARY KEY(owner,request))")
     local owner, send, problem = RE.LibraryAdapter.owner, RE.Companion.send, RE.Companion.workerProblem
@@ -3833,28 +3876,57 @@ test("library ready model: real SQLite reads stay bounded and batch once", funct
     RE.Companion.send = function(action, extras)
         eq(action, RE.Companion.ACTION.PATCH)
         trips=trips+1; batch=RE.Cache.decode(extras.library_batch)
+        return true
     end
     local success, err=pcall(function() withStore(dir,function()
         local p=RE.Library.paint("home")
         eq(p:widget("booklist"):window("reading",{},0,2).pending,true)
         p:widget("library"):counts(); p:flush(); eq(trips,1); eq(#batch,2)
         local body=RE.Cache.encode({items={{key="opaque",title="Ready"}},freshness={saved=true}})
-        st:run("INSERT INTO library_views VALUES(?,?,?,1)",DBFX.owner,batch[1],body)
+        RE.Library.receiveSnapshot(DBFX.owner,batch[1],body)
         local decoded, decode=0,RE.Cache.decode
         RE.Cache.decode=function(value) decoded=decoded+#value; return decode(value) end
         local q=RE.Library.paint("home")
         eq(q:widget("booklist"):window("reading",{},0,2).items[1].title,"Ready")
         eq(decoded,#body); q:flush(); eq(trips,1,"repeat paint is coalesced")
-        st:run("UPDATE library_views SET body=?",string.rep("x",16385))
+        eq(RE.Library.receiveSnapshot(DBFX.owner,batch[1],string.rep("x",16385)),false)
         decoded=0
         local r=RE.Library.paint("home")
-        eq(r:widget("booklist"):window("reading",{},0,2).pending,true)
-        eq(decoded,0,"oversized snapshot never decoded")
+        eq(r:widget("booklist"):window("reading",{},0,2).items[1].title,"Ready")
+        eq(decoded,0,"oversized snapshot rejected; bounded decoded memory reused")
         RE.Cache.decode=decode
     end) end)
     RE.LibraryAdapter.owner,RE.Companion.send,RE.Companion.workerProblem=owner,send,problem
     st.conn:close(); os.execute("rm -rf '" .. dir .. "'")
     ok(success,err)
+end)
+
+test("refresh status belongs to header text and never shows a floating widget",function()
+    local b=RE.Badge
+    local old=RE.HomeHost.active
+    local updates=0;local observed;RE.HomeHost.active={refreshHeader=function() updates=updates+1;observed=b.headerText() end}
+    local shown=#W.shown
+    b.start(true,{pct=15,notice_label="Full refresh · Saving lists · 15%"})
+    eq(#W.shown,shown);eq(b.widget,nil)
+    eq(b.headerText(),"Full refresh · Saving lists · 15%")
+    ok(updates>0)
+    b.finish("Full refresh done at 16:50")
+    eq(observed,"Full refresh done at 16:50","completion is visible during synchronous header repaint")
+    RE.UIManager:unschedule(b.closing);b.closing=nil
+    b.close();RE.HomeHost.active=old;b.running=nil
+end)
+
+test("refresh badge redraws changed work at the same percent",function()
+    local b=RE.Badge
+    local saved={draw=b.draw,widget=b.widget,running=b.running,status=b.status,pct=b.pct,at=b.drawn_at}
+    local draws=0
+    b.draw=function() draws=draws+1 end
+    b.widget={text="Full refresh · Listing books · 200 books saved · 0%"}
+    b.running=true;b.pct=0;b.expanded=nil;b.drawn_at=W.clock-4
+    b.status={pct=0,notice_label=b.widget.text}
+    b.update({pct=0,notice_label="Full refresh · Listing books · 400 books saved · 0%"})
+    eq(draws,1,"durable row progress must redraw even before percent changes")
+    b.draw,b.widget,b.running,b.status,b.pct,b.drawn_at=saved.draw,saved.widget,saved.running,saved.status,saved.pct,saved.at
 end)
 
 dofile(here .. "/settings_flows.lua")(test,eq,ok,RE,W,Widget)

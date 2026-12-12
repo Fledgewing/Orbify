@@ -58,6 +58,27 @@ class SetupSessionTest {
         assertEquals(1,rows.count { it.id=="server_account" })
         assertFalse(rows.any { it.id=="signed_in" })
     }
+    @Test fun upgradeReportSettlesPluginDespiteAnUnconfirmedOldSetupSession() {
+        val app=RuntimeEnvironment.getApplication()
+        SettingsStore.useSchema(SettingsSchema.parse(java.io.File("../../../shared/settings/schema.json").readText()))
+        val session=SetupSession(app);session.restartPlan();session.prepare(emptyList(),emptySet());session.save();session.leave()
+        val file=PatchInstaller.file();file.parentFile!!.mkdirs()
+        val previous=file.takeIf { it.exists() }?.readBytes()
+        try {
+            file.writeText("local PATCH_VERSION = \"${BuildConfig.VERSION_NAME}\"")
+            val prefs=Prefs(app);prefs.mode=OrbitMode.FULL;prefs.patchVersionSeen=BuildConfig.VERSION_NAME
+            prefs.patchSeenAt=0;prefs.reportRecommended=""
+            StatusFile.onReport(app,android.content.Intent().putExtra("sender",Contract.PATCH_SENDER)
+                .putExtra("patch_version",BuildConfig.VERSION_NAME).putExtra("signed_in","1").putExtra("recommended","none"))
+            assertFalse(session.confirmed) // plugin health does not forge a setup-save receipt
+            val rows=Setup.checks(app)
+            assertTrue(rows.single { it.id=="patch" }.done)
+            assertFalse(rows.single { it.id=="patch" }.pending)
+            assertFalse(rows.single { it.id=="recommended" }.pending)
+            assertTrue(rows.single { it.id=="recommended" }.done)
+            assertFalse(rows.any { it.detail.contains("open KOReader once") })
+        } finally { if(previous==null) file.delete() else file.writeBytes(previous) }
+    }
     @Test fun exactBundleIdentityCoversBothDirectionsAndMissingFiles() {
         assertEquals(PatchRowState.OUTDATED, PatchRow.state("0.13.0", "0.13.0", "0.12.1"))
         assertEquals(PatchRowState.RESTART, PatchRow.state("0.12.1", "0.13.0", "0.12.1"))

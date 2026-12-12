@@ -24,13 +24,17 @@ class DeviceStorage(private val store: ProjectionStore, private val adapter: Ser
             val volume=root.parentFile?.parentFile?.parentFile ?: root
             return File(volume,name ?: "Books")
         }
+        fun folderDisplay(volume: File, folder: File?): String {
+            val name=folder?.takeUnless { it.canonicalFile==volume.canonicalFile }?.name
+            return "Internal storage · " + if(name.isNullOrBlank()) "Main folder" else "$name folder"
+        }
         fun format(bytes: Long): String = if (bytes >= 1_000_000_000L) String.format(java.util.Locale.ROOT,"%.1f GB",bytes/1e9)
             else if(bytes>=1_000_000) "${bytes/1_000_000} MB" else if(bytes>=1000) "${bytes/1000} KB" else "$bytes B"
         fun lastOpened(root: File, book: LocalBook): Long? {
             val md5=book.md5?.takeIf { Regex("[0-9a-f]{32}").matches(it) } ?: return null
             val file=File(root.parentFile,"statistics.sqlite3")
             if (!file.isFile) return null
-            return runCatching { AndroidSql(file,readOnly=true).use { sql ->
+            return runCatching { BorrowedSql.open(file).use { sql ->
                 sql.query("SELECT MAX(p.start_time) FROM page_stat p JOIN book b ON b.id=p.id_book WHERE b.md5=?",md5) { it.long(0) }.singleOrNull()
             } }.getOrNull()
         }
@@ -82,12 +86,12 @@ class DeviceStorage(private val store: ProjectionStore, private val adapter: Ser
                 mapOf("label" to "Free","bytes" to free,"fraction" to free.toDouble()/total,"pattern" to "white"))
                 .map { it + mapOf("display" to if(it["label"]=="Books" && books==null) "Not indexed" else format(it["bytes"] as Long)) }
         } else emptyList()
-        return mapOf("freshness" to mapOf("saved" to true),"available" to (cap!=null),"on_device" to books?.size,
+        return mapOf("freshness" to mapOf("saved" to true),"available" to (cap!=null),"on_device" to (books?.size ?: 0),
             "free" to free,"total" to total,"free_label" to freeLabel,
             "caption" to if (total!=null) "$freeLabel free of ${format(total)}" else "Space unavailable",
             "widget_label" to if(low) "Low space · $freeLabel free" else if(total!=null) "$freeLabel free of ${format(total)}" else "Space unavailable",
             "warning" to if(low) "Low space: $freeLabel free. ${if(free!!>=200_000_000) "Downloads still work." else "Downloads must leave 200 MB free."} Free ${format(total!!/10-free)} more to get back above 10% (${format(total/10)})." else null,
-            "parts" to parts,"actions" to actions,"folder" to selectedId,"download_path" to destination?.path?.let(LuaValue::str),"folder_label" to LuaValue.boundedText(label,160),
+            "parts" to parts,"actions" to actions,"folder" to selectedId,"download_path" to destination?.path?.let(LuaValue::str),"folder_label" to LuaValue.boundedText(label,160),"folder_display" to LuaValue.boundedText(folderDisplay(volume,destination),160),
             "folders" to (if(selectedId=="current") listOf(mapOf("id" to "current","label" to LuaValue.boundedText(label,160))) else emptyList()) + folders.map { mapOf("id" to it,"label" to "/$it") },"local_coverage" to if(books==null) "not-saved" else "tracked-files")
     }
     private fun identified(owner: String, args: Map<*,*>): File {
@@ -124,7 +128,7 @@ class DeviceStorage(private val store: ProjectionStore, private val adapter: Ser
                 val target=File(store.root,"download-folder")
                 // Finish fallible scanning/formatting before publishing the new destination.
                 val result=summary(owner,excludePath,dir.path) + mapOf("folder" to value,
-                    "download_path" to LuaValue.str(dir.path),"folder_label" to "/$value")
+                    "download_path" to LuaValue.str(dir.path),"folder_label" to "/$value","folder_display" to LuaValue.str(folderDisplay(volume,dir)))
                 val temp=File(store.root,"download-folder.part")
                 try { temp.writeText(value); check(temp.renameTo(target)) } finally { temp.delete() }
                 return result

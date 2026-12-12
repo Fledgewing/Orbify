@@ -134,21 +134,27 @@ function HomeHost.create()
         self.dimen=Geom:new{w=Device.screen:getWidth(),h=Device.screen:getHeight()}
         self.ges_events={HomeSwipe={GestureRange:new{ges="swipe",range=self.dimen}}}
         self.key_events={Close={{"Back"}},Next={{"PgFwd"}},Previous={{"PgBack"}}}
-        self.unsubscribe=Library.subscribe(function(ev) self:invalidate(ev) end)
+        self.unsubscribe=Library.subscribe(function(ev) if ev.kind~="catalog-progress" then self:invalidate(ev) end end)
         self:rebuild()
     end
     function Host:rebuild(onlyChanged)
+        -- Navigation consumes the latest memory snapshot itself. Retire an
+        -- earlier publication redraw instead of rebuilding the new scene twice.
+        if self.redraw then UIManager:unschedule(self.redraw);self.redraw=nil end
+        self.invalid=nil
         if self.widgetRefresh then UIManager:unschedule(self.widgetRefresh); self.widgetRefresh=nil end
+        self.catalog_header=nil
         if self.series_key then return SeriesUI.paint(self) end
         if self.list_layout and self.filter.model.query.group~="none" and self.filter.model.query.group~=nil then return SeriesUI.groups(self) end
         if self.list_layout then return CatalogUI.library(self) end
-        local refreshDelay,pendingSnapshot
+        local refreshDelay
         local paint=Library.paint("home")
         local ready,caps=pcall(paint.capabilities,paint)
         caps=ready and caps or {}
         self.caps=caps
         local account=caps.account or {}
         self.account=account
+        local oldRefreshLabel,oldRefreshButton=self.refresh_label,self.refresh_button
         local previous=self.signatures or {}
         self.signatures,self.changed_rects={},{}
         self.presentation=self.presentation or {}
@@ -198,7 +204,6 @@ function HomeHost.create()
                 return data
             end)
             result=ok and result or {error="Unavailable"}
-            if result.pending then pendingSnapshot=true end
             local signature=UIUtil.encode(result)
             self.signatures[p.instance]=signature
             if previous[p.instance] ~= signature then self.changed_rects[#self.changed_rects+1]=rect end
@@ -232,10 +237,16 @@ function HomeHost.create()
             local accountStatus,kind=AccountPlan.sync(account,true)
             self.account_status=accountStatus
             local last=Library.settings.read("last_sleep_sync") or {}
-            local freshness=HomeHostPlan.syncFreshness(last,os.time(),accountStatus)
+            local refreshText=Badge.headerText()
+            if self.refresh_text~=refreshText then
+                self.changed_rects[#self.changed_rects+1]={x=0,y=0,w=w,h=top}
+                self.refresh_text=refreshText
+            end
+            self.sync_freshness=HomeHostPlan.syncFreshness(last,os.time(),accountStatus)
+            local freshness=refreshText or self.sync_freshness
             local sync=K.canvas(w-px(412),px(30))
-            K.label(sync,freshness,0,0,w-px(412),"caption",{muted=true})
-            K.put(canvas,K.hit(sync,{w=w-px(412),h=px(30),text=freshness,
+            self.refresh_label=K.label(sync,freshness,0,0,w-px(412),"caption",{muted=true})
+            self.refresh_button=K.put(canvas,K.hit(sync,{w=w-px(412),h=px(30),text=freshness,
                 callback=function() if accountStatus then AccountView.open(kind=="sync" and "sync" or nil) else Library.localWidgetAction("control-sync") end end}),px(20),px(46))
             local signature=freshness..tostring(self.library_total)..title
             if self.header_signature~=signature then self.changed_rects[#self.changed_rects+1]={x=0,y=0,w=w,h=top};self.header_signature=signature end
@@ -260,7 +271,7 @@ function HomeHost.create()
             arrow(left,-1,self.index>1)
             for i,pg in ipairs(resolved.pages) do
                 local index=i;local active=i==self.index;local c=K.canvas(cell,px(52))
-                local label=K.text{text=pg.name or pg.tab,w=cell-px(30),size="caption",bold=active,muted=not active}
+                local label=K.text{text=pg.name or pg.tab,w=cell-px(30),size="caption",bold=active,dim=not active}
                 local x=(cell-px(15)-label:getSize().w)/2
                 K.put(c,K.frame(K.canvas(px(8),px(8)),{w=px(8),h=px(8),radius=px(4),border=px(1.5),ink=active}),x,px(22))
                 K.put(c,label,x+px(15),(px(52)-label:getSize().h)/2)
@@ -269,12 +280,8 @@ function HomeHost.create()
             arrow(left+px(52)+total*cell,1,self.index<total)
         end
         self.metrics=paint:flush()
-        -- A ready event can race a busy read or the first cold request. Recover
-        -- locally while visible, without an unbounded missing-worker loop.
-        if pendingSnapshot then
-            self.pendingRetries=(self.pendingRetries or 0)+1
-            if self.pendingRetries<=20 then refreshDelay=math.min(refreshDelay or 1,1) end
-        else self.pendingRetries=nil end
+        -- Cold publications arrive through the authenticated event channel. A miss
+        -- stays pending until that event; repaint timers would only repeat the miss.
         if refreshDelay then
             self.widgetRefresh=function()
                 if HomeHost.active~=self then self.widgetRefresh=nil; return end
@@ -292,6 +299,7 @@ function HomeHost.create()
             -- tree: replacing it would leave new gesture ranges at (0,0) and
             -- cover nodes unstarted until some unrelated repaint.
             frame:free()
+            self.refresh_label,self.refresh_button=oldRefreshLabel,oldRefreshButton
         else
             self[1]=frame
             if old then old:free() end
@@ -307,6 +315,7 @@ function HomeHost.create()
         UIManager:show(menu) -- gate: user action (Home menu)
     end
     function Host:turn(delta)
+        Library.userActive()
         if self.series_key then return SeriesUI.page(self,delta) end
         if self.list_layout then return self:listPage(delta) end
         local resolved=HomeHostPlan.resolve((self.list_layout or HomeHost.document()),HomeHost.installed(),self.caps)
@@ -320,10 +329,33 @@ function HomeHost.create()
     end
     function Host:onNext() return self:turn(1) end
     function Host:onPrevious() return self:turn(-1) end
+    -- Progress changes only a memo-backed subtitle. Retain the painted cards and
+    -- their native resources; no read-model batch is needed for a status label.
+    function Host:refreshHeader()
+        if HomeHost.active~=self or topWidget()~=self or reading() then return end
+        if self.list_layout or self.series_key then
+            local header=self.catalog_header
+            if not header then return end
+            local text=Badge.headerText() or header.fallback
+            if text==header.text then return end
+            header.text=text;header.label:setText(text)
+            UIManager:setDirty(self,"ui",Geom:new(header.rect))
+            return
+        end
+        if not self.refresh_label then return end
+        self.refresh_text=Badge.headerText()
+        local text=self.refresh_text or self.sync_freshness or ""
+        self.refresh_label:setText(text)
+        self.refresh_button.text=text
+        local px=HomeWidgets.kit().px
+        UIManager:setDirty(self,"ui",Geom:new{x=px(20),y=px(46),w=self.dimen.w-px(412),h=px(30)})
+    end
     function Host:invalidate()
         self.invalid=true
         if self.redraw then return end
-        self.redraw=function()
+        local redraw
+        redraw=function()
+            if self.redraw~=redraw then return end
             self.redraw=nil
             -- Never show/focus Home on an event; only update an already visible Home.
             if HomeHost.active == self and topWidget() == self and not reading() then
@@ -331,6 +363,7 @@ function HomeHost.create()
                 for _,r in ipairs(self.changed_rects) do UIManager:setDirty(self,"ui",Geom:new(r)) end
             end
         end
+        self.redraw=redraw
         UIManager:nextTick(self.redraw)
     end
     function Host:paintTo(bb,x,y)
@@ -341,6 +374,7 @@ function HomeHost.create()
         return Input.paintTo(self,bb,x,y)
     end
     function Host:dispatch(action,row,p)
+        Library.userActive()
         if action == "setup" then AccountView.open()
         elseif action == "retry" then self.pendingRetries=nil; Library.retry(); self:rebuild(); UIManager:setDirty(self,"ui")
         elseif action=="control-rotate" then
@@ -460,6 +494,7 @@ function HomeHost.create()
         self:rebuild(); UIManager:setDirty(self,"ui")
     end
     function Host:showList(title,source,query,exclude_current)
+        Library.userActive()
         self.pendingRetries=nil
         if self.series_key or self.list_layout then
             self.catalog_history=self.catalog_history or {}
@@ -481,11 +516,14 @@ function HomeHost.create()
         self.index=1; self:rebuild(); UIManager:setDirty(self,"ui")
     end
     function Host:listPage(delta)
+        Library.userActive()
         if self.filter.model.query.group and self.filter.model.query.group~="none" then return SeriesUI.groupPage(self,delta) end
         local settings=self.list_layout.pages[1].placements[1].settings
         local result=self.list_result or {}
         if delta>0 and not result.next then return true end
-        settings.offset=delta>0 and result.next or math.max(0,settings.offset-(self.list_limit or 8))
+        local offset=delta>0 and result.next or math.max(0,settings.offset-(self.list_limit or 8))
+        if offset==settings.offset then return true end
+        settings.offset=offset
         self:rebuild(); UIManager:setDirty(self,"ui"); return true
     end
     function Host:search()
@@ -523,6 +561,7 @@ function HomeHost.create()
         return true
     end
     function Host:onClose()
+        Library.userActive()
         if self.series_key then
             local back=self.series_return
             self.series_key=nil; self.series_return=nil

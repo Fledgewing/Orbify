@@ -86,6 +86,7 @@ class CatalogPlan(private val plan: CacheWorker.Plan) {
                 store.setMeta("catalog_failures", failures)
                 store.setMeta("catalog_retry_at", now + minOf(3600L, 60L * (1L shl (failures.toInt() - 1))))
                 store.setMeta("catalog_failure_reason", when (why) {
+                    "memory pressure" -> "not enough memory right now"
                     "storage limit" -> "storage is full"
                     "failed" -> "couldn't save your books"
                     "unreachable" -> "can't reach your server"
@@ -113,8 +114,20 @@ class CatalogPlan(private val plan: CacheWorker.Plan) {
             val at=(state["at"] as? Number)?.toLong()
             if(state["why"]=="finished" && at!=null) return "Full refresh done at ${timeLabel(at)}"
             val pct=(state["pct"] as? Number)?.toLong()?.coerceIn(0,100) ?: 0L
-            val eta=(state["eta_s"] as? Number)?.toLong() ?: 0L
-            return "Full refresh · $pct%" + if(eta>0) " · about ${maxOf(1L,(eta+30)/60)} min left" else ""
+            val phase = when(state["phase"]) {
+                "Manifest" -> "Listing books"
+                "Section metadata", "Memberships", "Dynamic selections", "Ordering sequences", "Missing-row batches" -> "Saving lists"
+                "Local indexing/publication" -> "Preparing library"
+                "Secondary series" -> "Saving series"
+                "Finishing" -> "Finishing"
+                else -> null
+            }
+            return "Full refresh" + (phase?.let { " · $it" } ?: "") + " · $pct%"
+        }
+
+        /** Native companion labels are Unicode; local Lua/model values carry UTF-8 bytes. */
+        fun wireStatus(state: Map<String,Any?>): Map<String,Any?> = state.mapValues { (key,value) ->
+            if (key in setOf("notice_label","pause_label","saved_label") && value is String) LuaValue.str(value) else value
         }
 
         /** Status contains no protocol data or credentials, and is one budgeted display row. */

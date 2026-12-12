@@ -7,7 +7,7 @@ import java.time.temporal.ChronoUnit
 
 /** Borrow KOReader's existing statistics read-only, on the companion worker. Never flush the reader. */
 object ReaderBookStats {
-    fun read(root: File, entry: Map<*, *>?, now: Long = System.currentTimeMillis()/1000, open: (File) -> Sql = { AndroidSql(it, readOnly = true) }): Map<String, Any?> {
+    fun read(root: File, entry: Map<*, *>?, now: Long = System.currentTimeMillis()/1000, open: (File) -> Sql = { BorrowedSql.open(it) }): Map<String, Any?> {
         val missing = mapOf("available" to false)
         val md5 = (entry?.get("md5") as? String)?.takeIf { Regex("[0-9a-f]{32}").matches(it) } ?: return missing
         val stats = File(root.parentFile, "statistics.sqlite3")
@@ -49,7 +49,7 @@ object ReaderBookStats {
     }
     /** Open-document identity wins even when no catalog row/sidecar has been indexed. */
     fun forReader(root:File,md5:Any?,projected:Map<String,Any?>,now:Long,
-                  open:(File)->Sql={AndroidSql(it,readOnly=true)}):Map<String,Any?> {
+                  open:(File)->Sql={BorrowedSql.open(it)}):Map<String,Any?> {
         val stats=read(root,mapOf("md5" to md5),now,open)
         if(stats["available"]!=true) return projected
         val row=((projected["items"] as? List<*>)?.firstOrNull() as? Map<*,*>).orEmpty()

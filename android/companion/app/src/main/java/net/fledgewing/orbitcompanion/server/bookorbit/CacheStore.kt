@@ -37,6 +37,7 @@ class CacheStore(override val root: File, private val log: (String) -> Unit = { 
         }
         sql = s
         BulkCatalog.initialize(s)
+        IndexedLibrary.initialize(s)
         LibraryReadModel.initialize(s)
         FinishedYears.initialize(s)
         s
@@ -60,7 +61,7 @@ class CacheStore(override val root: File, private val log: (String) -> Unit = { 
 
     /** Another account or server: everything goes (the cache, the run's jobs and the pickers' tables). */
     fun wipe(why: String) {
-        transaction { (TABLES + BulkCatalog.tables + listOf("library_views",FinishedYears.TABLE,FinishedYears.ACKS)).forEach { db().exec("DELETE FROM $it") } }
+        transaction { (TABLES + BulkCatalog.tables + IndexedLibrary.tables + listOf("library_views",FinishedYears.TABLE,FinishedYears.ACKS)).forEach { db().exec("DELETE FROM $it") } }
         log("store: cleared ($why)")
     }
 

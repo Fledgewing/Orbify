@@ -12,6 +12,53 @@ return function(test, eq, ok, here, Cache)
         setfenv(assert(loadfile(root .. "ko/library.lua")),e)()
         eq(e.Library.fullRefresh(), true); eq(calls, 1)
     end)
+    test("library: reader use touches the companion's activity marker at most once a second", function()
+        local dir=os.tmpname(); os.remove(dir); assert(os.execute("mkdir -p '"..dir.."/orbit-cache'"))
+        local t,opened=100,0
+        local open=io.open
+        local e=setmetatable({now_s=function() return t end,
+            io={open=function(path,mode) opened=opened+1; return open(path,mode) end},
+            require=function(name)
+                if name=="datastorage" then return {getSettingsDir=function() return dir end} end
+                return require(name)
+            end}, {__index=_G})
+        setfenv(assert(loadfile(root .. "ko/library.lua")),e)()
+        e.Library.userActive(); eq(opened,1)
+        ok(open(dir.."/orbit-cache/reader-active","rb"), "marker written")
+        t=100.5; e.Library.userActive(); eq(opened,1)
+        t=101.2; e.Library.userActive(); eq(opened,2)
+        t=50; e.Library.userActive(); eq(opened,3)
+        os.execute("rm -rf '"..dir.."'")
+    end)
+    test("library: one catalog publication invalidates once across poll and event", function()
+        local e=setmetatable({}, {__index=_G})
+        setfenv(assert(loadfile(root.."ko/library.lua")),e)()
+        e.LibraryAdapter.managed_owner="first"
+        local changes,resets=0,0
+        e.Library.changed=function() changes=changes+1 end
+        e.LibraryAdapter.reset=function() resets=resets+1 end
+        e.LibraryAdapter.changed({kind="library_source",owner="first",refresh_run="one"})
+        e.LibraryAdapter.changed({kind="catalog",owner="first",refresh_run="one"})
+        eq(changes,1);eq(resets,1)
+        e.LibraryAdapter.changed({kind="catalog",owner="first",refresh_run="two"})
+        e.LibraryAdapter.changed({kind="library_source",owner="first",refresh_run="two"})
+        e.LibraryAdapter.changed({kind="library_source",owner="first",refresh_run="one"})
+        eq(changes,2);eq(resets,2)
+        e.LibraryAdapter.changed({kind="library_source",owner="first",refresh_run="two",refresh_outcome="unreachable",refresh_percent=85})
+        e.LibraryAdapter.changed({kind="catalog",owner="first",refresh_run="two",refresh_outcome="unreachable",refresh_percent=85})
+        eq(changes,3);eq(resets,3)
+        e.LibraryAdapter.changed({kind="library_source",owner="first",refresh_run="two",refresh_outcome="finished",refresh_percent=100})
+        e.LibraryAdapter.changed({kind="catalog",owner="first",refresh_run="two",refresh_outcome="finished",refresh_percent=100})
+        eq(changes,4);eq(resets,4)
+        e.LibraryAdapter.changed({kind="library_source",owner="first"})
+        e.LibraryAdapter.changed({kind="library",owner="first"})
+        eq(changes,6);eq(resets,5)
+        e.LibraryAdapter.changed({kind="catalog",owner="other",refresh_run="three"})
+        eq(changes,6)
+        e.LibraryAdapter.managed_owner="second"
+        e.LibraryAdapter.changed({kind="catalog",owner="second",refresh_run="one"})
+        eq(changes,7);eq(resets,6)
+    end)
     test("library: cover cache scope follows the current owner without transport", function()
         local owner="first"
         local e=setmetatable({LibraryAdapter={owner=function() return owner end}}, {__index=_G})
@@ -358,18 +405,114 @@ return function(test, eq, ok, here, Cache)
         a.changed({kind="checked",owner="fixture"}); eq(next(a.sent),nil)
         a.watch(false); eq(a.watching,false)
     end)
-    test("library: ownership lookup never constructs a client or loads its ledger", function()
-        local reads=0
-        local e=setmetatable({Cache=Cache,Library={},Budgets={MAX_SNAPSHOT=16384},
+    test("library: bounded stream snapshots paint from memory without storage or polling", function()
+        local timers,changed,decoded=0,0,0
+        local jobs={}
+        local e=setmetatable({Cache={encode=Cache.encode,decode=function(body) decoded=decoded+1;return Cache.decode(body) end},
+            Library={},reading=function() return false end,
+            UIManager={nextTick=function(_,fn) jobs[#jobs+1]=fn end,scheduleIn=function() timers=timers+1 end},
             serverPlugin=function() error("render accessed a server plugin") end,
-            Store={library=function(owner,request) reads=reads+1; ok(owner=="opaque-owner" or owner=="device-local"); eq(request,"bounded"); return {items={}},32 end}}, {__index=_G})
+            Store={library=function() error("paint opened shared storage") end}}, {__index=_G})
+        setfenv(assert(loadfile(root.."logic/budgets.lua")),e)()
         setfenv(assert(loadfile(root.."ko/library.lua")),e)()
-        e.LibraryAdapter.managed_owner="opaque-owner"
-        eq(e.LibraryAdapter.owner(),"opaque-owner")
-        local r,bytes=e.LibraryAdapter.read("bounded"); eq(#r.items,0);eq(bytes,32);eq(reads,1)
-        e.LibraryAdapter.managed_owner=nil
-        eq(e.LibraryAdapter.owner(),"device-local"); ok(e.LibraryAdapter.read("bounded")); eq(reads,2)
-
+        local a=e.LibraryAdapter
+        e.Library.changed=function() changed=changed+1 end
+        a.managed_owner="opaque-owner"
+        local body=Cache.encode({items={{title="fixture"}}})
+        eq(a.read("bounded"),nil)
+        eq(e.Library.receiveSnapshot("other-owner","bounded",body),false)
+        eq(e.Library.receiveSnapshot("opaque-owner","bounded",body),true)
+        eq(decoded,0)
+        eq(a.read("bounded",nil,#body-1),nil);eq(decoded,0)
+        local r,bytes=a.read("bounded");eq(r.items[1].title,"fixture");eq(bytes,#body);eq(decoded,1)
+        for _=1,1000 do eq(a.read("bounded"),r) end
+        eq(decoded,1);eq(timers,0);eq(#jobs,1);jobs[1]();eq(changed,1)
+        eq(e.Library.receiveSnapshot("opaque-owner","bounded",body),false);eq(#jobs,1)
+        eq(e.Library.receiveSnapshot("opaque-owner","too-big",string.rep("x",16385)),false)
+        a.managed_owner=nil;eq(a.owner(),"device-local");eq(a.read("bounded"),nil)
+        eq(e.Library.receiveSnapshot("device-local","bounded",body),true);ok(a.read("bounded"))
+        for i=1,100 do a.receive("device-local","window"..i,body) end
+        eq(#a.snapshot_order,64);eq(a.read("bounded"),nil)
+    end)
+    test("library: dynamic freshness follows declared widgets without catalog polling",function()
+        local now,sends=0,{}
+        local e=setmetatable({Cache=Cache,Library={},now_s=function() return now end,
+            UIManager={nextTick=function() end,scheduleIn=function() error("freshness must not create a timer") end},Channel={up=true},
+            Companion={workerProblem=function() end,ACTION={PATCH="patch"},send=function(_,args)
+                sends[#sends+1]=Cache.decode(args.library_batch);return true end}}, {__index=_G})
+        setfenv(assert(loadfile(root.."logic/budgets.lua")),e)()
+        setfenv(assert(loadfile(root.."logic/widget_registry.lua")),e)()
+        setfenv(assert(loadfile(root.."ko/library.lua")),e)()
+        local a=e.LibraryAdapter;local declared={}
+        for _,widget in pairs(e.WidgetRegistry) do
+            if widget.refreshSeconds then
+                local source=widget.dataNeeds[1].source
+                declared[source]=math.min(declared[source] or widget.refreshSeconds,widget.refreshSeconds)
+            end
+        end
+        for op,ttl in pairs(declared) do eq(a.dynamic_ttls[op],ttl,op.." keeps its declared host refresh") end
+        for op,ttl in pairs(a.dynamic_ttls) do eq(declared[op],ttl,op.." has a declared dynamic host") end
+        local clock=Cache.encode({op="device.clock",limit=1,bytes=16384})
+        local controls=Cache.encode({op="local.controls",limit=1,bytes=16384})
+        local caps=Cache.encode({op="capabilities",limit=1,bytes=16384})
+        local search=Cache.encode({op="window",source="search",query={text="fixture"},limit=24,bytes=16384})
+        local batch={clock,controls,caps,search}
+        a.request(batch);eq(#sends,1)
+        for _,request in ipairs(batch) do a.receive(a.owner(),request,"{}");a.read(request) end
+        for i=1,9 do now=i*.5;a.request(batch) end
+        eq(#sends,1,"idle search and unexpired scalars do no work")
+        now=5;a.request(batch);eq(#sends,2);eq(#sends[2],1);eq(sends[2][1],controls)
+        now=60;a.request(batch);eq(#sends,3);eq(#sends[3],2)
+        a.receive(a.owner(),clock,Cache.encode({time="00:01"}))
+        eq(a.read(clock).time,"00:01","clock adopts the next host-requested publication")
+        now=86400;a.request({caps,search});eq(#sends,3,"catalog requests never age into polling")
+        -- Nothing calls the transport just because time passes; only an existing
+        -- visible host tick invokes request for the changing widget.
+        eq(#sends,3)
+        a.request({clock});eq(#sends,4);eq(sends[4][1],clock)
+    end)
+    test("library: proof invalidation requests a cold view dropped before channel admission",function()
+        local sent=0
+        local e=setmetatable({Cache=Cache,now_s=function() return 1 end,reading=function() return false end,
+            UIManager={nextTick=function() end},Channel={up=true},
+            Companion={workerProblem=function() end,ACTION={PATCH="patch"},send=function() sent=sent+1;return true end}}, {__index=_G})
+        setfenv(assert(loadfile(root.."logic/budgets.lua")),e)()
+        setfenv(assert(loadfile(root.."ko/library.lua")),e)()
+        local a=e.LibraryAdapter;local request=Cache.encode({op="window",limit=1,bytes=16384})
+        a.request({request});eq(sent,1)
+        -- The companion saved its result before clients += socket, so no body
+        -- reached this process. Proof must permit a request for that saved view.
+        e.Library.listener=function(event) eq(event.kind,"library_source");a.request({request}) end
+        e.Library.transportOpened();eq(sent,2);eq(a.read(request),nil)
+        a.request({request});eq(sent,2,"ordinary idle paints remain coalesced")
+    end)
+    test("library: streamed eviction permits exactly one fresh request on revisit",function()
+        local sends=0
+        local e=setmetatable({Cache=Cache,Library={},now_s=function() return 1 end,
+            UIManager={nextTick=function() end},Channel={up=true},
+            Companion={workerProblem=function() end,ACTION={PATCH="patch"},send=function() sends=sends+1;return true end}}, {__index=_G})
+        setfenv(assert(loadfile(root.."logic/budgets.lua")),e)()
+        setfenv(assert(loadfile(root.."ko/library.lua")),e)()
+        local a=e.LibraryAdapter;local owner=a.owner();local request="bounded"
+        a.request({request});eq(sends,1)
+        a.receive(owner,request,"{}");a.ready[owner..request]=true
+        for i=1,64 do a.receive(owner,"window"..i,"{}") end
+        eq(a.sent[owner..request],nil);eq(a.ready[owner..request],nil);eq(a.read(request),nil)
+        eq(#a.order,0)
+        a.request({request});a.request({request});eq(sends,2);eq(#a.order,1)
+    end)
+    test("library: streamed progress updates only its live progress observer",function()
+        local jobs,paints,progress={},0,0
+        local e=setmetatable({Cache=Cache,reading=function() return false end,
+            UIManager={nextTick=function(_,fn) jobs[#jobs+1]=fn end}}, {__index=_G})
+        setfenv(assert(loadfile(root.."logic/budgets.lua")),e)()
+        setfenv(assert(loadfile(root.."ko/library.lua")),e)()
+        e.Library.listener=function() paints=paints+1 end
+        e.Library.catalogUpdate=function() progress=progress+1 end
+        e.Library.receiveSnapshot("device-local",Cache.encode({op="catalog.state",limit=1,bytes=16384}),Cache.encode({pct=42}))
+        eq(#jobs,1);jobs[1]();eq(progress,1);eq(paints,0)
+        e.Library.receiveSnapshot("device-local","book-window",Cache.encode({items={}}))
+        jobs[2]();eq(paints,1)
     end)
     test("storage: local IO and directory providers work without a backend", function()
         eq(Cache.normalize,nil); eq(Cache.listWindow,nil); eq(Cache.key,nil)
@@ -408,6 +551,24 @@ return function(test, eq, ok, here, Cache)
             end}}, {__index=_G})
         setfenv(assert(loadfile(root .. "ko/library.lua")),e)()
         eq(e.LibraryAdapter.openAccount(),true); eq(calls,1)
+    end)
+    test("library: account timeout retires the poll even during identity reconciliation",function()
+        local timers,result={},nil
+        local e=setmetatable({Cache=Cache,now_s=function() return 1 end,Budgets={MAX_SNAPSHOT=16384,MAX_REQUEST=8192},
+            Companion={AUTHORITY="trusted",PACKAGE="companion",workerProblem=function() end},
+            UIManager={scheduleIn=function(_,delay,fn) timers[delay]=fn end,unschedule=function() end},
+            Jni={call=function(_,method)
+                if method=="companion.call.SERVER_COMMAND" then return {ok="1",id="fixture"} end
+                if method=="companion.call.SERVER_RESULT" then return {body=Cache.encode({ok=true})} end
+                return {ok="1",pending="1"}
+            end}}, {__index=_G})
+        setfenv(assert(loadfile(root.."ko/library.lua")),e)()
+        e.LibraryAdapter.command("account.signIn",{},function(r) result=r end,{kind="account"})
+        local timeout=timers[45];ok(timeout)
+        timers[.2]();eq(result,nil)
+        timeout();eq(result.error,"timeout")
+        if timers[1] then timers[1]() end
+        eq(result.error,"timeout","late identity reconciliation cannot finish a timed-out form")
     end)
     test("library: server lifecycle imports only an opaque owner, never credentials", function()
         local result={ok="1",owner="opaque-login",body=Cache.encode({signedIn=true})}
@@ -455,7 +616,7 @@ return function(test, eq, ok, here, Cache)
         local lines={}
         e.Badge.draw=function() lines[#lines+1]=e.Badge.text_now or e.Badge.long(e.Badge.status,e.Badge.pct) end
         e.Badge.start(true,{pct=85,resumed=true})
-        eq(lines[1],"Full refresh · 85% · picking up where it left off")
+        eq(lines[1],"Full refresh · Resuming · 85%")
         e.Badge.update({pct=85,notice_label="Full refresh · 85%"})
         e.Badge.expand()
         eq(lines[2],"Full refresh · 85%")
@@ -469,10 +630,11 @@ return function(test, eq, ok, here, Cache)
         owner="opaque";status={row_count=1,running=true,pct=0,beat=1}
         local e=setmetatable({S={keep_copies_current=false},Cache=Cache,now_s=function() return 1 end,log=function() end,reading=function() return false end,
             Store={now=function() return 1 end},Wifi={acquire=function() end,release=function() released=released+1 end},
-            UIManager={unschedule=function() end,scheduleIn=function(_,delay,fn) eq(delay,3);nextPoll=fn end},
+            UIManager={unschedule=function() end,scheduleIn=function(_,delay,fn) eq(delay,90);nextPoll=fn end},
             Badge={start=function() started=started+1 end,expand=function() expanded=expanded+1 end,update=function() end,finish=function() finished=finished+1 end},
             Companion={workerProblem=function() end},
             LibraryAdapter={owner=function() return owner end,fullRefresh=function() return true end,reset=function() end,
+                changed=function(ev) eq(ev.kind,"catalog");eq(ev.owner,"opaque") end,
                 request=function() error("progress must stay local") end,read=function() return status,96 end,
                 command=function(op,args,done)
                     eq(op,"catalog.control");eq(args.owner,"opaque");eq(args.action,"full");eq(args.manual,true)
@@ -485,7 +647,7 @@ return function(test, eq, ok, here, Cache)
         e.Badge.running=true
         e.Library.refreshCatalog("full",true);eq(commands,1);eq(expanded,1)
         status={row_count=1,running=false,pct=100,beat=1}
-        nextPoll();eq(released,1);eq(finished,1);eq(e.Library.catalog_active,nil)
+        e.Library.changed({kind="library"});eq(released,1);eq(finished,1);eq(e.Library.catalog_active,nil)
     end)
     test("catalog: a departed account cannot apply a queued refresh result",function()
         local callback,owner,released,starts
@@ -499,19 +661,106 @@ return function(test, eq, ok, here, Cache)
         e.Library.refreshCatalog("full",true);owner="second";callback({running=true})
         eq(released,1);eq(starts,0);eq(e.Library.catalog_active,nil)
     end)
-    test("catalog: durable event batches dispatch once and retry a lost acknowledgement",function()
-        local now,reads,acks,changes,reading=1,0,0,0,false
-        local body=Cache.encode({id="durable",events={{kind="library",owner="opaque"}}})
-        local e=setmetatable({Cache=Cache,now_s=function() return now end,log=function() end,
-            reading=function() return reading end,Store={dir=function() return "/fixture" end,readFile=function(_,limit) eq(limit,65537);reads=reads+1;return body end},
-            UIManager={unschedule=function() end,scheduleIn=function() end},
+    test("channel: mandatory library transport connects with cold optional capabilities",function()
+        local state,keys,sockets,waits="ok",0,0,0
+        local input={waitForEvent=function() waits=waits+1;return false end}
+        local sock={settimeout=function() end,connect=function() return true end,getfd=function() return 42 end,
+            send=function() end,close=function() end,receive=function() return nil,"timeout","" end}
+        local logs={}
+        local e=setmetatable({Channel={},has_android=true,PATCH_VERSION="fixture",ffi={cdef=function() end},
+            android={app={looper={}},lib={ALooper_addFd=function() return 1 end,ALooper_removeFd=function() end}},
+            Companion={state=function() return state end,has=function() error("mandatory transport queried optional caps") end,
+                AUTHORITY="fixture",CLICKS="fixture"},
+            Jni={call=function() keys=keys+1;return {ok="1",key="fixture",proof="fixture"} end},
+            log=function(line) logs[#logs+1]=line end,
+            require=function(name)
+                if name=="ffi/input_android" then return input end
+                if name=="socket" then return {tcp=function() sockets=sockets+1;return sock end} end
+                error(name)
+            end}, {__index=_G})
+        setfenv(assert(loadfile(root.."ko/clicks_channel.lua")),e)()
+        eq(e.Channel.connect("cold-library"),true);eq(keys,1);eq(sockets,1)
+        eq(e.Channel.proven,false);eq(e.Channel.proof,"fixture")
+        eq(e.Channel.connect("already-open"),true);eq(keys,1)
+        e.Channel.close("test")
+        for _,untrusted in ipairs({"missing","frozen","untrusted"}) do
+            state=untrusted;eq(e.Channel.connect("unavailable"),false)
+        end
+        eq(keys,1);eq(sockets,1,"untrusted packages cannot receive channel credentials")
+        state="ok";e.android.app=nil
+        eq(e.Channel.connect("no-looper"),false);local count=#logs
+        eq(e.Channel.connect("no-looper"),false);eq(#logs,count,"failure diagnostics do not poll or repeat")
+        eq(keys,1)
+    end)
+    test("channel: buffered bursts yield after four records without requiring another socket wake",function()
+        local queued,counts,reads={}, {},0
+        local e=setmetatable({Channel={buf="",proven=true},has_android=false,
+            UIManager={nextTick=function(_,fn) queued[#queued+1]=fn end},Library={},log=function() end}, {__index=_G})
+        setfenv(assert(loadfile(root.."ko/clicks_channel.lua")),e)()
+        e.Channel.sock={receive=function() reads=reads+1;return nil,"timeout","" end}
+        e.Channel.onLine=function(line) counts[#counts+1]=line;return true end
+        for i=1,10 do e.Channel.buf=e.Channel.buf.."record "..i.."\n" end
+        eq(e.Channel.drain(),true);eq(#counts,4);eq(#queued,1);eq(reads,0)
+        queued[1]();eq(#counts,8);eq(#queued,2);eq(reads,0)
+        queued[2]();eq(#counts,10);eq(#queued,2);eq(reads,0);eq(e.Channel.buf,"")
+        for i=1,10 do eq(counts[i],"record "..i) end
+        e.Channel.drain();eq(reads,1);eq(#queued,2)
+    end)
+    test("channel: fragmented large records complete and unterminated frames stay bounded",function()
+        local queued,closed,received={},0,{}
+        local e=setmetatable({Channel={buf="",proven=true},has_android=false,
+            UIManager={nextTick=function(_,fn) queued[#queued+1]=fn end},Library={},log=function() end}, {__index=_G})
+        setfenv(assert(loadfile(root.."ko/clicks_channel.lua")),e)()
+        local wire=string.rep("a",131072).."\n"
+        local sock={close=function() closed=closed+1 end,receive=function(_,n)
+            local chunk=wire:sub(1,n);wire=wire:sub(n+1)
+            if #chunk==n then return chunk end
+            return nil,"timeout",chunk
+        end}
+        e.Channel.sock=sock
+        e.Channel.onLine=function(line) received[#received+1]=#line;return true end
+        eq(e.Channel.drain(),false);ok(#e.Channel.buf<=65536)
+        eq(e.Channel.drain(),false);eq(#e.Channel.buf,131072)
+        eq(e.Channel.drain(),true);eq(received[1],131072);eq(closed,0);eq(#queued,0)
+        e.Channel.buf="";wire=string.rep("x",150000)
+        e.Channel.drain();e.Channel.drain();e.Channel.drain()
+        eq(closed,1);eq(e.Channel.sock,nil);eq(e.Channel.buf,"")
+    end)
+    test("catalog: event channel authenticates and bounds each delivery",function()
+        local deliveries,queued={},{}
+        local e=setmetatable({Channel={proof="fixture",proven=false},
+            UIManager={nextTick=function(_,fn) queued[#queued+1]=fn end},
+            Library={receiveEvents=function(body) deliveries[#deliveries+1]=body end},
+            Clicks={parseLine=function() end}}, {__index=_G})
+        setfenv(assert(loadfile(root.."ko/clicks_channel.lua")),e)()
+        local body=Cache.encode({id="fixture",events={}})
+        local hex=body:gsub(".",function(c) return string.format("%02x",c:byte()) end)
+        eq(e.Channel.onLine("EVENTS "..hex),false);eq(#queued,0)
+        eq(e.Channel.onLine("ORBIT fixture"),true);eq(#queued,1);queued[1]()
+        eq(e.Channel.onLine("EVENTS "..hex),true);eq(#queued,2);eq(#deliveries,0)
+        queued[2]();eq(deliveries[1],body)
+        e.Channel.onLine("EVENTS "..string.rep("a",131074));eq(#queued,2)
+        e.Channel.onLine("EVENTS a");eq(#queued,2)
+    end)
+    test("catalog: durable channel delivery is idle with no store reads and replays lost acknowledgements",function()
+        local acks,changes,reading,timers=0,0,false,0
+        local e=setmetatable({Cache=Cache,log=function() end,
+            reading=function() return reading end,Store={readFile=function() error("event dispatch must never read a file") end},
+            UIManager={scheduleIn=function() timers=timers+1 end},Channel={connect=function() end},
             Companion={ACTION={PATCH="patch"},workerProblem=function() end,send=function(_,args) eq(args.events_ack,"durable");acks=acks+1 end},
             LibraryAdapter={changed=function() changes=changes+1 end}}, {__index=_G})
         setfenv(assert(loadfile(root.."ko/library.lua")),e)()
-        e.Library.pollEvents();e.Library.pollEvents();eq(reads,2);eq(acks,1);eq(changes,1)
-        now=12;e.Library.pollEvents();eq(acks,2);eq(changes,1)
-        reading=true;e.Library.pollEvents();eq(reads,3)
-        reading=false;body=string.rep("x",65537);e.Library.pollEvents();eq(acks,2);eq(changes,1)
+        local body=Cache.encode({id="durable",events={{kind="library",owner="opaque"}}})
+        e.Library.watchEvents();for _=1,100 do e.Library.pollEvents() end
+        eq(timers,0);eq(acks,0);eq(changes,0)
+        reading=true;eq(e.Library.receiveEvents(body),true);eq(changes,0);eq(acks,0)
+        reading=false;e.Library.pollEvents();eq(acks,1);eq(changes,1)
+        -- A reconnect replays the durable batch after a lost acknowledgement.
+        e.Library.receiveEvents(body);eq(acks,2);eq(changes,1)
+        eq(e.Library.receiveEvents(string.rep("x",65537)),false);eq(acks,2)
+        eq(e.Library.receiveEvents(Cache.encode({id="bad",events={{},{},{},{},{},{},{},{},{}}})),false)
+        for _=1,100 do e.Library.pollEvents() end
+        eq(timers,0);eq(acks,2);eq(changes,1)
     end)
 
 

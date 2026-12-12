@@ -6,8 +6,26 @@ local ReaderSheet = EndSheet:extend{ name="booksync_reader_panel", is_always_act
 function ReaderSheet:releaseCover()
     if self.document_cover then self.document_cover:free();self.document_cover=nil end
 end
-function ReaderSheet:onCloseWidget() self:releaseCover() end
+function ReaderSheet:retirePublication()
+    self.publicationInvalid=nil;self.refreshPublication=nil
+    if self.unobserve then self.unobserve();self.unobserve=nil end
+    if self.publicationPaint then UIManager:unschedule(self.publicationPaint);self.publicationPaint=nil end
+end
+function ReaderSheet:queuePublication()
+    if self.publicationPaint or not self.refreshPublication then return end
+    self.publicationPaint=function()
+        self.publicationPaint=nil
+        if self.refreshPublication then self.refreshPublication() end
+    end
+    UIManager:nextTick(self.publicationPaint)
+end
+function ReaderSheet:paintTo(bb,x,y)
+    if self.publicationInvalid and UIManager:getTopmostVisibleWidget()==self then self:queuePublication() end
+    return EndSheet.paintTo(self,bb,x,y)
+end
+function ReaderSheet:onCloseWidget() self:retirePublication();self:releaseCover() end
 function ReaderSheet:free(full)
+    self:retirePublication()
     if EndSheet.free then EndSheet.free(self,full) end
     self:releaseCover()
 end
@@ -88,8 +106,7 @@ function ReaderSheet:onTapAnywhere(_arg,ges)
     return false
 end
 function ReaderSheet:onCloseDialog() ReaderPanel.close() end
--- The catalog Details page belongs to the Home/detail slice. Keep its existing
--- EndSheet presentation while these reader-only surfaces adopt the kit.
+-- Legacy row actions remain shared; CatalogUI composes the owned Details page.
 function ReaderSheet:rowWidget(block,w,h,mt)
     local widget=EndSheet.rowWidget(self,block,w,h,mt)
     if block.kind=="button" then self:control(widget) end
@@ -102,12 +119,9 @@ function ReaderSheet:build()
     local finish=Budgets.span(self.screen..".draw",now_s,log)
     self.focus_controls={}
     if self.screen=="details" then
-        EndSheet.build(self)
-        self.sheet_h=self.plan.h;self.sheet_y=0;self.sheet_x=0
-        self.too_small=self.plan.h>self.screen_h
-        self.frame.height=self.sheet_h
-        self[1]=require("ui/widget/container/topcontainer"):new{
-            dimen=require("ui/geometry"):new{w=self.screen_w,h=self.screen_h},self.frame}
+        local previous=self[1]
+        CatalogUI.details(self)
+        if previous and previous.free then previous:free() end
         finish();return
     end
     local previous=self[1]
@@ -123,13 +137,14 @@ function ReaderPanel.close()
     local sheet = ReaderPanel.sheet
     ReaderPanel.sheet = nil
     if sheet then
+        sheet:retirePublication()
         if sheet.search_input then sheet.search_input:onCloseKeyboard() end
         UIManager:close(sheet)
     end
 end
 local function button(text, action) return {kind="button", text=text, action=action} end
 
-function ReaderPanel.show(ui, screen, key, reuse, attempt)
+function ReaderPanel.show(ui, screen, key, reuse)
     if not Library.closeNativeReaderMenus(ui) then return false end
     if not (ui and ui.document) and screen ~= "details" then return false end
     local paint = Library.paint(screen)
@@ -303,14 +318,18 @@ function ReaderPanel.show(ui, screen, key, reuse, attempt)
         ReaderPanel.sheet = sheet
         UIManager:show(sheet) -- gate: user action (reader top panel, Book info or Details)
     end
-    -- A cold projection completes quietly, only while the user-opened surface is still on top.
-    if (result.pending or caps.pending or (controls and controls.pending) or (battery and battery.pending)) and (attempt or 0) < 5 then
-        local document = ui and ui.document
-        UIManager:scheduleIn(0.5, function()
-            if ReaderPanel.sheet == sheet and not sheet.syncing and UIManager:getTopmostVisibleWidget() == sheet
-                and (not ui or ui.document == document) then
-                ReaderPanel.show(ui, screen, key, sheet, (attempt or 0)+1)
-            end
+    -- One publication subscription follows this surface's visible lifetime. A
+    -- cold read performs no retries: the companion wakes us when its result exists.
+    sheet:retirePublication()
+    if result.pending or caps.pending or (controls and controls.pending) or (battery and battery.pending) then
+        local document=ui and ui.document
+        sheet.refreshPublication=function()
+            if ReaderPanel.sheet==sheet and not sheet.syncing and UIManager:getTopmostVisibleWidget()==sheet
+                and (not ui or ui.document==document) then ReaderPanel.show(ui,screen,key,sheet) end
+        end
+        sheet.unobserve=Library.observe(function(event)
+            if event.kind~="library" and event.kind~="library_source" then return end
+            sheet.publicationInvalid=true;sheet:queuePublication()
         end)
     end
     return true

@@ -13,10 +13,11 @@ function SeriesUI.paint(host)
     else result=paint:series(host.series_key,host.series_offset,count+4) end
     host.series_result,host.series_limit=result,count
     local c=K.canvas(w,h);local edge=p(24)
-    K.header(c,{w=w,title="Series",backText="‹ Back",back=function() host:onClose() end,search=function() host:search() end})
     local state,label=SeriesPlan.state(result);host.catalog_state=state
+    CatalogUI.header(host,K,c,{w=w,title="Series",titleY=18,subtitleY=42,
+        subtitle=(state=="ready" or state=="offline-with-data") and label or "",backText="‹ Back",
+        back=function() host:onClose() end,search=function() host:search() end})
     if state=="ready" or state=="offline-with-data" then
-        if label then K.label(c,label,p(110),p(42),w-p(240),"caption",{muted=true}) end
         K.label(c,result.title or "Series",edge,p(78),w-2*edge,28,{serif=true,bold=true})
         K.label(c,result.subtitle or "",edge,p(120),w-2*edge,"small",{muted=true})
         local dots=result.dots or {};local n=math.min(#dots,24)
@@ -50,7 +51,7 @@ function SeriesUI.paint(host)
         K.pager(c,{w=w,h=h,offset=host.series_offset or 0,limit=count,total=result.total,forwardEnabled=result.next~=nil,
             previous=function() SeriesUI.page(host,-1) end,next=function() SeriesUI.page(host,1) end})
     end
-    CatalogUI.install(host,K,c,paint:flush());CatalogUI.refresh(host,result.pending)
+    CatalogUI.install(host,K,c,paint:flush())
 end
 function SeriesUI.page(host,delta)
     local result=host.series_result or {}
@@ -68,7 +69,7 @@ function SeriesUI.groups(host)
     local result=paint:groups(settings.source,settings.query,settings.offset,24,settings.exclude_current,covers,count)
     host.list_result,host.list_limit=result,#(result.items or {})
     local c=K.canvas(w,h);local edge=p(24);local f=host.filter:header(result.total)
-    K.header(c,{w=w,title=host.list_title,subtitle=f.subtitle,back=function() host:onClose() end,search=function() host:search() end,filter=f.callback,filterActive=f.active})
+    CatalogUI.header(host,K,c,{w=w,title=host.list_title,subtitle=f.subtitle,back=function() host:onClose() end,search=function() host:search() end,filter=f.callback,filterActive=f.active})
     local x=edge
     for _,chip in ipairs(f.chips) do
         local width=K.text{text=chip.label,w=w-2*edge,size="small",bold=true}:getSize().w+p(52)
@@ -100,7 +101,7 @@ function SeriesUI.groups(host)
     end
     K.pager(c,{w=w,h=h,offset=settings.offset or 0,limit=result.group_limit or count,total=result.group_total,page=1+#(host.group_offsets or {}),forwardEnabled=result.next~=nil,
         previous=function() host:listPage(-1) end,next=function() host:listPage(1) end})
-    CatalogUI.install(host,K,c,paint:flush());CatalogUI.refresh(host,result.pending)
+    CatalogUI.install(host,K,c,paint:flush())
 end
 -- Group pages consume variable numbers of preview rows; retain actual cursors for Back.
 function SeriesUI.groupPage(host,delta)

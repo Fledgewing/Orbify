@@ -6,7 +6,7 @@ return function(test,eq,ok,here,Cache)
         local h={time=0,q={},results={},sent={},polls=0,changed=0,reading=false,visible=true,
             current={owner="A",signedIn=true},status={pending=true},leases=0}
         local function schedule(_,delay,fn) h.q[#h.q+1]={at=h.time+delay,fn=fn} end
-        local e=setmetatable({Cache=Cache,now_s=function() return h.time end,log=function() end,
+        local e=setmetatable({_ = function(s) return s end,Cache=Cache,now_s=function() return h.time end,log=function() end,
             reading=function() return h.reading end,liveUI=function() return h.ui end,
             S={keep_copies_current=false,sleep_cap=20},Store={now=function() return h.time end},
             Companion={AUTHORITY="fixture",PACKAGE="fixture",workerProblem=function() return h.problem end},
@@ -22,6 +22,13 @@ return function(test,eq,ok,here,Cache)
                     local id=tostring(#h.sent+1); h.sent[#h.sent+1]={op=args.op,args=Cache.decode(args.args),id=id}
                     return {ok="1",id=id}
                 elseif method:match('SERVER_RESULT$') then
+                    if args.retire_ids then
+                        local batch=Cache.decode(args.retire_ids);ok(#batch<=4)
+                        h.retire_batches=(h.retire_batches or 0)+1
+                        h.retired=h.retired or {}
+                        for _,id in ipairs(batch) do h.retired[#h.retired+1]=id end
+                        return {ok="1"}
+                    end
                     h.polls=h.polls+1
                     if h.body~=nil then return {body=h.body} end
                     if h.missing then return {} end
@@ -41,6 +48,9 @@ return function(test,eq,ok,here,Cache)
             table.sort(self.q,function(a,b) return a.at<b.at end)
             local item=table.remove(self.q,1);ok(item,"expected scheduled work")
             self.time=math.max(self.time,item.at);item.fn();return item.fn
+        end
+        function h:publish()
+            for callback in pairs(e.Library.observers) do callback({kind="library"}) end
         end
         function h:ready(value,id) self.results[id or tostring(#self.sent)]=value end
         function h:owner(owner)
@@ -113,7 +123,7 @@ return function(test,eq,ok,here,Cache)
     end)
     test("delivery: new account attempt replaces old ticket through A to B to A",function()
         local h=harness();local v=h:account()
-        v:command("account.signIn",{});local old=h.q[1].fn
+        v:command("account.signIn",{});local old=h.q[#h.q].fn
         v:back();v:command("login.remove",{});local paints=v.paints
         h:owner("B");h:owner("A");h:ready({state={owner="B"}},"1");old()
         eq(v.paints,paints);eq(v.busy,true)
@@ -153,7 +163,9 @@ return function(test,eq,ok,here,Cache)
         test("delivery: cancel card "..when.." retires all its work",function()
             local h=harness();local cancel=h.e.Library.prepareCardCover({key="book"},function() error("unexpected bitmap") end,function() return true end)
             if when=="during request" then h:step();h:step() end
-            local polls=h.polls;cancel();cancel();eq(#h.q,0);eq(h.polls,polls)
+            local polls=h.polls;cancel();cancel()
+            if when=="during request" then eq(#h.q,1);h:step();eq(#h.retired,1) end
+            eq(#h.q,0);eq(h.polls,polls)
         end)
     end
     for _,invalidation in ipairs({"owner","reading","hidden"}) do
@@ -162,9 +174,27 @@ return function(test,eq,ok,here,Cache)
             h.e.Library.prepareCardCover({key="book"},function() deliveries=deliveries+1 end,function() return h.visible end)
             h:step();h:ready({local_path="/fixture/cover.jpg"})
             if invalidation=="owner" then h:owner("B") elseif invalidation=="reading" then h.reading=true else h.visible=false end
-            local changed=h.changed;h:step();eq(h.changed,changed);eq(deliveries,0);eq(#h.q,0);eq(h.polls,0)
+            local changed=h.changed;h:step();eq(h.changed,changed);eq(deliveries,0);eq(h.polls,0)
+            eq(#h.q,1);h:step();eq(#h.retired,1);eq(#h.q,0)
         end)
     end
+    test("delivery: abandoned covers release reply capacity in four-ticket turns",function()
+        local h=harness();local retire={}
+        for i=1,32 do
+            local accepted,cancel=h.e.Library.acquireCover("book"..i,function() error("retired cover notified") end)
+            eq(accepted,true);retire[#retire+1]=cancel
+        end
+        for _,cancel in ipairs(retire) do cancel();cancel() end
+        eq(#h.q,1);eq(h.polls,0);eq(h.retired,nil,"cleanup is deferred past paint")
+        for i=1,8 do h:step();eq(#h.retired,i*4) end
+        eq(h.retire_batches,8);eq(#h.q,0);eq(h.polls,0)
+    end)
+    test("delivery: consumed covers never enqueue redundant retirement",function()
+        local h=harness();local delivered=0
+        local _,cancel=h.e.Library.acquireCover("book",function() delivered=delivered+1 end)
+        h:ready({local_path="/fixture/cover.jpg"});h:step();cancel()
+        eq(delivered,1);eq(#h.q,0);eq(h.retired,nil)
+    end)
     test("delivery: card cover input retains its file and byte bounds",function()
         for _,case in ipairs({{mode="file",size=524288,expected=1},{mode="file",size=524289,expected=0},
             {mode="directory",size=1,expected=0},{expected=0}}) do
@@ -191,7 +221,8 @@ return function(test,eq,ok,here,Cache)
         download(h,function(r) results[#results+1]=r end)
         h:ready({local_path="/fixture/old.jpg"},"1");h:ready({local_path="/fixture/old.epub"},"2")
         h:owner("B");h:owner("A");local changed=h.changed
-        h:step();h:step();eq(#results,2);eq(results[1].error,"canceled");eq(results[2].error,"canceled")
+            h:step();h:step();eq(#results,2);eq(results[1].error,"canceled");eq(results[2].error,"canceled")
+            eq(#h.q,1);h:step();eq(#h.retired,1)
         eq(h.changed,changed);eq(h.polls,0);eq(#h.q,0)
     end)
     for _,stage in ipairs({"command","watcher"}) do
@@ -216,7 +247,7 @@ return function(test,eq,ok,here,Cache)
         L.refreshCatalog("resume",false);h:ready({run="wanted"});h:step()
         for i=1,6 do L.refreshCatalog("resume",false);eq(#h.sent,1);eq(starts,0) end
         h.status={run="wanted",running=false,why="failed",pause_label="Refresh paused: database or worker error; retrying",beat=h.time}
-        h:step();eq(#finishes,1);eq(finishes[1],h.status.pause_label);eq(h.leases,0)
+        h:publish();eq(#finishes,1);eq(finishes[1],h.status.pause_label);eq(h.leases,0)
     end)
     test("badge: refresh notices contain reader words and a whole-refresh estimate",function()
         local env=setmetatable({_ = function(s) return s end,UIUtil={count=tostring,now=function() return 0 end},UIManager={scheduleIn=function() end}}, {__index=_G})
@@ -241,19 +272,28 @@ return function(test,eq,ok,here,Cache)
         for _,screen in ipairs({"library","settings","home"}) do
             h.top={name=screen}
             h.status={run="wanted",running=true,pct=85,beat=h.time}
-            h:step()
+            h:publish()
             L.refreshCatalog("resume",false)
             eq(L.catalog_generation,generation);eq(#h.sent,1);eq(h.leases,1)
         end
-        h.status={run="wanted",running=false,pct=100,why="finished",beat=h.time};h:step()
+        h.status={run="wanted",running=false,pct=100,why="finished",beat=h.time};h:publish()
         eq(h.leases,0);eq(#h.sent,1);eq(#h.q,0)
+    end)
+    test("delivery: completion while reading retires the memo badge without showing UI",function()
+        local h=harness();local L=h.e.Library;local finished=0
+        h.current.catalog={canRefresh=true}
+        h.reading=true;h.e.Badge.running=true
+        h.e.Badge.finish=function() finished=finished+1;h.e.Badge.running=nil end
+        L.refreshCatalog("resume",false);h:ready({run="wanted"});h:step()
+        h.status={run="wanted",running=false,pct=100,why="finished",beat=h.time};h:publish()
+        eq(finished,1);eq(h.e.Badge.running,nil);eq(h.leases,0);eq(#h.q,0);eq(h.reading,true)
     end)
     test("delivery: catalog ignores another run and retains a healthy long run",function()
         local h=harness();local L=h.e.Library;h.e.Badge.running=true
         L.refreshCatalog("full",true);h:ready({run="wanted"});h:step()
-        h.status={run="other",running=false};h:step();eq(h.updates,nil);eq(h.leases,1)
-        h.time=121;h.status={run="wanted",running=true,beat=121};h:step();eq(h.updates,1);eq(h.leases,1)
-        h.status={run="wanted",running=false,beat=121};h:step();eq(h.leases,0);eq(#h.q,0)
+        h.status={run="other",running=false};h:publish();eq(h.updates,nil);eq(h.leases,1)
+        h.time=121;h.status={run="wanted",running=true,beat=121};h:publish();eq(h.updates,1);eq(h.leases,1)
+        h.status={run="wanted",running=false,beat=121};h:publish();eq(h.leases,0);eq(#h.q,0)
     end)
     for _,depart in ipairs({"owner","closed","replaced"}) do
         test("delivery: end-sheet download cannot open after "..depart, function()

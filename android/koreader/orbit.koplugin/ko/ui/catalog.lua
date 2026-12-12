@@ -4,7 +4,7 @@ CatalogUI = {}
 function CatalogUI.kit()
     local K=BookSyncUI.new();local p=K.px
     function K.separator(c,x,y,w,heavy)
-        K.put(c,require("ui/widget/linewidget"):new{dimen=require("ui/geometry"):new{w=w,h=p(heavy and 1.5 or 1)},background=heavy and K.black or K.light},x,y)
+        K.put(c,require("ui/widget/linewidget"):new{dimen=require("ui/geometry"):new{w=w,h=p(heavy and 1.5 or 1)},background=heavy and K.black or K.line},x,y)
     end
     function K.action(c,text,icon,x,y,w,h,callback,enabled,border)
         local area=K.canvas(w,h)
@@ -16,33 +16,28 @@ function CatalogUI.kit()
             else glyph=K.icon{name=icon,w=iconSize} end
             K.put(area,glyph,(w-iconSize)/2,(h-iconSize)/2)
         else
-            local t=K.text{text=text,w=w-p(8),size="small",bold=true,muted=enabled==false}
+            local t=K.text{text=text,w=w-p(8),size="small",bold=true,dim=enabled==false}
             K.put(area,t,(w-t:getSize().w)/2,(h-t:getSize().h)/2)
         end
         local frame=border and K.frame(area,{w=w,h=h,border=p(1),radius=h/2,color=enabled==false and K.light or K.black}) or area
         local hit=K.hit(frame,{text=text,w=w,h=h,callback=callback,enabled=enabled});K.put(c,hit,x,y);return hit
     end
     function K.header(c,o)
-        local backContent=K.canvas(p(74),p(52))
-        K.action(backContent,"Back icon","chevL",0,0,p(22),p(52))
-        K.label(backContent,(o.backText or "‹ Home"):gsub("‹ ",""),p(24),p(15),p(58),"small",{bold=true})
-        local back=K.hit(backContent,{text=o.backText or "‹ Home",w=p(74),h=p(52),callback=o.back})
-        K.put(c,back,p(20),p(6))
-        K.label(c,o.title,p(110),p(o.subtitle and 9 or 18),o.w-p(240),"medium",{bold=true})
-        if o.subtitle then K.label(c,o.subtitle,p(110),p(35),o.w-p(240),"caption",{muted=true}) end
+        -- The shared screen header; catalog screens add their filter/search actions.
+        local back,subtitle=K.screenHeader(c,{w=o.w,title=o.title,subtitle=o.subtitle or false,backText=o.backText or "‹ Home",onBack=o.back,titleY=o.titleY,subtitleY=o.subtitleY,trailing=(o.filter and 140) or (o.search and 84) or 22})
         if o.filter then K.action(c,"Filter","filter",o.w-p(126),p(6),p(52),p(52),o.filter,nil,o.filterActive) end
         if o.search then K.action(c,"Search","search",o.w-p(72),p(6),p(52),p(52),o.search) end
-        K.separator(c,0,p(63),o.w,true)
-        return back
+        return back,subtitle
     end
     function K.pager(c,o)
         local y=o.h-p(66);local mid=o.w/2
-        K.action(c,"Previous",o.offset>0 and "chevL" or "disabled-chevL",mid-p(101),y,p(52),p(52),o.previous,o.offset>0,true)
+        local previous=K.action(c,"Previous",o.offset>0 and "chevL" or "disabled-chevL",mid-p(101),y,p(52),p(52),o.previous,o.offset>0,true)
         local pages=o.total and math.max(1,math.ceil(o.total/o.limit))
         local page=o.page or math.floor(o.offset/o.limit)+1
         local t=K.text{text="Page "..page..(pages and " of "..pages or ""),w=p(92),size="caption",bold=true}
         K.put(c,t,mid-t:getSize().w/2,y+p(17))
-        K.action(c,"Next",o.forwardEnabled and "chevR" or "disabled-chevR",mid+p(49),y,p(52),p(52),o.next,o.forwardEnabled,true)
+        local next=K.action(c,"Next",o.forwardEnabled and "chevR" or "disabled-chevR",mid+p(49),y,p(52),p(52),o.next,o.forwardEnabled,true)
+        return previous,next,t
     end
     function K.jacket(o)
         local cover=K.cover(o);local draw=cover.paintTo
@@ -90,20 +85,79 @@ function CatalogUI.kit()
     end
     return K
 end
+-- Details shares the catalog header and Home's cover/progress/button primitives.
+-- Only ready scalar values from the caller's bounded book snapshot are rendered.
+function CatalogUI.details(sheet)
+    local K=CatalogUI.kit();local p=K.px;local w,h=sheet.screen_w,sheet.screen_h
+    local c=K.canvas(w,h);local m=sheet.model or {};local actions={};local back
+    for _,row in ipairs(sheet.display_rows or {}) do
+        if row.kind=="button" then actions[#actions+1]=row
+        elseif row.kind=="footer" then back=row.action end
+    end
+    local function control(widget) sheet:touchControl(widget,widget.callback);return widget end
+    sheet.detail_back=control(K.header(c,{w=w,title="Book details",backText="‹ Back",back=back or ReaderPanel.close}))
+    sheet.detail_cover={title=m.title,author=m.author,w=p(140),h=p(210)}
+    K.put(c,K.jacket(sheet.detail_cover),p(24),p(88))
+    local x=p(190);local width=w-x-p(24)
+    local sample=K.text{text="",w=width,size=28,serif=true,bold=true}
+    local title=require("ui/widget/textboxwidget"):new{text=m.title,width=width,face=sample.face,bold=true}
+    K.put(c,title,x,p(90));if sample.free then sample:free() end
+    local authorY=math.max(p(143),p(94)+title:getSize().h)
+    K.label(c,m.author or "",x,authorY,width,"body",{muted=true})
+    local progressY=authorY+p(40)
+    K.put(c,K.progress{w=width,value=m.progress or 0},x,progressY)
+    K.label(c,m.progress and m.progress_text or "Not started",x,progressY+p(16),width,"small",{bold=true})
+    local actionY=math.max(p(246),progressY+p(54))
+    sheet.detail_actions=actions
+    local ax=x
+    for i,action in ipairs(actions) do
+        local bw=math.min(p(i==1 and 160 or 180),w-p(24)-ax)
+        if bw>=p(100) then
+            local widget=control(K.button{text=action.text,w=bw,h=p(52),variant=i==1 and "solid" or "outline",callback=action.action})
+            K.put(c,widget,ax,actionY);ax=ax+bw+p(16)
+        end
+    end
+    local stats=m.stats or {};local rows={}
+    if stats.available~=false then
+        if m.started and m.started~="" then rows[#rows+1]={text="Started",value=m.started} end
+        if tonumber(stats.days_start_to_finish) and tonumber(stats.days_start_to_finish)>0 then rows[#rows+1]={text="Start to finish",value=m.days} end
+        if tonumber(stats.reading_seconds) and tonumber(stats.reading_seconds)>0 then rows[#rows+1]={text="Reading time",value=m.time} end
+        if tonumber(stats.pages_read) and tonumber(stats.pages_read)>0 then rows[#rows+1]={text="Pages read",value=tostring(stats.pages_read)} end
+    end
+    sheet.detail_stats=rows;sheet.detail_empty=#rows==0 and "No reading stats yet" or nil
+    local y=math.max(p(334),actionY+p(82))
+    K.separator(c,p(24),y-p(12),w-p(48))
+    K.label(c,"Reading history",p(24),y,w-p(48),"medium",{bold=true});y=y+p(44)
+    if sheet.detail_empty then K.label(c,sheet.detail_empty,p(24),y,w-p(48),"body",{muted=true}) end
+    for _,row in ipairs(rows) do
+        K.label(c,row.text,p(24),y,w/2-p(24),"body")
+        local value=K.text{text=row.value,w=w/2-p(24),size="body",bold=true}
+        K.put(c,value,w-p(24)-value:getSize().w,y)
+        K.separator(c,p(24),y+p(39),w-p(48));y=y+p(54)
+    end
+    sheet.plan={h=h};sheet.sheet_h=h;sheet.sheet_y=0;sheet.sheet_x=0;sheet.too_small=false
+    sheet.covers_fullscreen=true;sheet.frame=K.frame(c,{w=w,h=h});sheet[1]=sheet.frame
+end
+-- Keep the existing header label alive so progress changes only its subtitle.
+-- The host enforces visibility and reading; this handle owns no data reads.
+function CatalogUI.header(host,K,c,o)
+    local fallback=o.subtitle or ""
+    o.subtitle=Badge.headerText() or fallback
+    local back,label=K.header(c,o)
+    local y=K.px(o.subtitleY or 35)
+    host.catalog_header={label=label,fallback=fallback,text=o.subtitle,
+        rect={x=K.px(K.headerMetrics.x),y=y,w=o.w-K.px(K.headerMetrics.x+140),h=K.px(63)-y}}
+    return back
+end
 function CatalogUI.install(host,K,c,metrics)
     local old=host[1];host[1]=K.frame(c,{w=host.dimen.w,h=host.dimen.h})
     host.metrics=metrics;host.changed_rects={{x=0,y=0,w=host.dimen.w,h=host.dimen.h}}
     if old then old:free() end
 end
 function CatalogUI.refresh(host,pending)
-    if pending and (host.catalogRetries or 0)<20 then
-        host.catalogRetries=(host.catalogRetries or 0)+1
-        host.widgetRefresh=function()
-            host.widgetRefresh=nil
-            if HomeHost.active==host and UIManager:getTopmostVisibleWidget()==host and not reading() then host:rebuild();UIManager:setDirty(host,"ui") end
-        end
-        UIManager:scheduleIn(.5,host.widgetRefresh)
-    elseif not pending then host.catalogRetries=nil end
+    -- The host subscribes to durable Library publications. A missing window is
+    -- not a clock: repaint only when its publication arrives or the reader acts.
+    host.catalogRetries=nil
 end
 function CatalogUI.library(host)
     local K=CatalogUI.kit();local p=K.px;local w,h=host.dimen.w,host.dimen.h
@@ -116,7 +170,7 @@ function CatalogUI.library(host)
     local result=paint:read("window",{source=settings.source,query=settings.query,offset=settings.offset,limit=limit,exclude_current=settings.exclude_current})
     host.list_result,host.list_limit=result,limit
     local c=K.canvas(w,h);local f=host.filter:header(result.total)
-    K.header(c,{w=w,title=host.list_title,subtitle=f.subtitle,back=function() host:onClose() end,
+    CatalogUI.header(host,K,c,{w=w,title=host.list_title,subtitle=f.subtitle,back=function() host:onClose() end,
         filter=f.callback,filterActive=f.active,search=function() host:search() end})
     local state,label=SeriesPlan.state(result);host.catalog_state=state
     if label then K.label(c,label,edge,p(68),w-2*edge,"caption",{muted=true}) end
@@ -134,7 +188,7 @@ function CatalogUI.library(host)
     end
     K.pager(c,{w=w,h=h,offset=settings.offset or 0,limit=limit,total=result.total,forwardEnabled=result.next~=nil,
         previous=function() host:listPage(-1) end,next=function() host:listPage(1) end})
-    CatalogUI.install(host,K,c,paint:flush());CatalogUI.refresh(host,result.pending)
+    CatalogUI.install(host,K,c,paint:flush())
 end
 function CatalogUI.storage(page)
     local K=CatalogUI.kit();local p=K.px;local w,h=page.dimen.w,page.dimen.h
@@ -150,7 +204,7 @@ function CatalogUI.storage(page)
     for i,part in ipairs(plan.parts) do
         StorageUI.bar(c,{{fraction=1,pattern=part.pattern}},edge,y+p(12),p(22),p(22))
         K.label(c,part.label,edge+p(34),y+p(6),w-p(220),"small",{bold=true})
-        local sub=i==1 and (tostring(data.on_device or "—").." books") or i==2 and "Covers and details saved for offline browsing" or i==3 and "Not managed by BookSync" or ""
+        local sub=i==1 and (tostring(data.on_device or 0).." books") or i==2 and "Covers and details saved for offline browsing" or i==3 and "Not managed by BookSync" or ""
         K.label(c,sub,edge+p(34),y+p(25),w-p(220),"caption")
         local value=K.text{text=part.display or "—",w=p(120),size="small",bold=true}
         K.put(c,value,w-edge-value:getSize().w,y+p(16));K.separator(c,edge,y+p(49),w-2*edge)

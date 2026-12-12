@@ -552,12 +552,12 @@ object Setup {
         }
 
         val canInstall = ctx.packageManager.canRequestPackageInstalls()
-        list.add(Check("Install apps", canInstall, if (canInstall) "Allowed: KOReader and updates" else "Not allowed", action = "Allow", id = "install_updates") { a ->
+        list.add(Check("Install apps", canInstall, if (canInstall) "Allowed: KOReader and updates" else "Tap Allow so BookSync can install KOReader and app updates", action = "Allow", id = "install_updates") { a ->
             a.tryStart(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${ctx.packageName}")), "install unknown apps")
         })
 
         list.add(Check("Files access", PatchInstaller.hasPermission(ctx),
-            if (PatchInstaller.hasPermission(ctx)) "Allowed for both plugins" else "Needed for both plugins",
+            if (PatchInstaller.hasPermission(ctx)) "Allowed for BookSync files" else "Tap Allow so BookSync can read your library and install the plugin",
             action = "Allow", id = "files") { a ->
             a.requestPermissions(arrayOf(android.Manifest.permission.WRITE_EXTERNAL_STORAGE), SetupActivity.FILES_REQUEST)
         })
@@ -574,7 +574,7 @@ object Setup {
                     Installers.busy(Installers.KOREADER) -> "Downloading…"
                     koOk -> "Version ${koV ?: "?"}${prefs.koreaderInstallStatus.takeIf { it.isNotEmpty() }?.let { " · $it" } ?: ""} · tap to check for an update"
                     prefs.koreaderInstallStatus.isNotEmpty() && ko == KoreaderRelease.State.MISSING -> "Not installed: ${prefs.koreaderInstallStatus}"
-                    ko == KoreaderRelease.State.MISSING -> "Not installed"
+                    ko == KoreaderRelease.State.MISSING -> "Tap Install: KOReader is needed to read your books"
                     else -> KoreaderRelease.explain(ko)
                 },
                 action = if (koOk) null else if (ko == KoreaderRelease.State.OTHER_SIGNER) "Open"
@@ -616,8 +616,8 @@ object Setup {
                     Installers.busy(Installers.PLUGIN) -> "Downloading…"
                     !plNeeds -> "Version $plV · it updates itself from your library server"
                     prefs.pluginInstallStatus.isNotEmpty() -> "Not installed: ${prefs.pluginInstallStatus}"
-                    plV == null -> "Not installed"
-                    else -> "Older than the BookSync plugin needs (v${ServerAdapters.connector.minimumVersion})"
+                    plV == null -> "Tap Install to supply the library integration used by KOReader"
+                    else -> "Tap Update: the library integration needs v${ServerAdapters.connector.minimumVersion} or later"
                 },
                 action = if (!plNeeds) null else if (plV == null) "Install" else "Update",
                 id = "plugin",
@@ -634,7 +634,7 @@ object Setup {
         val patchState = PatchRow.state(fileV, runningV, BuildConfig.VERSION_NAME)
         val patchV = fileV ?: runningV
         // D8: never answered yet: "Checking…" until KOReader has run it once.
-        val neverSeen = patchState == PatchRowState.CURRENT && (prefs.patchSeenAt <= 0L || (SetupSession(ctx).id.isNotEmpty() && !SetupSession(ctx).confirmed))
+        val neverSeen = patchState == PatchRowState.CURRENT && prefs.patchSeenAt <= 0L
         list.add(
             Check(
                 "BookSync plugin",
@@ -645,9 +645,9 @@ object Setup {
                         "Installed; KOReader still runs $runningV. It restarts when the screen next goes off."
                     patchState == PatchRowState.RESTART -> "Installed; KOReader still runs $runningV. Close KOReader from recent apps and open it again."
                     patchState == PatchRowState.MISSING && prefs.patchInstallStatus.isNotEmpty() -> "Not installed: ${prefs.patchInstallStatus}"
-                    patchState == PatchRowState.MISSING -> "Not installed"
-                    patchState == PatchRowState.OUTDATED -> "BookSync app and plugin versions differ"
-                    neverSeen -> "Checking… open KOReader once"
+                    patchState == PatchRowState.MISSING -> "Tap Install to add BookSync to KOReader"
+                    patchState == PatchRowState.OUTDATED -> "Tap Repair to install the plugin matching this BookSync app"
+                    neverSeen -> "Waiting for the installed plugin to answer. No action needed while KOReader is running."
                     else -> "Version $patchV"
                 },
                 pending = patchState == PatchRowState.RESTART || neverSeen,
@@ -675,15 +675,15 @@ object Setup {
 
         LibraryAccount.initialize(ctx)
         val signedIn = LibraryAccount.state()["signedIn"] == true
-        list.add(Check("Server account", signedIn, if (signedIn) "Signed in" else "Optional · account-wide reading statistics",
+        list.add(Check("Server account", signedIn, if (signedIn) "Signed in" else if ((LibraryAccount.state()["sync"] as? Map<*, *>)?.get("available") == true) "Sync login kept · optionally sign in here for account-wide statistics" else "Optional · tap Sign in for account-wide reading statistics",
             action = if (signedIn) null else "Sign in", id = "server_account", short = "Signed in", optional = true) { a ->
             if (a is SetupActivity) a.account() else a.startActivity(Intent(a, AccountActivity::class.java))
         })
         val prepared = SetupSession(ctx).reviewSaved
         val rec = PluginReport.recommendedRow(prefs.reportRecommended, prefs.reportConflicts, runningV)
-        val recPending = prepared && (rec.pending || (SetupSession(ctx).id.isNotEmpty() && !SetupSession(ctx).confirmed) || SettingsStore.get(ctx, "recommended_choice").isNotEmpty())
+        val recPending = prepared && rec.pending
         list.add(Check("Recommended settings", (!rec.pending && rec.done) || recPending,
-            when { prepared && rec.pending -> "Prepared for first start"; rec.pending -> "Review before first start"; rec.done -> "Reviewed"; else -> "${prefs.reportConflicts} of yours differ" },
+            when { prepared && rec.pending -> "Waiting for the plugin to check your saved choices; no action needed"; rec.pending -> "Tap Review to choose which reading settings BookSync may change"; prefs.reportRecommended == "none" && rec.done -> "No changes waiting · tap Review any time"; rec.done -> "Reviewed"; else -> "Tap Review: ${prefs.reportConflicts} settings differ; keep yours or use BookSync's" },
             pending = recPending, action = if (recPending) null else "Review", id = "recommended",
             short = if (prefs.reportRecommended == "reviewed") "recommended settings reviewed" else "recommended settings on") { a ->
             if (a is SetupActivity) a.recommendations() else a.startActivity(Intent(a, RecommendedReviewActivity::class.java))
@@ -693,14 +693,14 @@ object Setup {
             Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), android.content.pm.PackageManager.MATCH_DEFAULT_ONLY,
         )?.activityInfo?.packageName
         val isHome = home == ctx.packageName
-        list.add(Check("Home app", isHome, if (isHome) "BookSync is the Home app" else "Now: ${home?.let { HomeTarget.label(ctx, it) } ?: "ask every time"}",
+        list.add(Check("Home app", isHome, if (isHome) "BookSync is the Home app" else "Tap Set and choose BookSync to use its Home screen",
             action = "Set", id = "home") { a ->
             a.tryStart(Intent(Settings.ACTION_HOME_SETTINGS), "Home app settings") ||
                 a.tryStart(Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS), "default apps settings")
         })
 
         val notif = Net.notificationsEnabled(ctx)
-        list.add(Check("Notifications", notif, if (notif) "Allowed" else "Off", action = "Allow", id = "notifications") { a ->
+        list.add(Check("Notifications", notif, if (notif) "Allowed" else "Tap Allow to receive sync and update status when you are not reading", action = "Allow", id = "notifications") { a ->
             a.tryStart(
                 Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, ctx.packageName),
                 "notification settings",
@@ -756,7 +756,7 @@ object Setup {
         )
 
         val admin = Net.adminActive(ctx)
-        list.add(Check("Screen lock", admin, if (admin) "Allowed: Sync and sleep turns the screen off" else "Not allowed", action = "Allow", id = "admin") { a ->
+        list.add(Check("Screen lock", admin, if (admin) "Allowed: Sync and sleep turns the screen off" else "Tap Allow so Sync and sleep can turn the screen off after syncing", action = "Allow", id = "admin") { a ->
             a.tryStart(
                 Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN)
                     .putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, AdminReceiver.component(ctx))
@@ -817,7 +817,7 @@ object Setup {
                 "Wi-Fi off/on test",
                 prefs.wifiTestOk,
                 when {
-                    prefs.wifiTestAt <= 0 -> "Not run yet"
+                    prefs.wifiTestAt <= 0 -> "Tap Run to check that BookSync can switch Wi-Fi off and on"
                     prefs.wifiTestOk -> "Passed ${Ui.clock(ctx, prefs.wifiTestAt)}: ${prefs.wifiTestSummary}"
                     else -> "Failed ${Ui.clock(ctx, prefs.wifiTestAt)}: ${prefs.wifiTestSummary}"
                 },
@@ -1039,12 +1039,16 @@ class SetupActivity : EinkActivity(), ChecklistUi.Actions {
                 "recommendations" -> "Choose here. KOReader applies the saved choices on first start."
                 else -> Checklist.summaryLine(summary)
             }
+            val top = root.childCount
             root.addView(ChecklistUi.summaryCard(this, summary, line = line, onButton = ::summaryButton))
             if (inline.surface == null) root.addView(ChecklistUi.section(this, "Steps"))
             if (inline.surface != null) {
                 val selected = if (inline.surface == "account") "server_account" else "recommended"
                 items.firstOrNull { it.id == selected }?.let { item -> root.addView(ChecklistUi.itemRow(this, item, locked, null, null)) }
                 inline.draw(root)
+                // The surface replaces the steps the user scrolled through: open it from its
+                // summary (with Stop) instead of the old scroll position, above the screen.
+                if (inline.surface != shownSurface) reveal(root.getChildAt(top))
             } else session.ids.forEachIndexed { n, id ->
                 val c = (if (id == "battery") checks.firstOrNull { it.battery != null && !it.done } ?: checks.firstOrNull { it.battery != null }
                     else checks.firstOrNull { it.id == id }) ?: return@forEachIndexed
@@ -1070,10 +1074,15 @@ class SetupActivity : EinkActivity(), ChecklistUi.Actions {
             ChecklistUi.render(this, root, model, frame, this,
                 summaryLine = if (readyToOpen) "Setup saved. KOReader will check it when you open it." else null,
                 summaryAction = if (readyToOpen) ::openReader else null)
+            val anchor = root.childCount
             inline.draw(root)
+            if (inline.surface != null && inline.surface != shownSurface && anchor < root.childCount) reveal(root.getChildAt(anchor))
         }
-
+        shownSurface = inline.surface
     }
+
+    /** The inline surface the last render drew; a new one is scrolled into view once. */
+    private var shownSurface: String? = null
 
     // ChecklistUi.Actions
 

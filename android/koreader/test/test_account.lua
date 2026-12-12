@@ -25,6 +25,16 @@ return function(test,eq,ok,here)
         eq(P.sync({signedIn=true},true),"No sync login · Set up")
         eq(P.sync({sync=login("user")}),nil)
         for _,id in ipairs({"unauthorized","unavailable","too-old","two-step"}) do ok(P.error(id)[1]); ok(P.error(id)[3]) end
+        -- M8C 0.12.1-preview.92: every failure kind names its own cause, never a generic one.
+        local seen={}
+        for _,id in ipairs({"unauthorized","unavailable","too-old","forbidden","rate-limited","invalid-response","expired","invalid","timeout","two-step"}) do
+            local m=P.error(id); ok(m[1] and m[2] and m[3],id); ok(not seen[m[1]],id .. " shares a message"); seen[m[1]]=true
+        end
+        eq(P.error("unauthorized")[1],"Wrong user name or password")
+        eq(P.error("unavailable")[1],"Couldn't reach your server")
+        eq(P.error("too-old")[1],"Your server doesn't support account statistics")
+        eq(P.error("http-503")[1],"Your server returned an error (HTTP 503)")
+        ok(not seen[P.error("something-new")[1]],"unknown kinds are not reported as a network failure")
         for _,id in ipairs({"summary","form","signout","remove","result"}) do eq(e.Budgets.get("screens","account-" .. id).spawns,0) end
     end)
     -- Run the actual view/controller with stand-ins for native widgets and the worker.
@@ -173,6 +183,33 @@ return function(test,eq,ok,here)
         v:close(); eq(invalidations,1); e.Library.changed=function() end
     end)
 
+    test("account: an adopted sync login reads as working; the account sign-in as optional",function()
+        local v=e.AccountView.open()
+        v.state={signedIn=false,sync=login("user"),opds={}};v:paint()
+        eq(v.dialog.rows[1].text,"Sync is working");eq(v.dialog.rows[1].callback,nil)
+        eq(v.dialog.rows[2].text,"Add stats from your other devices");ok(v.dialog.rows[2].callback)
+        ok(v.dialog.rows[2].sub:find("Optional",1,true))
+        for _,r in ipairs(v.dialog.rows) do ok(not r.text:find("Until you sign in",1,true)) end
+        v:close()
+    end)
+    test("account: one editor at a time; results wait for it and stray keyboards close (M8C preview 92)",function()
+        local v=e.AccountView.open("account");v.state={signedIn=false,sync=login("user")};v:paint()
+        local form=v.dialog
+        v:edit("password");local first=v.editor;ok(first)
+        v:edit("username");eq(v.editor,first,"a second editor opened over the first")
+        -- A result that lands while an editor is open repaints the form when it closes.
+        v.password="typed-secret";v.editor=nil;v:command("account.signIn",{});v.editor=first;current=first
+        local before=#shown;completion({error="unauthorized"});eq(#shown,before);eq(v.error[1],"Wrong user name or password")
+        -- A keyboard left above the form is closed before the result paints and on close.
+        v.editor=nil;form=v.dialog;current=form
+        local keyboard={name="VirtualKeyboard"};local closed={}
+        e.UIManager._window_stack={{widget=form},{widget=keyboard}}
+        local close=e.UIManager.close
+        e.UIManager.close=function(self,d) closed[#closed+1]=d;close(self,d) end
+        ok(v:surface());eq(closed[1],keyboard)
+        closed={};v:close();eq(closed[1],keyboard)
+        e.UIManager.close=close;e.UIManager._window_stack=nil
+    end)
     test("account summary: signed-out guidance and signed-in ordered value rows",function()
         local v=e.AccountView.open()
         v.state={signedIn=false};v:paint()

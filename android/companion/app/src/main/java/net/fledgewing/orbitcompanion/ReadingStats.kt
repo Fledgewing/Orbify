@@ -24,7 +24,7 @@ object ReadingStats {
     fun read(file: File, now: Long, zone: ZoneId = ZoneId.systemDefault(), includedThrough: Long? = null): Map<String, Any?> {
         if (!file.isFile) return unavailable("not-saved")
         return runCatching {
-            AndroidSql(file, readOnly = true).use { db -> aggregate(db, now, zone, includedThrough) }
+            BorrowedSql.open(file).use { db -> aggregate(db, now, zone, includedThrough) }
         }.getOrElse { if (it is InterruptedException) throw it; unavailable("error") }
     }
     /** Battery's trailing fourteen local days, using KOReader's layout-normalized
@@ -33,7 +33,7 @@ object ReadingStats {
     fun dailyPages(file: File, now: Long, zone: ZoneId): Map<Long, Long>? {
         if (!file.isFile) return null
         BulkWork.checkpoint()
-        return runCatching { AndroidSql(file, readOnly=true).use { dailyPages(it,now,zone) } }
+        return runCatching { BorrowedSql.open(file).use { dailyPages(it,now,zone) } }
             .getOrElse { if (it is InterruptedException) throw it; null }
     }
     internal fun dailyPages(db: Sql, now: Long, zone: ZoneId): Map<Long, Long> {
@@ -79,8 +79,12 @@ object ReadingStats {
 
     /** Keyset chunks bound cursor memory. Dates/hours use the device zone, including DST.
      * A recorded page is one timed KOReader page visit, not a unique page or physical turn.
-     * Sessions join timed visits separated by at most five minutes, excluding the gap. */
-    fun aggregate(db: Sql, now: Long, zone: ZoneId, includedThrough: Long? = null): Map<String, Any?> = db.transaction {
+     * Sessions join timed visits separated by at most five minutes, excluding the gap.
+     * [db] is KOReader's borrowed read-only database: no transaction around the chunks (BEGIN
+     * IMMEDIATE fails there with "attempt to write a readonly database", and BorrowedSql holds
+     * none between statements). The keyset cursor never revisits a row, so a visit KOReader
+     * commits between chunks is counted at most once; the next read picks up anything missed. */
+    fun aggregate(db: Sql, now: Long, zone: ZoneId, includedThrough: Long? = null): Map<String, Any?> {
         val today = Instant.ofEpochSecond(now).atZone(zone).toLocalDate()
         val first = today.minusDays(364)
         val monday = today.minusDays((today.dayOfWeek.value - 1).toLong())
@@ -142,7 +146,7 @@ object ReadingStats {
         val peak = hours.maxOrNull()?.takeIf { it > 0 }?.let { hours.indexOf(it) }
         val total = hours.sum()
         val bestDay = pages.maxByOrNull { it.value }
-        mapOf("state" to if (visits == 0L) "empty" else "ready", "source" to "koreader-statistics",
+        return mapOf("state" to if (visits == 0L) "empty" else "ready", "source" to "koreader-statistics",
             "freshness" to mapOf("saved" to true, "origin" to "local-reader", "at" to now),
             "pending_today_seconds" to pendingToday.takeIf { includedThrough != null },
             "pending_included_through" to includedThrough,

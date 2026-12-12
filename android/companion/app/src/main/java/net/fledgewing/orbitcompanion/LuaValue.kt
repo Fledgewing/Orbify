@@ -55,27 +55,37 @@ object LuaValue {
     // ------------------------------------------------------------------ JSON
 
     /** A server reply as the model (rapidjson's nulls dropped from objects, as `Cache.encode` drops them). */
-    fun fromJson(text: String): Any? {
+    fun fromJson(text: String): Any? = jsonModel(text, null)
+
+    /** Parse only requested columns of root `items` objects. Ignored values are
+     * still fully validated, without allocating their object/list model trees. */
+    fun fromJsonRows(text: String, columns: Set<String>): Any? = jsonModel(text, columns)
+
+    private fun jsonModel(text: String, columns: Set<String>?): Any? {
         val tokens = JSONTokener(text)
-        val value = jsonValue(tokens, 0)
+        val value = jsonValue(tokens, 0, columns)
         require(tokens.nextClean() == 0.toChar()) { "trailing JSON" }
         return value
     }
 
     /** Consume tokens straight into the cache model; never build a second JSONObject tree. */
-    private fun jsonValue(t: JSONTokener, depth: Int): Any? {
+    private fun jsonValue(t: JSONTokener, depth: Int, columns: Set<String>? = null,
+        rowFields: Set<String>? = null, keep: Boolean = true): Any? {
         require(depth <= 40) { "JSON nesting" }
         return when (val c = t.nextClean()) {
             '{' -> {
-                val m = java.util.TreeMap<String, Any?>()
+                val m = if (keep) java.util.TreeMap<String, Any?>() else null
                 if (t.nextClean() != '}') {
                     t.back()
                     while (true) {
                         require(t.nextClean() == '"') { "JSON key" }
-                        val key = str(t.nextString('"'))
+                        val name = t.nextString('"')
+                        val key = if (keep) str(name) else name
                         require(t.nextClean() == ':') { "JSON colon" }
-                        val value = jsonValue(t, depth + 1)
-                        if (value != null) m[key] = value else m.remove(key)
+                        val selected = keep && (rowFields == null || key in rowFields)
+                        val value = jsonValue(t, depth + 1,
+                            columns = if (depth == 0 && key == "items") columns else null, keep = selected)
+                        if (selected) { if (value != null) m!![key] = value else m!!.remove(key) }
                         val end = t.nextClean()
                         if (end == '}') break
                         require(end == ',') { "JSON object" }
@@ -84,11 +94,12 @@ object LuaValue {
                 m
             }
             '[' -> {
-                val a = ArrayList<Any?>()
+                val a = if (keep) ArrayList<Any?>() else null
                 if (t.nextClean() != ']') {
                     t.back()
                     while (true) {
-                        a.add(jsonValue(t, depth + 1))
+                        val value = jsonValue(t, depth + 1, rowFields = columns, keep = keep)
+                        if (keep) a!!.add(value)
                         val end = t.nextClean()
                         if (end == ']') break
                         require(end == ',') { "JSON array" }
@@ -96,11 +107,11 @@ object LuaValue {
                 }
                 a
             }
-            '"' -> str(t.nextString('"'))
+            '"' -> t.nextString('"').let { if (keep) str(it) else null }
             else -> {
                 require(c != 0.toChar()) { "JSON value" }
                 t.back()
-                fromJsonValue(t.nextValue())
+                t.nextValue().let { if (keep) fromJsonValue(it) else null }
             }
         }
     }
@@ -207,7 +218,12 @@ object LuaValue {
     /** Loads a Lua literal of the cache's kind (what `Cache.encode` writes); null when it isn't one. */
     fun parse(bytes: ByteArray): Any? = try { Parser(bytes).run { val v = value(); ws(); if (i == b.size) v else null } } catch (e: Exception) { null }
 
-    private class Parser(val b: ByteArray) {
+    /** Loads a file KOReader wrote (a book's metadata sidecar), keeping its key types: `[1]=` stays a
+     * number key and a 1..n sequence a list, so writing it back gives KOReader the same table.
+     * [parse] folds keys to text, which is right for the cache but turns arrays into string-keyed tables. */
+    fun parseNative(bytes: ByteArray): Any? = try { Parser(bytes, native = true).run { val v = value(); ws(); if (i == b.size) v else null } } catch (e: Exception) { null }
+
+    private class Parser(val b: ByteArray, val native: Boolean = false) {
         var i = 0
         fun ws() { while (i < b.size && (b[i].toInt() and 0xff) <= 32) i++ }
         fun peek(): Int { ws(); return if (i < b.size) b[i].toInt() and 0xff else -1 }
@@ -273,6 +289,7 @@ object LuaValue {
         }
 
         fun table(depth: Int): Any {
+            if (native) return nativeTable(depth)
             expect('{')
             val list = ArrayList<Any?>()
             val map = java.util.TreeMap<String, Any?>()
@@ -295,6 +312,31 @@ object LuaValue {
             if (!keyed) return list
             // A mixed table (positional items and keys): the items under their positions.
             list.forEachIndexed { n, v -> if (v != null) map[(n + 1).toString()] = v }
+            return map
+        }
+
+        fun nativeTable(depth: Int): Any {
+            expect('{')
+            val map = LinkedHashMap<Any, Any?>()
+            var position = 0L
+            while (true) {
+                if (peek() == '}'.code) { i++; break }
+                if (peek() == '['.code) {
+                    i++
+                    val k = value(depth + 1) ?: error("nil key at $i")
+                    expect(']'); expect('=')
+                    val v = value(depth + 1)
+                    if (v != null) map[k] = v else map.remove(k)
+                } else {
+                    val v = value(depth + 1)
+                    position++
+                    if (v != null) map[position] = v
+                }
+                val c = peek()
+                if (c == ','.code || c == ';'.code) i++
+            }
+            val n = map.size.toLong()
+            if ((1L..n).all { map.containsKey(it) }) return (1L..n).map { map[it] }
             return map
         }
     }

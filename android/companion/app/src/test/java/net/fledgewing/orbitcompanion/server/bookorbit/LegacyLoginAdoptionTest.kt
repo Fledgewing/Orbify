@@ -27,6 +27,21 @@ class LegacyLoginAdoptionTest {
         opds.writeText("return {[\"servers\"]={{[\"url\"]=\"https://library.invalid/api/v1/opds\",[\"username\"]=\"fixture-opds\",[\"password\"]=\"fixture-private\"}}}")
         return settings to opds
     }
+    @Test fun taggedNativeSettingsPreserveSyncAndOpdsAfterFolderReplacement() {
+        val root=Files.createTempDirectory("native-upgrade").toFile()
+        try {
+            val fixtures=File("../../../shared/fixtures/upgrade-0.11.4")
+            val settings=File(root,"settings.reader.lua"); File(fixtures,settings.name).copyTo(settings)
+            val opds=File(root,"settings/opds.lua");opds.parentFile!!.mkdirs();File(fixtures,opds.name).copyTo(opds)
+            File(root,"plugins/orbit.koplugin").apply { mkdirs();deleteRecursively();mkdirs() }
+            val vault=Vault();val credentials=ServerCredentials(vault)
+            LegacyLoginAdoption.run(credentials,settings,opds)
+            assertEquals("fixture|https://library.invalid/api/v1",credentials.login("sync")!!.owner())
+            assertEquals("fixture-opds",credentials.login("opds")!!.user)
+            assertEquals(credentials.login("sync")!!.owner(),credentials.login("opds")!!.owner())
+            assertTrue(ServerCredentials(vault).status("sync")["set"]==true)
+        } finally { root.deleteRecursively() }
+    }
     @Test fun upgradePreservesBothIndependentLoginsAndLegacyCatalogIdentity() {
         val root=Files.createTempDirectory("legacy-adopt").toFile()
         try {
@@ -54,7 +69,10 @@ class LegacyLoginAdoptionTest {
             LegacyLoginAdoption.run(c,settings,opds); assertNull(v.value)
             settings.writeText("return {}")
             LegacyLoginAdoption.run(c,settings,opds)
-            assertTrue(c.legacyImported()); assertNull(c.login("sync")); assertNull(c.login("opds"))
+            assertFalse(c.legacyImported()); assertNull(c.login("sync")); assertNull(c.login("opds"))
+            fixture(root)
+            LegacyLoginAdoption.run(c,settings,opds)
+            assertTrue(c.legacyImported()); assertNotNull(c.login("sync"))
         } finally { root.deleteRecursively() }
     }
     @Test fun upgradeCanAdoptAnIndependentOpdsLoginWithoutSync() {

@@ -47,7 +47,7 @@ return function(here, test, ok, eq, audit)
                 syncCurrent=function(done) W.syncs=W.syncs+1; W.done=done; return true end}}, {__index=_G})
         E.SOURCE_DIR=here.."/../orbit.koplugin"
         W.E=E
-        E.UIManager={scheduleIn=function(_,_,fn) W.poll=fn end, show=function(_,s) W.shown[#W.shown+1]=s; W.top=s end,
+        E.UIManager={nextTick=function(_,fn) W.poll=fn end,unschedule=function() end,scheduleIn=function(_,_,fn) W.timers=(W.timers or 0)+1;W.poll=fn end, show=function(_,s) W.shown[#W.shown+1]=s; W.top=s end,
             close=function(_,s)
                 for i=#W.shown,1,-1 do if W.shown[i]==s then table.remove(W.shown,i); break end end
                 W.top=W.shown[#W.shown]
@@ -79,7 +79,7 @@ return function(here, test, ok, eq, audit)
         E.SOURCE_DIR=here.."/../orbit.koplugin"
         E.Device=E.require("device")
         local function load(name) local fn=assert(loadfile(here.."/../orbit.koplugin/"..name)); setfenv(fn,E); fn() end
-        for _,name in ipairs({"logic/ui_util.lua","logic/cache.lua","logic/budgets.lua","logic/reading_style.lua","logic/settings_ui.lua","logic/sheet_layout.lua","logic/reader_panel.lua","ko/library.lua","ko/library_services.lua","ko/endsheet.lua","ko/reading_style.lua","ko/ui/kit.lua","ko/ui/settings_page.lua","ko/ui/reader_surface.lua","ko/custom_reading.lua","ko/reader_panel.lua"}) do load(name) end
+        for _,name in ipairs({"logic/ui_util.lua","logic/cache.lua","logic/budgets.lua","logic/reading_style.lua","logic/settings_ui.lua","logic/sheet_layout.lua","logic/reader_panel.lua","ko/library.lua","ko/library_services.lua","ko/endsheet.lua","ko/reading_style.lua","ko/ui/kit.lua","ko/ui/settings_page.lua","ko/ui/catalog.lua","ko/ui/reader_surface.lua","ko/custom_reading.lua","ko/reader_panel.lua"}) do load(name) end
         if audit then
             local paint=E.Library.paint
             E.Library.paint=function(screen)
@@ -108,6 +108,17 @@ return function(here, test, ok, eq, audit)
         end
         error("missing reader row "..text)
     end
+    test("reader menus default to BookSync and preserve an explicit opt-out",function()
+        local W,E=world();local ui=W.ui
+        E.Library.restoreReaderMenus(ui);E.S.clean_menus=nil
+        E.Library.installReaderMenus(ui)
+        ui.menu:onTapShowMenu()
+        ok(E.ReaderPanel.sheet,"unset preference must open BookSync reading menu")
+        eq(E.ReaderPanel.sheet.screen,"reader-top-panel")
+        E.ReaderPanel.close();E.Library.setReaderMenus(ui,false)
+        ui.menu:onTapShowMenu()
+        eq(E.ReaderPanel.sheet,nil);ok(W.stock_taps)
+    end)
     test("bottom activation stays tap-only with native menus too",function()
         local W,E=world();local ui=W.ui
         ui.config.activation_menu="swipe";ui.menu.activation_menu="swipe"
@@ -184,7 +195,19 @@ return function(here, test, ok, eq, audit)
         row(E,"Details").action(); eq(E.ReaderPanel.sheet.screen,"details"); eq(W.reads[#W.reads-1],"reader","in-book Details keeps the native reader context")
         row(E,"Back to book").action(); eq(E.ReaderPanel.sheet,nil); eq(W.ui.document.file,"/books/fixture.epub")
         E.ReaderPanel.details("opaque"); eq(W.reads[#W.reads-1],"book")
+        eq(E.ReaderPanel.sheet.frame.height,E.ReaderPanel.sheet.screen_h,"Details owns an opaque full-screen background")
         row(E,"Back").action(); eq(E.ReaderPanel.sheet,nil)
+    end)
+    test("Details uses owned header, cover and hides unsaved reading stats",function()
+        local W,E=world()
+        W.book.items[1].stats={}
+        E.ReaderPanel.details("opaque")
+        local sheet=E.ReaderPanel.sheet
+        ok(sheet.detail_stats,"Details uses the kit composition")
+        eq(#sheet.detail_stats,0);eq(sheet.detail_empty,"No reading stats yet")
+        eq(sheet.detail_back.text,"‹ Back")
+        eq(sheet.detail_cover.file,nil,"placeholder does not decode an image on paint")
+        ok(sheet.detail_actions[1]);sheet.detail_back.callback();eq(E.ReaderPanel.sheet,nil)
     end)
     test("reader panel: battery link uses the companion label and opens Battery",function()
         local W,E=world()
@@ -232,11 +255,48 @@ return function(here, test, ok, eq, audit)
         W.missing=true; E.ReaderPanel.show(W.ui,"book-info")
         ok(row(E,"62% read")); ok(row(E,"Reading time: not saved yet"))
         eq(E.ReaderPanel.sheet.model.progress,.62)
-        local poll=W.poll; E.ReaderPanel.close(); shown=#W.shown
-        poll(); eq(#W.shown,shown,"cold completion never reopens the book overlay")
+        E.Library.changed({kind="library"});local publication=W.poll; E.ReaderPanel.close(); shown=#W.shown
+        publication(); eq(#W.shown,shown,"cold completion never reopens the book overlay")
         E.ReaderPanel.show(W.ui,"book-info"); local sheet=E.ReaderPanel.sheet
-        W.missing=false; W.poll(); eq(E.ReaderPanel.sheet,sheet)
+        W.missing=false; E.Library.changed({kind="library"});W.poll(); eq(E.ReaderPanel.sheet,sheet)
         ok(row(E,"1 h 01 m"),"cold projection updates the existing user-opened surface")
+    end)
+    test("reader panel: cold publications wait without timers and survive a covering dialog",function()
+        local W,E=world()
+        W.missing=true
+        local timers=W.timers or 0
+        E.ReaderPanel.show(W.ui,"book-info")
+        local sheet=E.ReaderPanel.sheet
+        eq(W.timers or 0,timers,"cold panels never poll")
+        W.top={name="covering-dialog"};W.missing=false
+        E.Library.changed({kind="library"});W.poll()
+        eq(E.ReaderPanel.sheet,sheet);ok(sheet.publicationInvalid)
+        W.top=sheet;sheet:queuePublication();W.poll()
+        eq(E.ReaderPanel.sheet,sheet);eq(sheet.publicationInvalid,nil)
+        ok(row(E,"1 h 01 m"))
+        local reads=#W.reads
+        E.ReaderPanel.close();E.Library.changed({kind="library"})
+        eq(#W.reads,reads,"dismissed panels stop observing publications")
+        eq(W.timers or 0,timers)
+    end)
+    test("reader panel: reconnect recovers a visible cold panel while reading stays gated",function()
+        local W,E=world();local resets=0
+        E.reading=function() return true end
+        E.LibraryAdapter.reset=function() resets=resets+1 end
+        E.LibraryAdapter.owner=function() return "fixture" end
+        W.missing=true;E.ReaderPanel.show(W.ui,"book-info")
+        local sheet=E.ReaderPanel.sheet;local trips=W.trips;local timers=W.timers or 0
+        E.Library.transportOpened();W.poll()
+        eq(resets,1);eq(W.trips,trips+1);eq(E.ReaderPanel.sheet,sheet)
+        eq(W.timers or 0,timers,"reconnect uses no retry timer")
+        W.missing=false;E.Library.changed({kind="library"});W.poll()
+        ok(row(E,"1 h 01 m"));eq(E.ReaderPanel.sheet,sheet)
+        E.ReaderPanel.show(W.ui,"book-info");W.missing=true
+        E.ReaderPanel.show(W.ui,"book-info");sheet=E.ReaderPanel.sheet
+        W.top={name="book"};trips=W.trips
+        E.Library.transportOpened();W.poll()
+        eq(W.trips,trips,"hidden panels never issue background reads on reconnect")
+        E.ReaderPanel.close();E.Library.transportOpened();eq(W.trips,trips)
     end)
     test("reader panel: native escape, close lifecycle and enforced surface/widget budgets",function()
         local W,E=world()
@@ -357,9 +417,9 @@ return function(here, test, ok, eq, audit)
         ok(row(E,"Remove bookmark"))
         W.controls={items={},pending=true}; E.ReaderPanel.show(W.ui,"reader-bottom-panel")
         ok(row(E,"p. 124 of 200 · 62%")); ok(E.ReaderPanel.sheet.native.chapter)
-        local poll=W.poll; E.ReaderPanel.close(); local before=#W.shown; poll(); eq(#W.shown,before)
+        E.Library.changed({kind="library"});local publication=W.poll; E.ReaderPanel.close(); local before=#W.shown; publication(); eq(#W.shown,before)
         E.ReaderPanel.show(W.ui,"reader-bottom-panel"); local sheet=E.ReaderPanel.sheet
-        W.controls={items={{position="p. 1 of 200 · 1%",chapter="Chapter 1 of 6"}}}; W.poll()
+        W.controls={items={{position="p. 1 of 200 · 1%",chapter="Chapter 1 of 6"}}}; E.Library.changed({kind="library"});W.poll()
         eq(E.ReaderPanel.sheet,sheet); ok(row(E,"p. 124 of 200 · 62%"))
         local b=E.Budgets.get("screens","reader-bottom-panel")
         eq(b.rows,2); eq(b.bytes,32768); eq(b.spawns,0); eq(b.network,0); eq(b.roundTrips,1)
@@ -459,7 +519,8 @@ return function(here, test, ok, eq, audit)
             local baseline=title.y+title.node:getBaseline()
             eq(subtitle.y+subtitle.node:getBaseline(),baseline)
             eq(edit.y+edit.node:getBaseline(),baseline)
-            eq(subtitle.node.bold,false);ok(subtitle.node.fgcolor~=title.node.fgcolor)
+            -- E-ink: the subtitle is set apart by weight, never by a mid-grey ink.
+            eq(subtitle.node.bold,false);ok(title.node.bold);eq(subtitle.node.fgcolor,title.node.fgcolor)
             ok(subtitle.x>title.x+title.node:getSize().w,"subtitle follows measured title")
             local p=E.BookSyncUI.new().px
             eq(edit.x+edit.node:getSize().w,p(660),"Edit presets ends at right margin")

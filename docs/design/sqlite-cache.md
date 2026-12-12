@@ -4,6 +4,25 @@ Status: building (SQLite, one database, WAL selected by the writer; the companio
 only writer, no backwards compatibility).
 Platforms: KOReader-Android. The progress display's rule maps to the Xteink too (last section).
 
+## 0.12.1 responsiveness update
+
+The production Library paint path no longer opens this shared-storage database. The
+companion publishes a bounded view over the authenticated local channel; KOReader
+retains at most 64 view bodies in memory and checks each caller's byte allowance
+before decoding. A cold miss enqueues one batched worker request. Requested views
+are delivered even when their durable values are unchanged, allowing a restarted
+reader to refill memory without a synchronous storage fallback.
+
+Durable event batches use the same channel, with persistence before delivery,
+acknowledgement after dispatch, and replay on reconnect. Idle screens do not poll
+the mailbox or repaint pending views. The existing SQLite helpers remain for
+diagnostics and compatibility tests, outside production paints. The companion's
+derived catalog index owns neutral filters, sort keys, membership and bounded
+page selection, so ordinary list/search windows decode only their display rows.
+
+This supersedes the synchronous KOReader-read portions of the original design
+below. Database ownership, durable reader intent and the reading gate are unchanged.
+
 ## Why
 
 The offline cache is spread over thousands of small files and one big one:
@@ -312,16 +331,17 @@ requests in 4 min 12 s (59 items/s), 0 errors`.
 
 ## Progress display (the user's design)
 
-- **One native toast** reports progress above the content, at the shared 0.11 notice size.
-  Starting a manual refresh creates this one notice, with no overlapping start popup.
-  Automatic retries never create another notice.
-- **Reader words only:** `Full refresh · 87% · about 2 min left`, a plain paused reason and
-  actual retry time, or `Full refresh done at 16:50`. Unknown whole-refresh estimates are
-  omitted. Internal phases and counts remain diagnostics, outside either application UI.
-- **No interruption while reading.** A foreground book hides the notice. User-opened
-  progress remains available when browsing, with no focus changes or pager/footer overlap.
-- **The companion** consumes the same published notice label, including pause and completion.
-- **E-ink:** updates remain throttled to three seconds, with only changed notice regions redrawn.
+- **Reserved subtitle, no overlay.** The 2026-12-04 M8C coordinator review replaces the
+  floating toast with Home/catalog's existing subtitle band. Titles, Back, Search, Settings
+  and other actions remain visible. Other screens retain their own layout.
+- **Plain reader words:** `Full refresh · Saving lists · 15%`, a plain paused reason and
+  retry time, or `Full refresh done at 16:50`. Internal row/update counts are diagnostics.
+- **No interruption while reading.** Foreground reading hides the status; returning Home
+  reads the existing memo and does not start another worker or perform a status round-trip.
+- **The companion** consumes the same published label. Measured ETA remains structured data.
+- **E-ink:** subtitle invalidation remains throttled to three seconds. An unchanged widget
+  snapshot cannot prevent a changed header from repainting. Home updates the existing
+  subtitle text and retains its painted cards, with no read-model batch for progress alone.
 
 ### Bulk refresh recovery and measured stage progress (0.12.1 correction)
 
@@ -329,17 +349,14 @@ The existing transaction owner joins reentrant storage retirement and patch call
 mirror's open write transaction. Initialization, SQL calls and close share the same monitor;
 other writer threads wait. A caught nested failure rolls back the entire outer transaction.
 
-The bulk engine keeps phase counts and timings as worker diagnostics. Reader notices show
-only `Full refresh · 87% · about 2 min left`, a plain paused reason with the actual local retry
-time, or `Full refresh done at 16:50`. Both plugin and companion consume the same materialized
-label. A whole-refresh ETA requires measured current throughput plus measured remaining-phase
-costs from a previous refresh of the same catalog size; cold/unknown work has no invented ETA.
-Reading/yield time is excluded. Estimates still need acceptance on a reader.
+The bulk engine keeps phase counts and timings as worker diagnostics. Plugin and companion
+consume the same compact, materialized phase/percent label. A whole-refresh ETA still
+requires measured throughput and remaining-phase costs from the same catalog size; reading
+and yield time are excluded. The current header does not display internal work counts or ETA.
 
-The persistent progress notice reuses the native Notification frame, font, padding and margins
-already used by `orbitNote` (`android/koreader/orbit.koplugin/ko/home.lua:177`), including the
-native 0.11 sizing. It sits at the top centre, outside the Home pager/footer lane, and wraps
-long reasons without taking focus. Review captures live outside the repository.
+The coordinator review retires the Notification frame entirely. The existing Home and
+catalog subtitle bands paint status with the shared UI kit, without creating another widget,
+taking focus, or covering header controls. Review captures remain outside the repository.
 
 Failed full-refresh outcomes persist an account-scoped failure budget and retry deadline.
 The companion schedules the actual retry for that deadline, applies the reading gate before

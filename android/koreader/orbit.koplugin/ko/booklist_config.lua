@@ -52,8 +52,11 @@ function BookListConfig:paint(attempt)
     local focus=1
     if self.sources then
         if not self.unobserve then
-            self.unobserve=Library.observe(function()
+            self.unobserve=Library.observe(function(event)
                 if not self.alive or not self.sources or self.eventPaint then return end
+                -- Reconnect wakes visible consumers only; a hidden picker must
+                -- not create a recurring wait behind the reader's book.
+                if event.kind=="library_source" and (reading() or not self.dialog or topWidget()~=self.dialog) then return end
                 self.eventPaint=function()
                     if not self.alive or not self.sources then self.eventPaint=nil;return end
                     if self.dialog and topWidget()==self.dialog and not reading() then
@@ -86,7 +89,7 @@ function BookListConfig:paint(attempt)
         local nav={{text=_("‹ Settings"),callback=function() self:back() end}}
         if self.offset>0 or result.next then
             nav[#nav+1]={text="‹",enabled=self.offset>0,callback=function() self.offset=math.max(0,self.offset-BookList.PAGE_SIZE); self:paint() end}
-            nav[#nav+1]={text=string.format("%d / %d",math.floor(self.offset/BookList.PAGE_SIZE)+1,
+            nav[#nav+1]={text=string.format(_("Page %d of %d"),math.floor(self.offset/BookList.PAGE_SIZE)+1,
                 math.max(1,math.ceil((result.total or 0)/BookList.PAGE_SIZE))),enabled=false}
             nav[#nav+1]={text="›",enabled=result.next~=nil,callback=function() self.offset=result.next or self.offset; self:paint() end}
         end

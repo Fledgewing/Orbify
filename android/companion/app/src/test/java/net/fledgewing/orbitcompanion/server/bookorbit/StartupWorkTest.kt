@@ -50,6 +50,29 @@ class StartupWorkTest {
         } finally { root.deleteRecursively() }
     }
 
+    @Test fun mailboxPushesOnlyPersistedBoundedBatchesAndReplaysAfterReconnect() {
+        val root = Files.createTempDirectory("mailbox-push").toFile()
+        try {
+            val spool = File(root, "events").apply { mkdirs() }
+            val deliveries = mutableListOf<ByteArray>()
+            val mailbox = EventMailbox(root, deliver = { body ->
+                assertArrayEquals(File(root, "events-batch.lua").readBytes(), body)
+                deliveries.add(body)
+            })
+            File(spool, "one.lua").writeBytes(LuaValue.encode(mapOf("kind" to "library")))
+            mailbox.publish(null)
+            assertEquals(1, deliveries.size)
+            EventMailbox.replay(root) { deliveries.add(it) }
+            assertArrayEquals(deliveries[0], deliveries[1])
+            val id = (LuaValue.parse(deliveries[0]) as Map<*, *>)["id"] as String
+            mailbox.publish(id)
+            EventMailbox.replay(root) { deliveries.add(it) }
+            assertEquals(2, deliveries.size)
+            File(root, "events-batch.lua").writeBytes(ByteArray(EventMailbox.MAX_BATCH_BYTES + 1))
+            EventMailbox.replay(root) { error("oversized replay must be rejected") }
+        } finally { root.deleteRecursively() }
+    }
+
     @Test fun largeCopiesAnswerIsSplitWithoutBlockingLaterEvents() {
         val root = Files.createTempDirectory("large-mailbox").toFile()
         try {
