@@ -15,9 +15,10 @@ object BulkCatalog {
         "CREATE TABLE IF NOT EXISTS bulk_section_ranks (g INTEGER, section TEXT, direction TEXT, id TEXT, pos INTEGER, PRIMARY KEY(g,section,direction,id)) WITHOUT ROWID",
         "CREATE TABLE IF NOT EXISTS bulk_replies (g INTEGER, path TEXT, body BLOB, PRIMARY KEY(g,path)) WITHOUT ROWID",
         "CREATE TABLE IF NOT EXISTS bulk_heads (g INTEGER, identity TEXT, head BLOB, PRIMARY KEY(g,identity)) WITHOUT ROWID",
+        "CREATE TABLE IF NOT EXISTS bulk_wire (g INTEGER, path TEXT, digest BLOB, PRIMARY KEY(g,path)) WITHOUT ROWID",
         "CREATE TABLE IF NOT EXISTS bulk_pages (g INTEGER, path TEXT, PRIMARY KEY(g,path)) WITHOUT ROWID",
     )
-    val tables = listOf("bulk_books", "bulk_members", "bulk_ranks", "bulk_sections", "bulk_replies", "bulk_pages", "bulk_heads", "bulk_section_ranks")
+    val tables = listOf("bulk_wire", "bulk_books", "bulk_members", "bulk_ranks", "bulk_sections", "bulk_replies", "bulk_pages", "bulk_heads", "bulk_section_ranks")
     fun initialize(db: Sql) = schema.forEach { db.exec(it) }
     fun indexParts(value: Any?): List<Any?> {
         val text = value?.toString() ?: return listOf(null, null, null)
@@ -156,8 +157,17 @@ object BulkCatalog {
         }
         return true
     }
+    private val combiningMarks = Regex("\\p{M}+")
     fun letter(text: String?): String {
-        val folded = java.text.Normalizer.normalize(text.orEmpty().trim(), java.text.Normalizer.Form.NFD).replace(Regex("\\p{M}+"), "").uppercase(java.util.Locale.ROOT)
+        val trimmed = text.orEmpty().trim()
+        val first = trimmed.firstOrNull() ?: return "#"
+        // NFD, mark removal and ROOT uppercase cannot change an ASCII prefix.
+        // Avoid a regex compilation and full-string normalization per rank row.
+        if (first in 'A'..'Z') return first.toString()
+        if (first in 'a'..'z') return first.uppercaseChar().toString()
+        if (first.code < 128) return "#"
+        val folded = java.text.Normalizer.normalize(trimmed, java.text.Normalizer.Form.NFD)
+            .replace(combiningMarks, "").uppercase(java.util.Locale.ROOT)
         return folded.firstOrNull()?.takeIf { it in 'A'..'Z' }?.toString() ?: "#"
     }
     private fun assemble(items: List<*>, total: Int, w: CacheStore.Companion.Win, offset: Int?) = sortedMapOf<String, Any?>(

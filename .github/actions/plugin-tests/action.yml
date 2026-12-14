@@ -16,6 +16,7 @@ runs:
         # stdin closed: nothing in the tests may wait on a terminal.
         luajit android/koreader/test/test_logic.lua </dev/null
         luajit android/koreader/test/test_flows.lua </dev/null
+        luajit android/koreader/test/test_ui_touch.lua </dev/null
         python3 shared/about/test_credits.py
         python3 tools/test/test-product-names.py
         # The release zip builds, stamped, with everything under orbit.koplugin/.

@@ -7,7 +7,7 @@ function AccountPlan.status(l)
 end
 function AccountPlan.summary(a)
     if a.signedIn then return "Signed in as " .. (a.username or "your account") end
-    return AccountPlan.login(a,"sync").available and "Not signed in · Position sync uses your sync login · Stats from this reader only"
+    return AccountPlan.login(a,"sync").available and "Signed in for sync · Stats from this reader only"
         or "Not signed in · nothing syncs yet · Stats from this reader only"
 end
 function AccountPlan.sync(a,home)
@@ -32,13 +32,25 @@ function AccountPlan.signout(a)
     for _,k in ipairs(own) do t=t .. (k=="sync" and " Your own sync login stays, so sync keeps working." or " Your own OPDS login stays, so you can still download.") end
     return t .. " Your downloaded books and your place in them stay on this reader. Stats from your other devices stop."
 end
+-- One specific message per neutral failure kind; the third value is the field to fix.
 AccountPlan.errors={
-    unauthorized={"That user name and password didn't work","Check both and try again. Passwords are case-sensitive.","password"},
-    unavailable={"Can't reach your server","Check the address, Wi-Fi and your VPN if your server needs it.","server"},
-    ["too-old"]={"Your server is too old for this","Update your server and try again. Until then, stats come from this reader only.","cancel"},
+    timeout={"Sign-in took too long","Check your connection and try again. Reopen Your server first to check whether sign-in completed.","cancel"},
+    unauthorized={"Wrong user name or password","Use your server account, which may differ from your sync login. Passwords are case-sensitive.","password"},
+    unavailable={"Couldn't reach your server","Check the address, Wi-Fi and your VPN if your server needs it.","server"},
+    ["too-old"]={"Your server doesn't support account statistics","Sync keeps working with your sync login. Updating your server may add this.","cancel"},
+    forbidden={"Your server didn't allow this sign-in","Check on your server that this account may sign in from apps.","username"},
+    ["rate-limited"]={"Too many sign-in attempts","Your server is pausing sign-ins. Wait a minute, then try again.","cancel"},
+    ["invalid-response"]={"That address didn't answer like your server","Check the server address, including https:// and any port.","server"},
+    expired={"Sign-in expired at once","Check this reader's date and time, then try again.","cancel"},
+    invalid={"Check the server address and user name","Use your server's full address and a user name up to 100 characters.","server"},
     ["two-step"]={"This account uses two-step sign-in","Sign in from your phone instead. Phone setup is on the X4 build.","phone"},
 }
-function AccountPlan.error(code) return AccountPlan.errors[code] or AccountPlan.errors.unavailable end
+function AccountPlan.error(code)
+    if AccountPlan.errors[code] then return AccountPlan.errors[code] end
+    local status=type(code)=="string" and code:match("^http%-(%d%d%d)$")
+    if status then return {"Your server returned an error (HTTP " .. status .. ")","Try again later. If it keeps happening, check your server.","cancel"} end
+    return {"Sign-in didn't work","Try again. If it keeps failing, reopen Your server.","cancel"}
+end
 function AccountPlan.result(before,after)
     local rows,focus={},"account"
     for _,k in ipairs({"sync","opds"}) do

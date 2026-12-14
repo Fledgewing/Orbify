@@ -30,6 +30,8 @@ class CallerTrustTest {
     private val ko = Koreader.PKG
     private val koUid = 10_123
     private val otherUid = 10_456
+    private var priorListener: ClickListener? = null
+    private lateinit var listener: ClickListener
 
     @Before
     fun setUp() {
@@ -40,12 +42,20 @@ class CallerTrustTest {
         shadowOf(app.packageManager).setPackagesForUid(otherUid, "com.example.other")
         signers[ko] = setOf("AA:01")
         signers["com.example.other"] = setOf("BB:02")
+        priorListener=ClickChannel.listener
+        listener=ClickListener(0,ClickChannel::accept) {socket,_,proof ->
+            socket.getOutputStream().write(("HTTP/1.1 200 OK\r\n\r\n"+ClickRoute.proofLine(proof)).toByteArray())
+            socket.close()
+        }
+        ClickChannel.listener=listener
     }
 
     @After
     fun tearDown() {
         KoreaderTrust.signersOf = defaultSigners
         ShadowBinder.reset()
+        listener.close()
+        ClickChannel.listener=priorListener
     }
 
     private fun call(uid: Int, method: String, extras: Bundle? = null): Bundle? {
@@ -141,6 +151,37 @@ class CallerTrustTest {
         val r = call(koUid, CommandProvider.CLICKS)!!
         assertEquals(r.getString("proof"), ClickChannel.accept(r.getString("key")))
         assertNull(ClickChannel.accept(r.getString("key")))
+    }
+
+    @Test fun trustedLibraryChannelIsReadyWithoutAnOptionalForegroundService() {
+        assertNull(OrbitService.current)
+        val reply=call(koUid,CommandProvider.CLICKS)!!
+        assertEquals("1",reply.getString("ok"))
+        val port=listener.ensureBound()
+        java.net.Socket(java.net.InetAddress.getLoopbackAddress(),port).use { socket ->
+            socket.soTimeout=2000
+            socket.getOutputStream().write(("GET /clicks?key=${reply.getString("key")} HTTP/1.1\r\n\r\n").toByteArray())
+            val received=socket.getInputStream().bufferedReader().readText()
+            assertTrue(received.contains(ClickRoute.proofLine(reply.getString("proof")!!)))
+        }
+        assertNull("channel availability does not start the optional service",OrbitService.current)
+    }
+
+    @Test fun optionalServiceStopAndRestartLeaveTheCoreListenerAvailable() {
+        Prefs(app).apply {mode=OrbitMode.ADDON;helperWifi=false;helperPin=false;helperSleepSync=false}
+        val port=listener.ensureBound()
+        repeat(2) {
+            val service=Robolectric.buildService(OrbitService::class.java).create()
+            assertEquals(port,listener.ensureBound())
+            service.destroy()
+            assertNull(OrbitService.current)
+            val reply=call(koUid,CommandProvider.CLICKS)!!
+            java.net.Socket(java.net.InetAddress.getLoopbackAddress(),port).use { socket ->
+                socket.soTimeout=2000
+                socket.getOutputStream().write(("GET /clicks?key=${reply.getString("key")} HTTP/1.1\r\n\r\n").toByteArray())
+                assertTrue(socket.getInputStream().bufferedReader().readText().contains(ClickRoute.proofLine(reply.getString("proof")!!)))
+            }
+        }
     }
 
     @Test fun onlyTheShellMayAskForKoreadersRestart() {

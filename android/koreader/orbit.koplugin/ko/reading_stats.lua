@@ -21,7 +21,7 @@ function ReadingStatsWidgets.render(id, snapshot, placement)
     local texts={}
     local function native(value,bold,size,maxWidth)
         return Text:new{text=tostring(value),face=Font:getFace('NotoSans-Regular.ttf',size*scale/nativeScale),
-            bold=bold,fgcolor=bold and BB.COLOR_BLACK or (BB.COLOR_GRAY_5 or BB.COLOR_DARK_GRAY),padding=0,max_width=nil}
+            bold=bold,fgcolor=BB.COLOR_BLACK,padding=0,max_width=nil}
     end
     local function measure(value,size,bold,maxWidth)
         local t=native(value,bold,size,maxWidth or width-32)

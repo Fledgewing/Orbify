@@ -80,7 +80,7 @@ class ContractTest {
     @Test fun theLoopbackAndTheStatus() {
         val lb = c.getJSONObject("loopback")
         assertEquals(Contract.STATUS_PORT, lb.getInt("port"))
-        val lines = listOf(ClickRoute.proofLine("p"), ClickRoute.serviceLine(true), ClickRoute.clickLine(ClickAction.values().first { it.inKoreader.key.isNotEmpty() }, 1), ClickRoute.settingsLine(1))
+        val lines = listOf(ClickRoute.proofLine("p"), ClickRoute.serviceLine(true), ClickRoute.clickLine(ClickAction.values().first { it.inKoreader.key.isNotEmpty() }, 1), ClickRoute.settingsLine(1), "EVENTS 00\n", "LIBRARY 00 00 00\n")
         assertEquals(lb.getJSONArray("lines").strings(), lines.map { it.substringBefore(' ') })
         c.getJSONArray("status").strings().forEach { k -> assertTrue("status key $k", sources.contains("\\\"$k\\\":")) }
     }

@@ -9,6 +9,7 @@ import org.junit.Test
 import org.json.JSONObject
 
 // @fixture catalog/bulk-refresh/catalog.json @fixture catalog/bulk-refresh/schema.sql
+// @fixture catalog/bulk-refresh/preview83-equivalence.json
 class FastCatalogTest {
     private val fixture = LuaValue.fromJson(File("../../../shared/fixtures/catalog/bulk-refresh/catalog.json").readText()) as Map<*, *>
     private val inventory = LuaValue.fromJson(File("../../../shared/fixtures/catalog/sections.json").readText()) as Map<*, *>
@@ -59,6 +60,500 @@ class FastCatalogTest {
     private fun run(store: CacheStore, op: String = "full", request: (String) -> Map<*, *> = ::reply, progress: (Int)->Unit = {}) =
         FastCatalogRefresh(store, plan(op), request, {}, {false}, {1000}, progress, { println(it) }).run()
 
+    private fun semanticCatalog(store: CacheStore): Map<String, String> {
+        val db = store.db()
+        val generation = store.meta("bulk_active")!!.toLong()
+        // Compare every persisted catalog value, not just visible titles/counts.
+        // Exclude only generation/checkpoint bookkeeping; those are run identities.
+        return (BulkCatalog.tables - setOf("bulk_pages", "bulk_wire")).associateWith { table ->
+            val columns = db.query("PRAGMA table_info($table)") { it.text(1)!! }.filter { it != "g" }
+            val projection = columns.joinToString("||char(31)||") { "quote($it)" }
+            val rows = db.query("SELECT $projection FROM $table WHERE g=?", generation) { it.text(0)!! }.sorted()
+            val digest = java.security.MessageDigest.getInstance("SHA-256")
+            for (row in rows) {
+                val bytes = row.toByteArray(Charsets.UTF_8)
+                digest.update(java.nio.ByteBuffer.allocate(4).putInt(bytes.size).array())
+                digest.update(bytes)
+            }
+            digest.digest().joinToString("") { "%02x".format(it) }
+        }
+    }
+
+    @Test fun fullRefreshMatchesPreview83EveryPersistedCatalogValue() {
+        val root = Files.createTempDirectory("bulk-equivalence").toFile()
+        try {
+            CacheStore(root, {}, ::JdbcSql).use { store ->
+                val result = FastCatalogRefresh(store, plan(), ::reply, {}, {false}, {1000}, {}, {}, parallelism=4).run()
+                assertEquals("finished", result)
+                val snapshot = semanticCatalog(store)
+                // Recorded with the unmodified a8503a55 preview-83 executor on this
+                // fixture; changes to the optimization must preserve every value.
+                val expected = LuaValue.fromJson(File("../../../shared/fixtures/catalog/bulk-refresh/preview83-equivalence.json").readText()) as Map<*, *>
+                assertEquals(expected, snapshot)
+                val logs = arrayListOf<String>()
+                assertEquals("finished", FastCatalogRefresh(store, plan("incremental"), ::reply, {}, {false}, {1000}, {}, logs::add, parallelism=4).run())
+                assertTrue(logs.any { it.contains("unchanged verified") })
+                assertEquals(expected, semanticCatalog(store))
+            }
+        } finally { root.deleteRecursively() }
+    }
+
+    @Test fun responseAuditReusesOnlyACompletelyVerifiedCatalogAndRefreshesDynamicReplies() {
+        val root = Files.createTempDirectory("bulk-response-audit").toFile()
+        try {
+            CacheStore(root, {}, ::JdbcSql).use { store ->
+                var changed = false
+                var fail = false
+                var dynamicRevision = 0L
+                var stop = false
+                var interruptAudit = false
+                val decoded = java.util.Collections.synchronizedList(arrayListOf<String>())
+                fun fetch(path: String): FastCatalogRefresh.PageReply {
+                    if (fail && path.contains("/books?")) { Thread.sleep(10); throw FastCatalogRefresh.FetchFailure() }
+                    val response = reply(path).toMutableMap()
+                    // A metadata field omitted by the manifest/version must still
+                    // invalidate the optimization, even if current ranks are equal.
+                    if (changed && path.contains("sort=published")) response["newMetadata"] = 7L
+                    if (path.endsWith("/dashboard/discover")) response["revision"] = dynamicRevision
+                    val bytes = LuaValue.encode(response)
+                    return FastCatalogRefresh.PageReply(bytes.size.toLong(), digest=java.security.MessageDigest.getInstance("SHA-256").digest(bytes)) {
+                        decoded.add(path); response
+                    }
+                }
+                fun refresh(op: String) = FastCatalogRefresh(store, plan(op), ::reply, {}, {stop}, {1000}, {}, {},
+                    parallelism=4, prefetch=::fetch, onWork={ state ->
+                        if (interruptAudit && state["phase"]=="Response verification" && (state["phase_done"] as Int)>0) {
+                            interruptAudit=false; stop=true
+                        }
+                    }).run()
+                assertEquals("finished", refresh("full"))
+                val snapshot = semanticCatalog(store)
+                val active = store.meta("bulk_active")
+                assertEquals(active, store.meta("bulk_wire_complete"))
+                decoded.clear(); dynamicRevision=1
+                assertEquals("finished", refresh("incremental"))
+                assertEquals("same verified generation", active, store.meta("bulk_active"))
+                assertTrue("audit must not decode catalog pages", decoded.none { it.contains("/books?") || it.contains("/manifest?") || (it.contains("/sections/") && !it.contains("/dashboard/")) })
+                assertTrue("dynamic selection must be re-fetched", decoded.any { it.endsWith("/dashboard/discover") })
+                assertEquals(snapshot.filterKeys { it != "bulk_replies" }, semanticCatalog(store).filterKeys { it != "bulk_replies" })
+                interruptAudit=true
+                assertEquals("stopped", refresh("incremental"))
+                assertEquals(active, store.meta("bulk_active"))
+                stop=false
+                assertEquals("finished", refresh("resume"))
+                fail=true
+                val beforeFailure = store.meta("bulk_active")
+                assertEquals("unreachable", refresh("incremental"))
+                assertEquals(beforeFailure, store.meta("bulk_active"))
+                fail=false
+                assertEquals("finished", refresh("resume"))
+                assertEquals(snapshot.filterKeys { it != "bulk_replies" }, semanticCatalog(store).filterKeys { it != "bulk_replies" })
+                val beforeChanged = store.meta("bulk_active")
+                decoded.clear(); changed=true
+                assertEquals("finished", refresh("incremental"))
+                assertNotEquals("a mismatched response must rebuild", beforeChanged, store.meta("bulk_active"))
+                assertTrue(decoded.any { it.contains("sort=published") })
+                assertEquals(snapshot.filterKeys { it != "bulk_replies" }, semanticCatalog(store).filterKeys { it != "bulk_replies" })
+            }
+        } finally { root.deleteRecursively() }
+    }
+
+    @Test fun parallelPageFailureKeepsPublishedCatalogAndResumesWithoutOffThreadWrites() {
+        val root = Files.createTempDirectory("bulk-parallel-resume").toFile()
+        val owner = Thread.currentThread()
+        val active = java.util.concurrent.atomic.AtomicInteger()
+        val peak = java.util.concurrent.atomic.AtomicInteger()
+        val fail = java.util.concurrent.atomic.AtomicBoolean(false)
+        try {
+            CacheStore(root, {}, { file ->
+                val jdbc = JdbcSql(file)
+                object : Sql by jdbc {
+                    override fun exec(sql: String, vararg args: Any?) {
+                        assertSame("transport must not write", owner, Thread.currentThread())
+                        jdbc.exec(sql, *args)
+                    }
+                }
+            }).use { store ->
+                fun execute(op: String) = FastCatalogRefresh(store, plan(op), { request ->
+                    val count = active.incrementAndGet()
+                    peak.updateAndGet { maxOf(it, count) }
+                    try {
+                        Thread.sleep(5)
+                        if ("sort=title" in request && fail.compareAndSet(true, false)) throw FastCatalogRefresh.FetchFailure()
+                        reply(request)
+                    } finally { active.decrementAndGet() }
+                }, {}, {false}, {1000}, {}, {}, parallelism=4).run()
+                assertEquals("finished", execute("full"))
+                val expected = semanticCatalog(store)
+                val previous = store.meta("bulk_active")
+                fail.set(true)
+                assertEquals("unreachable", execute("full"))
+                assertEquals(previous, store.meta("bulk_active"))
+                assertEquals(0, active.get())
+                assertEquals("finished", execute("resume"))
+                assertEquals(expected, semanticCatalog(store))
+                assertTrue("independent requests must overlap", peak.get() > 1)
+                assertTrue("bounded request window", peak.get() <= 4)
+                assertEquals(0, active.get())
+            }
+        } finally { root.deleteRecursively() }
+    }
+
+    @Test fun rawRepliesOverlapButDecodeOnlyOnTheOwnerWithinHeapReservation() {
+        val root = Files.createTempDirectory("bulk-raw-window").toFile()
+        val owner = Thread.currentThread()
+        val active = java.util.concurrent.atomic.AtomicInteger()
+        val peak = java.util.concurrent.atomic.AtomicInteger()
+        val maximum = CacheWorker.MAX_BULK_BODY * (2 * 16 + 10)
+        var reservation = 0L
+        try {
+            CacheStore(root, {}, ::JdbcSql).use { store ->
+                fun execute(op: String) = FastCatalogRefresh(store, plan(op), { error("raw transport required") },
+                    {}, {false}, {1000}, {}, {}, parallelism=16, prefetch={ request ->
+                        val count = active.incrementAndGet()
+                        peak.updateAndGet { maxOf(it, count) }
+                        try { Thread.sleep(5) } finally { active.decrementAndGet() }
+                        FastCatalogRefresh.PageReply(4096) {
+                            assertSame("decode runs on owner", owner, Thread.currentThread())
+                            CatalogPageDecoder.decode(request, JSONObject(reply(request)).toString())!!
+                        }
+                    }, memoryRoom={ growth ->
+                        assertSame("heap admission runs on owner", owner, Thread.currentThread())
+                        reservation = maxOf(reservation, growth)
+                        growth <= maximum
+                    }).run()
+                assertEquals("finished", execute("full"))
+                val expected = semanticCatalog(store)
+                assertEquals("finished", execute("incremental"))
+                assertEquals(expected, semanticCatalog(store))
+                assertTrue("network must overlap", peak.get() > 1)
+                assertTrue("raw responses bounded by sixteen", peak.get() <= 16)
+                assertEquals(maximum, reservation)
+                assertEquals(0, active.get())
+            }
+        } finally { root.deleteRecursively() }
+    }
+
+    @Test fun readerInUseKeepsOneRequestInFlightAndFullSpeedReturnsAfter() {
+        val root = Files.createTempDirectory("bulk-reader-busy").toFile()
+        val active = java.util.concurrent.atomic.AtomicInteger()
+        val peak = java.util.concurrent.atomic.AtomicInteger()
+        var busy = true
+        try {
+            CacheStore(root, {}, ::JdbcSql).use { store ->
+                fun execute(op: String) = FastCatalogRefresh(store, plan(op), { error("raw transport required") },
+                    {}, {false}, {1000}, {}, {}, parallelism=16, prefetch={ request ->
+                        val count = active.incrementAndGet()
+                        peak.updateAndGet { maxOf(it, count) }
+                        try { Thread.sleep(5) } finally { active.decrementAndGet() }
+                        FastCatalogRefresh.PageReply(4096) { CatalogPageDecoder.decode(request, JSONObject(reply(request)).toString())!! }
+                    }, readerBusy={ busy }).run()
+                // Both the page pipeline (full) and response verification (incremental).
+                assertEquals("finished", execute("full"))
+                val expected = semanticCatalog(store)
+                assertEquals("finished", execute("incremental"))
+                assertEquals(expected, semanticCatalog(store))
+                assertEquals("one request in flight while the reader is in use", 1, peak.get())
+                CacheStore(File(root, "reference").apply { mkdirs() }, {}, ::JdbcSql).use { reference ->
+                    assertEquals("finished", FastCatalogRefresh(reference, plan(), ::reply, {}, {false}, {1000}, {}, {}, parallelism=4).run())
+                    assertEquals(semanticCatalog(reference), expected)
+                }
+                busy = false
+                assertEquals("finished", execute("incremental"))
+                assertTrue("full width once the reader is idle, saw ${peak.get()}", peak.get() > 1)
+            }
+        } finally { root.deleteRecursively() }
+    }
+
+    @Test fun readerActivityIsFreshForAWindowAndReadsTheMarkerSparingly() {
+        val root = Files.createTempDirectory("reader-active").toFile()
+        try {
+            val marker = File(root, "reader-active")
+            var now = 1_000_000L
+            val activity = ReaderActivity(marker, { now }, windowMs = 3000, recheckMs = 250)
+            assertEquals(false, activity.busy())
+            marker.writeText(""); marker.setLastModified(now - 1000)
+            now += 100
+            assertEquals("cached until the recheck interval", false, activity.busy())
+            now += 200
+            assertEquals(true, activity.busy())
+            now += 2900
+            assertEquals("stale after the window", false, activity.busy())
+            marker.setLastModified(now + 60_000); now += 300
+            assertEquals("a marker from the future (clock change) is not activity", false, activity.busy())
+        } finally { root.deleteRecursively() }
+    }
+
+    @Test fun responseVerificationNarrowsLaterWindowsWhenTheHeapShrinks() {
+        val root = Files.createTempDirectory("bulk-audit-heap").toFile()
+        val active = java.util.concurrent.atomic.AtomicInteger()
+        val peakAfterShrink = java.util.concurrent.atomic.AtomicInteger()
+        val fetched = java.util.concurrent.atomic.AtomicInteger()
+        var shrunk = false
+        var limit = Long.MAX_VALUE
+        fun fetch(path: String): FastCatalogRefresh.PageReply {
+            val count = active.incrementAndGet()
+            if (shrunk) peakAfterShrink.updateAndGet { maxOf(it, count) }
+            try { Thread.sleep(1) } finally { active.decrementAndGet() }
+            fetched.incrementAndGet()
+            val bytes = LuaValue.encode(reply(path))
+            return FastCatalogRefresh.PageReply(bytes.size.toLong(), digest=java.security.MessageDigest.getInstance("SHA-256").digest(bytes)) { reply(path) }
+        }
+        try {
+            CacheStore(root, {}, ::JdbcSql).use { store ->
+                fun refresh(op: String, logs: MutableList<String> = arrayListOf()) = FastCatalogRefresh(store, plan(op), ::reply, {}, {false}, {1000}, {}, logs::add,
+                    parallelism=16, prefetch=::fetch, memoryRoom={ growth -> growth <= limit }, verifyWindow=4, onWork={ state ->
+                        // After the first verification window the heap only fits two transports.
+                        if (state["phase"] == "Response verification" && (state["phase_done"] as Int) > 0 && !shrunk) {
+                            shrunk = true; limit = CacheWorker.MAX_BULK_BODY * (2L * 2 + 10)
+                        }
+                    }).run()
+                assertEquals("finished", refresh("full"))
+                val active0 = store.meta("bulk_active")
+                val pages = store.db().query("SELECT count(*) FROM bulk_wire WHERE g=?", active0) { it.long(0)!! }.single()
+                assertTrue("fixture must span several verification windows, has $pages", pages > 8)
+                val logs = arrayListOf<String>()
+                assertEquals("finished", refresh("incremental", logs))
+                assertTrue("heap shrink must narrow, not pause", logs.any { it.contains("unchanged verified") })
+                assertEquals(active0, store.meta("bulk_active"))
+                assertTrue(shrunk)
+                assertTrue("later windows use at most two transports", peakAfterShrink.get() in 1..2)
+            }
+        } finally { root.deleteRecursively() }
+    }
+
+    @Test fun removedScopeDuringVerificationRebuildsInsteadOfPausing() {
+        val root = Files.createTempDirectory("bulk-audit-gone").toFile()
+        var goneOnce = false
+        fun fetch(path: String): FastCatalogRefresh.PageReply {
+            // One stale page answers 404 during the audit; the rebuild then reads normally.
+            if (goneOnce && path.contains("sort=published")) { goneOnce = false; throw FastCatalogRefresh.FetchFailure(0L, 404) }
+            val bytes = LuaValue.encode(reply(path))
+            return FastCatalogRefresh.PageReply(bytes.size.toLong(), digest=java.security.MessageDigest.getInstance("SHA-256").digest(bytes)) { reply(path) }
+        }
+        try {
+            CacheStore(root, {}, ::JdbcSql).use { store ->
+                val logs = arrayListOf<String>()
+                fun refresh(op: String) = FastCatalogRefresh(store, plan(op), ::reply, {}, {false}, {1000}, {}, logs::add,
+                    parallelism=1, prefetch=::fetch).run()
+                assertEquals("finished", refresh("full"))
+                val expected = semanticCatalog(store)
+                val before = store.meta("bulk_active")
+                goneOnce = true; logs.clear()
+                assertEquals("a removed page is changed input, not an outage", "finished", refresh("incremental"))
+                assertNotEquals(before, store.meta("bulk_active"))
+                assertTrue(logs.joinToString("\n"), logs.none { it.contains("unchanged verified; retaining published catalog") })
+                assertEquals(expected.filterKeys { it != "bulk_replies" }, semanticCatalog(store).filterKeys { it != "bulk_replies" })
+                // A normal rebuild cannot seal full provenance; only Full can.
+                assertEquals(null, store.meta("bulk_wire_complete"))
+            }
+        } finally { root.deleteRecursively() }
+    }
+
+    @Test fun globalBucketsAreFetchedOncePerOrderAndReacquiredAfterCheckpointResume() {
+        val root = Files.createTempDirectory("bulk-global-buckets").toFile()
+        val calls = java.util.concurrent.atomic.AtomicInteger()
+        var stopped = false
+        var interrupt = true
+        val n = 501
+        fun book(id: Int) = mapOf("id" to id.toLong(), "title" to if(id<=250) "Alpha $id" else "Zulu $id",
+            "authors" to listOf("Display author"), "formats" to listOf("epub"), "readStatus" to "unread")
+        fun response(request: String): Map<*, *> {
+            val (path, encoded) = MirrorLogic.splitPath(request)
+            val q = MirrorLogic.parseQuery(encoded)
+            if (path.endsWith("/manifest")) {
+                val start = q["cursor"]?.toInt() ?: 0
+                val end = minOf(n, start + 200)
+                return mapOf("items" to (start+1..end).map(::book), "hasNext" to (end<n), "nextCursor" to if(end<n) end.toString() else null)
+            }
+            if (!path.endsWith("/books")) return mapOf("items" to emptyList<Any>(), "total" to 0L)
+            val page = q["page"]!!.toInt()
+            val ids = (1..n).let { if(q["order"]=="desc") it.reversed() else it.toList() }
+            val body = linkedMapOf<String,Any?>("items" to ids.drop((page-1)*100).take(100).map(::book), "total" to n.toLong())
+            if (q["buckets"]=="1") {
+                calls.incrementAndGet()
+                val author = q["sort"]=="author"
+                val descending = q["order"]=="desc"
+                val split = if(!author && descending) 251 else 250
+                body["buckets"] = listOf(mapOf("key" to if(author) "R" else if(descending) "Z" else "A", "index" to 0L, "count" to split.toLong()),
+                    mapOf("key" to if(author) "S" else if(descending) "A" else "Z", "index" to split.toLong(), "count" to (n-split).toLong()))
+            }
+            return body
+        }
+        try {
+            CacheStore(root, {}, ::JdbcSql).use { store ->
+                fun execute(op: String) = FastCatalogRefresh(store, plan(op), ::response, {}, {stopped}, {1000}, {}, {}, parallelism=4,
+                    onWork={ state -> if(interrupt && state["phase"]=="Ordering sequences" && (state["phase_done"] as Int)>=800) { interrupt=false;stopped=true } }).run()
+                assertEquals("stopped", execute("full"))
+                assertEquals(4, calls.get())
+                stopped=false
+                assertEquals("finished", execute("resume"))
+                assertEquals("one current bucket index per resumed ordering source", 8, calls.get())
+                val generation = store.meta("bulk_active")!!.toLong()
+                for (direction in listOf("asc", "desc")) {
+                    val letters = store.db().query("SELECT pos,letter FROM bulk_ranks WHERE g=? AND kind='author' AND direction=? ORDER BY pos",generation,direction) { it.long(0)!! to it.text(1) }
+                    assertEquals(n, letters.size)
+                    for ((index,letter) in letters) assertEquals(if(index<250) "R" else "S", letter)
+                }
+            }
+        } finally { root.deleteRecursively() }
+    }
+
+    @Test fun unpagedSectionsReuseOneReplyAndKeepTheEstablishedProjection() {
+        val root = Files.createTempDirectory("bulk-unpaged-section").toFile()
+        val entries = (1..241).map { mapOf("id" to it.toString(), "title" to "Collection $it", "count" to 0L) }
+        val calls = java.util.concurrent.atomic.AtomicInteger()
+        try {
+            CacheStore(root, {}, ::JdbcSql).use { store ->
+                val result = run(store, request={ request ->
+                    val path = MirrorLogic.splitPath(request).first
+                    when {
+                        path.endsWith("/manifest") -> mapOf("items" to emptyList<Any>(), "hasNext" to false)
+                        path.endsWith("/sections/collections") -> { calls.incrementAndGet(); mapOf("items" to entries) }
+                        else -> mapOf("items" to emptyList<Any>(), "total" to 0L)
+                    }
+                })
+                assertEquals("finished", result)
+                assertEquals("unpaged section is fetched once", 1, calls.get())
+                // Reference the old executor's logical page placement, including
+                // overlaps, so this optimization changes no persisted row.
+                val expected = sortedMapOf<Int,Map<String,Any>>()
+                for (page in 0..2) entries.forEachIndexed { index, row -> expected[page*100+index] = row }
+                val g = store.meta("bulk_active")!!.toLong()
+                val actual = store.db().query("SELECT pos,item FROM bulk_sections WHERE g=? AND section='collections' ORDER BY pos",g) {
+                    it.long(0)!!.toInt() to (LuaValue.parse(it.bytes(1)!!) as Map<*, *>)
+                }.toMap()
+                assertEquals(expected, actual)
+            }
+        } finally { root.deleteRecursively() }
+    }
+
+    @Test fun memoryPressurePausesBeforeAnotherFetchAndResumesTheCommittedManifest() {
+        val root=Files.createTempDirectory("bulk-memory-pressure").toFile()
+        var room=true
+        val paths=arrayListOf<String>()
+        try {
+            CacheStore(root,{},::JdbcSql).use { store ->
+                fun execute(op:String) = FastCatalogRefresh(store,plan(op),{ paths.add(it);reply(it) },{},{false},{1000},{},{},
+                    memoryRoom={room},onWork={ if(it["phase"]=="Manifest" && (it["phase_done"] as Int)>0) room=false }).run()
+                assertEquals("memory pressure",execute("full"))
+                assertEquals(1,paths.size)
+                assertNotNull(store.meta("bulk_stage_manifest_done"))
+                assertNull(store.meta("bulk_active"))
+                room=true
+                assertEquals("finished",execute("resume"))
+                assertEquals(1,paths.count { "/manifest" in it })
+            }
+        } finally { root.deleteRecursively() }
+    }
+
+    @Test fun failedStatusPublicationCannotReportACompletedRefresh() {
+        val root=Files.createTempDirectory("bulk-status-failure").toFile()
+        File(root,"mirror/status.lua").mkdirs() // a deterministic rename failure
+        var requests=0
+        val worker=CacheWorker(root,{ _,_,_,_ -> requests++; error("must not fetch") },log={},openSql=::JdbcSql)
+        try {
+            try {
+                worker.run(plan(),CacheWorker.Creds("https://books.example/api/v1","reader","fixture"))
+                fail("unpublished progress must fail admission")
+            } catch(e:IllegalStateException) { assertEquals("catalog status publication failed",e.message) }
+            assertEquals(0,requests)
+            assertNull(worker.store.meta("bulk_active"))
+        } finally { worker.store.close();root.deleteRecursively() }
+    }
+
+    @Test fun secondaryPublicationDoesNotRescanTheOldSeriesCatalogPerGroup() {
+        val root=Files.createTempDirectory("bulk-series-scans").toFile()
+        var scans=0
+        try {
+            CacheStore(root, {}, { file ->
+                val jdbc=JdbcSql(file)
+                object:Sql by jdbc {
+                    override fun <T> query(sql:String,vararg args:Any?,row:(Sql.Row)->T):List<T> {
+                        if(sql.startsWith("SELECT item FROM bulk_sections") && sql.contains("section='series'")) scans++
+                        return jdbc.query(sql,*args,row=row)
+                    }
+                }
+            }).use { store ->
+                assertEquals("finished",run(store))
+                assertEquals("finished",run(store))
+                assertTrue("$scans whole old-series scans", scans<=1)
+            }
+        } finally { root.deleteRecursively() }
+    }
+
+    @Test fun refreshNoticeUsesPlainPhaseWordsWithoutInternalWorkCounts() {
+        assertEquals("Full refresh · Saving lists · 15%",CatalogPlan.display(mapOf("phase" to "Section metadata","phase_done" to 27L,"pct" to 15L)))
+        assertTrue(CatalogPlan.display(mapOf("phase" to "Finishing", "pct" to 99L)).contains("Finishing"))
+    }
+
+    @Test fun tenThousandBooksIndexAndPublishInBoundedBatches() {
+        val root = Files.createTempDirectory("bulk-bounded").toFile()
+        val n = 10020
+        var phase = ""
+        var stopped = false
+        var interrupt = true
+        var commits = 0
+        var secondaryCommits = 0
+        var secondaryChecks = 0
+        var checks = 0
+        var largestWindow = 0
+        val states = arrayListOf<Map<String, Any?>>()
+        try {
+            CacheStore(root, {}, { file ->
+                val jdbc = JdbcSql(file)
+                object : Sql by jdbc {
+                    override fun <T> query(sql: String, vararg args: Any?, row: (Sql.Row) -> T): List<T> {
+                        val result = jdbc.query(sql, *args, row = row)
+                        if (sql.startsWith("SELECT item FROM bulk_books")) largestWindow = maxOf(largestWindow, result.size)
+                        return result
+                    }
+                    override fun <T> transaction(block: () -> T): T {
+                        if (phase == "Local indexing/publication") commits++
+                        if (phase == "Secondary series") secondaryCommits++
+                        return jdbc.transaction(block)
+                    }
+                }
+            }).use { store ->
+                fun book(id: Int) = mapOf("id" to id.toLong(), "title" to "Book $id", "seriesName" to "Series $id", "seriesId" to id.toLong(),
+                    "seriesIndex" to id.toString(), "readStatus" to "unread", "authors" to listOf("Author $id"), "formats" to listOf("epub"))
+                fun execute(op: String) = FastCatalogRefresh(store, plan(op), { request ->
+                    val (path, encoded) = MirrorLogic.splitPath(request)
+                    val q = MirrorLogic.parseQuery(encoded)
+                    val size = q["size"]?.toInt() ?: 100
+                    val start = q["cursor"]?.toInt() ?: (((q["page"]?.toInt() ?: 1)-1)*size)
+                    val end = minOf(n, start+size)
+                    when {
+                        path.endsWith("/manifest") -> mapOf("items" to (start+1..end).map(::book), "hasNext" to (end<n), "nextCursor" to if(end<n) end.toString() else null)
+                        path.endsWith("/sections/series") -> mapOf("items" to (start+1..end).map { id -> mapOf("id" to "series:$id", "seriesId" to id.toLong(), "title" to "Series $id", "count" to 1L) }, "total" to n.toLong())
+                        path.endsWith("/books") -> {
+                            val selected = if(q["readStatus"] != null) emptyList() else (start+1..end).map(::book)
+                            mapOf("items" to selected, "total" to if(q["readStatus"] != null) 0L else n.toLong())
+                        }
+                        else -> mapOf("items" to emptyList<Any>(), "total" to 0L)
+                    }
+                }, {}, { stopped }, { 1000 }, {}, {}, parallelism=4, dataRoom = { if(phase=="Local indexing/publication") checks++; if(phase=="Secondary series") secondaryChecks++; true }, onWork = {
+                    phase = it["phase"].toString(); states.add(it)
+                    if(interrupt && phase=="Local indexing/publication" && it["phase_done"]==100) { stopped=true; interrupt=false }
+                }).run()
+                assertEquals("stopped", execute("full"))
+                assertEquals("100", store.meta("bulk_stage_derive_cursor"))
+                assertNull(store.meta("bulk_active"))
+                stopped=false
+                val result=execute("resume")
+                assertEquals("finished", result)
+                assertEquals(n.toLong(), store.db().query("SELECT count(*) FROM books") { it.long(0) }.single())
+                assertTrue("decoded book window $largestWindow exceeds 100", largestWindow <= 100)
+                assertTrue("$commits commits: indexing must batch rows", commits < 500)
+                assertTrue("$checks storage checks: never per book", checks < 500)
+                assertTrue("$secondaryCommits series commits: never per book", secondaryCommits < 500)
+                assertTrue("$secondaryChecks series storage checks: never per book", secondaryChecks < 500)
+                assertTrue("manifest must publish committed row progress", states.any { it["phase"]=="Manifest" && (it["phase_done"] as Int)>0 })
+                assertTrue("finishing must report completed work", states.any { it["phase"]=="Finishing" && (it["phase_done"] as Int)>0 })
+            }
+        } finally { root.deleteRecursively() }
+    }
+
     @Test fun measuredStageEstimateExcludesReadingPauseAndDoesNotEstimateWholeRunFromPercent() {
         val root = Files.createTempDirectory("bulk-stage-throughput").toFile()
         var clock = 0L
@@ -70,7 +565,7 @@ class FastCatalogTest {
                     clock = { clock.also { clock += 500 } }, onWork = stages::add)
                 assertEquals("finished", executor.run())
                 val local = stages.filter { it["phase"] == "Local indexing/publication" && it["phase_total"] != null }
-                assertTrue(local.size >= books.size)
+                assertTrue(local.size >= 2)
                 val measured = local.first { (it["phase_done"] as Int) >= 3 && it["phase_eta_s"] != null }
                 assertTrue("reading time must not inflate throughput ETA", (measured["phase_eta_s"] as Long) < 60)
                 assertNull(local.first()["phase_eta_s"])
@@ -130,8 +625,9 @@ class FastCatalogTest {
             assertEquals("finished", worker.run(plan(), CacheWorker.Creds("https://books.example/api/v1", "reader", "key")))
             assertTrue(requests > 0)
             assertTrue(labels.last().startsWith("Full refresh done at "))
-            assertEquals(state()["notice_label"],labels.last())
-            assertTrue(labels.none { it.contains("indexing") || it.contains("series") || it.contains(" of ") })
+            assertEquals(labels.last(),LuaValue.utf8(state()["notice_label"] as String))
+            assertTrue(labels.any { it.contains("Finishing") })
+            assertTrue(labels.none { it.contains("indexing/publication") })
             assertNull(state()["eta_s"])
             assertEquals("Finishing", state()["phase"])
             assertEquals(0L, progress.first())
@@ -340,6 +836,31 @@ class FastCatalogTest {
                 }
             } finally {worker.store.close();root.deleteRecursively()}
         }
+    }
+
+    @Test fun fullDeviceStorageWithoutALimitPausesAndKeepsTheSavedCatalog() {
+        val root=Files.createTempDirectory("bulk-device-full").toFile()
+        var free=Long.MAX_VALUE
+        var requests=0
+        val worker=CacheWorker(root,{url,_,_,_->
+            requests++
+            CacheWorker.Reply(200,JSONObject(reply(url.substringAfter("/api/v1"))).toString().toByteArray())
+        },log={},openSql=::JdbcSql,freeBytes={free})
+        val creds=CacheWorker.Creds("https://books.example/api/v1","reader","key")
+        fun saved()=worker.store.db().query("SELECT id FROM bulk_books ORDER BY id") { it.long(0) }
+        try {
+            assertEquals("finished",worker.run(plan(),creds))
+            val before=saved()
+            assertTrue(before.isNotEmpty())
+            // No storage limit is set; the device itself has no room left.
+            free=0L;requests=0
+            assertEquals("storage limit",worker.run(plan(),creds))
+            assertEquals(0,requests)
+            assertEquals(before,saved())
+            val status=CatalogPlan.status(worker.store)
+            assertEquals("Refresh paused: storage is full. Try Full refresh again.",status["pause_label"])
+            assertEquals(status["pause_label"],status["notice_label"])
+        } finally {worker.store.close();root.deleteRecursively()}
     }
 
     @Test fun contextualSeriesTiesUseTheServerTitleRank() {

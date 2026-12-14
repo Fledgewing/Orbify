@@ -513,9 +513,9 @@ class CacheWorkerTest {
             "sections" to listOf("$C/sections/series", "$C/sections/authors")))
         assertEquals("finished", w.run(p, creds))
         val log = logs.joinToString("\n")
-        assertTrue(log, log.contains("/sections/series?page=1&size=100 failed (timeout), try 1 of 3; again in 5s, in pages of 50"))
-        assertTrue(log, log.contains("/sections/authors?page=1&size=50 failed (timeout), try 2 of 3; again in 10s, in pages of 25"))
-        assertTrue(log, log.contains("/sections/authors?page=1&size=25 skipped after 3 tries (timeout); the rest continues"))
+        assertTrue(log, log.contains("catalog request failed (timeout), try 1 of 3; again in 5s, in pages of 50"))
+        assertTrue(log, log.contains("catalog request failed (timeout), try 2 of 3; again in 10s, in pages of 25"))
+        assertTrue(log, log.contains("catalog request skipped after 3 tries (timeout); the rest continues"))
         // Both lists' retries wait together.
         assertEquals(listOf(5, 10), waits)
         val st = LuaValue.parse(File(w.mirrorDir, "status.lua").readBytes()) as Map<*, *>

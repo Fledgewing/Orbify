@@ -6,15 +6,17 @@ import java.sql.PreparedStatement
 import java.sql.Types
 import java.util.Properties
 
-/** [Sql] over JDBC (xerial sqlite-jdbc): the plain JVM tests' SQLite, WAL like [AndroidSql]. */
-class JdbcSql(file: File, busyMs: Int = 2500) : Sql {
+/** [Sql] over JDBC (xerial sqlite-jdbc): the plain JVM tests' SQLite, WAL like [AndroidSql].
+ * [readOnly] opens like AndroidSql(readOnly = true) / SQLiteDatabase.OPEN_READONLY. */
+class JdbcSql(file: File, busyMs: Int = 2500, readOnly: Boolean = false) : Sql {
     // DriverManager's one-time service discovery can first run in a Robolectric sandbox.
     // Open with this classloader's driver so plain JVM tests do not depend on test order.
-    private val c: Connection = org.sqlite.JDBC().connect("jdbc:sqlite:${file.path}", Properties())
+    private val c: Connection = org.sqlite.JDBC().connect("jdbc:sqlite:${file.path}",
+        if (readOnly) org.sqlite.SQLiteConfig().apply { setReadOnly(true) }.toProperties() else Properties())
 
     init {
         c.createStatement().use { it.execute("PRAGMA busy_timeout=$busyMs") }
-        pragma("journal_mode=WAL")
+        if (!readOnly) pragma("journal_mode=WAL")
     }
 
     private fun bind(st: PreparedStatement, args: Array<out Any?>) {

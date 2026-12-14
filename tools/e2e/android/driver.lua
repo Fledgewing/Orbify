@@ -8,6 +8,7 @@ G_reader_settings:flush()
 local UI=require("ui/uimanager")
 local base="/sdcard/koreader/e2e-"
 local running=false
+local known_env
 local function run()
     UI:scheduleIn(.2,run)
     if running then return end
@@ -23,12 +24,19 @@ local function run()
     local manager=require("apps/filemanager/filemanager").instance
     local owner=reader and reader.document and reader or manager
     local plugin=owner and owner.orbit or require("pluginloader"):getPluginInstance("orbit")
+    -- Owned Home can outlive the native Reader/FileManager it covered. Resolve
+    -- its controller through Library; never reuse a retired reader for a new book.
+    if not plugin and not (reader and reader.document) and known_env and
+        known_env.HomeHost and known_env.HomeHost.active and known_env.Library then
+        plugin=known_env.Library.controller()
+    end
     local ok,result=pcall(function()
         assert(plugin,"plugin not loaded")
         local method=plugin.onSuspend
         -- KOReader's HandlerSandbox retains the original function as .f.
         if type(method)=="table" then method=method.f end
         local env=getfenv(assert(method,"Home handler missing"))
+        known_env=env
         local top=env.topWidget or function() return UI:getTopmostVisibleWidget() end
         local chunk=assert(loadstring(code))
         local function click(text)
@@ -43,7 +51,7 @@ local function run()
             end
             assert(visit(top()),"missing button: "..text)
         end
-        setfenv(chunk,setmetatable({plugin=plugin,UI=UI,click=click,top=top},{__index=env}))
+        setfenv(chunk,setmetatable({plugin=plugin,UI=UI,click=click,top=top,e2e_root=base:gsub('/e2e%-$','')},{__index=env}))
         return chunk()
     end)
     local out=assert(io.open(base.."result.tmp","wb"));out:write(ok and "OK " or "FAIL ",request_id,"\n",tostring(result));out:close()

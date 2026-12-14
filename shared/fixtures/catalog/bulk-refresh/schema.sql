@@ -7,4 +7,5 @@ CREATE TABLE IF NOT EXISTS bulk_sections (g INTEGER, section TEXT, pos INTEGER, 
 CREATE TABLE IF NOT EXISTS bulk_section_ranks (g INTEGER, section TEXT, direction TEXT, id TEXT, pos INTEGER, PRIMARY KEY(g,section,direction,id)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS bulk_replies (g INTEGER, path TEXT, body BLOB, PRIMARY KEY(g,path)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS bulk_heads (g INTEGER, identity TEXT, head BLOB, PRIMARY KEY(g,identity)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS bulk_wire (g INTEGER, path TEXT, digest BLOB, PRIMARY KEY(g,path)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS bulk_pages (g INTEGER, path TEXT, PRIMARY KEY(g,path)) WITHOUT ROWID;

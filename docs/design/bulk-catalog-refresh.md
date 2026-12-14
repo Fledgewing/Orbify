@@ -290,3 +290,106 @@ fixtures, with separate PRs if useful. Run the touched tests and component suite
 merge origin/main before each push and merge only when all checks are green.
 Move W26 into FEATURES only as each platform actually ships; keep pending platform
 status explicit. Clean up only clean worktrees and merged branches.
+
+## Android 0.12.1 performance repair
+
+The approved companion-owned design still applies. This repair changes execution,
+not UI or server endpoints. Acceptance uses a QEMU-verified Android emulator and
+an isolated stage-0 project, with 10,020 additional synthetic books, 1,501 authors,
+821 series and 809 collections. Ordinary reader-scenario EPUBs remain available.
+`tools/e2e/catalog_scale.py` constructs only disposable fixture database records;
+no user catalog or physical device participates.
+
+The pinned API prevents a safe version-only delta: the version hashes file/link/
+hash-history state, not every metadata, scope or reading-state change
+(`server/src/modules/koreader/koreader-plugin.service.ts:314-335`). Manifest items
+omit the author sort name, publication date and status-update tie breaker
+(`server/src/modules/koreader/koreader-catalog.service.ts:660-669`;
+`server/src/modules/opds/opds-book.service.ts:93-113,1384-1390`). Keep all server
+ordering sources, including both directions, and verify all current inputs on a
+normal refresh. The catalog controller has no throttle metadata; the global
+sensitive-endpoint guard throttles only endpoints carrying that metadata
+(`server/src/modules/koreader/koreader-catalog.controller.ts:25-75`;
+`server/src/common/guards/sensitive-endpoint-throttler.guard.ts:14-31`). All paths
+above are at pinned commit `c1dd6b4f1947ff50843a155e12e70f1e7d15f0c7`.
+
+Execution uses at most sixteen concurrent bounded raw transport tasks, reduced
+when heap admission cannot reserve their worst-case buffers and one decoded body. They inherit
+the existing background thread priority and reading checkpoints. Only the owner
+thread decodes a page, accesses SQLite, publishes status, services queued UI work or advances
+checkpoints. Once a source's first page establishes its total, subsequent pages
+can fill the continuous window; each committed page frees a slot for the next
+request while other responses are processed. Separate sources share that same
+window. A failure cancels
+and joins the remaining tasks before the account lifetime ends. Already committed
+responses are retained; uncommitted GETs can be enumerated again on resume.
+
+Manifest, membership and rank writes bind batches of at most 100 rows (at most
+900 parameters, below legacy Android SQLite's 999 limit). Fixed-column membership
+and rank records from at most eight pages share one transaction with their
+checkpoints; complete decoded reply trees are never retained for that batch.
+Network and page parsing remain outside writer transactions.
+Global ordering pages stream only ID, title and author columns into the model,
+while retaining their buckets; ignored JSON is still syntax/depth validated.
+Scoped and rich/hydration replies retain every field. The complete Recently added source supplies canonical rich fields once per book;
+ordering and membership pages no longer repeatedly decode and rewrite those
+records. Reading/finished filtered passes had no independent stored selection:
+they enriched a subset of those same rows, so they are unnecessary. A final SQL
+identity check still rejects rows inserted after manifest enumeration.
+
+Each completed generation also seals SHA-256 fingerprints of every fetched
+manifest, metadata, membership, canonical and ordering response, including any
+secondary fetches. A normal refresh re-fetches all of those exact pages in bounded
+windows (at most 16 transports, reduced under memory pressure). Only when every
+response matches byte for byte can it retain the published generation without
+JSON decoding or SQLite rebuilding. Root/dashboard dynamic replies are excluded
+from this audit and always fetched and settled again. A changed reply falls back
+to the complete executor; a failed/interrupted audit leaves the published cache
+intact and a subsequent Resume follows the checkpointed executor. Fingerprints
+are sealed only after complete successful execution and are collected with their
+generation. Older caches without a complete seal use the ordinary executor.
+This still enumerates the API; it does not infer freshness from counts or a
+library version, or reuse a cached HTTP response without validation.
+
+On a rebuild normal refresh, compare both directions of the complete canonical book,
+section, section-order, book-order and scope-member sets in SQLite. Only exact
+equality, with a previously completed generation, permits copying derived series
+memberships and retained heads and retaining the search/detail index. Dynamic
+replies still refresh. Changed inputs run the ordinary derivation and secondary
+reconciliation. Reuse and publication are checkpointed independently; stopping
+between them does not expose a half-published generation. This is verified-input
+reuse, not a new server delta protocol or a promise of zero network requests.
+
+`FastCatalogTest.fullRefreshMatchesPreview83EveryPersistedCatalogValue` compares
+all catalog columns against hashes recorded from the unmodified `a8503a55`
+executor using the shared contextual-series/rank fixture. Generation IDs, page bookkeeping and transport fingerprints are excluded. Tests also cover 10,020 books, concurrent interruption,
+retained published data, bounded request windows and owner-thread-only writes.
+The release-tagged `catalog-full-performance` and
+`catalog-unchanged-performance` scenarios exercise the shipping APK and API;
+budgets are 120 seconds (headroom under the three-minute goal) and 60 seconds
+(the 30-second goal is measured on an ARM64 AVD; the shared CI runner is server-bound
+at ~31 seconds for the same ~2,200 verification requests).
+The existing contention scenario retains its two-minute reader overlap with a
+7.5-second injected per-request delay to account for the new request concurrency.
+Measurements and CI acceptance belong in the PR; host JVM timings are not device
+acceptance, and emulator results are not physical-reader measurements.
+
+A completed catalog run tags its neutral changed event with its run identity.
+The plugin's completion poll uses the same run/outcome/progress identity; the
+library interface invalidates retained views once for either delivery order, with
+eight recent identities bounded per owner. A later completion after a paused
+execution is a distinct publication, even when its durable run ID is unchanged. Other source changes and account events remain
+independent. This avoids two complete Home publication batches delaying the next
+refresh; performance measurement includes actual command admission and completion.
+
+The global jump-bucket index is independent of page/offset
+(`server/src/modules/koreader/koreader-catalog.service.ts:468-492` at the pin).
+Request it on the first fetched page of each title/author ordering source, retain
+it for later pages, and reacquire it on resume. Canonical checkpoint identities
+still match the older executor, so interrupted old runs retain completed pages.
+Unpaged library/collection/SmartScope sections reuse their complete reply and
+encoded rows locally; the persisted projection remains equivalent to the older
+executor. Rich canonical rows are read in guarded 100-ID windows rather than
+one SQLite query per book. New generations skip impossible old-page lookups;
+resumes still consult every durable checkpoint. Storage capacity is reserved
+once per committed compact-record batch.

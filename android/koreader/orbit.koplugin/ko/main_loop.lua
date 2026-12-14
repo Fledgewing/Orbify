@@ -5,6 +5,40 @@
 -- never the input wait or another plugin's scheduled callback. No document data is logged.
 MainLoop = { wrapped = setmetatable({}, { __mode = "kv" }), pid = Db.pid(), paused = setmetatable({}, { __mode = "k" }), turns = setmetatable({}, { __mode = "k" }) }
 local plugin_env = getfenv(1)
+local capturedErrors={}
+-- Errors may echo server replies, credentials or document paths. Keep only code locations
+-- from our modules and KOReader; never invoke tostring on an arbitrary error value.
+function MainLoop.safeTrace()
+    local lines={"Lua failure", "stack traceback:"}
+    local owned="@"..SOURCE_DIR.."/"
+    for level=2,32 do
+        local info=debug.getinfo(level,"Sl")
+        if not info then break end
+        local source=info.source or ""
+        local relative
+        if source:sub(1,#owned)==owned then
+            local path=source:sub(#owned+1)
+            if path:match("^ko/[%w_/-]+%.lua$") or path:match("^logic/[%w_/-]+%.lua$") or path=="main.lua" then relative=path end
+        else
+            relative=source:match("^@%./(frontend/[%w_/-]+%.lua$)") or source:match("^@(frontend/[%w_/-]+%.lua$)")
+        end
+        lines[#lines+1]=relative and (relative..":"..math.max(0,info.currentline)) or (source=="=[C]" and "[C]" or "external Lua frame")
+    end
+    return table.concat(lines,"\n")
+end
+-- Keep the last eight safe traces so nested wrappers retain the original code location.
+-- Error results stay strings for native pcall callers; this registry is strictly bounded.
+local function capturedTrace(err)
+    for _,trace in ipairs(capturedErrors) do if err==trace then return trace end end
+end
+local function captureError(err)
+    local trace=capturedTrace(err)
+    if trace then return trace end
+    trace=MainLoop.safeTrace()
+    capturedErrors[#capturedErrors+1]=trace
+    if #capturedErrors>8 then table.remove(capturedErrors,1) end
+    return trace
+end
 function MainLoop.wrap(fn, where)
     if MainLoop.wrapped[fn] then return MainLoop.wrapped[fn] end
     local function timed(...)
@@ -14,7 +48,7 @@ function MainLoop.wrap(fn, where)
         local turn = co and MainLoop.turns[co]
         local args = pack(...)
         local result = pack(xpcall(function() return fn(unpack(args,1,args.n)) end,
-            function(err) return debug.traceback(tostring(err),2) end))
+            captureError))
         local ms = (clock() - start) * 1000
         -- A yielding job spans several turns; its individual resume callbacks are timed above.
         local yielded = co and MainLoop.turns[co] ~= turn
@@ -64,10 +98,10 @@ for _,name in ipairs({"OrbitAndroid","ReadingStatus","Store","Companion","Jni","
 end
 
 -- Catch at the main-loop boundary, including native repaint/input and other plugins.
--- Retain the original traceback before Lua unwinds. Never swallow or restart the loop.
+-- Retain safe code locations before Lua unwinds. Never swallow or restart the loop.
 -- This is fatal-path IO only; no file work is added to a normal input/paint turn.
 function MainLoop.fatal(err)
-    local trace=debug.traceback(tostring(err),2)
+    local trace=capturedTrace(err) or MainLoop.safeTrace()
     for line in trace:gmatch("[^\n]+") do
         pcall(logger.err,"BookSync: KOReader main loop failed:",line)
     end

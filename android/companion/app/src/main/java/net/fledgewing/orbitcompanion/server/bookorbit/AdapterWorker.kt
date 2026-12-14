@@ -83,7 +83,7 @@ object AdapterWorker : ServerRuntime {
         return refreshLine ?: if(mirrorRunning) MirrorLogic.progressLine(progress ?: 0) else null
     }
 
-    private fun worker(): CacheWorker = worker ?: CacheWorker(root(), UrlHttp, cpuMs = { android.os.SystemClock.currentThreadTimeMillis() }, checkpoint = { BulkWork.checkpoint() }, threadFactory = { name, task -> BulkWork.thread(name, task) }, onProgress = { progress = it }, onStatus = { refreshLine=it["notice_label"] as? String }, places = Places.roots(), bookRoots = listOf(Environment.getExternalStorageDirectory()), batterySnapshot = { StatsStore.get(requireNotNull(app)).batterySnapshot(System.currentTimeMillis(), java.time.ZoneId.systemDefault()) }, resizeThumbnail = { f, w, h ->
+    private fun worker(): CacheWorker = worker ?: CacheWorker(root(), UrlHttp, cpuMs = { android.os.SystemClock.currentThreadTimeMillis() }, checkpoint = { BulkWork.checkpoint() }, threadFactory = { name, task -> BulkWork.thread(name, task) }, onProgress = { progress = it }, onStatus = { refreshLine=it["notice_label"] as? String }, places = Places.roots(), bookRoots = Places.books(), batterySnapshot = { StatsStore.get(requireNotNull(app)).batterySnapshot(System.currentTimeMillis(), java.time.ZoneId.systemDefault()) }, resizeThumbnail = { f, w, h ->
         val dm = app?.resources?.displayMetrics
         BulkWork.phase("cover") { ThumbnailCache.shrink(f, if (w > 0) w else (dm?.widthPixels ?: 1080) / 3,
             if (h > 0) h else (dm?.heightPixels ?: 1440) / 3) }
@@ -140,7 +140,7 @@ object AdapterWorker : ServerRuntime {
         synchronized(lock) {
             patches.addLast {
                 val result = runCatching {
-                    val directory = java.io.File(ConnectorPlugin.coverCacheDir(Environment.getExternalStorageDirectory()),BookOrbitLibrary.namespace(owner))
+                    val directory = java.io.File(ConnectorPlugin.coverCacheDir(Environment.getExternalStorageDirectory()),BookOrbitLibrary.storageName(owner))
                     worker().acquireCover(owner,id,credentials,directory)
                 }
                 result.fold({ done(it,null) }, { done(null,(it as? ServerFailure)?.kind ?: "unavailable") })
@@ -302,7 +302,7 @@ object AdapterWorker : ServerRuntime {
                         if(mirrorRunning) File(root(),"mirror/stop").writeText("stop")
                         val ids=BookOrbitLibrary.localEntries(w.store,owner).orEmpty().mapNotNull { (it["book_id"] as? Number)?.toLong() }
                         val external=Environment.getExternalStorageDirectory()
-                        val directory=File(ConnectorPlugin.coverCacheDir(external),BookOrbitLibrary.namespace(owner))
+                        val directory=File(ConnectorPlugin.coverCacheDir(external),BookOrbitLibrary.storageName(owner))
                         val plan=CatalogPlan.create(owner,op,ids,SettingsStore.get(ctx,"mirror_covers")=="1",directory.path,limit,manual,server=credentials.server)
 
                         val file=File(root(),"mirror/plan.lua"); file.parentFile?.mkdirs()
@@ -376,7 +376,7 @@ object AdapterWorker : ServerRuntime {
                     val year = LuaValue.parse(LuaValue.str(encoded).toByteArray(Charsets.ISO_8859_1)) as? Map<*, *>
                     val stats = File(root().parentFile, "statistics.sqlite3")
                     val daily = if (stats.isFile) runCatching {
-                        AndroidSql(stats, readOnly = true).use { db ->
+                        BorrowedSql.open(stats).use { db ->
                             db.query("SELECT date(start_time, 'unixepoch', 'localtime'), SUM(MIN(duration, 86400)) FROM page_stat_data WHERE start_time >= ? GROUP BY 1", at - 371 * 86400) {
                                 (it.text(0) ?: "") to (it.long(1) ?: 0L)
                             }.toMap()

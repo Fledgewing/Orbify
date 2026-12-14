@@ -25,6 +25,7 @@ class LibraryReadModel(
         finally { temp.delete() }
         drainEvents()
     },
+    private val deliver: (String, String, ByteArray) -> Unit = ClickChannel::library,
 ) {
     companion object {
         const val MAX_BYTES = 16384
@@ -33,8 +34,8 @@ class LibraryReadModel(
         fun initialize(db: Sql) = db.exec("CREATE TABLE IF NOT EXISTS library_views (owner TEXT, request TEXT, body BLOB, at INTEGER, PRIMARY KEY(owner,request)) WITHOUT ROWID")
     }
     /** Each request is its exact Lua literal: no hash collision or backend URL in the UI key. */
-    fun publish(owner: String, requests: List<*>): Boolean = publishBatch(owner, requests).also {
-        if (it) notifyChanged(owner)
+    fun publish(owner: String, requests: List<*>, notify: Boolean = true): Boolean = publishBatch(owner, requests).also {
+        if (it && notify) notifyChanged(owner)
     }
 
     private fun notifyChanged(owner: String) {
@@ -48,8 +49,8 @@ class LibraryReadModel(
         // Never take ownership from a read command, nor expose a prior account's data.
         if (owner != DeviceLibrary.OWNER && store.meta("owner") != owner) return false
         val local = owner == DeviceLibrary.OWNER
-        val projection = if (local) DeviceLibrary(roots(),store.root,clock) else adapter ?: ServerAdapters.forStore(store, clock = clock,
-            fallbackReadingStats = fallbackReadingStats, accountState = accountState, accountStats = accountStats)
+        val projection = (if (local) DeviceLibrary(roots(),store.root,clock) else adapter ?: ServerAdapters.forStore(store, clock = clock,
+            fallbackReadingStats = fallbackReadingStats, accountState = accountState, accountStats = accountStats)).forPublication(owner)
         val personal by lazy {
             val roots = roots()
             PersonalReading(listOf(personalDevice?.invoke() ?: DevicePersonalReading(roots, java.io.File(store.root.parentFile,"statistics.sqlite3"))) +
@@ -84,6 +85,7 @@ class LibraryReadModel(
             // The borrowed statistics query may yield at its work checkpoint.
             // Resolve it before taking the projection cache write transaction.
             val localBattery=if(args["op"]=="battery") batteryDetails else null
+            var delivered: ByteArray? = null
             store.transaction {
                 if (!local && store.meta("owner") != owner) return@transaction
                 val projected = try { when {
@@ -159,8 +161,11 @@ class LibraryReadModel(
                 store.db().exec("INSERT OR REPLACE INTO library_views VALUES (?,?,?,?)", LuaValue.utf8(owner), LuaValue.utf8(request), body, clock())
                 // Bounded projection cache; catalog and reading intents are untouched.
                 store.db().exec("DELETE FROM library_views WHERE (owner,request) IN (SELECT owner,request FROM library_views ORDER BY at DESC,request LIMIT -1 OFFSET 64)")
+                delivered = body
                 log("library ${args["op"]} ms=${(System.nanoTime()-start)/1_000_000} rows=$rows bytes=${body.size}")
             }
+            // Deliver even unchanged requested values: a restarted reader has no memory cache.
+            delivered?.let { deliver(owner, request, it) }
         }
         return changed
     }

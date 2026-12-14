@@ -5,7 +5,30 @@ import java.io.File
 import java.util.UUID
 
 /** Durable, bounded handoff. Only the companion worker lists or parses the spool. */
-class EventMailbox(private val root: File, private val checkpoint: () -> Unit = {}) {
+class EventMailbox(
+    private val root: File,
+    private val checkpoint: () -> Unit = {},
+    private val deliver: (ByteArray) -> Unit = ClickChannel::eventBatch,
+) {
+    companion object {
+        const val MAX_BATCH_BYTES = 65536
+        /** Reconnect replay runs on the channel IO executor, never KOReader's thread. */
+        fun replay(root: File, deliver: (ByteArray) -> Unit = ClickChannel::eventBatch) {
+            val file = File(root, "events-batch.lua")
+            val bytes = runCatching { file.inputStream().use { it.readBytesBounded(MAX_BATCH_BYTES) } }.getOrNull()
+            if (bytes != null) deliver(bytes)
+        }
+        private fun java.io.InputStream.readBytesBounded(limit: Int): ByteArray? {
+            val out = java.io.ByteArrayOutputStream()
+            val buffer = ByteArray(4096)
+            while (out.size() <= limit) {
+                val n = read(buffer, 0, minOf(buffer.size, limit + 1 - out.size()))
+                if (n < 0) return out.toByteArray()
+                out.write(buffer, 0, n)
+            }
+            return null
+        }
+    }
     private val spool get() = File(root, "events")
     private val batch get() = File(root, "events-batch.lua")
     private val names get() = File(root, "events-batch-names.lua")
@@ -14,7 +37,7 @@ class EventMailbox(private val root: File, private val checkpoint: () -> Unit = 
         checkpoint()
         val prior = runCatching { LuaValue.parse(batch.readBytes()) as? Map<*, *> }.getOrNull()
         if (prior != null) {
-            if (ack != prior["id"]) return
+            if (ack != prior["id"]) { replay(root, deliver); return }
             val saved = runCatching { LuaValue.parse(names.readBytes()) as? List<*> }.getOrNull() ?: emptyList<Any>()
             for (name in saved.filterIsInstance<String>()) {
                 if (name.matches(Regex("[A-Za-z0-9-]+\\.lua"))) File(spool, name).delete()
@@ -42,7 +65,10 @@ class EventMailbox(private val root: File, private val checkpoint: () -> Unit = 
         root.mkdirs()
         // Names first: a crash cannot publish an unacknowledgeable batch.
         atomic(names, LuaValue.encode(selected))
-        atomic(batch, LuaValue.encode(sortedMapOf("id" to UUID.randomUUID().toString(), "events" to events)))
+        val body = LuaValue.encode(sortedMapOf("id" to UUID.randomUUID().toString(), "events" to events))
+        check(body.size <= MAX_BATCH_BYTES)
+        atomic(batch, body)
+        deliver(body)
     }
     private fun splitLarge(file: File) {
         val ev = runCatching { LuaValue.parse(file.readBytes()) as? Map<*, *> }.getOrNull()

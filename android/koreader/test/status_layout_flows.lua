@@ -259,6 +259,60 @@ return function(here, test, ok, eq)
             end
         end
     end)
+    -- Boox M8C, preview 92: the glyph filled the whole strip and sat on its bottom edge.
+    -- It is sized from the status text, like KOReader's footer, and centred on that line.
+    test("status: battery glyph is text-sized and centred on the text line at every size", function()
+        for _, scale in ipairs({1,2}) do
+            for _, size in ipairs({"small","medium","large"}) do
+                for _, charging in ipairs({false,true}) do
+                    local w,R=world(false)
+                    w.capacity,w.charging=77,charging
+                    w.E.S.status_orbit_size=size
+                    w.E.Device.screen.scaleBySize=function(_,n) return n*scale end
+                    local painted={}
+                    local nativeRequire=w.E.require
+                    w.E.require=function(name)
+                        if name=="ui/font" then return {getFace=function(_,_,n) return {size=n*scale} end} end
+                        -- A real line box: ascender plus descender is taller than the em size.
+                        if name=="ui/widget/textwidget" then return {new=function(_,t)
+                            local width,line=#t.text*t.face.size/2,math.ceil(t.face.size*1.25)
+                            return {getSize=function() return {w=width,h=line} end, free=function() end,
+                                paintTo=function(_,bb,x,y) painted[#painted+1]={text=t.text,y=y,h=line} end}
+                        end} end
+                        return nativeRequire(name)
+                    end
+                    R.enable(w.ui); local s=R.session
+                    local stage, boxes = nil, {battery={}, charging={}}
+                    local draw=w.E.BatteryGlyph.draw
+                    w.E.BatteryGlyph.draw=function(...) stage="battery"; draw(...); stage=nil end
+                    local mark=w.E.StatusLayout.chargingMark
+                    w.E.StatusLayout.chargingMark=function(h,rect)
+                        if not rect then return mark(h) end
+                        stage="charging"; local width=mark(h,rect); stage=nil; return width
+                    end
+                    R.paint(s,{paintRect=function(_,x,y,pw,ph)
+                        if stage then local b=boxes[stage]
+                            b.top=math.min(b.top or y, y); b.bottom=math.max(b.bottom or 0, y+ph) end
+                    end},0,0,true)
+                    local percent
+                    for _,t in ipairs(painted) do if t.text=="77%" then percent=t end end
+                    ok(percent, "percentage painted")
+                    local glyph=boxes.battery
+                    local label=size.." x"..scale
+                    ok(glyph.bottom-glyph.top < percent.h, label..": glyph within the text line height")
+                    ok(glyph.top>percent.y and glyph.bottom<percent.y+percent.h, label..": glyph inside the text line")
+                    local textGap, glyphGap = 800-(percent.y+percent.h), 800-glyph.bottom
+                    ok(glyphGap>0 and glyphGap>textGap, label..": glyph bottom gap beyond the text's")
+                    ok(math.abs((glyph.top+glyph.bottom)/2-(percent.y+percent.h/2))<=1, label..": glyph centred on text")
+                    if charging then
+                        eq(boxes.charging.top,glyph.top,label..": charging mark aligned")
+                        eq(boxes.charging.bottom,glyph.bottom,label..": charging mark aligned")
+                    end
+                    R.disable()
+                end
+            end
+        end
+    end)
     test("status: PDF surround, zero margins and scroll never reserve space or change transforms", function()
         for _,paged in ipairs({false,true}) do
             local w,R=world(paged)

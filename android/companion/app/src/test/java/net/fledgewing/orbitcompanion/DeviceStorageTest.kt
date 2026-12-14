@@ -23,6 +23,13 @@ class DeviceStorageTest {
     }
     private fun book(volume: File,name: String,size: Int)=File(volume,"Books/$name.epub").apply { requireNotNull(parentFile).mkdirs(); writeBytes(ByteArray(size)) }
     private fun actions(data: Map<String,Any?>)=(data["actions"] as List<*>).map { it as Map<*,*> }
+    @Test fun storageSummaryPublishesFriendlyFolderAndZeroWhenFilesAreNotIndexed()=fixture { volume,store,_,storage ->
+        assertEquals("Internal storage · Books folder",LuaValue.utf8(storage.summary("fixture")["folder_display"] as String))
+        assertEquals("Internal storage · Main folder",LuaValue.utf8(storage.summary("fixture",currentFolder=volume.path)["folder_display"] as String))
+        val unavailable=DeviceStorage(store,object:ServerAdapter { override val id="fixture" },volume,File(volume,"covers"),{32L to 16L})
+        assertEquals(0,unavailable.summary("fixture")["on_device"])
+    }
+
     @Test fun realFilesCapacityAndSmallSnapshot()=fixture { volume,_,files,storage ->
         files+=LocalBook(book(volume,"old",100),false,"1")
         files+=LocalBook(book(volume,"done",200),true,null)
@@ -92,7 +99,7 @@ class DeviceStorageTest {
         val storage=DeviceStorage(store,object:ServerAdapter { override val id="other" },volume,File(volume,"covers"),{ error("unavailable") })
         val data=storage.summary("fixture")
         assertEquals(false,data["available"]); assertNull(data["free"]); assertNull(data["total"])
-        assertNull(data["on_device"]); assertTrue((data["parts"] as List<*>).isEmpty())
+        assertEquals(0,data["on_device"]); assertTrue((data["parts"] as List<*>).isEmpty())
     }
     @Test fun foldersArePersistedAndValidatedByTheWorker()=fixture { volume,_,_,storage ->
         val result=storage.command("fixture","storage.folder",mapOf("folder" to "BookSync"))

@@ -27,7 +27,7 @@ function ReaderSurface.build(sheet)
     local function label(text,x,y,ww,size,opts) return K.label(c,text,p(x),p(y),p(ww),size,opts) end
     local function rule(y,x,ww)
         local line=K.frame(K.canvas(p(ww or 654),p(1)),{w=p(ww or 654),h=p(1)})
-        line.background=K.light;put(line,x or 12,y)
+        line.background=K.line;put(line,x or 12,y)
     end
     local function button(text,x,y,ww,callback,opts)
         opts=opts or {}
@@ -90,7 +90,7 @@ function ReaderSurface.build(sheet)
         local face=K.text{text="",w=p(ww),size=size,serif=opts.serif}.face
         local tb=require("ui/widget/textboxwidget"):new{text=tostring(text or ""),width=p(ww),face=face,
             height=opts.height and p(opts.height),height_adjust=true,height_overflow_show_ellipsis=true,
-            fgcolor=opts.ink and K.white or opts.muted and K.gray or K.black,bold=opts.bold or false}
+            fgcolor=opts.ink and K.white or opts.dim and K.gray or opts.muted and K.secondary or K.black,bold=opts.bold or false}
         return put(tb,x,y)
     end
     local function find(text)
@@ -375,12 +375,15 @@ function ReaderSurface.build(sheet)
                 if kind=="contents" then
                     local active=item.current;local row=K.canvas(p(658),p(52))
                     if not active then K.put(row,K.frame(K.canvas(p(658),p(26)),{w=p(658),h=p(26)}),0,0) end
-                    K.label(row,item.index,p(12),p(17),p(35),"small",{bold=true,ink=active,muted=item.finished})
-                    K.label(row,item.title,p(50+item.depth*12),p(17),p(active and 450 or 520),"body",{bold=active,ink=active,muted=item.finished})
+                    K.label(row,item.index,p(12),p(17),p(35),"small",{bold=true,ink=active,dim=item.finished})
+                    K.label(row,item.title,p(50+item.depth*12),p(17),p(active and 450 or 520),"body",{bold=active,ink=active,dim=item.finished})
                     if active then
-                        local badge=K.canvas(p(84),p(22));K.label(badge,"You're here",p(8),p(3),p(76),"caption",{bold=true,ink=true})
-                        K.put(row,K.frame(badge,{w=p(84),h=p(22),radius=p(11),border=p(1),ink=true,color=K.white}),p(514),p(15))
-                    elseif item.finished then K.label(row,"✓",p(582),p(17),p(22),"small",{muted=true}) end
+                        -- The badge grows with its label so a larger caption never truncates it; it stays right-aligned at 598.
+                        local here=K.text{text="You're here",w=p(120),size="caption",bold=true,ink=true}
+                        local bw=math.max(p(84),here:getSize().w+p(16));local bh=math.max(p(22),here:getSize().h+p(4))
+                        local badge=K.canvas(bw,bh);K.put(badge,here,(bw-here:getSize().w)/2,(bh-here:getSize().h)/2)
+                        K.put(row,K.frame(badge,{w=bw,h=bh,radius=math.floor(bh/2),border=p(1),ink=true,color=K.white}),p(598)-bw,(p(52)-bh)/2)
+                    elseif item.finished then K.label(row,"✓",p(582),p(17),p(22),"small",{dim=true}) end
                     K.label(row,item.location,p(622),p(17),p(36),"small",{ink=active,muted=not active})
                     put(track(K.hit(K.frame(row,{w=p(658),h=p(52),radius=p(12),border=not active and p(.5) or 0,color=K.light,ink=active}),{w=p(658),h=p(52),text=item.title,callback=r.action})),10,y)
                     y=y+52
@@ -397,7 +400,7 @@ function ReaderSurface.build(sheet)
                     local quoteH=math.ceil(quoteWidget:getSize().h/K.scale)
                     local hasNote=item.note and item.note~=""
                     local noteH=hasNote and 26 or 0
-                    local rh=quoteH+noteH+32
+                    local rh=quoteH+noteH+36 -- room for the location caption above the rule
                     local block=K.canvas(p(634),p(rh))
                     K.put(block,quoteWidget,p(kind=="annotations" and 14 or 0),0)
                     if kind=="annotations" then K.put(block,K.frame(K.canvas(p(3),p(quoteH)),{w=p(3),h=p(quoteH),ink=true}),0,0) end

@@ -207,6 +207,10 @@ def make_handler(state: State, upstream: urllib.parse.SplitResult):
 
 
 class QuietServer(ThreadingHTTPServer):
+    # Companion catalog windows open sixteen connections together. Python's
+    # default backlog of five can reject a valid burst before handlers accept it.
+    request_queue_size = 64
+
     def handle_error(self, request, client_address):
         # A device that restarts mid-request (a forced wake, the end of a run) closes its socket:
         # the request is in the log already; no traceback for it.

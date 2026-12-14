@@ -28,9 +28,13 @@ class SleepPoolBuilder(
      */
     data class Ask(val from: String, val rules: List<String>, val openId: Long?, val every: Boolean, val storageLimitMb: Long?, val creds: CacheWorker.Creds)
 
+    /** A request had no answer in this build (offline, a timeout): what it saw of the server is incomplete. */
+    private var unreachable = false
+
     private fun get(c: CacheWorker.Creds, path: String): Any? {
         checkpoint()
         val r = http.get(c.server + path, mapOf("accept" to "application/json", "x-auth-user" to c.user, "x-auth-key" to c.key), null, CacheWorker.MAX_BODY)
+        if (r.code == 0) unreachable = true
         if (r.code != 200 || r.body == null) return null
         return try { org.json.JSONTokener(String(r.body, Charsets.UTF_8)).nextValue() } catch (e: Exception) { null }
     }
@@ -76,6 +80,7 @@ class SleepPoolBuilder(
         val part = File(f.path + ".part")
         checkpoint()
         val r = http.get(c.server + "/koreader/plugin/catalog/books/$id/thumbnail", h, part, CacheWorker.MAX_COVER)
+        if (r.code == 0) unreachable = true
         if (r.code == 304 && f.isFile) { f.setLastModified(System.currentTimeMillis()); return true }
         if (r.code != 200 || !part.isFile || part.length() == 0L) { part.delete(); return false }
         if (!part.renameTo(f)) { part.delete(); return false }
@@ -99,6 +104,7 @@ class SleepPoolBuilder(
     /** Returns the summary: { items, kept, probed, left_out, unknown, skipped, carried, retired, fallback, listed, scopes }. */
     fun build(a: Ask): Map<String, Any?> {
         checkpoint()
+        unreachable = false
         NoMedia.directory(dir)
         NoMedia.directory(File(dir, "covers"))
         val t = now()
@@ -231,6 +237,17 @@ class SleepPoolBuilder(
         }
         if (bag != null && a.every) SleepPoolLogic.bagTake(bag, fresh)
         if (bag != null) write(File(dir, "bag.lua"), LuaValue.encode(bag.toModel()))
+        // Offline (any request unanswered): what this build saw is incomplete, so the covers
+        // already on the device stay. The saved pool and its files are kept as they are.
+        // A later build that reaches the server tidies any cover fetched before the drop.
+        val saved = prevIds()
+        if (unreachable && saved.isNotEmpty()) {
+            sum["offline"] = true
+            sum["items"] = saved.size.toLong(); sum["kept"] = 0L; sum["probed"] = probed.toLong()
+            sum["left_out"] = leftOut.toLong(); sum["unknown"] = unknown.toLong(); sum["skipped"] = skipped.toLong()
+            sum["retired"] = retired.size.toLong(); sum["listed"] = listed; sum["every"] = a.every
+            return sum
+        }
         // Covers no longer in the pool go.
         File(dir, "covers").listFiles()?.forEach { f ->
             if (Regex("^\\d+\\.jpg$").matches(f.name) && f.name !in wanted) { f.delete(); File(f.path + ".etag").delete() }

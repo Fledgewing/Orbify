@@ -479,7 +479,7 @@ function OrbitAndroid:showSettings(group)
         local account,storage,battery=paint:accountState(),paint:storage(),paint:battery()
         paint:flush()
         subtitles.account=AccountPlan.summary(account)
-        subtitles.library=storage.folder_label or "Choose a download folder"
+        subtitles.library=storage.folder_display or "Internal storage"
         local fonts=ReadingStyle.pair("font",Library.settings.read("reading_pairs"))
         local margins=ReadingStyle.pair("margins",Library.settings.read("reading_pairs"))
         subtitles.reading=ReadingStyle.presets.font[fonts[2]][1].." · "..ReadingStyle.presets.margins[margins[1]][1]:lower().." and "..ReadingStyle.presets.margins[margins[2]][1]:lower().." margins"

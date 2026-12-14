@@ -6,6 +6,9 @@ import java.io.File
  * normalize protocol data before returning it; unsupported operations are explicit. Renderers
  * use LibraryReadModel, never this transport-facing interface. */
 interface ServerAdapter {
+    /** Fresh worker publication scope. Implementations may share immutable inputs
+     * within this batch; a later publication must observe newly saved state. */
+    fun forPublication(owner: String): ServerAdapter = this
     /** Saved neutral catalog for companion-only personal selection. Never acquires data. */
     fun personalCatalog(owner: String): Map<String, Any?> = unsupported()
     fun personalReadingSources(owner: String): List<PersonalReadingSource> = emptyList()

@@ -68,6 +68,13 @@ function BatteryGlyph.draw(program, size, capacity, rectangle)
     end
 end
 
+-- The program is in text-size units (shared/ui/battery.json), as SleepCanvas draws it:
+-- about cap height, like KOReader's footer battery, never the strip's height.
+-- It never grows past the text line, so it centres inside the text's own margins.
+function BatteryGlyph.textSize(program, text_size, line_height)
+    return math.max(0, math.min(text_size, line_height / program.height))
+end
+
 -- A separate black charging mark keeps its polarity independent of battery fill.
 -- Seven by nine pixel silhouette, scaled to the same safe height as the battery.
 function StatusLayout.chargingMark(height, rectangle)

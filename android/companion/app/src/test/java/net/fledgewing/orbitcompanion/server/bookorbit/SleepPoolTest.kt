@@ -238,6 +238,33 @@ class SleepPoolTest {
         dir.deleteRecursively()
     }
 
+    /** Offline keeps the covers already on the device (sleep-cover-pool, sleep_pick_offline). */
+    @Test fun offlineKeepsTheSavedPoolAndItsCovers() {
+        val dir = Files.createTempDirectory("sleep").toFile()
+        var online = true
+        val server = object : CacheWorker.Http {
+            override fun get(url: String, headers: Map<String, String>, sink: File?, maxBytes: Long): CacheWorker.Reply {
+                if (!online) return CacheWorker.Reply(0, err = "offline")
+                if (url.contains("/thumbnail")) { sink!!.writeText("jpg"); return CacheWorker.Reply(200) }
+                if (url.contains("/catalog/books?")) return CacheWorker.Reply(200, """{"items":[{"id":5},{"id":6}],"hasNext":false}""".toByteArray())
+                val id = Regex("/catalog/books/(\\d+)$").find(url)?.groupValues?.get(1) ?: return CacheWorker.Reply(404)
+                return CacheWorker.Reply(200, """{"id":$id,"title":"B$id","hasCover":true}""".toByteArray())
+            }
+        }
+        val b = SleepPoolBuilder(dir, server, now = { 5000L }, rand = { 1 })
+        b.build(SleepPoolBuilder.Ask("library", emptyList(), null, false, null, creds))
+        val saved = File(dir, "pool.json").readText()
+        assertEquals(2, JSONObject(saved).getJSONArray("items").length())
+        online = false
+        for (every in listOf(false, true)) {
+            val sum = b.build(SleepPoolBuilder.Ask("library", emptyList(), null, every, null, creds))
+            assertEquals("the saved pool stays", saved, File(dir, "pool.json").readText())
+            assertTrue(File(dir, "covers/5.jpg").isFile && File(dir, "covers/6.jpg").isFile)
+            assertEquals(true, sum["offline"]); assertEquals(2L, sum["items"])
+        }
+        dir.deleteRecursively()
+    }
+
     /** R1c: two lists and a collection take turns; Library lists every book with no filter; Leave out Library empties the pool. */
     @Test fun severalSourcesTakeTurnsAndLibraryListsEveryBook() {
         val dir = Files.createTempDirectory("sleep").toFile()

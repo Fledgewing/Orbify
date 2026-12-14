@@ -11,9 +11,15 @@ object LibraryAccount {
     const val OPEN = "${Contract.PACKAGE}.call.ACCOUNT_OPEN"
     const val STATE = "${Contract.PACKAGE}.call.SERVER_STATE"
     private val queue = Executors.newSingleThreadExecutor { r -> Thread(r, "booksync-server").apply { isDaemon = true } }
+    // Sign-in, sign-out, login edits and identity reloads have their own lane: they never wait
+    // behind sync activation, catalog or recommendation work on [queue] (preview 91 queued a
+    // sign-in behind a lifecycle import that did not finish for minutes).
+    private val accountLane = Executors.newSingleThreadExecutor { r -> Thread(r, "booksync-account").apply { isDaemon = true } }
+    private val adapterLock = Any()
+    private val publishLock = Any()
     // Cached publication context is readable on the writer without constructing UI dispatch.
     private val main by lazy { Handler(Looper.getMainLooper()) }
-    private var adapter: ServerAdapter? = null
+    @Volatile private var adapter: ServerAdapter? = null
     @Volatile private var syncOwner: SyncOwner? = null
     private var syncRetryScheduled=false
     private fun syncOwner(ctx: Context): SyncOwner = syncOwner ?: SyncOwner(
@@ -38,8 +44,8 @@ object LibraryAccount {
     @Volatile private var published = Published()
     @Volatile private var loaded = false
     private var nextRefreshAt = 0L
-    private fun adapter(ctx: Context): ServerAdapter = adapter ?: run {
-        ServerAdapters.session(ctx).also { adapter = it }
+    private fun adapter(ctx: Context): ServerAdapter = adapter ?: synchronized(adapterLock) {
+        adapter ?: ServerAdapters.session(ctx).also { adapter = it }
     }
     fun state(): Map<String, Any?> = published.state
     fun owner(): String? = published.owner
@@ -49,8 +55,8 @@ object LibraryAccount {
     fun initialize(ctx: Context, done: () -> Unit = {}) {
         if (loaded) { main.post(done); return }
         val app = ctx.applicationContext
-        queue.execute {
-            try { if (!loaded) { publish(adapter(app)); syncOwner(app).restorePreviews(adapter(app)); loaded = true } }
+        accountLane.execute {
+            try { if (!loaded) { publish(adapter(app)); loaded = true; queue.execute { runCatching { syncOwner(app).restorePreviews(adapter(app)) } } } }
             catch (_: Exception) { published = Published() }
             finally { main.post(done) }
         }
@@ -58,44 +64,68 @@ object LibraryAccount {
     fun refreshIdentity(ctx: Context) {
         val app=ctx.applicationContext
         loaded=false
-        queue.execute {
+        accountLane.execute {
             try { publish(adapter(app)); loaded=true }
             catch(_: Exception) { published=Published(); loaded=true }
         }
     }
-    private fun publish(a: ServerAdapter) {
+    // Both lanes publish; reading and storing together keeps the newest identity last.
+    private fun publish(a: ServerAdapter) = synchronized(publishLock) {
         val state = a.state(); val owner = a.owner()
         require(LuaValue.encode(state).size <= 16384)
         published = Published(state, owner, owner?.let(a::stats),a.fallbackReadingStats(),a.positionOwner())
     }
-    private fun command(ctx: Context, work: (ServerAdapter) -> Unit, done: (String?) -> Unit, cleanup: () -> Unit = {}, invalidate: Boolean = true) {
+    private fun command(ctx: Context, work: (ServerAdapter) -> Unit, done: (String?) -> Unit, cleanup: () -> Unit = {}, invalidate: Boolean = true,
+        current: () -> Boolean = { true }, label: String = "command", lane: java.util.concurrent.Executor = queue, begin: () -> Unit = {}) {
         val app = ctx.applicationContext
-        queue.execute {
+        if (label != "command") OLog.i("server.$label queued")
+        val queued = System.nanoTime()
+        lane.execute {
             val start = System.nanoTime()
+            begin()
+            if (label != "command") OLog.i("server.$label started waited ms=${(start-queued)/1_000_000}")
             var error: String? = null
-            try { work(adapter(app)) } catch (e: ServerFailure) { error = e.kind }
-            catch (_: Exception) { error = "unavailable" }
-            finally { cleanup(); runCatching { retrySync(app) } }
+            var cause = ""
+            try { if (current()) work(adapter(app)) else error = "timeout" } catch (e: ServerFailure) { error = e.kind }
+            catch (_: IllegalArgumentException) { error = "invalid" }
+            catch (e: Exception) { error = "unavailable"; cause = " cause=${e.javaClass.simpleName}" }
+            finally { cleanup(); if (lane === queue) runCatching { retrySync(app) } }
             runCatching { adapter?.let(::publish) }.onFailure { published = Published(); error = "unavailable" }
             if (invalidate) Worker.accountChanged(app)
+            // Outcome class only: a neutral kind (ok, unauthorized, http-503…), never an entry.
+            if (label != "command") OLog.i("server.$label outcome=${error ?: "ok"}$cause")
             OLog.i("server.command ms=${(System.nanoTime()-start)/1_000_000}")
             main.post { done(error) }
         }
     }
     fun signIn(ctx: Context, server: String, username: String, password: CharArray, done: (String?) -> Unit) =
-        command(ctx, { it.signIn(server,username,password) }, done, { password.fill('\u0000') })
-    fun signOut(ctx: Context, done: (String?) -> Unit) = command(ctx, { it.signOut() }, done)
+        signInIfCurrent(ctx,server,username,password,done) { true }
+    internal fun signInIfCurrent(ctx: Context, server: String, username: String, password: CharArray, done: (String?) -> Unit,
+        current: () -> Boolean) =
+        command(ctx, { it.signIn(server,username,password) }, done, { password.fill('\u0000') }, current = current, label = "account.signIn", lane = accountLane)
+    fun signOut(ctx: Context, done: (String?) -> Unit) = command(ctx, { it.signOut() }, done, lane = accountLane)
     fun setLogin(ctx: Context, kind: String, server: String, username: String, secret: CharArray, derivedKey: Boolean, done: (String?) -> Unit) =
-        command(ctx, { it.setLogin(kind,server,username,secret,derivedKey) }, done, { secret.fill('\u0000') })
-    fun removeLogin(ctx: Context, kind: String, done: (String?) -> Unit) = command(ctx, { it.removeLogin(kind) }, done)
-    fun useAccountLogin(ctx: Context, kind: String, done: (String?) -> Unit) = command(ctx, { it.useAccountLogin(kind) }, done)
+        command(ctx, { it.setLogin(kind,server,username,secret,derivedKey) }, done, { secret.fill('\u0000') }, lane = accountLane)
+    fun removeLogin(ctx: Context, kind: String, done: (String?) -> Unit) = command(ctx, { it.removeLogin(kind) }, done, lane = accountLane)
+    fun useAccountLogin(ctx: Context, kind: String, done: (String?) -> Unit) = command(ctx, { it.useAccountLogin(kind) }, done, lane = accountLane)
     fun position(ctx: Context, document: String, update: Map<String,Any?>? = null, done: (Map<String,Any?>?,String?) -> Unit) {
         var result: Map<String,Any?>? = null
         // Writes go through the same owner/policy journal as lifecycle captures.
         command(ctx, { result = if(update==null) it.position(document,null) else syncOwner(ctx.applicationContext).write(it,document,update) }, { done(result,it) }, invalidate = false)
     }
+    private val activation = Coalescer<Map<*, *>, Pair<Map<String,Any?>?,String?>>()
     fun sync(ctx: Context, op: String, args: Map<*, *>, done: (Map<String,Any?>?,String?)->Unit) {
         var result: Map<String,Any?>?=null
+        if (op=="sync.activate") {
+            // Every reader start, resume and network-up asks again; requests still waiting on the
+            // queue join one activation with the newest reader epoch instead of each importing.
+            if (!activation.offer(args) { done(it.first,it.second) }) return
+            var latest: Map<*, *> = args
+            var waiters: List<(Pair<Map<String,Any?>?,String?>) -> Unit> = emptyList()
+            command(ctx,{ result=syncOwner(ctx.applicationContext).command(it,op,latest) },{ e -> waiters.forEach { w -> w(result to e) } },
+                invalidate=false, begin={ activation.take().let { latest=it.first; waiters=it.second } })
+            return
+        }
         command(ctx,{ result=syncOwner(ctx.applicationContext).command(it,op,args) },{ done(result,it) },invalidate=false)
     }
     fun catalog(ctx: Context, page: Int = 1, limit: Int = 24, done: (Map<String,Any?>?,String?) -> Unit) {

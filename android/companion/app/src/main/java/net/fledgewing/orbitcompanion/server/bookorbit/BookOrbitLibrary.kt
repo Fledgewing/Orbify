@@ -33,8 +33,12 @@ object BookOrbitLibrary {
             at = (raw["generatedAt"] as? String)?.takeIf { runCatching { java.time.Instant.parse(it) }.isSuccess })
     }
     /** Reuse Copies' account-scoped file ledger. Existence checks stay on the worker. */
-    fun localEntries(store: CacheStore, owner: String): List<Map<*, *>>? {
-        val file = java.io.File(store.root, "copies/ask.lua")
+    fun localEntries(store: CacheStore, owner: String): List<Map<*, *>>? = localEntries(store.root, owner)
+    /** The server file [owner]'s download of [document] came from, as recorded at download. */
+    fun localFileReference(root: java.io.File, owner: String, document: String): Long? =
+        localEntries(root, owner)?.lastOrNull { it["md5"] == document }?.let { it["file_id"] as? Number }?.toLong()?.takeIf { it > 0 }
+    private fun localEntries(root: java.io.File, owner: String): List<Map<*, *>>? {
+        val file = java.io.File(root, "copies/ask.lua")
         val ask = if (file.isFile) LuaValue.parse(file.readBytes()) as? Map<*, *> else null
         if (ask?.get("owner") != owner) return null
         return (ask["books"] as? List<*>).orEmpty().mapNotNull { it as? Map<*, *> }
@@ -48,6 +52,9 @@ object BookOrbitLibrary {
         }.toMap()
     }
     fun namespace(owner: String): String = "bo:" + MessageDigest.getInstance("SHA-256").digest(owner.toByteArray()).take(12).joinToString("") { "%02x".format(it) }
+    /** [namespace] as a file or folder name. Shared storage (FAT, sdcardfs, Android 11+ FUSE)
+     * refuses ':', so every on-disk name uses this; [namespace] stays the key and database scope. */
+    fun storageName(owner: String): String = namespace(owner).replace(':', '-')
     fun key(owner: String, kind: String, id: Any) = "${namespace(owner)}:$kind:$id"
     fun id(owner: String, kind: String, key: Any?): Long? {
         val prefix = "${namespace(owner)}:$kind:"

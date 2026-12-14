@@ -332,3 +332,9 @@ the existing summary/focus. It does not claim account-wide statistics coverage
 from a sign-in reply. Errors use the approved warning treatment before the
 fields: bold plain-English cause, then recovery instructions. The earlier
 full-page ruling remains; the approved modal scrim is not reintroduced.
+
+
+Upgrade repair: an adopted user-origin sync login retains its catalog namespace
+when optional account sign-in creates an account-origin OPDS login. Explicitly
+entered OPDS identities retain their independent precedence. This prevents adding
+account statistics from clearing the upgraded reader's existing catalog.

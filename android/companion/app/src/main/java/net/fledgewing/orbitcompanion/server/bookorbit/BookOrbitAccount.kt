@@ -49,7 +49,7 @@ class BookOrbitAccount(private val vault: AccountVault, private val http: Http,
             val base = normalizeServer(server)
             require(username.length in 1..100 && password.size in 1..1024)
             val r = http.request(base, "/auth/login", "POST", mapOf("username" to username, "password" to String(password), "clientKind" to "native", "deviceLabel" to "BookSync"), null)
-            if (r.code !in 200..299) throw Failure(if (r.code == 401) "unauthorized" else if (r.code == 403) "forbidden" else if (r.code == 404 || r.code == 426) "too-old" else "unavailable")
+            if (r.code !in 200..299) throw Failure(loginFailure(r.code))
             val reply = r.value as? Map<*, *> ?: throw Failure("invalid-response")
             val user = reply["user"] as? Map<*, *> ?: throw Failure("invalid-response")
             val id = number(user["id"]) ?: throw Failure("invalid-response")
@@ -65,6 +65,15 @@ class BookOrbitAccount(private val vault: AccountVault, private val http: Http,
             if (setupOnSignIn()) setupConnector(previousConnector ?: legacy)
             refreshStats(force = true)
         } finally { password.fill('\u0000') }
+    }
+    /** Neutral failure kind for a login reply; 0 means the request never got an answer. */
+    internal fun loginFailure(code: Int) = when (code) {
+        0 -> "unavailable"
+        401 -> "unauthorized"
+        403 -> "forbidden"
+        404, 426 -> "too-old"
+        429 -> "rate-limited"
+        else -> "http-$code"
     }
     private fun credentials(target: MutableMap<String, Any?>, raw: Map<*, *>) {
         fun token(k: String) = (raw[k] as? String)?.takeIf { it.isNotEmpty() && it.length <= 8192 } ?: throw Failure("invalid-response")
