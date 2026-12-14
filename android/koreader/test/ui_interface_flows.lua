@@ -143,7 +143,7 @@ return function(here,test,eq,ok)
         eq(L.companion.openStatus(),"status");eq(L.companion.openHome(),"home");eq(L.companion.openApps(),"apps")
         eq(L.companion.openPin(),true);eq(L.companion.openSetup(),true);eq(table.concat(opened,","),"pin,setup,status")
         L.companion.setupLater();eq(sent.action,"later")
-        e.Library.cachedAccountState=function() return {signedIn=true} end
+        e.Library.cachedAccountState=function() return {signedIn=false,sync={available=true}} end
         L.report.send("test",{report="ready",conflicts=2});eq(sent.action,"report");eq(sent.extras.signed_in,"1");eq(sent.extras.conflicts,"2")
         e.Library.cachedAccountState=function() return {} end
         L.report.send("test",{});eq(sent.extras.signed_in,"0");eq(sent.extras.recommended,"none");eq(sent.extras.conflicts,"0")

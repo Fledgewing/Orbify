@@ -14,7 +14,7 @@ internal object FinishLogic {
         val entry=BookOrbitLibrary.localEntries(store,owner)?.firstOrNull { it["path"]==path }
         val id=BookOrbitLibrary.id(owner,"book",args["key"]) ?: (entry?.get("book_id") as? Number)?.toLong()
         val d=id?.let { (store.detail(it)?.first ?: store.bookItem(it)) as? Map<*,*> }.orEmpty()
-        val state=CatalogWorkflow.load(File(store.root,"workflows/${BookOrbitLibrary.namespace(owner)}.lua"))
+        val state=CatalogWorkflow.load(CatalogWorkflow.stateFile(store.root,owner))
         val hash=args["document"] as? String ?: entry?.get("md5")
         val job=((state["finishes"] as? Map<*,*>)?.get(hash) as? Map<*,*>)?.takeIf { it["manual_status"]==null || it["manual_status"]=="read" }
         val paths=BookOrbitLibrary.localPaths(store,owner).orEmpty()

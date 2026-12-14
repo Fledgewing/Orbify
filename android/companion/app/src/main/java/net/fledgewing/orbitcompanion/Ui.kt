@@ -221,6 +221,20 @@ abstract class EinkActivity : Activity() {
         setContentView(frame)
         return root
     }
+
+    /**
+     * Scroll [v] (a view inside the current page column) to the top of the visible body. Runs
+     * after page()'s kept-position restore, so a surface that replaces the rows the user had
+     * scrolled to opens in view instead of above the screen.
+     */
+    fun reveal(v: View) {
+        val s = scrollView ?: return
+        s.post {
+            var y = 0; var c: View = v
+            while (c !== s) { y += c.top; c = c.parent as? View ?: return@post }
+            s.scrollTo(0, y)
+        }
+    }
 }
 
 /** The view that holds a page's pinned header (EinkActivity.page). */

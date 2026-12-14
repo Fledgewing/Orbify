@@ -91,6 +91,18 @@ class AccountAdapterTest {
         assertTrue(k.adapter.download(row["key"] as String,File("unused-upgrade-destination")))
         k.adapter.signOut(); k.canSync(); assertEquals("user",k.origin("opds"))
     }
+    @Test fun optionalAccountSignInKeepsTheAdoptedCatalogAndIndependentSyncLogin() {
+        val k=Kit();val native="fixture|https://library.invalid/api/v1"
+        k.credentials.adoptLegacy(mapOf("sync" to ServerCredentials.Login("https://library.invalid/api/v1","fixture-sync","a".repeat(32),"user",native)))
+        k.account()
+        assertEquals(true,k.adapter.state()["signedIn"])
+        assertEquals("account",k.origin("opds"));assertEquals("user",k.origin("sync"))
+        assertEquals(native,k.adapter.owner());assertEquals(native,k.adapter.positionOwner())
+        assertEquals(true,(k.adapter.state()["catalog"] as Map<*,*>)["canWriteStatus"])
+        k.adapter.signOut()
+        assertEquals(native,k.adapter.owner());assertEquals(native,k.adapter.positionOwner())
+        assertEquals(false,k.set("opds"));assertEquals(true,k.set("sync"))
+    }
     @Test fun coverCommandResolvesOnlyCurrentAccountKeysInsideAdapter() {
         val k=Kit(); k.user("sync")
         val owner=k.credentials.login("sync")!!.owner()

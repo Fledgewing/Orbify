@@ -14,11 +14,14 @@ class CatalogWorkflowTest {
         val owner="reader|https://books.example"
         val creds=CacheWorker.Creds("https://books.example","reader","synthetic-key")
         val old=File(external,"books/old.epub").apply { parentFile!!.mkdirs();writeText("old bytes") }
-        val replacement="new book bytes".toByteArray()
+        var replacement="new book bytes".toByteArray()
+        var contentVersion="2026-01-01T00:00:00.000Z"
         val hash=File(external,"sample").let { it.writeBytes(replacement);CatalogWorkflow.partial(it).also { _ -> it.delete() } }
         val worker=CacheWorker(root,{_,_,_,_->error("unexpected legacy HTTP")},log={},openSql={JdbcSql(it)},bookRoots=listOf(external))
         var reading=false;var current=true;var code=200;var downloadOk=true;var readStatus="unread";var clock=100L
         var fileReference=70L
+        /** The server's detail leaves fileHash null for an audioless EPUB delivery; JSON nulls never reach the map. */
+        var serverHash=true
         val localIntents=mutableListOf<List<Any?>>()
         val calls=mutableListOf<String>()
         val writes=mutableListOf<Map<String,Any?>?>()
@@ -34,7 +37,9 @@ class CatalogWorkflowTest {
             }
         }
         fun detail()=mapOf("id" to 7L,"title" to "A synthetic book","authors" to listOf("Example writer"),"readStatus" to readStatus,
-            "files" to listOf(mapOf("id" to fileReference,"format" to "EPUB","role" to "primary","fileHash" to hash,"devicePath" to "Fiction/Next.epub","downloadVariant" to "audioless_epub","selection" to "revision")))
+            "files" to listOf(mapOf("id" to fileReference,"format" to "EPUB","role" to "primary","devicePath" to "Fiction/Next.epub","downloadVariant" to "audioless_epub","selection" to "revision",
+                "contentVersion" to contentVersion)+
+                (if(serverHash) mapOf("fileHash" to hash) else emptyMap())))
         init {
             worker.store.own(owner)
             File(root.parentFile,"bookorbit_sync_state.lua").writeBytes(LuaValue.encode(mapOf("account_identity" to "https://books.example|reader",
@@ -42,7 +47,7 @@ class CatalogWorkflowTest {
             worker.store.putDetail(7,detail(),100)
         }
         fun run(action:String,args:Map<String,Any?> = emptyMap())=CatalogWorkflow(worker,creds,owner,transport,{reading},{current},now={clock},localIntent={d,t,c,u,_ -> localIntents.add(listOf(d,t,c,u))}).command(action,args)
-        fun state()=CatalogWorkflow.load(File(root,"workflows/${BookOrbitLibrary.namespace(owner)}.lua"))
+        fun state()=CatalogWorkflow.load(CatalogWorkflow.stateFile(root,owner))
         fun jobs()=(state()["finishes"] as? Map<*,*>).orEmpty()
         fun copies()=state()["copies"] as List<*>
         fun events()=File(root,"events").listFiles().orEmpty().filter { it.extension=="lua" }.mapNotNull { LuaValue.parse(it.readBytes()) as? Map<*,*> }
@@ -175,6 +180,68 @@ class CatalogWorkflowTest {
             assertThrows(IllegalArgumentException::class.java) { w.run("download.prepare",mapOf("key" to key)) }
         }
     }
+    @Test fun anAudiolessDeliveryWithoutAServerHashIsOfferedAndRecordedByItsDeliveredHash()=World().use { w ->
+        w.serverHash=false;w.worker.store.putDetail(7,w.detail(),100)
+        val key=BookOrbitLibrary.key(w.owner,"book",7)
+        val option=(w.run("download.prepare",mapOf("key" to key))["items"] as List<*>).single() as Map<*,*>
+        val path=w.run("finish.download",mapOf("reference" to 7L,"destination" to option["destination"],"file_reference" to option["file_reference"],"variant" to option["variant"]))["local_path"] as String
+        assertArrayEquals(w.replacement,File(path).readBytes())
+        val ask=CatalogWorkflow.load(File(w.root,"copies/ask.lua"))
+        assertEquals(w.hash,((ask["books"] as List<*>).single() as Map<*,*>)["md5"])
+        // Only the audioless artifact may lack a hash: an original file must name one.
+        val original=(w.detail()["files"] as List<*>).single() as Map<*,*>
+        w.worker.store.putDetail(7,w.detail()+mapOf("files" to listOf(original+mapOf("downloadVariant" to "original"))),100)
+        assertTrue((w.run("download.prepare",mapOf("key" to key))["items"] as List<*>).isEmpty())
+    }
+    @Test fun catalogDetailRequestsCarryTheReaderDeviceIdFromGlobalSettings()=World().use { w ->
+        // KOReader's settings.reader.lua: a dumped table whose strings are written with %q.
+        File(w.root.parentFile!!.parentFile,"settings.reader.lua").writeText("-- we can read Lua syntax here!\nreturn {\n    [\"device_id\"] = \"F00D\\\"7\",\n    [\"other\"] = 1,\n}\n")
+        val key=BookOrbitLibrary.key(w.owner,"book",7)
+        val option=(w.run("download.prepare",mapOf("key" to key))["items"] as List<*>).single() as Map<*,*>
+        w.run("finish.download",mapOf("reference" to 7L,"destination" to option["destination"],"file_reference" to option["file_reference"],"variant" to option["variant"]))
+        val get=w.calls.single { it.startsWith("GET /koreader/plugin/catalog/books/7?") }
+        assertTrue(get,get.contains("deviceId=F00D%227"))
+    }
+    @Test fun aServerChangedAudiolessDeliveryIsReplacedByItsContentVersion()=World().use { w ->
+        // The default delivery is audioless_epub, whose detail carries no fileHash until that
+        // version was delivered: contentVersion is the only signal the library copy changed.
+        w.serverHash=false;w.worker.store.putDetail(7,w.detail(),100)
+        val key=BookOrbitLibrary.key(w.owner,"book",7)
+        val option=(w.run("download.prepare",mapOf("key" to key))["items"] as List<*>).single() as Map<*,*>
+        val path=w.run("finish.download",mapOf("reference" to 7L,"destination" to option["destination"],"file_reference" to option["file_reference"],"variant" to option["variant"]))["local_path"] as String
+        w.contentVersion="2026-02-01T00:00:00.000Z";w.replacement="rewritten book bytes".toByteArray()
+        w.worker.store.putDetail(7,w.detail(),101)
+        w.run("copies.check")
+        assertArrayEquals(w.replacement,File(path).readBytes())
+        val identity=w.events().single { it["kind"]=="copy.identity" && it["path"]==path }
+        assertEquals(CatalogWorkflow.partial(File(path)),identity["after"])
+        val row=(CatalogWorkflow.load(File(w.root,"copies/ask.lua"))["books"] as List<*>).map { it as Map<*,*> }.single { it["path"]==path }
+        assertEquals(w.contentVersion,row["content_version"])
+        // Unchanged since: no further transfer.
+        val downloads=w.calls.count { it.startsWith("DOWNLOAD") };w.run("copies.check")
+        assertEquals(downloads,w.calls.count { it.startsWith("DOWNLOAD") })
+    }
+    @Test fun aSyncMatchOfTheSameCopyKeepsItsContentVersion()=World().use { w ->
+        // Every sync match re-observes the open copy (BookOrbitServerAdapter local.observe). The
+        // observation names no contentVersion; dropping the recorded one left an audioless copy
+        // with no change signal, so a library rewrite was never fetched (parity copy-sleep-sync).
+        w.serverHash=false;w.worker.store.putDetail(7,w.detail(),100)
+        val key=BookOrbitLibrary.key(w.owner,"book",7)
+        val option=(w.run("download.prepare",mapOf("key" to key))["items"] as List<*>).single() as Map<*,*>
+        val path=w.run("finish.download",mapOf("reference" to 7L,"destination" to option["destination"],"file_reference" to option["file_reference"],"variant" to option["variant"]))["local_path"] as String
+        val recorded=w.contentVersion
+        w.run("local.observe",mapOf("reference" to 7L,"file_reference" to option["file_reference"],"path" to path,"document" to CatalogWorkflow.partial(File(path))))
+        fun row()=(CatalogWorkflow.load(File(w.root,"copies/ask.lua"))["books"] as List<*>).map { it as Map<*,*> }.single { it["path"]==path }
+        assertEquals(recorded,row()["content_version"])
+        w.contentVersion="2026-02-01T00:00:00.000Z";w.replacement="rewritten book bytes".toByteArray()
+        w.worker.store.putDetail(7,w.detail(),101)
+        w.run("copies.check")
+        assertArrayEquals(w.replacement,File(path).readBytes())
+        // A different file at that path is another copy: its delivery version is unknown.
+        File(path).writeText("edited on the reader")
+        w.run("local.observe",mapOf("reference" to 7L,"file_reference" to option["file_reference"],"path" to path,"document" to CatalogWorkflow.partial(File(path))))
+        assertNull(row()["content_version"])
+    }
     @Test fun selectingAMissingRevisionCannotDownloadADifferentPrimaryFile()=World().use { w ->
         try { w.run("finish.download",mapOf("reference" to 7L,"file_reference" to 999L));fail("missing revision") }
         catch(e:ServerFailure) { assertEquals("missing",e.kind) }
@@ -294,6 +361,23 @@ class CatalogWorkflowTest {
         assertArrayEquals(before,w.old.readBytes());assertEquals(1,w.copies().size)
         w.downloadOk=true;w.run("copies.check");assertArrayEquals(w.replacement,w.old.readBytes())
     }
+    /** Shared storage (FAT, sdcardfs, Android 11+ FUSE) refuses these characters in a name. */
+    private fun fatName(name:String)=name.none { it in ":*?\"<>|\\" || it.code<32 }
+    @Test fun workflowStateUsesANameSharedStorageAccepts()=World().use { w ->
+        w.run("initialize")
+        val names=File(w.root,"workflows").list().orEmpty().toList()
+        assertTrue(names.toString(),names.isNotEmpty() && names.all(::fatName))
+        assertEquals(BookOrbitLibrary.storageName(w.owner)+".lua",CatalogWorkflow.stateFile(w.root,w.owner).name)
+    }
+    @Test fun aPre0121WorkflowFileIsReadThenSavedUnderThePortableName()=World().use { w ->
+        val legacy=File(w.root,"workflows/${BookOrbitLibrary.namespace(w.owner)}.lua").apply { parentFile!!.mkdirs() }
+        legacy.writeBytes(LuaValue.encode(mapOf("migrated" to true,"copies" to listOf(mapOf("path" to w.old.path,"book_id" to 7L,"phase" to "check")))))
+        assertEquals(legacy,CatalogWorkflow.stateFile(w.root,w.owner))
+        w.run("initialize")
+        assertFalse("legacy file superseded",legacy.exists())
+        assertEquals(BookOrbitLibrary.storageName(w.owner)+".lua",CatalogWorkflow.stateFile(w.root,w.owner).name)
+        assertEquals(1,w.copies().size)
+    }
     @Test fun replacementNeverRunsWhileReadingOrForTheOpenBook()=World().use { w ->
         w.reading=true;w.run("copies.check");assertTrue(w.calls.isEmpty())
         w.reading=false;w.run("copies.check",mapOf("open_path" to w.old.path));assertTrue(w.calls.isEmpty());assertEquals(1,w.copies().size)
@@ -302,7 +386,7 @@ class CatalogWorkflowTest {
     @Test fun restartAfterRenameFinishesIdentityBeforeRetiringTheJob()=World().use { w ->
         val before=CatalogWorkflow.partial(w.old)
         w.run("initialize")
-        val dest=File(w.root,"workflows/${BookOrbitLibrary.namespace(w.owner)}.lua")
+        val dest=CatalogWorkflow.stateFile(w.root,w.owner)
         dest.writeBytes(LuaValue.encode(w.state()+mapOf("copies" to listOf(mapOf("path" to w.old.path,"book_id" to 7L,"file_id" to 70L,"old" to before,"new" to w.hash,"phase" to "transfer","token" to "recovered")))))
         w.old.writeBytes(w.replacement);w.run("copies.check")
         assertTrue(w.calls.isEmpty());assertEquals("recovered",w.events().single { it["kind"]=="copy.identity" }["token"])

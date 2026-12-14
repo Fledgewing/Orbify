@@ -25,6 +25,7 @@ runs:
         luajit android/koreader/test/test_kindle_fixtures.lua </dev/null
         luajit android/koreader/test/test_kindle_process.lua </dev/null
         python3 android/koreader/test/test_kindle_supervisor.py
+        luajit android/koreader/test/test_ui_touch.lua </dev/null
         python3 shared/about/test_credits.py
         python3 tools/test/test-product-names.py
         # The release zip builds, stamped, with everything under orbit.koplugin/.

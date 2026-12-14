@@ -26,7 +26,7 @@ def review(device,out):
         device.command('local h=HomeHost.active;assert(h.list_result.total==Library._pickupReview.older.total);h:onClose();local t=Library._pickupReview;t.editor=HomeEditor.show(h);click("+ Page");click("Add widget");return true')
         for _ in range(20):
             if device.command('local e=Library._pickupReview.editor;local canvas=e[1][1];for _,node in ipairs(canvas) do if node.text=="Pick back up" then local y=node.overlap_offset[2]+Device.screen:scaleBySize(83);for _,button in ipairs(canvas) do if button.text=="Add" and button.overlap_offset[2]==y then button.callback();return "ready" end end end end;return "pending"')=='ready':break
-            device.command('click("›");return true')
+            device.command('click("Next");return true')
         else:raise AssertionError('Pick back up missing from native Add widget picker')
         device.command('local e=Library._pickupReview.editor;local found;for _,p in ipairs(e.model:page().placements) do if p.settings.src=="pickup" then found=p end end;assert(found and found.settings.title=="Pick back up");return true')
         device.shot(out/'pick-back-up-added.png')

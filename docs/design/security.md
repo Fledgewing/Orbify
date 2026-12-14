@@ -74,8 +74,10 @@ in a file or a log.
 
 Every path a command names is resolved (symlinks followed) and used only when it lies inside
 the companion's own folders: `koreader/settings/orbit-cache`, KOReader's BookOrbit cover folder
-`koreader/cache/bookorbit` and `koreader/settings/orbit-sleep` (`Places`). Parent segments and
-relative paths are refused.
+`koreader/cache/bookorbit` and `koreader/settings/orbit-sleep` (`Places.roots`). A command that
+names a book (position capture and its sidecar, downloads, the file ledger) is confined instead
+to the shared-storage volume KOReader reads books from (`Places.books`), since books live in
+`Books/`, `Download/` or any folder the reader picks. Parent segments and relative paths are refused.
 
 ## Residual risk
 

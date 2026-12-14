@@ -63,7 +63,7 @@ function StorageUI.widget(p,snapshot,dispatch,rect)
         local width=tiny and w-2*pad or half
         HomeWidgets.button(c,(tiny and "Library · " or "")..total.." books ›",pad,0,tiny and width or half,s(50),function() dispatch("all") end)
         if not tiny then
-            HomeWidgets.button(c,(st.on_device~=nil and tostring(st.on_device) or d.on_device~=nil and tostring(d.on_device) or "—").." on device ›",
+            HomeWidgets.button(c,(st.on_device~=nil and tostring(st.on_device) or d.on_device~=nil and tostring(d.on_device) or "0").." on device ›",
                 x,0,width,s(50),function() dispatch("storage") end)
         end
         local caption=HomeWidgets.text(c,label,x,0,width,11)
@@ -80,7 +80,7 @@ function StorageUI.widget(p,snapshot,dispatch,rect)
         HomeWidgets.button(c,"",pad,y,half,s(50),function() dispatch("all") end)
         HomeWidgets.text(c,total,pad,y,half,26,false,true)
         HomeWidgets.text(c,"books in your library",pad,y+s(32),half,12)
-        HomeWidgets.button(c,(st.on_device~=nil and tostring(st.on_device) or d.on_device~=nil and tostring(d.on_device) or "—").." on device ›",
+        HomeWidgets.button(c,(st.on_device~=nil and tostring(st.on_device) or d.on_device~=nil and tostring(d.on_device) or "0").." on device ›",
             2*pad+half,y,half,s(50),function() dispatch("storage") end)
         StorageUI.bar(c,st.parts,2*pad+half,y+s(50),half,s(6))
         HomeWidgets.text(c,label,2*pad+half,y+s(60),half,11)
@@ -129,6 +129,7 @@ function StorageUI.create(mode,onCollection,onReturn,caps)
         end
     end
     function Page:draw()
+        if self.mode=="browse" then return StorageUI.browsePage(self,onCollection) end
         if self.mode=="storage" then return CatalogUI.storage(self) end
         if self.mode=="folder" then return StorageUI.folderPage(self) end
         local finish=Budgets.span("storage."..self.mode..".render",now_s,log)
@@ -145,20 +146,7 @@ function StorageUI.create(mode,onCollection,onReturn,caps)
         HomeWidgets.text(c,self.mode=="browse" and "Library" or self.mode=="libraries" and "Libraries" or self.mode=="lists" and "Your lists" or self.mode=="collections" and "Collections" or self.mode=="folder" and "Download folder" or "Storage",s(16),s(12),w-s(32),24,false,true)
         if self.busy then HomeWidgets.text(c,"Working…",w-s(150),s(18),s(134),16) end
         local y=s(62)
-        if self.mode=="browse" then
-            local counts=self.data.browse or {}
-            HomeWidgets.text(c,self.data.coverage or "Catalog indexes not saved yet",s(16),y,w-s(32),14);y=y+s(32)
-            local roots={{"All books","all",self.data.total},{"In progress","reading",self.data.in_progress},
-                {"Recently added","recently-added",self.data.total},{"On this device","on-device",self.data.on_device},
-                {"Libraries","libraries",counts.libraries},{"Authors","authors",counts.authors},{"Series","series",counts.series},
-                {"Collections","collections",counts.collections},{"Your lists","lists",counts.lists}}
-            for _,root in ipairs(roots) do
-                if not (root[2]=="libraries" and self.caps.libraries==false or root[2]=="collections" and self.caps.collections==false or root[2]=="lists" and self.caps.lists and self.caps.lists.read==false) then
-                button(root[1].." · "..tostring(root[3] or "—").." ›",y,function() self:onClose();if onCollection then onCollection({root=root[2],title=root[1]}) end end);y=y+s(56)
-                end
-            end
-            if self.data.pending or self.data.error then button("Retry",y,function() Library.retry();self:rebuild() end);y=y+s(56) end
-        elseif self.mode=="libraries" or self.mode=="lists" then
+        if self.mode=="libraries" or self.mode=="lists" then
             if self.data.pending or self.data.error or #(self.data.items or {})==0 then
                 button(self.data.pending and "Loading…" or self.data.error and "Couldn't load sources · Retry" or not (self.data.freshness and self.data.freshness.saved) and "Not saved yet" or "No sources",y,function() Library.retry();self:rebuild() end);y=y+s(56)
             end
@@ -287,6 +275,30 @@ function StorageUI.cacheValue()
         if choice.checked_func() then return choice.text end
     end
     return "—"
+end
+function StorageUI.browsePage(page,onSelect)
+    local d=page.data or {};local counts=d.browse or {};local caps=page.caps or {}
+    local roots={{"All books","all",d.total,"books"},{"In progress","reading",d.in_progress,"play"},
+        {"Recently added","recently-added",d.total,"clock"},{"On this device","on-device",d.on_device,"settings-download"},
+        {"Libraries","libraries",counts.libraries,"stack"},{"Authors","authors",counts.authors,"settings-user"},
+        {"Series","series",counts.series,"books"},{"Collections","collections",counts.collections,"bookmark"},
+        {"Your lists","lists",counts.lists,"toc"}}
+    local rows={}
+    for _,root in ipairs(roots) do
+        local choice=root
+        if not (choice[2]=="libraries" and caps.libraries==false or choice[2]=="collections" and caps.collections==false
+            or choice[2]=="lists" and caps.lists and caps.lists.read==false) then
+            rows[#rows+1]={id=choice[2],text=choice[1],detail=choice[3]~=nil and tostring(choice[3]) or choice[2]=="on-device" and "0" or "Updating",
+                icon=choice[4],callback=function() page:onClose();if onSelect then onSelect({root=choice[2],title=choice[1]}) end end}
+        end
+    end
+    if d.pending or d.error then rows[#rows+1]={id="retry",text="Retry",icon="sync",callback=function() Library.retry();page:rebuild() end} end
+    page.browse_rows,page.browse_subtitle=rows,false
+    local surface=SettingsPage.new{title="Library",backText="Home",subtitle=false,root=true,rows=rows,onBack=function() page:onClose() end}
+    page.controls={}
+    for _,row in ipairs(rows) do page.controls[#page.controls+1]=surface:getButtonById(row.id) end
+    page.controls[#page.controls+1]=surface:getButtonById("back")
+    local old=page[1];page[1]=surface[1];if old then old:free() end
 end
 function StorageUI.folderPage(page)
     local rows={}

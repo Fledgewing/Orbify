@@ -351,7 +351,8 @@ function Library.closeNativeReaderMenus(ui)
     end
     return true
 end
-function Library.readerMenusEnabled() return S.clean_menus==true end
+-- Existing explicit opt-outs survive upgrades; an unset preference uses our reading menus.
+function Library.readerMenusEnabled() return S.clean_menus~=false end
 function Library.readerHookOrigin(method)
     local fn=type(method)=="table" and method.f or method
     if type(fn)~="function" then return false end
@@ -420,7 +421,7 @@ function Library.installReaderMenus(ui)
 end
 function Library.setReaderMenus(ui,enabled)
     S.clean_menus=enabled;saveSettings()
-    if S.clean_menus==true then Library.installReaderMenus(ui) else Library.restoreReaderMenus(ui) end
+    if Library.readerMenusEnabled() then Library.installReaderMenus(ui) else Library.restoreReaderMenus(ui) end
 end
 
 -- Bounded windows over native state that the reader has already loaded. Opening a

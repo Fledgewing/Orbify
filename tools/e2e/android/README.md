@@ -10,7 +10,7 @@ instead of changing a later fresh fixture’s 59-book catalog.
 
 Tested with Android 14 Google APIs ARM64, KOReader v2026.07.1 ARM64, a Pixel Tablet
 AVD adjusted to 1200×1600 at 240 dpi, and the four-column `android-tablet` layout.
-This is emulator acceptance, not a physical M8C timing measurement.
+The release gate now uses M8C geometry (1404×1872, 300 dpi). This is emulator acceptance, not a physical M8C timing measurement.
 
 ```sh
 sdkmanager 'emulator' 'system-images;android-34;google_apis;arm64-v8a'
@@ -350,3 +350,44 @@ runtime target and artifact contents. Never use a physical reader.
 A restored AVD whose Android services remain unavailable for 30 seconds is rebooted
 once, after verifying `ro.kernel.qemu=1`, before app installation. This recovers
 stale cross-runner framework state; scenarios themselves are never retried.
+
+
+The release-tagged suite also includes `sign-in`, `stored-search`, and
+`legacy-upgrade`. The upgrade gate builds companion and plugin from the immutable
+v0.11.4-rc.4 commit `e7138c2d6f6070bf29ead29e0650149bbac8eb3f`, installs that
+pair first, saves a native synthetic login, and upgrades by APK replacement and
+whole plugin-folder replacement. It verifies the 10,020-book tagged database,
+Home, Library, offline Search and the companion checklist without a Full refresh.
+It then signs in to the optional account and verifies the retained catalog stays
+selected when the account creates its own OPDS login.
+It does not turn the old sync key into an account bearer token. The sign-in case
+uses the shipping form against stage 0, including a wrong-password result and
+four real position requests held by the fault proxy. A sign-in queued behind
+them must time out at 45 seconds and never reach the server after expiry.
+Search counts production query timing spans during a six-second idle interval.
+
+For an identical baseline run, pass `--source <candidate archive>` together with
+its matching `--apk`; the harness and assertion code stay current. Supply
+`--legacy-source` and `--legacy-apk` for the upgrade scenario (CI builds both).
+The result table is `results.json`, with native events, logcat and screenshots
+beside it. An assertion failure stops the run; fixing a harness or product defect
+requires a new run and preserves the failed evidence.
+
+`generate_upgrade_fixture.py` regenerates the synthetic bulk and page-based
+SQLite fixtures by compiling the actual tagged `CacheStore`/`LuaValue` writer.
+It uses that tag's pinned BookOrbit defaults and KOReader `frontend/dump.lua`
+serializer for the native settings and explicitly numbered OPDS entries. Its
+70 KiB cached description exercises login extraction independent of catalog size.
+These are synthetic credentials only. No real device or account data is read.
+
+Local runs can select `ORBIFY_E2E_ENV` and `ORBIFY_E2E_STATE`, with
+`COMPOSE_PROJECT_NAME`, to use separate ports, state, containers and volumes when
+another workspace is running its own stage-0 kit. The default CI recipe is unchanged.
+
+
+`NativeUpgradeRecoveryTest` covers an already-upgraded preview's rescued login:
+only exact native credentials plus a retained matching catalog permit rebinding.
+The sole quiesced worker checkpoints journal ownership before changing the encrypted
+login. Job IDs, all phase acknowledgements, remote-pending state and consent tokens
+survive; a crash between the journal and vault commits retries idempotently, and
+conflicting decision records are preserved without merging.

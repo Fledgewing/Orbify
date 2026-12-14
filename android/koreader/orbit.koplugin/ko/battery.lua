@@ -36,7 +36,7 @@ function BatteryUI.widget(p,snapshot,dispatch,rect)
     local boxes={}
     local function text(value,x,y,width,size,bold)
         local t=u.Text:new{text=tostring(value or "—"),face=u.Font:getFace("NotoSans-Regular.ttf",faceSize(size)),
-            bold=bold,fgcolor=bold and u.BB.COLOR_BLACK or (u.BB.COLOR_GRAY_5 or u.BB.COLOR_DARK_GRAY),padding=0,max_width=nil}
+            bold=bold,fgcolor=u.BB.COLOR_BLACK,padding=0,max_width=nil}
         local bounds=t:getSize()
         local box={x=x,y=y,w=bounds.w,h=bounds.h,widget=t}
         local fits=bounds.w<=math.max(1,width) and x>=0 and y>=0 and x+bounds.w<=w-s(8) and y+bounds.h<=h-s(8)

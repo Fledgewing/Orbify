@@ -81,7 +81,7 @@ class LibraryTest {
             st.db().exec("INSERT INTO bulk_sections(g,section,pos,id,name,n) VALUES(1,'libraries',1,'7','Shelf',5)")
             val summary=read(st,mapOf("op" to "library.summary"));val browse=summary["browse"] as Map<*,*>
             assertEquals(1L,browse["libraries"]);assertEquals(0L,browse["collections"])
-            assertNotNull(summary["in_progress"]);assertTrue(LuaValue.encode(summary).size<16384)
+            assertEquals(0L,summary["on_device"]);assertNotNull(summary["in_progress"]);assertTrue(LuaValue.encode(summary).size<16384)
             st.setMeta("bulk_complete",null)
             val incomplete=read(st,mapOf("op" to "library.summary"))["browse"] as Map<*,*>
             assertNull(incomplete["libraries"]);assertNull(incomplete["collections"])
@@ -385,7 +385,7 @@ class LibraryTest {
             seed(st)
             val summary=read(st,mapOf("op" to "library.summary"))
             assertEquals(5L,summary["total"])
-            assertNull(summary["on_device"])
+            assertEquals(0L,summary["on_device"])
             val battery=read(st,mapOf("op" to "battery"))
             assertEquals(false,(battery["freshness"] as Map<*,*>)["saved"])
             assertFalse(battery.containsKey("level")); assertNull(battery["hours_usual_use"])

@@ -24,6 +24,10 @@ class CatalogControlTest {
         assertTrue(bytes.size<=16384)
         return LuaValue.parse(bytes) as Map<*,*>
     }
+    @Test fun statusLabelsAreUtf8ByteStringsAtTheLibraryBoundary() = store { st ->
+        val result=snapshot(st,mapOf("op" to "catalog.state","limit" to 1L))
+        assertTrue(LuaValue.utf8(result["notice_label"] as String).contains("Full refresh ·"))
+    }
     @Test fun plannerOwnsTheSharedInventoryAndEveryTemplate() {
         assertEquals(inventory,CatalogPlan.inventory)
         val plan=CatalogPlan.create(owner,"full",listOf(3L,1L,3L),true,"/fixture/covers",1234L,true,run="fixture")
@@ -115,6 +119,15 @@ class CatalogControlTest {
         }).project(owner,mapOf("op" to "capabilities"))
         assertEquals(false,capabilities(false)["collections"])
         assertEquals(true,capabilities(true)["collections"])
+    }
+    @Test fun anAccountLoginWithSyncOffersTheReaderSyncAction() = store { cache ->
+        // An account sign-in fills a sync login but is not an adopted key, so no cached detail.
+        fun progress(sync: Boolean) = BookOrbitProjection(cache, accountState={
+            mapOf("owner" to owner,"signedIn" to true,"sync" to mapOf("available" to sync),"catalog" to mapOf("cachedDetail" to false))
+        }).project(owner,mapOf("op" to "capabilities"))["progress"] as Map<*,*>
+        assertEquals(true,progress(true)["write"])
+        assertEquals(true,progress(true)["syncCurrent"])
+        assertEquals(false,progress(false)["syncCurrent"])
     }
     @Test fun refreshPolicyResumesWithoutResettingAndDoesNotLoopUnderStoragePressure() {
         val state=mapOf("op" to "full","left" to 58L,"done" to 42L,"limit_note" to mapOf("limit" to 100L))

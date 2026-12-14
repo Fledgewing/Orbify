@@ -50,6 +50,14 @@ class BookOrbitAccountTest {
         assertEquals(true, k.account.state()["signedIn"])
         assertEquals("existing-login-needed", k.account.state()["connector"])
     }
+    @Test fun signInFailuresNameTheirClassAndKeepNothing() {
+        for ((code, kind) in listOf(0 to "unavailable", 401 to "unauthorized", 403 to "forbidden", 404 to "too-old", 426 to "too-old",
+                429 to "rate-limited", 400 to "http-400", 500 to "http-500", 503 to "http-503")) {
+            val k = Kit(); k.answer = { _, _, _, _ -> BookOrbitAccount.Reply(code) }
+            try { k.login(); fail("$code") } catch (e: BookOrbitAccount.Failure) { assertEquals(kind, e.kind) }
+            assertEquals(false, k.account.state()["signedIn"]); assertEquals(listOf("POST /auth/login"), k.calls)
+        }
+    }
     @Test fun existingConnectorIsPreservedAndKnownKeyIsReused() {
         val k = Kit(); k.login(CacheWorker.Creds("https://library.invalid/api/v1", "fixture", "sync-key"))
         assertEquals("sync-key", k.account.connector()?.key)

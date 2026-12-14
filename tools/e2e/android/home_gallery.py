@@ -60,7 +60,7 @@ Native cover specimen without a local file; the default fixture is fully on devi
   every admitted native TextWidget is checked with `isTruncated()` and for literal
   ellipses. The supplied X2 DB contains exactly 50 distinct history days.
 - Native `home_details.py`: compact local-series card and unavailable finish pace.
-- Native `ui_kit.py`: 15 component renders plus bold Search / muted regular count.
+- Native `ui_kit.py`: 15 component renders plus bold Search / regular secondary count.
 - Native `home.py`: default spans, ready views/covers, zero-query editor/picker,
   real move and next-fitting-size callbacks, saved layout persistence.
 - Lua flows: 325 passed, 0 failed.

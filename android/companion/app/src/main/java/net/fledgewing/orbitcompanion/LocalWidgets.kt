@@ -13,7 +13,7 @@ object LocalWidgets {
 
     fun word(file: File, now: Long): Map<String, Any?> {
         if (!file.isFile) return row("empty", "Look up a word while reading.")
-        return try { AndroidSql(file, readOnly = true).use { word(it, now) } }
+        return try { BorrowedSql.open(file).use { word(it, now) } }
         catch (e: Exception) { if (e is InterruptedException) throw e; row("error", "Vocabulary unavailable") }
     }
     fun word(db: Sql, now: Long, zone: ZoneId = ZoneId.systemDefault()): Map<String, Any?> {

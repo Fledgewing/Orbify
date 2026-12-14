@@ -82,3 +82,23 @@ function HomePlan.migrate012(settings)
     settings.home_012_migrated = true
     return true
 end
+
+-- A swipe up that starts on the bottom edge goes to BookSync Home from every BookSync screen
+-- (Settings, its subpages and forms, Library lists, Storage, Battery, ...). One rule for all
+-- of them, applied before any screen sees the gesture.
+--   ges: KOReader's gesture; h: screen height; stack: visible widgets, top first, each
+--   {name=, fullscreen=, home_main=} (toasts and notes already left out).
+-- Never inside a book: the screen under the top one must be a BookSync screen, not the reader.
+HomePlan.EDGE = 1/8
+function HomePlan.edgeHome(ges, h, stack)
+    if type(ges) ~= "table" or ges.ges ~= "swipe" or ges.direction ~= "north" then return false end
+    local y = ges.pos and ges.pos.y
+    if type(y) ~= "number" or type(h) ~= "number" or y < h * (1 - HomePlan.EDGE) then return false end
+    local function ours(w) return type(w.name) == "string" and w.name:find("^booksync_") ~= nil end
+    local top = stack and stack[1]
+    if not top or not ours(top) or top.home_main then return false end
+    for _, w in ipairs(stack) do
+        if w.fullscreen then return ours(w) end
+    end
+    return false
+end

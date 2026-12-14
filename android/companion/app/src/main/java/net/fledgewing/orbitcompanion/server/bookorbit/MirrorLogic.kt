@@ -14,6 +14,14 @@ import net.fledgewing.orbitcompanion.*
  * byte), so a percent-decoded UTF-8 name keeps its bytes and its hash.
  */
 object MirrorLogic {
+    /** Only controlled categories reach logs; queries and route segments can identify a reader. */
+    fun diagnosticPath(path: String): String = when (splitPath(path).first) {
+        "/koreader/plugin/catalog/books" -> "book list"
+        "/koreader/plugin/catalog/manifest" -> "manifest"
+        "/koreader/plugin/catalog/root" -> "library"
+        "/koreader/plugin/catalog/dashboard" -> "home"
+        else -> "catalog request"
+    }
     const val PAGE = 100
     /** The id a plan's templates carry in place of each entry's (Mirror.SENTINEL). */
     const val SENTINEL = "987654321"
