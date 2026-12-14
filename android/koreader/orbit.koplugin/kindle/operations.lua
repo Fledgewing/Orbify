@@ -1,15 +1,15 @@
 -- SPDX-License-Identifier: AGPL-3.0-or-later
--- Kindle r1 support policy at the Library port. Never selects a server/route.
+-- Kindle basic support policy at the Library port. Never selects a server/route.
 local P={}
 local reads={}
 for _,op in ipairs({'account.state','capabilities','window','book','library.summary','counts','sources','reader','progress','status','catalog.state','connector.root','connector.home','connector.catalog','local.light','device.clock','battery'}) do reads[op]=true end
 local commands={}
-for _,op in ipairs({'network.pair','network.status','account.signIn','account.signOut','sync.read','sync.write','sync.activate','sync.capture','sync.override','sync.pull','sync.decide','sync.answer','sync.drain','sync.verify.next','sync.verify.result','catalog.window','catalog.control','catalog.action','downloads.start','device.sleep'}) do commands[op]=true end
+for _,op in ipairs({'network.pair','network.status','login.save','login.remove','sync.read','sync.write','sync.activate','sync.capture','sync.override','sync.pull','sync.decide','sync.answer','sync.drain','sync.verify.next','sync.verify.result','catalog.window','catalog.control','catalog.action','downloads.start','device.sleep'}) do commands[op]=true end
 local actions={}
 for _,op in ipairs({'initialize','local.observe','download.prepare','download.start','download.status','download.resume','download.cancel','finish.download'}) do actions[op]=true end
 function P.read(op) return reads[op]==true end
 function P.command(op,args)
-    return commands[op]==true and (op~='catalog.action' or actions[args.action]==true)
+    return commands[op]==true and ((op~='login.save' and op~='login.remove') or args.kind=='sync') and (op~='catalog.action' or actions[args.action]==true)
         and (op~='catalog.control' or ({full=true,refresh=true,resume=true,stop=true})[args.action]==true)
 end
 function P.unsupported()

@@ -66,6 +66,13 @@ test('unsupported is a final result, never pending or success',function()
     a.command('reminders.list',{},function(r) result=r end);w:run();w:reply('{error="unsupported"}')
     assert(result.error=='unsupported' and not result.pending and not result.ok)
 end)
+test('queued sign-in captures fields before the caller erases its secret',function()
+    local w,a=world();local args={kind='sync',password='transient fixture'}
+    a.command('login.save',args,function() end,{kind='account'})
+    args.password=nil;w:run()
+    assert(w.encoded.args.password=='transient fixture' and args.password==nil)
+    assert(a.running.value==nil)
+end)
 test('cancel unsent sign-in erases typed arguments and does not stall the queue',function()
     local w,a=world();local called=false
     local _,retire=a.command('account.signIn',{password='transient fixture'},function() called=true end,{kind='account'})

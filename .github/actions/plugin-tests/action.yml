@@ -13,6 +13,7 @@ runs:
         sudo apt-get install -y -qq luajit libsqlite3-0 >/dev/null
         python3 tools/test/test-server-boundary.py
         python3 tools/test/test-ui-boundary.py
+        python3 tools/kindle/audit_ops.py
         # stdin closed: nothing in the tests may wait on a terminal.
         luajit android/koreader/test/test_logic.lua </dev/null
         luajit android/koreader/test/test_flows.lua </dev/null

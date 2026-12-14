@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: MIT
+# Full Kindle gate. Missing offline prerequisites fail; nothing silently skips.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+python3 tools/kindle/audit_ops.py
+python3 tools/test/test-server-boundary.py
+python3 tools/test/test-ui-boundary.py
+for test in logic flows ui_touch kindle_transport kindle_adapter kindle_loader kindle_fixtures kindle_process; do
+    luajit "android/koreader/test/test_${test}.lua" </dev/null
+done
+for mode in --missing --version --no-bootstrap --bad-bootstrap --late-writer --shutdown-timeout; do
+    luajit android/koreader/test/test_kindle_loader.lua "$mode" </dev/null
+done
+python3 android/koreader/test/test_kindle_supervisor.py
+tools/kindle-emu basic "$@"

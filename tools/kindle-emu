@@ -1,0 +1,124 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Run the real SDL KOReader + Kindle plugin + native daemon against fixtures only.
+
+Offline prerequisites: extracted KOReader v2026.07.1 AppImage in toolchains/
+squashfs-root, a local Linux build image, and firmware's already-local wolfSSL.
+No downloads, devices, existing reader state, real accounts or remote services.
+"""
+import argparse
+import importlib.util
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+ROOT = Path(__file__).resolve().parents[1]
+p = argparse.ArgumentParser(description=__doc__)
+p.add_argument('scenario', choices=['basic'])
+p.add_argument('--firmware', type=Path, default=ROOT.parent / 'kindle-013')
+p.add_argument('--toolchains', type=Path, default=Path.home() / 'booksync-review/toolchains')
+p.add_argument('--runtime', type=Path)
+p.add_argument('--image', default='booksync-classic-reading:local')
+p.add_argument('--inside', action='store_true', help=argparse.SUPPRESS)
+a = p.parse_args()
+a.firmware = a.firmware.resolve()
+a.toolchains = a.toolchains.resolve()
+a.runtime = (a.runtime or a.toolchains / 'squashfs-root/usr/lib/koreader').resolve()
+if not a.inside:
+    for path in [a.firmware / 'host/kindle/CMakeLists.txt', a.runtime / 'reader.lua']:
+        if not path.is_file(): p.error('missing offline prerequisite: ' + str(path))
+    command = ['docker', 'run', '--rm', '--pull=never', '--network=none',
+               '-v', str(ROOT) + ':/plugin:ro', '-v', str(a.firmware) + ':/firmware:ro',
+               '-v', str(a.runtime) + ':/runtime:ro', '-v', str(a.toolchains) + ':/toolchains',
+               '-e', 'PYTHONDONTWRITEBYTECODE=1', a.image, 'python3', '/plugin/tools/kindle-emu',
+               'basic', '--inside', '--firmware', '/firmware', '--runtime', '/runtime', '--toolchains', '/toolchains']
+    sys.exit(subprocess.call(command))
+
+# A build failure is final. Build output is captured, not a source of private logs.
+build = a.toolchains / 'kindle-emu-build'
+build.mkdir(exist_ok=True)
+for command in [['cmake', '-S', str(a.firmware / 'host/kindle'), '-B', str(build)],
+                ['cmake', '--build', str(build), '--target', 'booksyncd', '-j', '4']]:
+    result = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    if result.returncode:
+        print('FAIL: native daemon build', file=sys.stderr)
+        # Compiler diagnostics contain source paths, never configuration or input.
+        print(result.stdout[-6000:], file=sys.stderr)
+        sys.exit(1)
+sys.path.insert(0, str(a.firmware / 'tools/version'))
+from identity import identity
+product = identity()[0]
+spec = importlib.util.spec_from_file_location('basic_fixture', a.firmware / 'test/host/kindle/server/bookorbit/basic_fixture.py')
+fixture_module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(fixture_module)
+
+with tempfile.TemporaryDirectory(prefix='kindle-basic-') as temporary:
+    base = Path(temporary)
+    private, managed = base / 'private', base / 'books'
+    private.mkdir(mode=0o700)
+    managed.mkdir(mode=0o700)
+    runtime = base / 'reader'
+    shutil.copytree(a.runtime, runtime, symlinks=True)
+    ko_home = base / 'ko'
+    (ko_home / 'patches').mkdir(parents=True)
+    (ko_home / 'settings.reader.lua').write_text('return {language="en", color_rendering=false, download_dir="' + str(managed) + '", home_dir="' + str(managed) + '", lastdir="' + str(managed) + '", device_id="fixture-reader", plugins_disabled={calibre=true,coverbrowser=true,newsdownloader=true,opds=true,SSH=true,terminal=true,wallabag=true}}\n')
+    plugin = runtime / 'plugins/orbit.koplugin'
+    shutil.copytree(ROOT / 'android/koreader/orbit.koplugin', plugin)
+    import re
+    loader = plugin / 'main.lua'
+    loader.write_text(re.sub(r'local PATCH_VERSION = "[^"]+"', 'local PATCH_VERSION = "' + product + '"', loader.read_text(), count=1))
+    for source, name in [('android/koreader/LICENSE', 'LICENSE'), ('shared/settings/schema.json', 'settings_schema.json'), ('shared/about/credits.json', 'about_credits.json'), ('shared/ui/battery.json', 'battery.json')]:
+        shutil.copyfile(ROOT / source, plugin / name)
+    (runtime / 'plugins/orbit.koplugin/kindle/supervisor.sh').chmod(0o755)
+    shutil.copyfile(ROOT / 'tools/kindle/basic.lua', ko_home / 'patches/2-booksync-basic.lua')
+    hw = private / 'hardware'
+    hw.write_text('synthetic-desktop-reader')
+    hw.chmod(0o600)
+    fixture = fixture_module.Fixture(base, private)
+    daemon = None
+    try:
+        config = '\n'.join(map(str, [private, managed, hw, fixture.cert, fixture.loopback, fixture.port])) + '\n'
+        daemon = subprocess.Popen([str(build / 'booksyncd')], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        daemon.stdin.write(config.encode()); daemon.stdin.close()
+        deadline = time.monotonic() + 5
+        while not (private / 'bootstrap.literal').exists():
+            if daemon.poll() is not None or time.monotonic() >= deadline: raise RuntimeError('daemon startup')
+            time.sleep(.02)
+        # The real plugin still owns its lifetime-pipe child; the externally
+        # started daemon is owned here, with no fake transport or daemon replies.
+        env = dict(os.environ, KO_HOME=str(ko_home), SDL_VIDEODRIVER='dummy', SDL_AUDIODRIVER='dummy', KO_DONT_GRAB_INPUT='1', BOOKSYNC_PRIVATE_DIR=str(private), BOOKSYNC_BASIC_ROOT=str(base))
+        # Ephemeral fixture input is read privately, then immediately deleted.
+        import json
+        secret = base / 'input.json'
+        secret.write_text(json.dumps(fixture.credentials)); secret.chmod(0o600)
+        result = subprocess.run([str(runtime / 'luajit'), 'reader.lua', str(managed)], cwd=runtime, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=90, text=True)
+        for line in result.stdout.splitlines():
+            if line.startswith('BASIC '): print(line)
+        if result.returncode or not (base / 'passed').exists():
+            # Expose only scrubbed diagnostics. All fixture inputs are synthetic.
+            tail = result.stdout[-6500:]
+            for value in [*fixture.credentials.values(), fixture.loopback]:
+                if value != 'sync': tail = tail.replace(value, '<fixture>')
+            print(tail, file=sys.stderr)
+            raise RuntimeError('desktop scenario; fixture failures=' + ','.join(fixture.errors))
+        if fixture.errors: raise RuntimeError('fixture protocol failure: ' + ','.join(fixture.errors))
+        if fixture.pair_calls != 1 or fixture.downloads != 1 or not fixture.writes: raise RuntimeError('missing pair/download/progress evidence')
+        # Check the actual server-observed update and native sidecar agree.
+        evidence = json.loads((base / 'evidence.json').read_text())
+        assert any(abs(w['percentage'] - evidence['percentage']) < .00001 and w['document'] == evidence['document'] and w['progress'] == evidence['position'] for w in fixture.writes), 'progress mismatch'
+        assert list(managed.rglob('metadata.epub.lua')), 'missing native sidecar'
+        print('BASIC PASS: paired, browsed, searched, downloaded, opened EPUB, saved native and server progress')
+    except (AssertionError, RuntimeError, subprocess.TimeoutExpired) as e:
+        print('FAIL: ' + (str(e) if not isinstance(e, subprocess.TimeoutExpired) else 'desktop deadline'), file=sys.stderr)
+        sys.exit(1)
+    finally:
+        if daemon and daemon.poll() is None:
+            daemon.terminate()
+            try: daemon.wait(5)
+            except subprocess.TimeoutExpired:
+                daemon.kill(); daemon.wait()
+        fixture.close()

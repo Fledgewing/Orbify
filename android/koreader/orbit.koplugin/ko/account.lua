@@ -42,6 +42,7 @@ function AccountView:close()
     if settings and settings.alive and UIManager:getTopmostVisibleWidget()==settings.dialog then settings:paint() end
 end
 function AccountView:form(kind)
+    if kind=="account" and self.state.accountSignIn==false then kind="sync" end
     if kind=="account" and Library.privateConnection and not Library.privateConnection().connected then
         self.password=nil
         PrivateConnectionView.open()
@@ -185,7 +186,10 @@ function AccountView:paint()
     local a=self.state
     local title="Your server"
     if self.page=="summary" then
-        if a.signedIn then
+        if a.accountSignIn==false then
+            row("until",AccountPlan.login(a,"sync").available and "Sync is working" or "Set up sync",nil,false,{info=true,sub="Account and reading statistics are not available on this reader yet."})
+            row("sync","Sync login",function() self:form("sync") end,true,{sub="Use your KOReader sync login to browse, download and save your place"})
+        elseif a.signedIn then
             row("identity","Signed in as",nil,false,{info=true,detail=a.username or "your account"})
             row("address","Your server",nil,false,{info=true,detail=a.server or "Not saved"})
             row("connection","Connection",nil,false,{info=true,detail=a.connected==true and "Connected" or "Signed in"})
@@ -223,7 +227,7 @@ function AccountView:paint()
     else
         title=self.kind=="account" and "Sign in to your server" or AccountPlan.names[self.kind] .. " · " .. AccountPlan.status(AccountPlan.login(a,self.kind)) .. "\n" ..
             (self.kind=="sync" and "The sync login KOReader uses to send your place between devices." or "For catalog browsing and downloads.") .. " It works with or without your server account."
-        title=title .. "\nUse your server account, once. BookSync then sets up sync and OPDS for you."
+        if self.kind=="account" then title=title .. "\nUse your server account, once. BookSync then sets up sync and OPDS for you." end
         for _,f in ipairs({"server","username","password"}) do
             local label=({server="Server",username="User name",password="Password"})[f]
             local value=self[f]

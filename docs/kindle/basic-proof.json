@@ -1,0 +1,41 @@
+{
+  "schema": 1,
+  "date": "2026-12-14",
+  "command": "tools/kindle-emu basic",
+  "exit_code": 0,
+  "device_tested": false,
+  "external_network": false,
+  "runtime": "KOReader v2026.07.1 official aarch64 AppImage / SDL dummy driver",
+  "runtime_archive_sha256": "fff2394e2d896f4df61501d89c1ae7f53903c34433b5e587551ed2279f90ab10",
+  "stages": [
+    "pair",
+    "sign-in form",
+    "catalog",
+    "search",
+    "download",
+    "open",
+    "progress"
+  ],
+  "plugin_merge_commit": "5d4ae62c8764ddeda59362048d0be8badb28028e",
+  "firmware_merge_commit": "1463a2280d96a28123cf65ee40f670e9cce43dca",
+  "plugin_tree": {
+    "sha256": "d3dfa24ceb0de51a5d1efcbbd5e7c8a11069a7cc481d1577a6ecfe07dac71a3f",
+    "files": 125,
+    "paths": [
+      "android/koreader/orbit.koplugin"
+    ]
+  },
+  "firmware_tree": {
+    "sha256": "15920748d42aa3767af579ef5a47357ab9ebb0ef6c41e316e6ef4581827a871a",
+    "files": 701,
+    "paths": [
+      "host/kindle",
+      "src/booksync",
+      "lib/Memory"
+    ]
+  },
+  "runner_sha256": "53991197b19979f672de5cab4c2b1561e37f3de5e678dd4c7abcabb1a359894d",
+  "driver_sha256": "1efbe5a5897d79dca29a6616c6eda6e545bb54239da6ba06a773c1e547924fa1",
+  "fixture_sha256": "d4df02ba93093d218697c99606d4551bdf0b2a14b2f8d0e1fc4f23b32445869f",
+  "test_product": "0.0.0-0.test.1"
+}

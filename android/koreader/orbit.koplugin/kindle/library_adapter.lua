@@ -124,6 +124,10 @@ return function(o)
         return not not accepted
     end
     function A.command(op,args,callback,policy)
+        -- Account forms erase their caller-owned secret fields on return. Keep
+        -- the transport's own bounded capture until dispatch or cancellation.
+        local captured={};for key,value in pairs(args or {}) do captured[key]=value end
+        args=captured
         callback=callback or function() end
         policy=policy or {kind="owner"}
         local owner,epoch=A.owner(),A.owner_epoch
