@@ -11,7 +11,7 @@
 - Build-942 Full refresh: fit tailnet memory on X4 Pro, X4 Classic and X3 using PSRAM or bounded streaming; retain the radio during memory waits and report the real reason (building; maintainer-requested repair).
 
 Outcomes BookSync plans, in order. A design doc and mockups need the user's approval before an item
-moves to building; when it ships it moves into [`docs/FEATURES.md`](docs/FEATURES.md)
+moves to building, except Kindle's owner-approved 2026-12-03 device-first iteration; when it ships it moves into [`docs/FEATURES.md`](docs/FEATURES.md)
 (AGENTS.md "Features and roadmap"). Items are outcomes only: designs live in
 [`docs/design/`](docs/design/).
 
@@ -21,6 +21,7 @@ CrossInk 2.x only; 1.6 is retired).
 | Outcome | Platforms | Status | Design |
 |---|---|---|---|
 | Accurate firmware list extents, one UTC clock source and transient Full refresh success notes (device build 1108). | X4 Pro, X4, X3; Android unchanged | building (maintainer-requested repair, 2026-12-06); optional Pacific-mode design pending | [device 1108](docs/design/device-1108-time.md) |
+| Kindle 0.13: browse, download and read over required on-device Tailscale; PW11/Oasis first, older Paperwhites after validation; no button-only models. | Kindle; Android/X4 Pro/X4/X3 unchanged | building (r1 test bundles; approved derived-credential fallback; device-first iteration; device acceptance pending) | [Kindle design and K2 proof](docs/design/kindle/DESIGN.md) |
 | Full refresh waits for server route and heap, exposes retries/completion, and cached catalog screens reopen promptly. | X4 Pro, X4; Android unchanged; X3 has no bulk mirror | building (maintainer-requested repair of shipped refresh) | [X4-801 repair](docs/design/XTEINK-BUILD-NOTES.md#x4-pro-build-801-refresh-repair) |
 | Withdraw broken releases through a signed Android feed and require reader opening flows before publication. | Android | building (W35 implementation requested) | [release safety](docs/design/release-safety.md) |
 | Caller-verified companion commands and one tested plugin–companion contract, with file operations confined to BookSync data. | Android | building (approved design; caller checks merged) | [security](docs/design/security.md), [contract](android/docs/INTERFACE.md) |
@@ -39,6 +40,7 @@ design and mockup approval still apply.
 | Outcome | Platforms | Status |
 |---|---|---|
 | **Stable / RC / Preview update channels** selected from the BookSync version, with stored opt-in migration and no channel-switch downgrade. | Android, X4 Pro, X4, X3 | building (0.12, maintainer-approved W42) |
+| Firmware F37c independent sync/OPDS logins and origin-sensitive sign-out, with all three device presentations. | X4 Pro, X4 Classic, X3; Android unchanged | approved — [31-state proposal](docs/design/booksync-firmware/F37c-account.md) APPROVED 2026-12-01 (maintainer, approved as a whole; bugs found in the hardware run-through are fixed after); firmware presentations remain off |
 | **BookSync Home** replaces the BookOrbit plugin's Home: every section rebuilt by BookSync from the offline database, instant and offline, with BookSync's own book detail page. | Android; X4 Pro, X4 after | designing |
 | **BookSync library interface**: all platform UIs use one interface with BookOrbit/Grimmory adapters, capability-gated features and neutral filters with cached-catalog fallback ([BookSync Home owned-client design](docs/design/backend-independence.md#1-owned-android-client-and-ledger)); maintainer rule 2026-11-26. | Android (KOReader plugin + companion), X4 Pro, X4, X3 | planned (0.12) |
 | **Equivalent settings controls**: expose the [parity gap 1](docs/FEATURES.md#prioritised-parity-bugs) controls, including a sleep sync budget aligned with Android's 10/15/20 s choices. | X4 Pro, X4 | planned (0.12) |
