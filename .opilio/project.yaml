@@ -1,0 +1,38 @@
+opilio_project: 1
+repo_inputs:
+  single_test:
+    type: list
+    value: [sh, scripts/check.sh, --test, "{test_id}"]
+workflow: issue-to-merge
+# These classes say who may write a file, not which tests run: the full check
+# runs both. Acceptance tests live where scripts/run-checks.py finds a new file by
+# name. A C++ host test also needs a recipe in run-host-tests.sh, so it stays unit.
+path_classes:
+  acceptance:
+    - "android/koreader/test/test_*_acceptance.lua"
+    - "tools/test/test-*-acceptance.py"
+    - "tools/test/test-*-acceptance.sh"
+  unit:
+    - "android/koreader/test/test_*.lua"
+    - "android/koreader/test/*_compat.lua"
+    - "tools/test/test-*"
+    - "tools/attest-check/test/*.test.mjs"
+    - "tools/releases/test_*.py"
+    - "tools/e2e/**/test_*.py"
+    - "shared/about/test_*.py"
+    - "xteink/test/*_test.cpp"
+    - "xteink/test/*_test.c"
+    - "xteink/test/*_test.sh"
+    - "xteink/test/eob_render.cpp"
+    - "xteink/test/run-host-tests.sh"
+    - "!android/koreader/test/test_*_acceptance.lua"
+    - "!tools/test/test-*-acceptance.py"
+    - "!tools/test/test-*-acceptance.sh"
+inputs:
+  # All check commands run inside the Dockerfile.check image (compose.test.yml).
+  checks:
+    tests:
+      run: [sh, scripts/check.sh]
+      targeted: [scripts/check.sh, --test, "{tests}"]
+    lint:
+      run: [sh, scripts/check.sh, --lint]
