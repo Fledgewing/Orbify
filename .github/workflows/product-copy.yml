@@ -24,3 +24,5 @@ jobs:
           persist-credentials: false
       - name: Repository branding
         run: python3 tools/test/test-repo-name.py </dev/null
+      - name: Check the MicroLink pin of the check image
+        run: python3 tools/test/test-microlink-pin.py </dev/null

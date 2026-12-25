@@ -29,6 +29,9 @@ xteink/third_party/microlink
 **/*.key
 **/*.bundle
 **/keys
+# Local agent output; the snapshot would otherwise track it as product source.
+.opilio/*
+!.opilio/project.yaml
 # Build from source only; the image creates its own disposable Git snapshot.
 .git
 **/.git

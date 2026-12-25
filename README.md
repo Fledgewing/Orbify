@@ -91,8 +91,8 @@ Dependencies must already be installed when running directly; checks never downl
 The build context can be a plain `git archive` with no `.git`. Git metadata is
 excluded entirely. Before installing dependencies, the image creates a disposable
 repository with one commit of the copied source and restores the MicroLink gitlink
-from `scripts/check-microlink.rev`. Keep that file equal to the submodule commit
-when updating MicroLink. Tracked-copy and current-tree checks use this snapshot;
+from `scripts/check-microlink.rev`. Update that file with the submodule; the
+Project copy workflow fails when they differ. Tracked-copy and current-tree checks use this snapshot;
 history tests create their own commits and tags. Pinned upstream checks use the
 repositories fetched at build time. The snapshot does not represent release history.
 Node 24, Ubuntu packages and host compilers use the native image architecture;
