@@ -1,0 +1,93 @@
+Subject: [PATCH] BookSync: keep successful saved Wi-Fi joins through tailnet handoff
+
+Use the manual join budget, latch cancellation and keep fallback scans in STA mode.
+
+--- a/src/network/SavedWifiConnect.cpp
++++ b/src/network/SavedWifiConnect.cpp
+@@ -24,7 +24,7 @@
+
+ namespace {
+-// WifiSelectionActivity's own figures: its auto-connect timeout, and the heap below
++// WifiSelectionActivity's manual join timeout, and the heap below
+ // which bringing the Wi-Fi driver up panics inside the SDK.
+-constexpr unsigned long JOIN_TIMEOUT_MS = 7000;
++constexpr unsigned long JOIN_TIMEOUT_MS = 15000;
+ constexpr uint32_t MIN_FREE_HEAP_TO_START_WIFI = 60U * 1024U;
+ constexpr uint32_t MIN_MAX_ALLOC_TO_START_WIFI = 24U * 1024U;
+@@ -32,4 +32,12 @@
+ constexpr unsigned long POLL_MS = 50;
+
++// A stop request belongs to this connection operation even if its owner clears
++// the flag during radio teardown. Never turn a cancelled join into a scan.
++struct Stop {
++  SavedWifiConnect::StopCheck check;
++  bool stopped = false;
++  bool operator()() { stopped = stopped || check(); return stopped; }
++};
++
+ bool isJoinFailure(const wl_status_t status) {
+   if (status == WL_CONNECT_FAILED || status == WL_NO_SSID_AVAIL) return true;
+@@ -103,8 +111,9 @@
+
+ // Waits for the join begun just before.
+-bool joined(const WifiCredential& credential, const SavedWifiConnect::StopCheck shouldStop) {
++bool joined(const WifiCredential& credential, Stop& shouldStop) {
+   const unsigned long start = millis();
+   wl_status_t status = WiFi.status();
+-  while (millis() - start < JOIN_TIMEOUT_MS && !shouldStop()) {
++  while (millis() - start < JOIN_TIMEOUT_MS) {
++    const bool stopped = shouldStop();
+     status = WiFi.status();
+     if (status == WL_CONNECTED) {
+@@ -123,5 +132,8 @@
+       return true;
+     }
+-    if (isJoinFailure(status)) break;
++    // GOT_IP also wakes Tailscale, which can request a catalog handoff.
++    // Observe the successful join before acting on that stop flag; disconnecting
++    // here would destroy the very link Tailscale needs to start.
++    if (stopped || isJoinFailure(status)) break;
+     delay(POLL_MS);
+   }
+@@ -135,5 +147,5 @@
+ }
+
+-bool join(const WifiCredential& credential, const SavedWifiConnect::StopCheck shouldStop) {
++bool join(const WifiCredential& credential, Stop& shouldStop) {
+   LOG_INF("WIFI", "Joining saved network %s in the background", credential.ssid.c_str());
+   if (!WiFi.disconnect(false, false, 1000)) {
+@@ -172,8 +184,11 @@
+
+ // Saved networks the scan can see, strongest first, leaving out `skipSsid`.
+-bool scanSavedNetworks(const std::string& skipSsid, const SavedWifiConnect::StopCheck shouldStop,
++bool scanSavedNetworks(const std::string& skipSsid, Stop& shouldStop,
+                        std::vector<VisibleNetwork>& out) {
+-  WiFi.disconnect();
++  // Keep the station driver running throughout the fallback scan.
++  if (!WiFi.mode(WIFI_STA)) return false;
++  if (!WiFi.disconnect(false, false, 1000)) return false;
+   delay(100);
++  if (shouldStop()) return false;
+   if (WiFi.scanNetworks(true) != WIFI_SCAN_RUNNING) {
+     LOG_ERR("WIFI", "Background scan did not start");
+@@ -195,4 +210,5 @@
+   }
+
++  LOG_INF("WIFI", "Background scan found %d raw networks", found);
+   out.reserve(WIFI_STORE.getCredentialCount());
+   for (int i = 0; i < found; i++) {
+@@ -214,5 +230,6 @@
+ }  // namespace
+
+-bool SavedWifiConnect::connect(const StopCheck shouldStop) {
++bool SavedWifiConnect::connect(const StopCheck checkStop) {
++  Stop shouldStop{checkStop};
+   if (WiFi.status() == WL_CONNECTED) return true;
+ #if CROSSINK_TAILNET_ORBIFY_MIRROR
+@@ -258,5 +275,5 @@
+     if (credential && join(*credential, shouldStop)) return true;
+   }
+-  LOG_INF("WIFI", "No saved network joined in the background (%u visible)", static_cast<unsigned>(visible.size()));
++  LOG_INF("WIFI", "No saved network joined in the background (%u other saved visible)", static_cast<unsigned>(visible.size()));
+   return false;
+ }
