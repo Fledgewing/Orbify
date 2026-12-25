@@ -1,0 +1,627 @@
+--- a/lib/I18n/translations/english.yaml
++++ b/lib/I18n/translations/english.yaml
+@@ -325,6 +325,8 @@
+ STR_ORBIFY_BOOK_N_OF: "Book %s of %s"
+ STR_ORBIFY_REFRESH: "Refresh"
+ STR_ORBIFY_REFRESHING: "Refreshing…"
++STR_ORBIFY_REFRESH_PREPARING: "Preparing…"
++STR_ORBIFY_REFRESH_STATIC: "Refreshing your saved library"
+ STR_ORBIFY_FULL_REFRESH: "Full refresh"
+ STR_ORBIFY_CONNECTION_PAUSED: "Paused: connection stopped. Start over to retry"
+ STR_ORBIFY_CONNECTING_TAILSCALE: "Connecting through Tailscale…"
+--- a/src/activities/network/BookOrbitHomeRefreshActivity.cpp
++++ b/src/activities/network/BookOrbitHomeRefreshActivity.cpp
+@@ -1,3 +1,4 @@
++#include "orbify/RefreshAdmission.h"
+ #include "BookOrbitHomeRefreshActivity.h"
+ #include "orbify/HomeRefresh.h"
+ 
+@@ -221,6 +222,7 @@
+   const auto snapshot=OrbifyMirror::snapshot();
+   // Navigation is never delayed by the automatic progress paint budget.
+   bool back=mappedInput.wasPressed(MappedInputManager::Button::Back);
++  if(OrbifyRefreshAdmission::parked()){if(mappedInput.wasPressed(MappedInputManager::Button::Confirm))back=true;else if(!back)return;}
+   {RenderLock lock(*this);mirrorControls.mode(snapshot.finished || snapshot.stopped());}
+   const auto safe=refreshControlsArea(renderer);
+   const int columns=mirrorControls.size(),height=60;
+@@ -234,7 +236,7 @@
+   if(selected>=0){
+     const auto action=mirrorControls.action(selected);
+     if(action==orbify::refresh::Action::Back)back=true;
+-    else if(action==orbify::refresh::Action::StartOver){OrbifyMirror::freshRequest();{RenderLock lock(*this);mirrorControls.mode(false);mirrorControls.focus=0;}requestUpdate();return;}
++    else if(action==orbify::refresh::Action::StartOver){OrbifyMirror::freshRequest();{RenderLock lock(*this);mirrorControls.mode(false);mirrorControls.focus=0;mirrorPaint.shown=false;}requestUpdate();return;}
+     else {OrbifyMirror::cancel();requestUpdate();return;}
+   }
+   if(back){
+@@ -258,8 +260,15 @@
+ void BookOrbitHomeRefreshActivity::loop() {
+ #if CROSSINK_TAILNET_ORBIFY_MIRROR
+   if (state == State::Mirroring) {
+-    tickMirror();
+-    return;
++    if(!OrbifyRefreshAdmission::presented()&&OrbifyRefreshAdmission::active()){
++      // connect()/Start over already requested this frame. Acquiring the
++      // render lock after it was painted is a completion barrier; requesting
++      // a second frame here would repaint identical text immediately.
++      bool painted=false;
++      {RenderLock lock(RenderLock::Mode::Try);if(lock.ownsLock())painted=mirrorPaint.shown;}
++      if(painted)OrbifyRefreshAdmission::present();
++    }
++    tickMirror();return;
+   }
+ #endif
+   if (scanPending) {
+@@ -424,6 +433,8 @@
+ #if CROSSINK_TAILNET_ORBIFY_MIRROR
+   if (state == State::Mirroring) {
+     const auto snap=OrbifyMirror::snapshot();
++    const bool staticBusy=!CROSSINK_TAILNET_TLS_PSRAM&&OrbifyRefreshAdmission::ready()&&!snap.finished;
++    if(staticBusy)status=tr(STR_ORBIFY_FULL_REFRESH);
+     mirrorControls.mode(snap.finished || snap.stopped());
+     // Keep the current step, estimate, counts and percentage together above
+     // the explanation. The same visible-state gate throttles this whole block.
+@@ -431,7 +442,7 @@
+     const Rect progressText{text.x+gap,frameY,text.width-2*gap,text.height};
+     y=frameY+gap;
+     y+=UITheme::drawCenteredWrappedText(renderer,progressText,UI_12_FONT_ID,y,status,4,true,EpdFontFamily::BOLD)+gap;
+-    if(!mirrorControls.terminal && snap.total>0){
++    if(!staticBusy && !mirrorControls.terminal && snap.total>0){
+       char countText[160];snprintf(countText,sizeof(countText),tr(STR_ORBIFY_COUNTS_FORMAT),unsigned(snap.done),unsigned(snap.total),unsigned(snap.books));
+       y+=UITheme::drawCenteredWrappedText(renderer,progressText,UI_10_FONT_ID,y,countText,2)+gap;
+       LOG_INF("ORB","Refresh counts: %s",countText);
+@@ -440,14 +451,14 @@
+     }
+     renderer.drawRect(text.x,frameY,text.width,y-frameY);
+     y+=gap;
+-    if(!mirrorControls.terminal){
+-      UITheme::drawCenteredWrappedText(renderer,text,UI_10_FONT_ID,y,tr(STR_ORBIFY_REFRESH_CONTINUES),1);
++    if(!mirrorControls.terminal && !OrbifyRefreshAdmission::preparing()){
++      UITheme::drawCenteredWrappedText(renderer,text,UI_10_FONT_ID,y,staticBusy?tr(STR_ORBIFY_REFRESH_STATIC):tr(STR_ORBIFY_REFRESH_CONTINUES),1);
+       LOG_INF("ORB","Full refresh body: %s",tr(STR_ORBIFY_REFRESH_CONTINUES));
+-    }else{
++    }else if(mirrorControls.terminal){
+       LOG_INF("ORB","Full refresh terminal result: %s",status);
+     }
+     const auto safe=refreshControlsArea(renderer);
+-    const int actionY=safe.y+safe.height-60,columns=mirrorControls.size();
++    const int actionY=safe.y+safe.height-60,columns=staticBusy?1:mirrorControls.size();
+     for(int i=0;i<columns;++i){
+       const Rect button{safe.x+i*safe.width/columns,actionY,safe.width/columns,60};
+       renderer.drawRect(button.x+2,button.y+2,button.width-4,button.height-4);
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -1,4 +1,5 @@
+ #include "orbify/RefreshRunner.h"
++#include "orbify/RefreshAdmission.h"
+ #include "orbify/HomeRefresh.h"
+ #include "orbify/Wifi.h"
+ #include <Arduino.h>
+@@ -2019,6 +2020,7 @@
+   orbify::logCrashRecord();
+   // Patch 0038: wolfSSL's allocations in PSRAM on the X4s, before any TLS session (orbify/HeapFloor.h).
+   OrbifyHeap::installTlsPsram();
++  OrbifyRefreshAdmission::initBootHooks();
+ 
+   // Read-and-clear so a panic later in setup() doesn't loop into silent reboot.
+   // Validate the target too — RTC_NOINIT memory is uninitialized on cold boot.
+@@ -2032,17 +2034,17 @@
+   silentRebootTarget &= ~(SILENT_REBOOT_FRONTLIGHT_VALID | SILENT_REBOOT_FRONTLIGHT_ON);
+   const bool isValidSilentTarget =
+       silentRebootTarget <= SILENT_REBOOT_TARGET_READER || isNetworkBootTargetValue(silentRebootTarget);
+-  const uint32_t snapshotTarget = (isSilentReboot && isValidSilentTarget) ? silentRebootTarget : 0;
++  uint32_t snapshotTarget = (isSilentReboot && isValidSilentTarget) ? silentRebootTarget : 0;
+   const uint32_t snapshotPayload = (isSilentReboot && isValidSilentTarget) ? silentRebootPayload : 0;
+   crossinkTailnetBootTarget = snapshotTarget;
+   const bool cleanImageBaseOnEntry =
+       snapshotTarget == SILENT_REBOOT_TARGET_READER && (snapshotPayload & SILENT_REBOOT_READER_CLEAN_IMAGE_BASE) != 0;
+-  const bool isNetworkResume = snapshotTarget >= static_cast<uint32_t>(NetworkBootTarget::OTA);
++  bool isNetworkResume = snapshotTarget >= static_cast<uint32_t>(NetworkBootTarget::OTA);
+   sleepSyncBoot = snapshotTarget == static_cast<uint32_t>(NetworkBootTarget::BOOKORBIT_SLEEP_SYNC);
+   // Network screens need the reader-sized render stack on S3, including OTA
+   // and KOReader Auth after their Wi-Fi child completes. C3 retains the smaller
+   // network stack to preserve internal RAM.
+-  const bool useReaderRenderStack = !isNetworkResume || FREEINK_MCU_S3;
++  bool useReaderRenderStack = !isNetworkResume || FREEINK_MCU_S3;
+   silentRebootMagic = 0;
+   silentRebootTarget = 0;
+   silentRebootPayload = 0;
+@@ -2209,6 +2211,8 @@
+ 
+   HalSystem::checkPanic();
+   orbifyBootStep(orbify::boottrail::Step::StorageReady);
++  if(OrbifyRefreshAdmission::pendingBoot()){snapshotTarget=static_cast<uint32_t>(NetworkBootTarget::BOOKORBIT_HOME_REFRESH);isNetworkResume=true;useReaderRenderStack=FREEINK_MCU_S3;crossinkTailnetBootTarget=snapshotTarget;}
++  OrbifyRefreshAdmission::earlyBoot(isNetworkResume && snapshotTarget==static_cast<uint32_t>(NetworkBootTarget::BOOKORBIT_HOME_REFRESH) && Storage.exists("/.crosspoint/orbify/mirror.request") && (!Storage.exists("/.crosspoint/orbify/mirror.view")||Storage.exists("/.crosspoint/orbify/mirror.start")));
+   OrbifyMirror::bootBegin();
+ 
+   if (!PluginBundle::recoverPending()) LOG_ERR("PLUG", "Plugin install recovery pending");
+--- a/src/network/BookOrbitCatalogClient.cpp
++++ b/src/network/BookOrbitCatalogClient.cpp
+@@ -1,3 +1,4 @@
++#include "orbify/RefreshAdmission.h"
+ #include "orbify/core/PrivateLog.h"
+ #include <esp_heap_caps.h>
+ #include "TailnetPacketMemory.h"
+@@ -258,7 +259,7 @@
+   // keeps the SDK's stack buffer; no whole HTTP response lives in RAM.
+   std::unique_ptr<uint8_t,void(*)(void*)> bulkBody(nullptr,heap_caps_free);
+ #if CROSSINK_TAILNET_ORBIFY_MIRROR
+-  if(OrbifyMirror::catalogTask() && CROSSINK_TAILNET_TLS_PSRAM) {
++  if(OrbifyMirror::catalogTask() && CROSSINK_TAILNET_TLS_PSRAM && !OrbifyRefreshAdmission::ready()) {
+     bulkBody.reset(static_cast<uint8_t*>(heap_caps_malloc(2048,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT)));
+     if(!bulkBody){OrbifyHeap::noteBulkMemoryFailure();return false;}
+   }
+@@ -268,7 +269,7 @@
+ 
+ #endif
+   HttpDownloader::DownloadOptions options;
+-  options.bodyBuffer=bulkBody.get();options.bodyBufferSize=bulkBody?2048:0;
++  options.bodyBuffer=OrbifyRefreshAdmission::ready()?OrbifyRefreshAdmission::body():bulkBody.get();options.bodyBufferSize=options.bodyBuffer?2048:0;
+ #if CROSSINK_TAILNET_ORBIFY_MIRROR
+   options.shouldCancel = [] { return OrbifyRefreshNetwork::stopped() || !catalogHeapReady(true) || OrbifyMirror::cancelCatalogRequest(); };
+   // A missing tailnet must release this request before any retry allocates again.
+@@ -1051,7 +1052,7 @@
+   JsonDocument doc(ORBIFY_CATALOG_JSON_ALLOCATOR);
+   if (!fetchJson(url, buildFilter, doc)) return false;
+ #if CROSSINK_TAILNET_ORBIFY_FINISH
+-  OrbifyFinish::storeCard(doc.as<JsonObjectConst>());
++  if(!OrbifyRefreshAdmission::active())OrbifyFinish::storeCard(doc.as<JsonObjectConst>());
+ #endif
+ 
+   outDetail.id = doc["id"] | bookId;
+--- a/src/network/TlsArena.cpp
++++ b/src/network/TlsArena.cpp
+@@ -1,293 +1,187 @@
+-// A reserved wolfSSL arena for the BookOrbit and catalog requests (CROSSINK_TAILNET_TLS_ARENA).
+-//
+-// On the X3 the live catalog failed with 44 KB free but a 13 KB largest block: each request
+-// needs 14-24 KB of wolfSSL memory, and the heap's holes no longer held it (-112/-125). The
+-// arena takes one block while the heap still has a large one (WiFi joined, Tailscale not yet
+-// started) and serves the wolfSSL allocations of the task that runs those requests.
+-//
+-// Routing: allocations by the calling task (the loop task, which arms the arena), so DERP's
+-// wolfSSL in MicroLink's tunnel task keeps using the heap. Frees and reallocs go by address,
+-// so a buffer freed from any task returns to where it came from. An allocation the arena
+-// cannot hold falls back to the heap.
++// BookSync: owned refresh arena, reserved before Wi-Fi; legacy catalog arena remains supported.
++#include <Arduino.h>
+ #include <CrossInkTailnetCuts.h>
+-
+-#if CROSSINK_TAILNET_TLS_ARENA && defined(FREEINK_NET_WOLFSSL) && !defined(SIMULATOR)
+-#include <Arduino.h>
+ #include <Logging.h>
+ #include <esp_heap_caps.h>
+ #include <freertos/FreeRTOS.h>
+ #include <freertos/task.h>
+-#include <wolfssl/wolfcrypt/settings.h>
+-#include <wolfssl/wolfcrypt/memory.h>
+ 
+-#include <cstdlib>
+ #include <cstring>
++#include <mutex>
+ 
+ #include "SilentRestart.h"
+-
++#include "orbify/core/FixedArena.h"
++#if defined(FREEINK_NET_WOLFSSL) && !defined(SIMULATOR)
++#include <wolfssl/wolfcrypt/memory.h>
++#include <wolfssl/wolfcrypt/settings.h>
++#endif
++extern "C" void booksync_http_failure(unsigned) __attribute__((weak));
+ namespace {
+-constexpr size_t ARENA_BYTES = static_cast<size_t>(CROSSINK_TAILNET_TLS_ARENA) & ~static_cast<size_t>(7);
+-constexpr size_t HEADER = 8;               // keeps every block 8-byte aligned
+-constexpr size_t MIN_SPLIT = HEADER + 16;  // smaller remainders stay with the block
+-
+-struct Block {
+-  uint32_t size;  // header included
+-  uint32_t used;
+-};
+-
+-// Guards everything below. Nothing inside it allocates or logs.
+-portMUX_TYPE s_lock = portMUX_INITIALIZER_UNLOCKED;
+-uint8_t* s_arena = nullptr;
+-TaskHandle_t s_requestTask = nullptr;
+-bool s_armed = false;
+-bool s_releasePending = false;
+-size_t s_inUse = 0;
+-size_t s_peak = 0;
+-uint32_t s_liveBlocks = 0;
+-uint32_t s_heapFallbacks = 0;
+-// The first spills since the last report: requested bytes, and the arena's free total and
+-// largest free block at that moment (full vs fragmented). Logged by tlsArenaLogRequestPeak().
+-constexpr int SPILLS_KEPT = 6;
+-struct Spill {
+-  uint32_t size;
+-  uint32_t arenaFree;
+-  uint32_t arenaLargest;
+-};
+-Spill s_spills[SPILLS_KEPT];
+-
+-bool s_hooksInstalled = false;
+-wolfSSL_Malloc_cb s_prevMalloc = nullptr;
+-wolfSSL_Free_cb s_prevFree = nullptr;
+-wolfSSL_Realloc_cb s_prevRealloc = nullptr;
+-
+-Block* blockAt(const size_t offset) { return reinterpret_cast<Block*>(s_arena + offset); }
+-
+-bool inArena(const void* ptr) {
+-  const auto* p = static_cast<const uint8_t*>(ptr);
+-  return s_arena != nullptr && p >= s_arena + HEADER && p < s_arena + ARENA_BYTES;
+-}
+-
+-// The largest free block. Under s_lock.
+-size_t largestFree() {
+-  size_t largest = 0;
+-  for (size_t offset = 0; offset < ARENA_BYTES; offset += blockAt(offset)->size) {
+-    const Block* block = blockAt(offset);
+-    if (!block->used && block->size > largest) largest = block->size;
+-  }
+-  return largest > HEADER ? largest - HEADER : 0;
+-}
+-
+-// First fit, or best fit (CROSSINK_TAILNET_TLS_ARENA_BEST_FIT). Under s_lock.
+-void* arenaAlloc(const size_t size) {
+-  if (s_arena == nullptr) return nullptr;
+-  const size_t need = HEADER + ((size + 7) & ~static_cast<size_t>(7));
+-  Block* block = nullptr;
+-  size_t offset = 0;
+-  for (size_t at = 0; at < ARENA_BYTES; at += blockAt(at)->size) {
+-    Block* candidate = blockAt(at);
+-    if (candidate->used || candidate->size < need) continue;
+-    if (block == nullptr || candidate->size < block->size) {
+-      block = candidate;
+-      offset = at;
+-    }
+-    if (!CROSSINK_TAILNET_TLS_ARENA_BEST_FIT || candidate->size == need) break;
+-  }
+-  if (block != nullptr) {
+-    if (block->size - need >= MIN_SPLIT) {
+-      Block* rest = blockAt(offset + need);
+-      rest->size = block->size - need;
+-      rest->used = 0;
+-      block->size = need;
+-    }
+-    block->used = 1;
+-    s_inUse += block->size;
+-    if (s_inUse > s_peak) s_peak = s_inUse;
+-    s_liveBlocks++;
+-    return reinterpret_cast<uint8_t*>(block) + HEADER;
+-  }
+-  return nullptr;
+-}
+-
+-// Records a spill. Under s_lock: no logging here.
+-void noteSpill(const size_t size) {
+-  if (s_heapFallbacks < SPILLS_KEPT) {
+-    s_spills[s_heapFallbacks] = {static_cast<uint32_t>(size), static_cast<uint32_t>(ARENA_BYTES - s_inUse),
+-                                 static_cast<uint32_t>(largestFree())};
+-  }
+-  s_heapFallbacks++;
+-}
+-
+-// Frees and merges every run of free neighbours. Under s_lock. Returns the arena to hand
+-// back to the heap when a pending release can now complete, else nullptr.
+-uint8_t* arenaFree(void* ptr) {
+-  Block* block = reinterpret_cast<Block*>(static_cast<uint8_t*>(ptr) - HEADER);
+-  block->used = 0;
+-  s_inUse -= block->size;
+-  s_liveBlocks--;
+-  for (size_t offset = 0; offset < ARENA_BYTES; offset += blockAt(offset)->size) {
+-    Block* current = blockAt(offset);
+-    if (current->used) continue;
+-    while (offset + current->size < ARENA_BYTES && !blockAt(offset + current->size)->used) {
+-      current->size += blockAt(offset + current->size)->size;
++std::mutex lock;
++orbify::memory::FixedArena arena;
++uint8_t* data = nullptr;
++size_t bytes = 0;
++bool external = false, armed = false, pending = false;
++TaskHandle_t owner = nullptr;
++#if defined(FREEINK_NET_WOLFSSL) && !defined(SIMULATOR)
++wolfSSL_Malloc_cb previousMalloc = nullptr;
++wolfSSL_Free_cb previousFree = nullptr;
++wolfSSL_Realloc_cb previousRealloc = nullptr;
++bool installed = false;
++void* take(size_t n) {
++  bool strict = false;
++  void* p = nullptr;
++  {
++    std::lock_guard<std::mutex> guard(lock);
++    if (data && xTaskGetCurrentTaskHandle() == owner) {
++      strict = external;
++      p = arena.allocate(n);
+     }
+   }
+-  if (!s_releasePending || s_liveBlocks != 0) return nullptr;
+-  uint8_t* arena = s_arena;
+-  s_arena = nullptr;
+-  s_releasePending = false;
+-  return arena;
+-}
+-
+-void* heapMalloc(const size_t size) { return s_prevMalloc ? s_prevMalloc(size) : malloc(size); }
+-void heapFree(void* ptr) { s_prevFree ? s_prevFree(ptr) : free(ptr); }
+-void* heapRealloc(void* ptr, const size_t size) { return s_prevRealloc ? s_prevRealloc(ptr, size) : realloc(ptr, size); }
+-
+-void* hookMalloc(size_t size) {
+-  if (size != 0 && s_arena != nullptr && xTaskGetCurrentTaskHandle() == s_requestTask) {
+-    portENTER_CRITICAL(&s_lock);
+-    void* ptr = arenaAlloc(size);
+-    if (ptr == nullptr && s_arena != nullptr) noteSpill(size);
+-    portEXIT_CRITICAL(&s_lock);
+-    if (ptr != nullptr) return ptr;
+-  }
+-  return heapMalloc(size);
+-}
+-
+-void hookFree(void* ptr) {
+-  if (ptr == nullptr) return;
+-  bool mine = false;
+-  uint8_t* released = nullptr;
+-  portENTER_CRITICAL(&s_lock);
+-  if (inArena(ptr)) {
+-    mine = true;
+-    released = arenaFree(ptr);
+-  }
+-  portEXIT_CRITICAL(&s_lock);
+-  if (released != nullptr) heap_caps_free(released);
+-  if (!mine) heapFree(ptr);
+-}
+-
+-void* hookRealloc(void* ptr, size_t size) {
+-  if (ptr == nullptr) return hookMalloc(size);
+-  if (size == 0) {
+-    hookFree(ptr);
++  if (p) return p;
++  if (strict) {
++    if (booksync_http_failure) booksync_http_failure(9);
+     return nullptr;
+   }
+-  size_t oldSize = 0;
+-  portENTER_CRITICAL(&s_lock);
+-  if (inArena(ptr)) oldSize = reinterpret_cast<Block*>(static_cast<uint8_t*>(ptr) - HEADER)->size - HEADER;
+-  portEXIT_CRITICAL(&s_lock);
+-  if (oldSize == 0) return heapRealloc(ptr, size);  // a heap block stays on the heap
+-  void* moved = hookMalloc(size);
+-  if (moved == nullptr) return nullptr;
+-  memcpy(moved, ptr, oldSize < size ? oldSize : size);
+-  hookFree(ptr);
++  return previousMalloc ? previousMalloc(n) : malloc(n);
++}
++void give(void* p) {
++  if (!p) return;
++  uint8_t* freed = nullptr;
++  bool mine = false;
++  {
++    std::lock_guard<std::mutex> guard(lock);
++    mine = arena.owns(p);
++    if (mine) {
++      arena.release(p);
++      if (pending && !arena.inUse()) {
++        if (!external) freed = data;
++        data = nullptr;
++        arena.reset(nullptr, 0);
++        pending = false;
++      }
++    }
++  }
++  if (freed) heap_caps_free(freed);
++  if (!mine) {
++    if (previousFree)
++      previousFree(p);
++    else
++      free(p);
++  }
++}
++void* resize(void* p, size_t n) {
++  if (!p) return take(n);
++  if (!n) {
++    give(p);
++    return nullptr;
++  }
++  size_t old;
++  void* moved = nullptr;
++  bool strict = false;
++  {
++    std::lock_guard<std::mutex> guard(lock);
++    old = arena.size(p);
++    if (old) {
++      moved = arena.allocate(n);
++      strict = external;
++    }
++  }
++  if (!old) return previousRealloc ? previousRealloc(p, n) : realloc(p, n);
++  // A pointer retains its allocation domain when another task reallocates it.
++  if (!moved && !strict) moved = previousMalloc ? previousMalloc(n) : malloc(n);
++  if (!moved && strict && booksync_http_failure) booksync_http_failure(9);
++  if (moved) {
++    memcpy(moved, p, old < n ? old : n);
++    give(p);
++  }
+   return moved;
+ }
+-
+-bool armsArena(const uint32_t target) {
+-  switch (static_cast<NetworkBootTarget>(target)) {
+-    case NetworkBootTarget::BOOKORBIT_SYNC:
+-    case NetworkBootTarget::BOOKORBIT_SLEEP_SYNC:
+-    case NetworkBootTarget::BOOKORBIT_CATALOG:
+-    case NetworkBootTarget::BOOKORBIT_HOME_REFRESH:
+-    case NetworkBootTarget::BOOKORBIT_HOME_SHELVES:
+-      return true;
+-    default:
+-      // Not OTA (mbedTLS needs that heap) nor BOOKORBIT_DOWNLOAD, whose 16 KB record
+-      // buffer wants the heap's largest block whole.
+-      return false;
++void hooks() {
++  if (!installed) {
++    wolfSSL_GetAllocators(&previousMalloc, &previousFree, &previousRealloc);
++    wolfSSL_SetAllocators(take, give, resize);
++    installed = true;
+   }
+ }
++#else
++void hooks() {}
++#endif
+ }  // namespace
+-
+-void tlsArenaArmForBoot(const uint32_t networkBootTarget) {
+-  s_armed = armsArena(networkBootTarget);
+-  s_requestTask = xTaskGetCurrentTaskHandle();
+-  if (s_armed) LOG_INF("TLS", "TLS arena: armed for this boot (%u bytes, task %s)", (unsigned)ARENA_BYTES,
+-                       pcTaskGetName(nullptr));
++void tlsArenaInitRefresh() {
++  std::lock_guard<std::mutex> guard(lock);
++  hooks();
+ }
+-
++bool tlsArenaAttachRefresh(void* p, size_t n) {
++  std::lock_guard<std::mutex> guard(lock);
++  if (data) return external && data == p;
++  hooks();
++  data = static_cast<uint8_t*>(p);
++  bytes = n;
++  external = true;
++  pending = false;
++  arena.reset(p, n);
++  return p != nullptr;
++}
++void tlsArenaUseRefreshTask() {
++  std::lock_guard<std::mutex> guard(lock);
++  owner = xTaskGetCurrentTaskHandle();
++}
++void tlsArenaArmForBoot(uint32_t target) {
++  armed = target >= 32 && target <= 37;
++  owner = xTaskGetCurrentTaskHandle();
++}
+ void tlsArenaReserve() {
+-  if (!s_armed || s_arena != nullptr) return;
+-  const uint32_t largestBefore = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+-  auto* arena = static_cast<uint8_t*>(heap_caps_malloc(ARENA_BYTES, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
+-  if (arena == nullptr) {
+-    LOG_ERR("TLS", "TLS arena: cannot reserve %u bytes (largest block %u); wolfSSL uses the heap",
+-            (unsigned)ARENA_BYTES, (unsigned)largestBefore);
+-    return;
++#if CROSSINK_TAILNET_TLS_ARENA
++  std::lock_guard<std::mutex> guard(lock);
++  if (data || !armed) return;
++  auto* p = static_cast<uint8_t*>(heap_caps_malloc(CROSSINK_TAILNET_TLS_ARENA, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
++  if (!p) return;
++  hooks();
++  data = p;
++  bytes = CROSSINK_TAILNET_TLS_ARENA;
++  external = false;
++  arena.reset(data, bytes);
++#endif
++}
++bool tlsArenaActive() {
++  std::lock_guard<std::mutex> guard(lock);
++  return data != nullptr;
++}
++void tlsArenaRelease() {
++  uint8_t* freed = nullptr;
++  {
++    std::lock_guard<std::mutex> guard(lock);
++    if (!data) return;
++    if (arena.inUse()) {
++      pending = true;
++      return;
++    }
++    if (!external) freed = data;
++    data = nullptr;
++    arena.reset(nullptr, 0);
++    pending = false;
+   }
+-  auto* first = reinterpret_cast<Block*>(arena);
+-  first->size = ARENA_BYTES;
+-  first->used = 0;
+-  if (!s_hooksInstalled) {
+-    wolfSSL_GetAllocators(&s_prevMalloc, &s_prevFree, &s_prevRealloc);
+-    wolfSSL_SetAllocators(hookMalloc, hookFree, hookRealloc);
+-    s_hooksInstalled = true;
+-  }
+-  portENTER_CRITICAL(&s_lock);
+-  s_inUse = 0;
+-  s_peak = 0;
+-  s_liveBlocks = 0;
+-  s_heapFallbacks = 0;
+-  s_releasePending = false;
+-  s_arena = arena;
+-  portEXIT_CRITICAL(&s_lock);
+-  LOG_INF("TLS", "TLS arena: reserved %u bytes (largest block was %u, now %u; free %u)", (unsigned)ARENA_BYTES,
+-          (unsigned)largestBefore, (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
+-          (unsigned)ESP.getFreeHeap());
++  if (freed) heap_caps_free(freed);
+ }
+-
+-bool tlsArenaActive() { return s_arena != nullptr; }
+-
+-void tlsArenaRelease() {
+-  uint8_t* released = nullptr;
+-  uint32_t live = 0;
+-  portENTER_CRITICAL(&s_lock);
+-  if (s_arena != nullptr) {
+-    live = s_liveBlocks;
+-    if (live == 0) {
+-      released = s_arena;
+-      s_arena = nullptr;
+-    } else {
+-      s_releasePending = true;  // the last free hands it back
+-    }
+-  }
+-  portEXIT_CRITICAL(&s_lock);
+-  if (released != nullptr) {
+-    heap_caps_free(released);
+-    LOG_INF("TLS", "TLS arena: released");
+-  } else if (live != 0) {
+-    LOG_INF("TLS", "TLS arena: release waits for %u live blocks", (unsigned)live);
+-  }
++void tlsArenaLogRequestPeak(const char*) {
++  std::lock_guard<std::mutex> guard(lock);
++  if (data)
++    LOG_INF("TLS", "TLS reserve: peak=%u capacity=%u live=%u strict=%d", unsigned(arena.highWater()), unsigned(bytes),
++            unsigned(arena.inUse()), external);
+ }
+-
+-void tlsArenaLogRequestPeak(const char* what) {
+-  portENTER_CRITICAL(&s_lock);
+-  const bool active = s_arena != nullptr;
+-  const size_t peak = s_peak;
+-  const size_t inUse = s_inUse;
+-  const uint32_t fallbacks = s_heapFallbacks;
+-  Spill spills[SPILLS_KEPT];
+-  memcpy(spills, s_spills, sizeof(spills));
+-  s_peak = s_inUse;
+-  s_heapFallbacks = 0;
+-  portEXIT_CRITICAL(&s_lock);
+-  if (!active) return;
+-  LOG_INF("TLS", "TLS arena: peak %u of %u (%s; %u still in use, %u allocations went to the heap, %s fit)",
+-          (unsigned)peak, (unsigned)ARENA_BYTES, what, (unsigned)inUse, (unsigned)fallbacks,
+-          CROSSINK_TAILNET_TLS_ARENA_BEST_FIT ? "best" : "first");
+-  for (uint32_t i = 0; i < fallbacks && i < static_cast<uint32_t>(SPILLS_KEPT); i++) {
+-    LOG_INF("TLS", "TLS arena: spill %u: %u bytes to the heap (arena free %u, largest free block %u)",
+-            (unsigned)(i + 1), (unsigned)spills[i].size, (unsigned)spills[i].arenaFree,
+-            (unsigned)spills[i].arenaLargest);
+-  }
++#ifdef SIMULATOR
++// Exercise the same pool with the device's large TLS temporaries on host TLS.
++extern "C" bool booksync_sim_tls_reserve() {
++  std::lock_guard<std::mutex> guard(lock);
++  if (!external) return true;
++  void* a = arena.allocate(12288);
++  void* b = arena.allocate(8192);
++  void* c = arena.allocate(4096);
++  const bool ok = a && b && c;
++  arena.release(c);
++  arena.release(b);
++  arena.release(a);
++  return ok;
+ }
+-
+-#elif CROSSINK_TAILNET_TLS_ARENA
+-// No wolfSSL (simulator): nothing to reserve.
+-void tlsArenaArmForBoot(uint32_t) {}
+-void tlsArenaReserve() {}
+-void tlsArenaRelease() {}
+-void tlsArenaLogRequestPeak(const char*) {}
+ #endif

@@ -1,0 +1,368 @@
+--- a/src/components/themes/BaseTheme.cpp
++++ b/src/components/themes/BaseTheme.cpp
+@@ -170,7 +170,9 @@
+ void BaseTheme::drawButtonHints(GfxRenderer& renderer, const char* btn1, const char* btn2, const char* btn3,
+                                 const char* btn4, const bool allowInvertedText) const {
+   if (gpio.hasTouch()) return;
+-
++  drawPhysicalButtonHints(renderer,btn1,btn2,btn3,btn4,allowInvertedText);
++}
++void BaseTheme::drawPhysicalButtonHints(GfxRenderer& renderer,const char* btn1,const char* btn2,const char* btn3,const char* btn4,bool allowInvertedText) const {
+   const GfxRenderer::Orientation orig_orientation = renderer.getOrientation();
+   const bool invertText = allowInvertedText && orig_orientation == GfxRenderer::Orientation::PortraitInverted;
+   renderer.setOrientation(GfxRenderer::Orientation::Portrait);
+--- a/src/components/themes/BaseTheme.h
++++ b/src/components/themes/BaseTheme.h
+@@ -289,6 +289,7 @@
+   // background without drawing or registering a target.
+   virtual void drawButtonHints(GfxRenderer& renderer, const char* btn1, const char* btn2, const char* btn3,
+                                const char* btn4, bool allowInvertedText = false) const;
++  void drawPhysicalButtonHints(GfxRenderer& renderer,const char* btn1,const char* btn2,const char* btn3,const char* btn4,bool allowInvertedText=false) const;
+   virtual void drawSideButtonHints(const GfxRenderer& renderer, const char* topBtn, const char* bottomBtn) const;
+   virtual int getMenuRowHeight(const GfxRenderer& renderer) const;
+   virtual int getListRowStep(bool hasSubtitle, int rowHeightScale = 1) const;
+--- a/src/activities/network/BookOrbitHomeRefreshActivity.cpp
++++ b/src/activities/network/BookOrbitHomeRefreshActivity.cpp
+@@ -42,6 +42,17 @@
+ // Each repaint is an e-ink refresh the scan waits for: a few seconds apart.
+ constexpr unsigned long SCAN_REPAINT_MS = 2000;
+ constexpr int PROGRESS_BAR_HEIGHT = 16;
++Rect refreshControlsArea(const GfxRenderer& renderer){
++  auto safe=UITheme::getInstance().getScreenSafeArea(renderer,true,false);
++  const int extra=std::max(0,40-UITheme::getInstance().getMetrics().buttonHintsHeight);
++  switch(renderer.getOrientation()){
++    case GfxRenderer::Orientation::Portrait:safe.height-=extra;break;
++    case GfxRenderer::Orientation::PortraitInverted:safe.y+=extra;safe.height-=extra;break;
++    case GfxRenderer::Orientation::LandscapeClockwise:safe.x+=extra;safe.width-=extra;break;
++    case GfxRenderer::Orientation::LandscapeCounterClockwise:safe.width-=extra;break;
++  }
++  return safe;
++}
+ }  // namespace
+ 
+ void BookOrbitHomeRefreshActivity::onEnter() {
+@@ -51,7 +62,8 @@
+   const bool showStatus = OrbifyMirror::takeStatusView();
+   userFullRefresh = statusOnly || OrbifyMirror::requested() || OrbifyMirror::busy() || showStatus;
+   if(userFullRefresh)OrbifyMirror::statusViewOpened();
+-  if(!statusOnly && !showStatus && OrbifyMirror::requested())OrbifyMirror::resumeRequested();
++  const bool userStart=!statusOnly && OrbifyMirror::takeStartIntent();
++  if(!statusOnly && (!showStatus || userStart) && OrbifyMirror::requested())OrbifyMirror::resumeRequested();
+   if (userFullRefresh && !statusOnly && !showStatus && !OrbifyMirror::snapshot().active) mirrorPopupUntil = millis() + orbify::mirror::START_POPUP_MS;
+ #endif
+   scanPending = true;
+@@ -213,81 +225,41 @@
+ 
+ #if CROSSINK_TAILNET_ORBIFY_MIRROR
+ void BookOrbitHomeRefreshActivity::tickMirror() {
+-  const unsigned long now = millis();
+-  const bool input = mappedInput.hasPendingActivity() || mappedInput.wasAnyPressed() || mappedInput.wasAnyReleased();
+-  const auto snapshot = OrbifyMirror::snapshot();
+-  {
+-    RenderLock lock(*this);
+-    mirrorPercent = snapshot.percent; mirrorFinished = snapshot.finished; mirrorFailures = snapshot.failures;
+-  }
+-  const bool done = mirrorFinished || mirrorWalk.finished();
+-  mirrorPaused = snapshot.paused;
+-  const auto safe = UITheme::getInstance().getScreenSafeArea(renderer, true, false);
+-  const int actionY = safe.y + safe.height - 64;
+-  const bool terminal=snapshot.terminalControls();
+-  const int columns = terminal ? 2 : 3;
+-  const int buttonWidth = safe.width / columns;
+-  const bool confirm = mappedInput.wasPressed(MappedInputManager::Button::Confirm);
+-  const bool firstTap = mappedInput.wasTapInRect(safe.x, actionY, buttonWidth, 64);
+-  if (!terminal && (confirm || firstTap)) { OrbifyMirror::cancel(); requestUpdate(); return; }
+-  if ((terminal && (confirm || firstTap)) || mappedInput.wasPressed(MappedInputManager::Button::Right) ||
+-      (!terminal && mappedInput.wasTapInRect(safe.x+buttonWidth, actionY, buttonWidth, 64))) {
+-    if(snapshot.retryable)OrbifyMirror::resumeRequested();else OrbifyMirror::freshRequest(); requestUpdate(); return;
+-  }
+-  static std::string shownStatus;
+-  const auto status = OrbifyMirror::statusLine();
+-  if (shownStatus != status) { shownStatus = status; requestUpdate(); }
+-
+-  if (mappedInput.wasPressed(MappedInputManager::Button::Back) || mappedInput.wasTapInRect(safe.x+(columns-1)*buttonWidth, actionY, safe.width-(columns-1)*buttonWidth, 64)) {
+-    if (!done && CROSSINK_TAILNET_TLS_PSRAM) {
+-      LOG_INF("BookOrbit", "Home refresh: Full refresh continues in background at %u%% (%s)", mirrorPercent,
+-              input ? "a press" : "no network");
+-    }
+-    OrbifyMirror::statusViewClosed();
+-    mirrorWalk.end();
+-    mirrorSession.reset();
+-    if (statusOnly) activityManager.popActivity();
+-    else activityManager.goHome();
+-    return;
+-  }
+-  if (done) return;
+-  if (snapshot.total && millis()-refreshPaintedAt>=1000 &&
+-      (refreshLists!=snapshot.done || refreshTotal!=snapshot.total || refreshBooks!=snapshot.books)) {
+-    onRefreshProgress(this,snapshot.done,snapshot.total,snapshot.books,refreshCovers);
+-  }
+-  if (mirrorPopupUntil != 0 && now >= mirrorPopupUntil) {
+-    {
+-      RenderLock lock(*this);
+-      mirrorPopupUntil = 0;
+-    }
+-    LOG_INF("BookOrbit", "Home refresh: Full refresh popup closed");
+-    requestUpdateAndWait();
+-  }
+-  mirrorWalk.step();
+-  {
+-    RenderLock lock(*this);
+-    mirrorPercent = mirrorWalk.percent();
+-    mirrorFinished = mirrorWalk.finished();
+-    mirrorFailures = mirrorWalk.failures();
+-    if (mirrorFinished) mirrorPopupUntil = 0;  // "Done" alone
+-  }
+-  if (mirrorFinished) {
+-    mirrorDoneUntil = millis() + orbify::mirror::DONE_MS;
+-    requestUpdate();
+-    return;
+-  }
+-  RenderLock lock(*this);
+-  if (mirrorBadgeW <= 0 || !orbify::mirror::badgeDue(mirrorBadgePainted, mirrorPercent, mirrorBadgeAt, millis())) {
+-    return;
+-  }
+-  char text[16];
+-  orbify::mirror::badgeText(mirrorPercent, false, 0, text, sizeof(text));
+-  OrbifyRefreshBadge::repaintBadge(renderer, mirrorBadgeX, mirrorBadgeY, mirrorBadgeW, mirrorBadgeH, text);
+-  mirrorBadgePainted = static_cast<int>(mirrorPercent);
+-  mirrorBadgeAt = millis();
+-  LOG_INF("BookOrbit", "Home refresh: Full refresh badge '%s' at %d,%d %dx%d (its rectangle only)", text, mirrorBadgeX,
+-          mirrorBadgeY, mirrorBadgeW, mirrorBadgeH);
+-}
++  const auto snapshot=OrbifyMirror::snapshot();
++  // Navigation is never delayed by the automatic progress paint budget.
++  bool back=mappedInput.wasPressed(MappedInputManager::Button::Back);
++  {RenderLock lock(*this);mirrorControls.mode(snapshot.finished || snapshot.stopped());}
++  const auto safe=refreshControlsArea(renderer);
++  const int columns=mirrorControls.size(),height=60;
++  const int actionY=safe.y+safe.height-height;
++  int selected=-1;
++  for(int i=0;i<columns;++i)if(mappedInput.wasTapInRect(safe.x+i*safe.width/columns,actionY,safe.width/columns,height))selected=i;
++  const bool previous=mappedInput.wasPressed(MappedInputManager::Button::Left)||mappedInput.wasPressed(MappedInputManager::Button::Up);
++  const bool next=mappedInput.wasPressed(MappedInputManager::Button::Right)||mappedInput.wasPressed(MappedInputManager::Button::Down);
++  if(previous||next){RenderLock lock(*this);mirrorControls.move(previous?-1:1);requestUpdate();}
++  if(mappedInput.wasPressed(MappedInputManager::Button::Confirm))selected=mirrorControls.focus;
++  if(selected>=0){
++    const auto action=mirrorControls.action(selected);
++    if(action==orbify::refresh::Action::Back)back=true;
++    else if(action==orbify::refresh::Action::StartOver){OrbifyMirror::freshRequest();{RenderLock lock(*this);mirrorControls.mode(false);mirrorControls.focus=0;}requestUpdate();return;}
++    else {OrbifyMirror::cancel();requestUpdate();return;}
++  }
++  if(back){
++    LOG_INF("ORB","Full refresh Back selected; progress retained");
++    OrbifyMirror::statusViewClosed();mirrorWalk.end();mirrorSession.reset();
++    if(statusOnly)activityManager.popActivity();else activityManager.goHome();return;
++  }
++  const auto status=OrbifyMirror::statusLine();
++  const auto key=status+"|"+std::to_string(snapshot.percent)+"|"+orbify::refresh::counts(snapshot.done,snapshot.total,snapshot.books)+"|"+std::to_string(snapshot.finished);
++  {RenderLock lock(*this);
++    if(mirrorPaint.due(key,millis())){
++      mirrorPercent=snapshot.percent;mirrorFinished=snapshot.finished;mirrorFailures=snapshot.failures;mirrorPaused=snapshot.paused;
++      refreshLists=snapshot.done;refreshTotal=snapshot.total;refreshBooks=snapshot.books;
++      requestUpdate();
++    }
++  }
++}
++
+ #endif
+ 
+ void BookOrbitHomeRefreshActivity::loop() {
+@@ -391,9 +363,9 @@
+       break;
+     case State::Mirroring:
+ #if CROSSINK_TAILNET_ORBIFY_MIRROR
+-      status = refreshResult.empty() ? "Full refresh" : refreshResult.c_str();
++      status = refreshResult.empty() ? tr(STR_ORBIFY_FULL_REFRESH) : refreshResult.c_str();
+ #else
+-      status = "Full refresh";
++      status = tr(STR_ORBIFY_FULL_REFRESH);
+ #endif
+       break;
+     case State::DecodingCovers:
+@@ -424,13 +396,15 @@
+   GUI.drawHeader(renderer, Rect{screen.x, screen.y + metrics.topPadding, screen.width, metrics.headerHeight},
+                  "BookSync");
+   int y = screen.y + screen.height / 2 - 40;
++  if (state != State::Mirroring) {
+   y += UITheme::drawCenteredWrappedText(renderer, text, UI_10_FONT_ID, y, status, 3, true, EpdFontFamily::BOLD) + gap;
+   if ((state==State::Refreshing || state==State::Mirroring) && refreshTotal) {
+     size_t lists=refreshLists, count=refreshTotal, books=refreshBooks;
+ #if CROSSINK_TAILNET_ORBIFY_MIRROR
+     if (state==State::Mirroring) { const auto s=OrbifyMirror::snapshot(); lists=s.done; count=s.total; books=s.books; }
+ #endif
+-    const auto counts=orbify::refresh::counts(lists,count,books);
++    char countText[160];snprintf(countText,sizeof(countText),tr(STR_ORBIFY_COUNTS_FORMAT),unsigned(lists),unsigned(count),unsigned(books));
++    const std::string counts=countText;
+     LOG_INF("ORB","Refresh counts: %s",counts.c_str());
+     y += UITheme::drawCenteredWrappedText(renderer,text,UI_10_FONT_ID,y,counts.c_str(),2)+gap;
+     if (state!=State::Mirroring && refreshCovers) {
+@@ -452,43 +426,48 @@
+     if (!showSummary || summary.empty()) continue;
+     y += UITheme::drawCenteredWrappedText(renderer, text, UI_10_FONT_ID, y, summary.c_str(), 3) + gap;
+   }
++  }
+ #if CROSSINK_TAILNET_ORBIFY_MIRROR
+   if (state == State::Mirroring) {
+-    const auto controlState=OrbifyMirror::snapshot();
+-    const bool terminal=controlState.terminalControls();
+-    UITheme::drawCenteredWrappedText(renderer, text, UI_10_FONT_ID, y,
+-        terminal ? (controlState.retryable?"Confirm: Retry · Back":"Confirm: Start over · Back") : "Confirm: Cancel · Right: Start over · Back", 3);
+-    const int actionY = screen.y + screen.height - 64;
+-    const int columns=terminal?2:3;
+-    for (int i=0; i<columns; ++i) {
+-      const Rect button{screen.x+i*screen.width/columns, actionY, screen.width/columns, 64};
++    const auto snap=OrbifyMirror::snapshot();
++    mirrorControls.mode(snap.finished || snap.stopped());
++    // Keep the current step, estimate, counts and percentage together above
++    // the explanation. The same visible-state gate throttles this whole block.
++    const int frameY=screen.y+metrics.topPadding+metrics.headerHeight+3*gap;
++    const Rect progressText{text.x+gap,frameY,text.width-2*gap,text.height};
++    y=frameY+gap;
++    y+=UITheme::drawCenteredWrappedText(renderer,progressText,UI_12_FONT_ID,y,status,4,true,EpdFontFamily::BOLD)+gap;
++    if(!mirrorControls.terminal && snap.total>0){
++      char countText[160];snprintf(countText,sizeof(countText),tr(STR_ORBIFY_COUNTS_FORMAT),unsigned(snap.done),unsigned(snap.total),unsigned(snap.books));
++      y+=UITheme::drawCenteredWrappedText(renderer,progressText,UI_10_FONT_ID,y,countText,2)+gap;
++      LOG_INF("ORB","Refresh counts: %s",countText);
++      GUI.drawProgressBar(renderer,Rect{progressText.x,y,progressText.width,PROGRESS_BAR_HEIGHT},snap.percent,100);
++      y+=PROGRESS_BAR_HEIGHT+15+lineHeight+gap; // Theme includes a percentage caption below the bar.
++    }
++    renderer.drawRect(text.x,frameY,text.width,y-frameY);
++    y+=gap;
++    if(!mirrorControls.terminal){
++      UITheme::drawCenteredWrappedText(renderer,text,UI_10_FONT_ID,y,tr(STR_ORBIFY_REFRESH_CONTINUES),1);
++      LOG_INF("ORB","Full refresh body: %s",tr(STR_ORBIFY_REFRESH_CONTINUES));
++    }else{
++      LOG_INF("ORB","Full refresh terminal result: %s",status);
++    }
++    const auto safe=refreshControlsArea(renderer);
++    const int actionY=safe.y+safe.height-60,columns=mirrorControls.size();
++    for(int i=0;i<columns;++i){
++      const Rect button{safe.x+i*safe.width/columns,actionY,safe.width/columns,60};
+       renderer.drawRect(button.x+2,button.y+2,button.width-4,button.height-4);
+-      const char* label=terminal?(i==0?(controlState.retryable?"Retry":"Start over"):"Back"):(i==0?"Cancel":i==1?(controlState.retryable?"Retry":"Start over"):"Back");
+-      UITheme::drawCenteredText(renderer,button,UI_10_FONT_ID,actionY+20,label);
+-    }
+-    LOG_INF("ORB","Refresh controls: %s",terminal?(controlState.retryable?"Retry | Back":"Start over | Back"):"Cancel | Start over | Back");
+-    if (!OrbifyMirror::snapshot().finished) {
+-    char badge[40];
+-    const auto snap=OrbifyMirror::snapshot();
+-    if (snap.result == "Cancelled") snprintf(badge,sizeof(badge),"Cancelled");
+-    else if (snap.stopped()) snprintf(badge,sizeof(badge),"Stopped");
+-    else if (mirrorPaused) snprintf(badge,sizeof(badge),"%s",snap.failures?"Paused":"Waiting");
+-    else orbify::mirror::badgeText(mirrorPercent,mirrorFinished,mirrorFailures,badge,sizeof(badge));
+-    const int badgeW=std::max(OrbifyRefreshBadge::badgeWidth(renderer),renderer.getTextWidth(SMALL_FONT_ID,badge));
+-    mirrorBadgeH=renderer.getLineHeight(SMALL_FONT_ID);
+-    mirrorBadgeX = screen.x + screen.width - metrics.contentSidePadding - badgeW;
+-    mirrorBadgeY = screen.y + metrics.topPadding + metrics.headerHeight + gap;
+-    mirrorBadgeW = mirrorFinished ? 0 : badgeW;
+-    OrbifyRefreshBadge::drawBadge(renderer, mirrorBadgeX, mirrorBadgeY, badgeW, mirrorBadgeH, badge);
+-    mirrorBadgePainted = static_cast<int>(mirrorPercent);
+-    mirrorBadgeAt = millis();
+-    LOG_INF("BookOrbit", "Home refresh: Full refresh badge '%s' at %d,%d %dx%d", badge, mirrorBadgeX, mirrorBadgeY,
+-            badgeW, mirrorBadgeH);
+-    } else mirrorBadgeW=0;
+-    if (mirrorPopupUntil != 0 && !OrbifyMirror::snapshot().finished) {
+-      OrbifyRefreshBadge::drawStartPopup(renderer, mirrorPercent);
+-      LOG_INF("BookOrbit", "Home refresh: Full refresh popup: about %u%%", mirrorPercent);
+-    }
++      if(unsigned(i)==mirrorControls.focus){renderer.drawRect(button.x+5,button.y+5,button.width-10,button.height-10);renderer.drawRect(button.x+6,button.y+6,button.width-12,button.height-12);}
++      const auto action=mirrorControls.action(i);
++      UITheme::drawCenteredText(renderer,button,UI_10_FONT_ID,actionY+18,action==orbify::refresh::Action::Back?tr(STR_BACK):action==orbify::refresh::Action::StartOver?tr(STR_ORBIFY_START_OVER):tr(STR_CANCEL));
++    }
++    const auto labels=mappedInput.mapLabels(tr(STR_BACK),tr(STR_SELECT),tr(STR_ORBIFY_PREVIOUS),tr(STR_ORBIFY_NEXT));
++    GUI.drawPhysicalButtonHints(renderer,labels.btn1,labels.btn2,labels.btn3,labels.btn4);
++    const auto key=refreshResult+"|"+std::to_string(snap.percent)+"|"+orbify::refresh::counts(snap.done,snap.total,snap.books)+"|"+std::to_string(snap.finished);
++    mirrorPaint.painted(key,millis());
++    LOG_INF("ORB","Full refresh paint: partial percent=%u focus=%u terminal=%d",snap.percent,mirrorControls.focus,mirrorControls.terminal);
++    LOG_INF("ORB","Refresh controls: %s",mirrorControls.terminal?"Back | Start over":"Back | Start over | Cancel");
++
+   }
+ #endif
+   if(homeJob || preparing) {
+@@ -496,5 +475,5 @@
+     for(int i=0;i<2;++i){const Rect button{screen.x+i*screen.width/2,actionY,screen.width/2,64};renderer.drawRect(button.x+2,button.y+2,button.width-4,button.height-4);UITheme::drawCenteredText(renderer,button,UI_10_FONT_ID,actionY+20,i?"Back":networkFailed?"Retry":"Cancel");}
+     LOG_INF("ORB","Refresh controls: %s",networkFailed?"Retry | Back":"Cancel | Back");
+   }
+-  renderer.displayBuffer();  // FAST_REFRESH: also used for the once-per-second progress counts
+-}
++  renderer.displayBuffer(HalDisplay::FAST_REFRESH);  // SDK partial/DU waveform; never a full/GC progress refresh.
++}
+--- a/src/activities/network/BookOrbitHomeRefreshActivity.h
++++ b/src/activities/network/BookOrbitHomeRefreshActivity.h
+@@ -10,6 +10,7 @@
+ #if CROSSINK_TAILNET_ORBIFY_MIRROR
+ #include "network/BookOrbitCatalogClient.h"
+ #include "orbify/Mirror.h"
++#include "orbify/core/RefreshPresentation.h"
+ #endif
+ 
+ /**
+@@ -62,6 +63,8 @@
+   // Patch 0041: the Full refresh walks one request per loop(); any press goes back to Home (the
+   // walk carries on in the catalog and at the sleep syncs). One start popup, then the % alone.
+   void tickMirror();
++  orbify::refresh::Controls mirrorControls;
++  orbify::refresh::PaintGate mirrorPaint;
+   OrbifyMirror::Walk mirrorWalk;
+   std::unique_ptr<BookOrbitCatalogClient::Session> mirrorSession;
+   bool userFullRefresh = false;
+--- a/src/network/BookOrbitCatalogClient.cpp
++++ b/src/network/BookOrbitCatalogClient.cpp
+@@ -356,7 +356,7 @@
+     if(err!=HttpDownloader::OK && HttpDownloader::lastHttpStatus==0 && !OrbifyRefreshNetwork::stopped())
+       OrbifyRefreshNetwork::fail(OrbifyRefreshNetwork::Failure::Connect);
+     if(err!=HttpDownloader::OK && HttpDownloader::lastHttpStatus && HttpDownloader::lastHttpStatus!=401)
+-      OrbifyRefreshNetwork::fail(OrbifyRefreshNetwork::Failure::Response);
++      OrbifyRefreshNetwork::fail(HttpDownloader::lastHttpStatus>=500&&HttpDownloader::lastHttpStatus<=599?OrbifyRefreshNetwork::Failure::Busy:OrbifyRefreshNetwork::Failure::Response);
+     if (err == HttpDownloader::OK) break;
+     // Authentication rejection is final; retrying can lock out a valid account.
+     if (HttpDownloader::lastHttpStatus == 401) {
+--- a/src/activities/settings/ClockOffsetActivity.cpp
++++ b/src/activities/settings/ClockOffsetActivity.cpp
+@@ -1,4 +1,5 @@
+ #include "ClockOffsetActivity.h"
++#include "orbify/RefreshTime.h"
+ 
+ #include <FreeInkUICore.h>
+ #include <GfxRenderer.h>
+@@ -128,6 +129,7 @@
+ }
+ 
+ void ClockOffsetActivity::saveToSettings() const {
++  OrbifyRefreshTime::configured();
+   const uint8_t encoded = encodeOffset(sign, hours, minutesQuarter);
+   if (encoded == SETTINGS.clockUtcOffsetQ) return;
+   SETTINGS.clockUtcOffsetQ = encoded;
+@@ -333,7 +335,8 @@
+   // Live preview of the resulting wall-clock time, so users can verify against a watch.
+   if (halClock.isAvailable()) {
+     char timeBuf[9];
+-    const uint8_t encoded = encodeOffset(sign, hours, minutesQuarter);
++    OrbifyRefreshTime::configured();
++  const uint8_t encoded = encodeOffset(sign, hours, minutesQuarter);
+     if (halClock.formatTime(timeBuf, sizeof(timeBuf), encoded, SETTINGS.clockFormat == 1)) {
+       // STR_CURRENT_TIME alone is 26 bytes in Russian and 24 in Arabic and
+       // Ukrainian, before the separator and formatted time are appended.
+--- a/lib/I18n/translations/english.yaml
++++ b/lib/I18n/translations/english.yaml
+@@ -326,6 +326,19 @@
+ STR_ORBIFY_REFRESH: "Refresh"
+ STR_ORBIFY_REFRESHING: "Refreshing…"
+ STR_ORBIFY_FULL_REFRESH: "Full refresh"
++STR_ORBIFY_REFRESH_CONTINUES: "Full refresh keeps going if you go back."
++STR_ORBIFY_START_OVER: "Start over"
++STR_ORBIFY_PREVIOUS: "Previous"
++STR_ORBIFY_NEXT: "Next"
++STR_ORBIFY_SERVER_BUSY: "Your server isn't ready yet (busy or starting up)"
++STR_ORBIFY_DONE: "Full refresh done"
++STR_ORBIFY_AT_TIME: " at %s"
++STR_ORBIFY_IN_MINUTES: "in %u min"
++STR_ORBIFY_MINUTES_AGO: "%u min ago"
++STR_ORBIFY_JUST_NOW: "just now"
++STR_ORBIFY_RUNNING_FORMAT: "Full refresh · %u%%"
++STR_ORBIFY_ETA_FORMAT: " · about %u min left"
++STR_ORBIFY_COUNTS_FORMAT: "%u of %u lists · %u books saved"
+ STR_ORBIFY_SAVED_OFFLINE: "Last Full refresh"
+ STR_ORBIFY_NOT_SAVED_OFFLINE: "No Full refresh yet"
+ STR_ORBIFY_SEARCH_NEEDS_CONNECTION: "Search needs a connection"

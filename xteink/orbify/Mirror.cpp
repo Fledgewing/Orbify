@@ -164,11 +164,16 @@ bool takeStatusView() {
   Storage.remove("/.crosspoint/orbify/mirror.view");
   return view;
 }
+bool takeStartIntent() {
+  const char* path="/.crosspoint/orbify/mirror.start";
+  const bool start=Storage.exists(path);Storage.remove(path);return start;
+}
 void request() {
   writeText("/.crosspoint/orbify/mirror.view", "1\n");
   userRunThisBoot = true;
   if (busy() || requested() || (!recoveryPending() && saved())) return;
   freshRequest();
+  writeText("/.crosspoint/orbify/mirror.start", "1\n");
   writeText(REQUEST_PATH, "1\n");
   LOG_INF(TAG, "Mirror: Full refresh asked for");
 }

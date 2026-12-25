@@ -1,0 +1,18 @@
+--- a/src/network/BookOrbitCatalogClient.cpp
++++ b/src/network/BookOrbitCatalogClient.cpp
+@@ -1,3 +1,4 @@
++#include "orbify/core/BulkProjection.h"
+ #include "orbify/core/SpillReply.h"
+ #include "orbify/core/BufferedReader.h"
+ #include "orbify/RefreshAdmission.h"
+@@ -639,7 +640,9 @@
+ #if CROSSINK_TAILNET_ORBIFY_MIRROR
+ bool BookOrbitCatalogClient::fetchBulk(const std::string& path, JsonDocument& out) {
+   if (!BOOKORBIT_STORE.hasCredentials() || path.find("/plugin/catalog/") != 0) return false;
+-  return fetchJson(BOOKORBIT_STORE.getBaseUrl()+path,[](JsonDocument& filter){filter.set(true);},out);
++  return fetchJson(BOOKORBIT_STORE.getBaseUrl()+path,[&path](JsonDocument& filter){
++    if(const auto* projection=orbify::bulk::replyProjection(path))bookOrbitSetFilter(filter,projection);else filter.set(true);
++  },out);
+ }
+ #endif
+ 

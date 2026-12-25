@@ -1,0 +1,18 @@
+Subject: [PATCH] Keep CPU-owned SD file wrappers in PSRAM on S3
+
+--- a/lib/hal/HalStorage.cpp
++++ b/lib/hal/HalStorage.cpp
+@@ -337,7 +337,13 @@
+   // terminate through libstdc++ when the allocation cannot be satisfied.
+   // malloc gives this storage wrapper the recoverable failure contract callers
+   // expect while preserving FsFile's value semantics.
++  #if CROSSINK_TAILNET_TLS_PSRAM
++  // CPU-owned FsFile wrapper, never a DMA buffer. Failure is recoverable and
++  // must not borrow from the radio/SD internal reserve.
++  return heap_caps_malloc(sizeof(Impl), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
++#else
+   return std::malloc(sizeof(Impl));
++#endif
+ }
+ 
+ HalFile::HalFile() = default;

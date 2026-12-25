@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "core/PrivateLog.h"
 #include "CacheStore.h"
 #include "BulkCatalog.h"
 #include "HeapFloor.h"
@@ -512,7 +513,7 @@ bool storeReply(const Lookup& l, const std::string& url, const char* tmpPath) {
   const Revalidated r = revalidate(200, e != nullptr, e ? e->replyHash : 0, replyHash);
   Storage.mkdir(l.path.substr(0, l.path.find_last_of('/')).c_str());
   if (!replaceFile(tmpPath, l.path)) {
-    LOG_ERR(TAG, "Couldn't keep the reply for %s", url.c_str());
+    LOG_ERR(TAG, "Couldn't keep the reply for %s", orbify::logging::endpoint(url));
     stopReason = orbify::mirror::Stop::Io;
     return false;
   }
@@ -538,7 +539,7 @@ bool storeReply(const Lookup& l, const std::string& url, const char* tmpPath) {
 #ifdef SIMULATOR
   ++repliesSinceClear;
 #endif
-  if (r.changed) LOG_INF(TAG, "Changed on the server: %s", pathOf(url).c_str());
+  if (r.changed) LOG_INF(TAG, "Changed on the server: %s", orbify::logging::endpoint(url));
   return r.changed;
 }
 
@@ -609,7 +610,7 @@ void afterWrite(const char* method, const std::string& url, const char* body, co
     std::lock_guard<std::recursive_mutex> guard(s_lock);
     saveUsage();
   }
-  LOG_INF(TAG, "%s %s -> %d: %u saved replies patched%s", method, pathOf(url).c_str(), status, patched,
+  LOG_INF(TAG, "%s %s -> %d: %u saved replies patched%s", method, orbify::logging::endpoint(url), status, patched,
           effect.homeStale ? ", Home due" : "");
 }
 

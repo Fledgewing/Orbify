@@ -96,6 +96,11 @@ if pioenv in SMALL_READER_ENVS:
         build_env.Append(CCFLAGS=["-Oz", "-flto"])
         return build_env.Object(node)
     env.AddBuildMiddleware(small_reader, "*src/activities/reader/*")  # noqa: F821
+    # Checked storage grows without exceptions; keep the owned storage/runner
+    # units in the same fixed-slot size policy as reader activities.
+    for source in ("BulkCatalog.cpp", "core/BulkCatalog.cpp", "core/PageJournal.cpp", "RefreshRunner.cpp"):
+        env.AddBuildMiddleware(small_reader, "*src/orbify/" + source)
+
 sim_dir = os.path.join(here, "sim")
 
 if not SIMULATOR and not os.path.isfile(os.path.join(ml_dir, "include", "microlink.h")):
@@ -128,7 +133,7 @@ SWITCHES = {
     #                                     default  x4-pro  x4-classic
     # --- MicroLink fork (small-memory client mode); CONFIG_ML_LITE is the X3's master default.
     "CONFIG_ML_LITE":                     (1,      None,   None),
-    "ML_LITE_TASKS":                      (1,      0,      0),      # DERP + WireGuard in one task
+    "ML_LITE_TASKS":                      (1,      1,      1),      # DERP + WireGuard in one task
     "ML_LITE_CONTEXT":                    (1,      0,      0),      # small microlink_t, few peers
     "ML_LITE_NO_DIRECT":                  (2,      0,      0),      # 2: DERP only with the framebuffer kept; parked boots may go direct
     "ML_LITE_SMALL_FILTER":               (1,      0,      0),
@@ -148,21 +153,23 @@ SWITCHES = {
     "ML_WG_REKEY_AFTER_S":                (0,      0,      0),      # test: WireGuard rekey after N s (0 = 120)
     "ML_DERP_RATE_LOG":                   (1,      1,      1),      # measurement: relay rate/drops/busy every 10 s
     "ML_LITE_MAX_PEERS":                  (1,      None,   None),   # peer table with ML_LITE_CONTEXT
-    "ML_TASK_TUNNEL_STACK":               (5120,   None,   None),   # ~3.2 KB used after DERP TLS (X3 log)
+    "ML_TASK_TUNNEL_STACK":               (5120,   16384,  16384),  # S3: larger than old 14 KiB DERP / 8 KiB WG stacks
     "CONFIG_ML_MAX_PEERS":                (8,      None,   None),
     "CONFIG_ML_H2_BUFFER_SIZE_KB":        (48,     None,   None),   # map buffers in internal RAM
     "CONFIG_ML_JSON_BUFFER_SIZE_KB":      (48,     None,   None),
     # --- System (shim/TailnetSysSwitches.h). Stack sizes are bytes, 0 = the framework's
-    # own size; each comment gives the size as created and the X3's worst use over catalog,
-    # download and sync (TAILNET_STACK_LOG report).
+    # own size. S3 QEMU first-HTTPS high-water use: timer 976, TCP/IP 1680,
+    # system events 1924, timer service 744 bytes. Keep 792–2096 bytes above
+    # those measurements; final full-refresh/settings gates validate the caps.
+    # X3 sizes retain its catalog/download/sync measurements.
     "TAILNET_STACK_LOG":                  (1,      0,      0),      # measurement: task stack report
-    "TAILNET_TASK_STACK_WRAP":            (1,      0,      0),      # links the size table below
-    "TAILNET_STACK_ESP_TIMER":            (2048,   0,      0),      # 4608: X3 used ~0.4 KB
-    "TAILNET_STACK_TCPIP":                (3072,   0,      0),      # 4608: X3 used ~1.2 KB
+    "TAILNET_TASK_STACK_WRAP":            (1,      1,      1),      # links the size table below
+    "TAILNET_STACK_ESP_TIMER":            (2048,   3072,   3072),      # 4608: X3 used ~0.4 KB
+    "TAILNET_STACK_TCPIP":                (3072,   3584,   3584),      # 4608: X3 used ~1.2 KB
     "TAILNET_STACK_ARDUINO_EVENTS":       (0,      0,      0),      # 4096: X3 used ~2.3 KB, kept
-    "TAILNET_STACK_SYS_EVT":              (2048,   0,      0),      # 4608: X3 used ~0.9 KB
+    "TAILNET_STACK_SYS_EVT":              (2048,   3072,   3072),      # 4608: X3 used ~0.9 KB
     "TAILNET_STACK_WIFI":                 (0,      0,      0),      # driver's own size (not tunable)
-    "TAILNET_STACK_TMR_SVC":              (1024,   0,      0),      # 2560: X3 used ~0.3 KB
+    "TAILNET_STACK_TMR_SVC":              (1024,   1536,   1536),      # 2560: X3 used ~0.3 KB
     "TAILNET_LAZY_WORKER":                (1,      1,      1),      # tailnet worker only while needed
     "TAILNET_WORKER_STACK":               (4096,   6144,   6144),   # worker stack bytes; 6144: X3 used ~2.6 KB
     # Low-memory stop only when free RAM stays < 8 KB this long (ms); 0 = first sample (lite builds only).
@@ -170,9 +177,10 @@ SWITCHES = {
     # --- WiFi driver init (shim/TailnetWifiMem.c). Buffer counts: 0 = the framework's
     # count; any count set also turns AMPDU TX off and caps the RX BA window.
     # Small tier: the live catalog (framebuffer kept) and every boot not listed below.
-    "TAILNET_WIFI_STATIC_RX":             (2,      0,      0),
-    "TAILNET_WIFI_DYNAMIC_RX":            (4,      0,      0),
-    "TAILNET_WIFI_DYNAMIC_TX":            (4,      0,      0),
+    "TAILNET_WIFI_STATIC_RX":             (2,      2,      2),
+    "TAILNET_WIFI_DYNAMIC_RX":            (4,     16,     16),
+    "TAILNET_WIFI_DYNAMIC_TX":            (4,      8,      8),      # S3 wrapper selects static TX instead
+    "TAILNET_WIFI_STATIC_TX":             (0,      4,      4),      # S3 always selects static TX for external software storage
     "TAILNET_WIFI_RX_MGMT":               (3,      0,      0),      # RX mgmt buffers 5 -> 3 (0 = keep)
     # Parked tier: boots that park the framebuffer or draw nothing while WiFi is up
     # (BookOrbit syncs, download, Home refresh/shelves, login/auth; by name in TailnetNetPhase.cpp), ~80-118 KB free.
@@ -221,9 +229,9 @@ SWITCHES = {
     "CROSSINK_TAILNET_WOLFSSL_NO_SESSION_CACHE": (1, 1,     1),
     # .bss moved to the heap until used: dictionary worker stack (4452 B), MiniBidi
     # buffers (3072 B), font prewarm scan array (2052 B).
-    "CROSSINK_TAILNET_DICT_STACK_ON_DEMAND": (1,   0,      0),
-    "CROSSINK_TAILNET_BIDI_ON_DEMAND":    (1,      0,      0),
-    "CROSSINK_TAILNET_FONT_SCAN_ON_DEMAND": (1,    0,      0),
+    "CROSSINK_TAILNET_DICT_STACK_ON_DEMAND": (1,   1,      1),
+    "CROSSINK_TAILNET_BIDI_ON_DEMAND":    (1,      1,      1),
+    "CROSSINK_TAILNET_FONT_SCAN_ON_DEMAND": (1,    1,      1),
     # Catalog rows: the five strings of a row in one heap block (patch 0010). The 60-row
     # window reserve ~8.6 KB -> ~2.4 KB, one block per row instead of one per long string.
     "CROSSINK_TAILNET_PACKED_ROWS":       (1,      0,      0),
@@ -433,7 +441,7 @@ def _process_project_deps_with_tailnet(env):
     ml_env = env.Clone()
     ml_env.Append(
         CPPPATH=[os.path.join(ml_dir, "include"), os.path.join(ml_dir, "src"), wg_dir,
-                 os.path.join(wg_dir, "crypto", "refc")],
+                 os.path.join(wg_dir, "crypto", "refc"), shim_dir],
         # The framework compiles logs below ERROR out; MicroLink and the shim
         # keep INFO so TailnetLog.cpp can show them on the Tailscale screen.
         CPPDEFINES=["WIREGUARD_CRYPTO_REFC", ("LOG_LOCAL_LEVEL", 3)],
@@ -454,12 +462,17 @@ def _process_project_deps_with_tailnet(env):
 
     build_dir = os.path.join(env.subst("$BUILD_DIR"), "tailnet")
     objs = []
+    from pathlib import Path
     for name in ML_SRCS:
+        source = os.path.join(ml_dir, "src", name)
+        if has_psram and name in packet_api["SOURCES"]:
+            source = str(packet_api["prepare"](Path(source), Path(build_dir)/"packet-src"/name))
         objs.append(ml_env.Object(os.path.join(build_dir, "ml", name.replace(".c", ".o")),
-                                  os.path.join(ml_dir, "src", name)))
+                                  source))
     for name in WG_SRCS:
-        objs.append(ml_env.Object(os.path.join(build_dir, "wg", name.replace(".c", ".o")),
-                                  os.path.join(wg_dir, name)))
+        source=Path(wg_dir)/name
+        if name=="wireguardif.c":source=packet_api["prepare_wireguard"](source,Path(build_dir)/"packet-src"/name)
+        objs.append(ml_env.Object(os.path.join(build_dir, "wg", name.replace(".c", ".o")),str(source)))
     hot_env = ml_env.Clone()
     hot_env.Append(CCFLAGS=["-O2"])  # WireGuard + DISCO crypto, as MicroLink's CMake does
     for name in WG_CRYPTO:
@@ -499,6 +512,9 @@ def _process_project_deps_with_tailnet(env):
                           # TailnetLwipLock.c: no new socket before the TCP/IP stack exists
                           # (Wi-Fi never started: the core lock is NULL and lwIP asserts)
                           "-Wl,--wrap=lwip_socket"])
+    if has_psram:
+        # CPU-owned lwIP pbuf/TCP/WireGuard allocations, not the Wi-Fi DMA allocator.
+        env.Append(LINKFLAGS=["-Wl,--wrap=mem_malloc", "-Wl,--wrap=mem_calloc"])
     if SWITCH_VALUES.get("TAILNET_TASK_STACK_WRAP"):
         # TailnetStacks.c: task stack sizes by name, and the timer task's. CrossInk 2.x
         # wraps xTaskCreatePinnedToCore itself; its wrapper calls the shim's hooks (CrossInk
@@ -506,11 +522,28 @@ def _process_project_deps_with_tailnet(env):
         env.Append(LINKFLAGS=["-Wl,--wrap=vApplicationGetTimerTaskMemory"])
 
 
+# Load by absolute path: other PlatformIO scripts may replace sys.path before LDF.
+packet_api = runpy.run_path(os.path.join(here,"packet_sources.py"))
+if has_psram and not SIMULATOR:
+    def _network_rx_psram(node_env,node):
+        from pathlib import Path
+        source=Path(node.srcnode().get_abspath())
+        output=Path(env.subst("$BUILD_DIR"))/"tailnet/packet-src/NetworkClient.cpp"
+        generated=packet_api["prepare_network"](source,output)
+        compile_env=node_env.Clone()
+        compile_env.Append(CPPPATH=[str(source.parent)])
+        return compile_env.Object(target=node.get_path()+".booksync.o",source=str(generated))
+    env.AddBuildMiddleware(_network_rx_psram,"*Network/src/NetworkClient.cpp")
+
 # BookSync's guarded edit of its fetched SDK, for physical and simulator builds.
 import sys
 sys.path.insert(0, os.path.join(env.subst("$PROJECT_DIR"),"tailnet"))
 import sdk_package
 sdk_package.patch(env.subst("$PROJECT_DIR"))
+if not has_psram:
+    env.Append(CPPDEFINES=[("ARDUINOJSON_POOL_CAPACITY",32)])
+if not SIMULATOR:
+    env.Append(CPPDEFINES=[("HAVE_MAX_FRAGMENT",1)])
 
 if SIMULATOR:
     import sys

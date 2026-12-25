@@ -1,0 +1,40 @@
+--- a/src/network/HttpDownloader.cpp
++++ b/src/network/HttpDownloader.cpp
+@@ -301,17 +301,6 @@
+   size_t lastLogBytes_ = 0;
+ };
+ 
+-#if defined(FREEINK_NET_WOLFSSL) || defined(FREEINK_NET_EXTERNAL_TLS)
+-// DownloadOptions::wolfSslClient for the request in progress (downloads are synchronous).
+-freeink::SecureHttpClient* keptWolfSslClient = nullptr;
+-
+-class KeptWolfSslClientScope {
+- public:
+-  explicit KeptWolfSslClientScope(freeink::SecureHttpClient* client) { keptWolfSslClient = client; }
+-  ~KeptWolfSslClientScope() { keptWolfSslClient = nullptr; }
+-};
+-#endif
+-
+ struct Sink {
+   const std::vector<HttpDownloader::Header>* headers = nullptr;
+   std::function<bool(const uint8_t*, size_t)> write;
+@@ -453,7 +442,7 @@
+ 
+     freeink::SecureHttpClient localHttp;
+     // Tailnet overlay: a caller-owned kept client (DownloadOptions::wolfSslClient) comes first.
+-    auto* retained = keptWolfSslClient != nullptr ? keptWolfSslClient
++    auto* retained = sink.options->wolfSslClient != nullptr ? sink.options->wolfSslClient
+                      : sink.options->session    ? sink.options->session->acquire(currentUrl)
+                                                 : nullptr;
+     auto& http = retained ? *retained : localHttp;
+@@ -964,10 +953,6 @@
+   if (options.transport != Transport::WOLFSSL && options.session) options.session->reset();
+   WifiPowerSaveGuard wifiPowerSaveGuard;
+   (void)wifiPowerSaveGuard;
+-#if defined(FREEINK_NET_WOLFSSL) || defined(FREEINK_NET_EXTERNAL_TLS)
+-  const KeptWolfSslClientScope keptWolfSslClientScope(options.wolfSslClient);
+-  (void)keptWolfSslClientScope;
+-#endif
+ 
+   const size_t bufferSize = options.bufferSize > 0 ? options.bufferSize : DEFAULT_DOWNLOAD_BUFFER_SIZE;
+   if (options.useServerFilename && !options.stageAsPart) {

@@ -24,6 +24,8 @@ uint32_t savedAt();
 bool requested();
 void request();
 bool takeStatusView();
+// One-use user start survives the explicit network reboot, not a cold-boot scheduler.
+bool takeStartIntent();
 // Generic Loading/refresh reboot popups are suppressed throughout this user
 // run, including the final return after its request marker is removed. Resets
 // naturally at the next boot.

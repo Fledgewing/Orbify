@@ -16,6 +16,24 @@ else
 fi
 
 python3 "$repo/tools/test/test-product-names.py"
+python3 "$here/tailnet_unreachable_test.py"
+python3 "$here/refresh_admission_test.py" "$up"
+python3 "$here/transfer_reserve_test.py"
+python3 "$here/storage_inventory_test.py"
+python3 "$here/storage_preflight_test.py"
+python3 "$here/storage_reserve_test.py"
+python3 "$here/storage_failure_test.py"
+python3 "$here/storage_allocation_budget_test.py"
+python3 "$here/tls_memory_test.py"
+python3 "$here/default_memory_test.py"
+python3 "$here/wifi_driver_budget_test.py"
+python3 "$here/s3_heap_replay_test.py"
+python3 "$here/source_progress_replay_test.py"
+python3 "$here/http_retained_client_test.py" "$up"
+python3 "$here/wireguard_recovery_test.py"
+python3 "$repo/xteink/tailnet/sdk_package.py" "$up"
+python3 "$here/refresh_read_budget_test.py" "$up"
+python3 "$here/test-private-logs.py" "$up"
 
 # Exercise the generated simulator clock and its guarded/idempotent package edit.
 python3 - "$repo/xteink/tailnet/sim/sim_package.py" "$out" <<'PY'
@@ -85,6 +103,8 @@ if [ -f "$sim_headers/orbify_sim_alloc.h" ]; then
   "${CXX:-c++}" -std=c++17 -pthread -I"$sim_headers" "$here/sim_heap_budget_test.cpp" "$repo/xteink/tailnet/sim/Allocation.cpp" -o "$out/sim_heap_budget_test"
   CROSSINK_SIMULATOR_DEFAULT_PSRAM_THRESHOLD=4096 ORBIFY_SIM_PROFILE_BUDGET=x4-pro CROSSINK_SIMULATOR_PSRAM_TOTAL=8388608 CROSSINK_SIMULATOR_PSRAM_FREE=7663980 CROSSINK_SIMULATOR_PSRAM_LARGEST=7602164 "$out/sim_heap_budget_test"
   CROSSINK_SIMULATOR_DEFAULT_PSRAM_THRESHOLD=4096 ORBIFY_SIM_PROFILE_BUDGET=x3 CROSSINK_SIMULATOR_PSRAM_TOTAL=0 "$out/sim_heap_budget_test"
+  CROSSINK_SIMULATOR_DEFAULT_PSRAM_THRESHOLD=4096 ORBIFY_SIM_CONNECTED_LOAD=1 ORBIFY_SIM_PROFILE_BUDGET=x4-pro CROSSINK_SIMULATOR_PSRAM_TOTAL=8388608 "$out/sim_heap_budget_test"
+  python3 "$here/test-packet-memory.py" "$up"
 fi
 
 python3 - "$repo/xteink/tailnet/sdk_package.py" "$up" "$out" <<'PYSDK'
@@ -97,9 +117,13 @@ relative="freeink-sdk/libs/network/SecureNet/include/SecureHttpClient.h"
 import subprocess
 header=subprocess.check_output(["git","show","HEAD:libs/network/SecureNet/include/SecureHttpClient.h"],cwd=Path(sys.argv[2])/"freeink-sdk",text=True)
 p=root/relative;p.parent.mkdir(parents=True);p.write_text(header)
+client=root/"freeink-sdk/libs/network/SecureNet/src/SecureClient.cpp"
+client.parent.mkdir(parents=True,exist_ok=True)
+client.write_text(subprocess.check_output(["git","show","HEAD:libs/network/SecureNet/src/SecureClient.cpp"],cwd=Path(sys.argv[2])/"freeink-sdk",text=True))
 module.patch(root);first=p.read_text();module.patch(root);assert first==p.read_text()
 assert first.count("__attribute__((noinline))")==2
 assert "c.read(buf, capacity)" in first
+assert "wolfSSL_UseMaxFragment(ssl,WOLFSSL_MFL_2_11)" in client.read_text()
 assert "BookSync bulk drains browser-only CSP" in first
 p.write_text("// upstream changed")
 try:module.patch(root)
@@ -147,6 +171,8 @@ fi
 "${CXX:-c++}" -std=c++20 -DARDUINO_ARCH_ESP32=1 -I"$up/test/memory_policy/stubs" -I"$up/lib/Memory" \
   "$here/image_memory_test.cpp" -o "$out/image_memory_test"
 "$out/image_memory_test"
+python3 "$here/e2e/test_catalog_state.py" "$up"
+
 core="$repo/xteink/orbify/core"
 orbify_test() { # name [sources...]: the test reads its tables from shared/fixtures/bookorbit
   local name="$1"
@@ -168,6 +194,25 @@ signing="$repo/shared/fixtures/release-signing"
 "$out/ota_signature_test" "$signing"
 # shared/fixtures/REGISTRY.json: these tests read every rule table that names "cpp" (registry_test.cpp).
 orbify_test registry
+orbify_test buffered_reader
+orbify_test spill_reply
+orbify_test bulk_projection
+orbify_test page_journal "$core/PageJournal.cpp"
+orbify_test journal_quarantine "$core/PageJournal.cpp"
+orbify_test index_memory "$core/PageJournal.cpp"
+# 10,020 books; strict SD latency and external arena envelope.
+"${CXX:-c++}" -std=c++17 -O2 -DBOOKSYNC_PAGE_JOURNAL -I"$ajson" -I"$core" "$here/catalog_10k_benchmark.cpp" "$core/BulkCatalog.cpp" "$core/PageJournal.cpp" "$core/CatalogCache.cpp" -o "$out/catalog_10k_benchmark"
+"$out/catalog_10k_benchmark"
+"$out/catalog_10k_benchmark" source-crash
+"$out/catalog_10k_benchmark" 10020 derivation
+"$out/catalog_10k_benchmark" 10020 member-batches
+"$out/catalog_10k_benchmark" 10020 resume
+"$out/catalog_10k_benchmark" 10020 quarantine
+"$out/catalog_10k_benchmark" 10020 memory 5
+"$out/catalog_10k_benchmark" 10020 distinct
+orbify_test buffered_sink
+orbify_test tunnel_window
+orbify_test refresh_presentation
 orbify_test status_format
 orbify_test finish "$core/FinishQueue.cpp"
 orbify_test end_of_book "$core/SeriesCard.cpp" "$core/EndPagePlan.cpp" "$core/FinishQueue.cpp" "$core/NextCover.cpp" \

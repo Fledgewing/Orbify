@@ -1,5 +1,8 @@
 #include <CrossInkTailnetCuts.h>
 #include "HeapFloor.h"
+#include "RefreshAdmission.h"
+#include "RefreshNetwork.h"
+#include "RefreshRunner.h"
 #include "core/HeapBudget.h"
 
 #include <Arduino.h>
@@ -27,9 +30,10 @@ constexpr uint32_t INTERNAL_CAPS = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
 
 class CatalogAllocator final : public ArduinoJson::Allocator {
  public:
-  void* allocate(size_t size) override { auto* p=heap_caps_malloc(size,(CROSSINK_TAILNET_TLS_PSRAM?PSRAM_CAPS:INTERNAL_CAPS));if(!p)noteBulkMemoryFailure();return p; }
-  void deallocate(void* ptr) override { heap_caps_free(ptr); }
+  void* allocate(size_t size) override { if(OrbifyRefreshAdmission::jsonOwner()){auto* p=OrbifyRefreshAdmission::jsonAllocate(size);if(!p)noteBulkMemoryFailure();return p;}auto* p=heap_caps_malloc(size,(CROSSINK_TAILNET_TLS_PSRAM?PSRAM_CAPS:INTERNAL_CAPS));if(!p)noteBulkMemoryFailure();return p; }
+  void deallocate(void* ptr) override { if(OrbifyRefreshAdmission::jsonOwns(ptr))OrbifyRefreshAdmission::jsonFree(ptr);else heap_caps_free(ptr); }
   void* reallocate(void* ptr, size_t size) override {
+    if(OrbifyRefreshAdmission::jsonOwns(ptr)){auto* p=OrbifyRefreshAdmission::jsonReallocate(ptr,size);if(!p&&size)noteBulkMemoryFailure();return p;}
     auto* result=heap_caps_realloc(ptr,size,(CROSSINK_TAILNET_TLS_PSRAM?PSRAM_CAPS:INTERNAL_CAPS));
     if(!result && size)noteBulkMemoryFailure();
     return result;
@@ -79,7 +83,22 @@ bool bulkArenaReserved() {
   return false;
 #endif
 }
+bool roomForStorage(bool initial) {
+  // Initial accounting admits fresh work. Later journal cleanup borrows the
+  // already reserved task/body/TLS and PSRAM handles, like the transfer itself.
+  if(!initial && OrbifyRefreshAdmission::ready())return bulkTransferReady();
+  const auto free=heap_caps_get_free_size(INTERNAL_CAPS),block=heap_caps_get_largest_free_block(INTERNAL_CAPS);
+  // New S3 work retains the measured radio/control reserve even though its
+  // handles and page buffers are external. Never wait for a block held by this
+  // same task; refuse the inventory before opening a directory instead.
+  const bool ok=CROSSINK_TAILNET_TLS_PSRAM
+      ? (free>=32*1024 && block>=16*1024)
+      : (free>=12*1024 && block>=2048);
+  if(!ok)noteBulkMemoryFailure();
+  return ok;
+}
 bool roomForBulk() {
+  if(OrbifyRefreshAdmission::ready())return bulkTransferReady();
   const bool psram = CROSSINK_TAILNET_TLS_PSRAM;
   const auto free=heap_caps_get_free_size(INTERNAL_CAPS),block=heap_caps_get_largest_free_block(INTERNAL_CAPS);
   const auto external=heap_caps_get_free_size(PSRAM_CAPS),externalBlock=heap_caps_get_largest_free_block(PSRAM_CAPS);
@@ -90,7 +109,7 @@ bool roomForBulk() {
 }
 bool bulkTransferReady() {
   const auto free=heap_caps_get_free_size(INTERNAL_CAPS),block=heap_caps_get_largest_free_block(INTERNAL_CAPS);
-  const bool ok=free>=8*1024 && block>=2048;
+  const bool ok=orbify::heap::transferFits(free,block,CROSSINK_TAILNET_TLS_PSRAM||OrbifyRefreshAdmission::ready());
   if(!ok){LOG_INF("ORB","Bulk transfer reserve: free=%u largest=%u",unsigned(free),unsigned(block));noteBulkMemoryFailure();}return ok;
 }
 bool roomForRequest(const char* what) {
@@ -158,3 +177,28 @@ void logHeap(const char* where) {
 }
 
 }  // namespace OrbifyHeap
+
+extern "C" uint32_t booksync_http_read_wait(size_t downloaded){
+ if(!OrbifyMirror::catalogTask())return 0;
+#ifdef SIMULATOR
+ static bool injected=false;static uint32_t restoreAt=0;static size_t previousFree=0,previousBlock=0;
+ if(const char* value=std::getenv("ORBIFY_SIM_READ_DIP_BYTES")){
+  if(!injected&&downloaded>=strtoul(value,nullptr,10)){injected=true;previousBlock=orbify_sim_heap::networkBlock.exchange(2292);previousFree=orbify_sim_heap::phaseFree.load();orbify_sim_heap::phaseUsed.store(simulator_heap::internal.total-simulator_heap::internal.free);orbify_sim_heap::phaseFree.store(4044);restoreAt=millis()+1500;}
+ }
+#endif
+ const auto began=millis();bool waiting=false;
+ for(;;){
+#ifdef SIMULATOR
+  if(restoreAt&&int32_t(millis()-restoreAt)>=0){orbify_sim_heap::phaseFree.store(previousFree);orbify_sim_heap::networkBlock.store(previousBlock);restoreAt=0;}
+#endif
+  const auto free=heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT),block=heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);
+  if(orbify::heap::transferFits(free,block,true))break;
+  if(!waiting){waiting=true;OrbifyRefreshNetwork::bufferWait(true);LOG_INF("ORB","Catalog reads paused for memory: free=%u largest=%u timeoutMs=30000",unsigned(free),unsigned(block));}
+  if(OrbifyRefreshNetwork::stopped()||OrbifyMirror::cancelCatalogRequest()){OrbifyRefreshNetwork::bufferWait(false,millis()-began);return UINT32_MAX;}
+  if(millis()-began>=30000){OrbifyHeap::noteBulkMemoryFailure();OrbifyRefreshNetwork::fail(OrbifyRefreshNetwork::Failure::Memory);OrbifyRefreshNetwork::bufferWait(false,millis()-began);return UINT32_MAX;}
+  delay(25);
+ }
+ const auto elapsed=waiting?millis()-began:0;
+ if(waiting){OrbifyRefreshNetwork::bufferWait(false,elapsed);LOG_INF("ORB","Catalog reads resumed: elapsedMs=%lu",static_cast<unsigned long>(elapsed));}
+ return elapsed;
+}

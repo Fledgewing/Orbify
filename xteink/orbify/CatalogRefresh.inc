@@ -11,13 +11,16 @@ void BookOrbitCatalogBrowserActivity::refreshView(const bool full) {
   }
   if (mirrorWalk.active() && !mirrorWalk.finished()) return;
   if (full) {
-    mirrorWalk.begin(/*userStarted=*/true);
-    OrbifyMirror::takeStatusView();
-    mirrorPopupUntil = millis() + orbify::mirror::START_POPUP_MS;
-    mirrorPopupArmed = false; mirrorPopupLogged = false;
-    syncMirrorShown(); requestUpdate();
+    // Every new Full refresh needs the same painted admission barrier. Leaving
+    // a request behind the catalog popup never presented that barrier, so the
+    // worker could remain Preparing indefinitely (or lack its clean restart).
+    auto status = makeUniqueNoThrow<BookOrbitHomeRefreshActivity>(renderer, mappedInput, false);
+    if (!status) return;
+    OrbifyMirror::request();
+    activityManager.pushActivity(std::move(status));
     return;
   }
+
   // Joining belongs to the next idle turn too: the tap/hold always returns to its view first.
   refreshConnectPending = WiFi.status() != WL_CONNECTED;
   if (!refreshConnectPending) {
