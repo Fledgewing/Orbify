@@ -1,0 +1,22 @@
+--- a/src/network/BookOrbitCatalogClient.cpp
++++ b/src/network/BookOrbitCatalogClient.cpp
+@@ -345,6 +345,9 @@
+     replyMemory.reset(static_cast<uint8_t*>(heap_caps_malloc(REPLY_BYTES,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT)));
+ #endif
+   const auto profileNetworkAt=micros();
++#ifdef BOOKSYNC_REFRESH_PROFILE
++  const auto profileNetworkCpuAt=RefreshProfile::cpuNow();
++#endif
+   for (int attempt = 0; attempt < (OrbifyRefreshNetwork::active()?1:2); attempt++) {
+ #if CROSSINK_TAILNET_ORBIFY_MIRROR
+     // A memory/cancel abort is not a failed connection to retry immediately.
+@@ -403,6 +406,9 @@
+     LOG_ERR("BookOrbit", "Catalog fetch attempt %d failed (err=%d, http=%d)", attempt + 1, static_cast<int>(err),
+             HttpDownloader::lastHttpStatus);
+   }
++#ifdef BOOKSYNC_REFRESH_PROFILE
++  if(OrbifyMirror::catalogTask())REFRESH_COUNT(networkCpu,uint32_t(RefreshProfile::cpuNow()-profileNetworkCpuAt));
++#endif
+   if(OrbifyMirror::catalogTask()){REFRESH_COUNT(network,uint32_t(micros()-profileNetworkAt));}
+   CROSSINK_TAILNET_LOG_STACK("after a catalog fetch");
+   CROSSINK_TAILNET_TLS_ARENA_LOG("catalog request");

@@ -1,0 +1,78 @@
+Subject: [PATCH] BookSync: S3 refresh TLS headroom and warm-reset USB diagnostics
+
+--- a/src/network/TlsArena.cpp
++++ b/src/network/TlsArena.cpp
+@@ -29,21 +29,32 @@
+ wolfSSL_Realloc_cb previousRealloc = nullptr;
+ bool installed = false;
+ void* take(size_t n) {
+-  bool strict = false;
++  bool strict = false, reserved = false;
++  size_t capacity = 0;
+   void* p = nullptr;
+   {
+     std::lock_guard<std::mutex> guard(lock);
+     if (data && xTaskGetCurrentTaskHandle() == owner) {
+-      strict = external;
++      strict = external && !CROSSINK_TAILNET_TLS_PSRAM;
++      reserved = external;
++      capacity = bytes;
+       p = arena.allocate(n);
+     }
+   }
+   if (p) return p;
++  // S3's previous allocator is the strict PSRAM allocator installed before
++  // these hooks. A reserved pool guarantees a baseline, not a maximum TLS
++  // working set: certificate/handshake temporaries vary with the connection.
++  // C3 still cannot spill into the internal radio/control reserve.
+   if (strict) {
++    LOG_ERR("MEM", "Refresh TLS reserve exhausted: requested=%u capacity=%u", unsigned(n), unsigned(capacity));
+     if (booksync_http_failure) booksync_http_failure(9);
+     return nullptr;
+   }
+-  return previousMalloc ? previousMalloc(n) : malloc(n);
++  if (reserved) LOG_INF("TLS", "Refresh TLS reserve spill: requested=%u capacity=%u", unsigned(n), unsigned(capacity));
++  void* spill = previousMalloc ? previousMalloc(n) : malloc(n);
++  if (!spill && booksync_http_failure) booksync_http_failure(9);
++  return spill;
+ }
+ void give(void* p) {
+   if (!p) return;
+@@ -84,13 +95,13 @@
+     old = arena.size(p);
+     if (old) {
+       moved = arena.allocate(n);
+-      strict = external;
++      strict = external && !CROSSINK_TAILNET_TLS_PSRAM;
+     }
+   }
+   if (!old) return previousRealloc ? previousRealloc(p, n) : realloc(p, n);
+   // A pointer retains its allocation domain when another task reallocates it.
+   if (!moved && !strict) moved = previousMalloc ? previousMalloc(n) : malloc(n);
+-  if (!moved && strict && booksync_http_failure) booksync_http_failure(9);
++  if (!moved && booksync_http_failure) booksync_http_failure(9);
+   if (moved) {
+     memcpy(moved, p, old < n ? old : n);
+     give(p);
+@@ -168,7 +179,7 @@
+   std::lock_guard<std::mutex> guard(lock);
+   if (data)
+     LOG_INF("TLS", "TLS reserve: peak=%u capacity=%u live=%u strict=%d", unsigned(arena.highWater()), unsigned(bytes),
+-            unsigned(arena.inUse()), external);
++            unsigned(arena.inUse()), external && !CROSSINK_TAILNET_TLS_PSRAM);
+ }
+ #ifdef SIMULATOR
+ // Exercise the same pool with the device's large TLS temporaries on host TLS.
+--- a/lib/Logging/Logging.cpp
++++ b/lib/Logging/Logging.cpp
+@@ -85,6 +85,10 @@
+ #if defined(SIMULATOR)
+   std::fputs(buf, stderr);
+ #elif FREEINK_LOG_TRANSPORT == FREEINK_LOG_TRANSPORT_ROM_PRINTF
++  // Also use the ROM console on S3: after a software restart the host can
++  // retain its USB session while HWCDC's TX ring/interrupt state is rebuilt.
++  // Diagnostics must not depend on the Arduino queue reconnecting. The ROM
++  // path needs no additional heap, including for MEM and ERR lines.
+   // IDF/ROM console path for boards monitored over USB-Serial-JTAG, where the
+   // HWCDC `operator bool` reads false under `pio device monitor` and logs would
+   // otherwise be silently dropped (e.g. Sticky).

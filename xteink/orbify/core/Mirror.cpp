@@ -338,9 +338,10 @@ void param(std::string& url, const char* name, const std::string& value) {
 }
 }  // namespace
 
-std::string booksPath(const FacetQuery& q, const int page, const int size, const bool withLetters) {
+std::string booksPath(const FacetQuery& q, const int page, const int size, const bool withLetters,const bool allFormats) {
   if (!q.shelf.empty()) return "/plugin/catalog/dashboard/sections/" + urlEncode(q.shelf);
-  std::string url = "/plugin/catalog/books?page=" + std::to_string(page) + "&size=" + std::to_string(size) + "&format=epub";
+  std::string url = "/plugin/catalog/books?page=" + std::to_string(page) + "&size=" + std::to_string(size);
+  if(!allFormats)url+="&format=epub";
   if (withLetters) url += "&buckets=true";
   param(url, "sort", q.sort);
   param(url, "order", q.order);

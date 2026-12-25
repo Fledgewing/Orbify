@@ -247,6 +247,12 @@ extern "C" bool tailnet_end_parked_network(void) {
   return true;
 }
 
+extern "C" bool tailnet_refresh_display_park(){
+  if(!tailnet_lite())return true;
+  s_connect_park=true;s_armed=true;
+  return tailnet_display_park();
+}
+
 extern "C" bool tailnet_display_park(void) {
   if (!s_armed.load() && !s_connect_park.load()) return false;
   if (s_parked.load()) return true;

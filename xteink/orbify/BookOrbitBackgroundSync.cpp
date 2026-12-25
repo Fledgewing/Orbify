@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Fledgewing. Part of BookSync's Xteink firmware code (xteink/README.md "License"):
 // it builds into CrossInk-Bookorbit, so it is GPL-3.0-or-later, unlike the MIT overlay around it.
 #include "BookOrbitBackgroundSync.h"
+#include "RefreshAdmission.h"
 #include "Wifi.h"
 #include "SleepScreen.h"
 #include "OrbiSmartSync.h"
@@ -231,7 +232,7 @@ const char* observe(const char* epubPath, const int spineIndex, const int page, 
 }
 
 bool start(const char* epubPath, const Position& position, const char* trigger) {
-  if (running.exchange(true)) return false;
+  if (OrbifyRefreshAdmission::active() || running.exchange(true)) return false;
   stopRequested.store(false);
   tracker.syncedSpine = position.spineIndex;
   tracker.syncedPage = position.page;

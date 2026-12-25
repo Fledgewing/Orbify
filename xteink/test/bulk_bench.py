@@ -15,7 +15,7 @@ from urllib.parse import parse_qs, urlsplit
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path[:0] = [str(HERE / "e2e"), str(ROOT / "tools/e2e")]
-from sim import SdCard, Simulator
+from sim import NetworkBootTarget, SdCard, Simulator
 import kit
 
 
@@ -137,7 +137,8 @@ def main():
         (folder / "mirror.request").write_text("1\n")
         catalog.requests.clear()
         run = sim.run(card, mode, script=f"{args.timeout * 1000}:QUIT", timeout_s=args.timeout + 5,
-                      quit_after_sync=False, env={"ORBIFY_SIM_QUIT_BULK_DONE": "1"})
+                      quit_after_sync=False, boot_target=NetworkBootTarget.HOME_REFRESH,
+                      env={"ORBIFY_SIM_QUIT_BULK_DONE": "1"})
         matches = re.findall(r"Bulk catalog: ok=(\d+) requests=(\d+) secondaryRequests=(\d+) bytes=(\d+) elapsedMs=(\d+) rows=(\d+) psramPeakBytes=(\d+) bytesOnSD=(\d+)", run.output)
         if not matches or matches[-1][0] != "1": raise AssertionError(f"{mode}: bulk run failed; inspect {args.out / (mode + '.log')}")
         values = list(map(int, matches[-1]))

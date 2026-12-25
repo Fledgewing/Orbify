@@ -217,7 +217,7 @@ index d5d39942..4c94a984 100644
 +    Bitmap bitmap(file, useImageLevels, imageToneProfile(useImageLevels));
 +    const bool ok = bitmap.parseHeaders() == BmpReaderError::Ok && renderBitmapSleepScreen(bitmap);
 +    file.close();
-+    if (ok) return true;
++    if (ok) { OrbifySleep::coverShown(path); return true; }
 +  }
 +  OrbifySleep::coverFailed(path);
 +  return false;

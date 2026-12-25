@@ -37,6 +37,8 @@ bool starved();
 // Catalog browsing leaves headroom for the Wi-Fi PHY, even on an already joined radio.
 bool roomForCatalog();
 bool roomForBulk();
+// Storage is not a prepaid TLS transfer: preserve the SD/control reserve.
+bool roomForStorage(bool initial = true);
 bool bulkArenaReserved();
 #ifdef SIMULATOR
 void setBulkArenaReserved(bool reserved);
@@ -44,7 +46,7 @@ void setBulkArenaReserved(bool reserved);
 bool bulkTransferReady();
 bool bulkMemoryBlocked();
 void resetBulkMemory();
-void noteBulkMemoryFailure();
+void noteBulkMemoryFailure(const char* reason = "allocation");
 bool roomForWifi();
 
 // The X4s: wolfSSL allocates strictly from PSRAM. Call once at boot,

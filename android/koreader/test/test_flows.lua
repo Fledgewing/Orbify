@@ -4620,6 +4620,11 @@ test("cache: Home's first paint after a progress write comes from this cache wit
     ok(cat.on_device and cat.on_device[7] == book, "book 7 is on the reader before BookOrbit's own maps are back (Resume, not Download)")
     local items, ctx = cat:initialDashboardContext()
     ok(not lf.saved_paint and ctx.orbit_first and ctx.dashboard.continueReading[1].progressPercentage == 40, "first paint from this cache")
+    eq(E.OC.cache_only,nil,"first paint restores ordinary network policy")
+    E.OC.cache_only = true
+    cat:initialDashboardContext()
+    eq(E.OC.cache_only,true,"nested Home paint preserves the caller cache-only lease")
+    E.OC.cache_only = nil
     cat:switchTo("Home", items, ctx, false)
     ok(lf.stock_switch == 1, "one full paint")
     -- The open-time refresh: the stale Home is checked; only the server's clock moved.

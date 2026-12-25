@@ -15,7 +15,45 @@ else
   trap 'rm -rf "$out"' EXIT
 fi
 
+python3 "$here/device_1108_test.py" "$up"
+python3 "$here/clock_boot_test.py" "$up"
+python3 "$here/reader_refresh_storage_test.py" "$up"
+"${CXX:-c++}" -std=c++17 -Wall -Wextra -I"$repo/xteink/orbify/core" "$here/success_notice_test.cpp" -o "$out/success_notice_test"
+"$out/success_notice_test"
+
+# Compile the real credential decoder; use synthetic hardware/base64 shims only.
+"${CXX:-c++}" -std=c++17 -Wall -Wextra -O1 \
+  -I"$here/credentials/stubs" -I"$up/lib/Serialization" \
+  "$here/credentials/CredentialDecodeTest.cpp" "$up/lib/Serialization/ObfuscationUtils.cpp" \
+  -o "$out/credential_decode_test"
+"$out/credential_decode_test"
+
 python3 "$repo/tools/test/test-product-names.py"
+python3 "$repo/tools/test/test-refresh-shape.py"
+python3 "$here/tailnet_unreachable_test.py"
+python3 "$here/refresh_admission_test.py" "$up"
+python3 "$here/refresh_serial_test.py" "$up"
+python3 "$here/refresh_intent_test.py" "$up"
+python3 "$here/transfer_reserve_test.py"
+python3 "$here/storage_inventory_test.py"
+python3 "$here/storage_preflight_test.py"
+python3 "$here/storage_reserve_test.py"
+python3 "$here/storage_failure_test.py"
+python3 "$here/storage_allocation_budget_test.py"
+python3 "$here/tls_memory_test.py"
+python3 "$here/default_memory_test.py"
+python3 "$here/wifi_driver_budget_test.py"
+python3 "$here/s3_heap_replay_test.py"
+python3 "$here/source_progress_replay_test.py"
+python3 "$here/http_retained_client_test.py" "$up"
+python3 "$here/wireguard_recovery_test.py"
+python3 "$repo/xteink/tailnet/sdk_package.py" "$up"
+python3 "$here/refresh_read_budget_test.py" "$up"
+python3 "$here/fat_free_count_test.py" "$up"
+python3 "$here/http_framing_test.py" "$up"
+python3 "$here/test-private-logs.py" "$up"
+python3 "$here/credentials/wifi_1010_test.py" "$up"
+python3 "$here/credentials/wifi_store_test.py" "$up"
 
 # Exercise the generated simulator clock and its guarded/idempotent package edit.
 python3 - "$repo/xteink/tailnet/sim/sim_package.py" "$out" <<'PY'
@@ -85,6 +123,8 @@ if [ -f "$sim_headers/orbify_sim_alloc.h" ]; then
   "${CXX:-c++}" -std=c++17 -pthread -I"$sim_headers" "$here/sim_heap_budget_test.cpp" "$repo/xteink/tailnet/sim/Allocation.cpp" -o "$out/sim_heap_budget_test"
   CROSSINK_SIMULATOR_DEFAULT_PSRAM_THRESHOLD=4096 ORBIFY_SIM_PROFILE_BUDGET=x4-pro CROSSINK_SIMULATOR_PSRAM_TOTAL=8388608 CROSSINK_SIMULATOR_PSRAM_FREE=7663980 CROSSINK_SIMULATOR_PSRAM_LARGEST=7602164 "$out/sim_heap_budget_test"
   CROSSINK_SIMULATOR_DEFAULT_PSRAM_THRESHOLD=4096 ORBIFY_SIM_PROFILE_BUDGET=x3 CROSSINK_SIMULATOR_PSRAM_TOTAL=0 "$out/sim_heap_budget_test"
+  CROSSINK_SIMULATOR_DEFAULT_PSRAM_THRESHOLD=4096 ORBIFY_SIM_CONNECTED_LOAD=1 ORBIFY_SIM_PROFILE_BUDGET=x4-pro CROSSINK_SIMULATOR_PSRAM_TOTAL=8388608 "$out/sim_heap_budget_test"
+  python3 "$here/test-packet-memory.py" "$up"
 fi
 
 python3 - "$repo/xteink/tailnet/sdk_package.py" "$up" "$out" <<'PYSDK'
@@ -97,9 +137,13 @@ relative="freeink-sdk/libs/network/SecureNet/include/SecureHttpClient.h"
 import subprocess
 header=subprocess.check_output(["git","show","HEAD:libs/network/SecureNet/include/SecureHttpClient.h"],cwd=Path(sys.argv[2])/"freeink-sdk",text=True)
 p=root/relative;p.parent.mkdir(parents=True);p.write_text(header)
+client=root/"freeink-sdk/libs/network/SecureNet/src/SecureClient.cpp"
+client.parent.mkdir(parents=True,exist_ok=True)
+client.write_text(subprocess.check_output(["git","show","HEAD:libs/network/SecureNet/src/SecureClient.cpp"],cwd=Path(sys.argv[2])/"freeink-sdk",text=True))
 module.patch(root);first=p.read_text();module.patch(root);assert first==p.read_text()
 assert first.count("__attribute__((noinline))")==2
 assert "c.read(buf, capacity)" in first
+assert "wolfSSL_UseMaxFragment(ssl,WOLFSSL_MFL_2_11)" in client.read_text()
 assert "BookSync bulk drains browser-only CSP" in first
 p.write_text("// upstream changed")
 try:module.patch(root)
@@ -147,6 +191,14 @@ fi
 "${CXX:-c++}" -std=c++20 -DARDUINO_ARCH_ESP32=1 -I"$up/test/memory_policy/stubs" -I"$up/lib/Memory" \
   "$here/image_memory_test.cpp" -o "$out/image_memory_test"
 "$out/image_memory_test"
+"${CXX:-c++}" -std=c++17 -Wall -Wextra -O1 \
+  -I"$here/credentials/stubs" -I"$ajson" -I"$up/include" \
+  -I"$up/lib/Serialization" -I"$up/lib/BookOrbitSync" \
+  "$here/credentials/CredentialStoreTest.cpp" "$up/lib/BookOrbitSync/BookOrbitCredentialStore.cpp" \
+  "$up/lib/Serialization/ObfuscationUtils.cpp" -o "$out/credential_store_test"
+"$out/credential_store_test"
+python3 "$here/e2e/test_catalog_state.py" "$up"
+
 core="$repo/xteink/orbify/core"
 orbify_test() { # name [sources...]: the test reads its tables from shared/fixtures/bookorbit
   local name="$1"
@@ -168,6 +220,64 @@ signing="$repo/shared/fixtures/release-signing"
 "$out/ota_signature_test" "$signing"
 # shared/fixtures/REGISTRY.json: these tests read every rule table that names "cpp" (registry_test.cpp).
 orbify_test registry
+orbify_test buffered_reader
+orbify_test read_handles
+orbify_test known_directories
+orbify_test cache_reply
+"${CXX:-c++}" -std=c++17 -O1 -I"$ajson" -I"$core" "$here/json_input_test.cpp" -o "$out/json_input_test"
+"$out/json_input_test"
+"${CXX:-c++}" -std=c++17 -O2 -I"$core" "$here/reply_record_test.cpp" -o "$out/reply_record_test"
+"${CXX:-c++}" -std=c++17 -O2 -I"$core" "$here/small_catalog_index_test.cpp" -o "$out/small_catalog_index_test"
+"$out/small_catalog_index_test"
+"$out/reply_record_test"
+"${CXX:-c++}" -std=c++17 -O2 -I"$core" "$here/small_catalog_plan_test.cpp" "$core/Mirror.cpp" -o "$out/small_catalog_plan_test"
+"${CXX:-c++}" -std=c++17 -O2 -I"$core" "$here/edge_buckets_test.cpp" -o "$out/edge_buckets_test"
+"$out/edge_buckets_test"
+"$out/small_catalog_plan_test"
+"${CXX:-c++}" -std=c++17 -O2 -I"$core" "$here/reference_log_test.cpp" -o "$out/reference_log_test"
+"${CXX:-c++}" -std=c++17 -O2 -I"$core" "$here/usage_ledger_test.cpp" -o "$out/usage_ledger_test"
+"${CXX:-c++}" -std=c++17 -O2 -I"$core" "$here/replace_file_test.cpp" -o "$out/replace_file_test"
+"${CXX:-c++}" -std=c++17 -O2 -I"$core" "$here/revision_snapshot_test.cpp" -o "$out/revision_snapshot_test"
+"$out/revision_snapshot_test"
+"$out/replace_file_test"
+"$out/usage_ledger_test"
+"$out/reference_log_test"
+"${CXX:-c++}" -std=c++17 -O1 -DARDUINOJSON_POOL_CAPACITY=32 -I"$ajson" -I"$core" -I"$here" \
+  "$here/stream_window_test.cpp" "$core/CatalogWindow.cpp" "$core/CatalogCache.cpp" -o "$out/stream_window_test"
+"$out/stream_window_test"
+"${CXX:-c++}" -std=c++17 -O1 -I"$here/refresh_journal_stubs" -I"$repo/xteink/orbify" \
+  "$here/refresh_journal_test.cpp" -o "$out/refresh_journal_test"
+"$out/refresh_journal_test"
+"${CXX:-c++}" -std=c++17 -O1 -DCROSSINK_TAILNET_TLS_PSRAM=1 -I"$here/refresh_journal_stubs" -I"$repo/xteink/orbify" \
+  "$here/refresh_journal_test.cpp" -o "$out/refresh_journal_s3_test"
+"$out/refresh_journal_s3_test"
+"${CXX:-c++}" -std=c++17 -O2 -DBOOKSYNC_REFRESH_PROFILE -I"$here/refresh_profile_stubs" -I"$repo/xteink/orbify" "$here/refresh_profile_test.cpp" -o "$out/refresh_profile_test"
+"$out/refresh_profile_test"
+python3 "$here/catalog_transport_guard.py" "$up"
+python3 "$here/bulk_projection_contract.py" "$up"
+orbify_test directory_set
+orbify_test spill_reply
+orbify_test bulk_projection
+orbify_test page_journal "$core/PageJournal.cpp"
+orbify_test journal_quarantine "$core/PageJournal.cpp"
+orbify_test index_memory "$core/PageJournal.cpp"
+# 10,020 books; strict SD latency and external arena envelope.
+"${CXX:-c++}" -std=c++17 -O2 -DBOOKSYNC_PAGE_JOURNAL -I"$ajson" -I"$core" "$here/catalog_10k_benchmark.cpp" "$core/BulkCatalog.cpp" "$core/PageJournal.cpp" "$core/CatalogCache.cpp" -o "$out/catalog_10k_benchmark"
+"$out/catalog_10k_benchmark"
+"$out/catalog_10k_benchmark" source-crash
+"$out/catalog_10k_benchmark" 10020 derivation
+"$out/catalog_10k_benchmark" 10020 member-batches
+"$out/catalog_10k_benchmark" 10020 resume
+"$out/catalog_10k_benchmark" 10020 quarantine
+"$out/catalog_10k_benchmark" 10020 memory 5
+"$out/catalog_10k_benchmark" 10020 distinct
+"$out/catalog_10k_benchmark" 10020 second
+orbify_test buffered_sink
+"${CXX:-c++}" -std=c++17 -O2 -I"$core" -I"$up/lib/miniz/src" \
+  "$here/gzip_test.cpp" "$up/lib/miniz/src/miniz_impl.c" -o "$out/gzip_test"
+python3 "$here/gzip_test.py" "$out/gzip_test"
+orbify_test tunnel_window
+orbify_test refresh_presentation
 orbify_test status_format
 orbify_test finish "$core/FinishQueue.cpp"
 orbify_test end_of_book "$core/SeriesCard.cpp" "$core/EndPagePlan.cpp" "$core/FinishQueue.cpp" "$core/NextCover.cpp" \
@@ -181,6 +291,8 @@ orbify_test copy_check "$core/CopyCheck.cpp"
 orbify_test copy_queue "$core/CopyQueue.cpp" "$core/CopyCheck.cpp"
 orbify_test mirror "$core/Mirror.cpp"
 orbify_test sleep_sync_deadline
+bash "$here/test-saved-wifi.sh" "$up"
+bash "$here/test-tailnet-wifi.sh" "$up"
 orbify_test wifi_holds
 orbify_test refresh_plan "$core/Mirror.cpp"
 orbify_test bulk_refresh "$core/BulkCatalog.cpp" "$core/CatalogCache.cpp"

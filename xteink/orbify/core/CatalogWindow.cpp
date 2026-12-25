@@ -56,6 +56,19 @@ bool sourceUrls(const std::string& url,size_t page,bool withoutFormat,const std:
   }
   return false;
 }
+bool readCachedSlice(const std::string& url,const SliceReader& read,JsonDocument& out){
+  Query q;std::string base;bool books;if(!parse(url,base,q,books)||!books)return false;
+  const size_t size=std::max(1,std::min(200,q["size"].empty()?int(BROWSE_SIZE):atoi(q["size"].c_str())));
+  const size_t page=std::max(1,q["page"].empty()?1:atoi(q["page"].c_str()));
+  const Window window{q["offset"].empty()?Window::page(page,size).offset:strtoul(q["offset"].c_str(),nullptr,10),size};
+  if(window.offset%FETCH_SIZE+size>FETCH_SIZE)return false;
+  return sourceUrls(url,window.offset/FETCH_SIZE+1,false,[&](const std::string& source){
+    out.clear();if(!read(source,window.offset%FETCH_SIZE,size,out)||(out["size"]|size_t(0))!=FETCH_SIZE)return false;
+    const size_t total=out["total"]|size_t(0);
+    if(out["items"].size()!=window.end(total)-std::min(window.offset,total))return false;
+    out["page"]=page;out["size"]=size;out["hasNext"]=window.end(total)<total;return !out.overflowed();
+  });
+}
 bool readCachedWindow(const std::string& url,const PageReader& read,JsonDocument& out,ArduinoJson::Allocator* allocator) {
   Query q;std::string base;bool books;if(!parse(url,base,q,books))return false;
   const size_t size=std::max(1,std::min(200,q["size"].empty()?(books?int(BROWSE_SIZE):60):atoi(q["size"].c_str())));

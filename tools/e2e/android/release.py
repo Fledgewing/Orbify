@@ -39,6 +39,18 @@ def assert_no_pauses(log):
     assert not re.search(r'bulk: paused|mirror: Refresh paused',log), 'unexpected paused retry during Full refresh'
 
 
+def stop_companion(device):
+    """Kill the original process while KOReader remains able to restart its IPC peer."""
+    original = set(device.shell('pidof', PACKAGE).split())
+    assert original, 'companion absent before force-stop'
+    device.shell('am', 'force-stop', PACKAGE)
+    try:
+        replacement = set(device.shell('pidof', PACKAGE).split())
+    except subprocess.CalledProcessError:
+        replacement = set()
+    assert not original.intersection(replacement), 'original companion survived force-stop'
+
+
 class Release:
     def __init__(self, device, out):
         self.device, self.out = device, out
@@ -143,15 +155,8 @@ class Release:
                 manifests_before=sum(e['path'].endswith('/manifest') for e in self.proxy.state.entries)
                 resumes_before=self.logs().count('bulk: start op=resume')
                 self.events.write(json.dumps({'event':'kill-companion','checkpoint':checkpoint})+'\n');self.events.flush()
-                self.device.shell('am', 'force-stop', PACKAGE)
-                # Keep KOReader alive: retiring its in-memory admission would mask
-                # the very cross-process recovery path this scenario must exercise.
-                try:
-                    self.device.shell('pidof', PACKAGE)
-                except subprocess.CalledProcessError:
-                    pass
-                else:
-                    raise AssertionError('companion survived force-stop')
+                # Keep KOReader alive; it can start a replacement via normal IPC.
+                stop_companion(self.device)
                 self.device.shell('am', 'start', '-W', '-n', PACKAGE+'/.LauncherActivity')
                 self.track_apps()
                 self.device.shell('am', 'start', '-n', 'org.koreader.launcher/.MainActivity')

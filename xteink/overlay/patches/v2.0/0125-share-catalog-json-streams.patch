@@ -1,0 +1,18 @@
+diff --git a/src/network/BookOrbitCatalogClient.cpp b/src/network/BookOrbitCatalogClient.cpp
+--- a/src/network/BookOrbitCatalogClient.cpp
++++ b/src/network/BookOrbitCatalogClient.cpp
+@@ -1,4 +1,5 @@
+ #include "orbify/CatalogCompression.h"
++#include "orbify/core/JsonInput.h"
+ #include "orbify/core/ReplyRecord.h"
+ #include "orbify/RefreshProfile.h"
+ #include "orbify/core/BulkProjection.h"
+@@ -566,7 +567,7 @@
+       responseMemory?reinterpret_cast<char*>(const_cast<uint8_t*>(responseMemory)):
+           options.bodyBuffer?reinterpret_cast<char*>(options.bodyBuffer):smallReadBuffer,
+       responseMemory?responseSize:options.bodyBuffer?options.bodyBufferSize:sizeof(smallReadBuffer),responseMemory!=nullptr);
+-  const DeserializationError error = preparedIds?DeserializationError(DeserializationError::Ok):[&]{REFRESH_STAGE(parseUs);return deserializeJson(outDoc, reader, DeserializationOption::Filter(filter));}();
++  const DeserializationError error = preparedIds?DeserializationError(DeserializationError::Ok):[&]{REFRESH_STAGE(parseUs);return orbify::readJsonStream(outDoc, reader, filter.as<JsonVariantConst>());}();
+ 
+   // ArduinoJson's lenient mode parses an HTML page as a bare string and returns Ok,
+   // so a parse "success" alone doesn't prove we got the catalog API: every catalog

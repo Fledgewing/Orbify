@@ -1,0 +1,23 @@
+Subject: [PATCH] BookSync: leave response parsing headroom on S3
+
+--- a/src/network/BookOrbitCatalogClient.cpp
++++ b/src/network/BookOrbitCatalogClient.cpp
+@@ -350,12 +350,12 @@
+   const uint32_t connectsBefore = tailnet_connect_count();
+ #endif
+ #if CROSSINK_TAILNET_ORBIFY_MIRROR && CROSSINK_TAILNET_TLS_PSRAM
+-  constexpr size_t REPLY_BYTES=512*1024;
+-  // Full owns its cache/checkpoints. Avoid an SD round trip for each reply,
+-  // while reserving 2 MiB for JSON, TLS and the catalog index. Larger replies
+-  // and tighter external heaps retain the bounded streaming SD path.
+-  if(OrbifyBulk::networkFetch()&&heap_caps_get_free_size(MALLOC_CAP_SPIRAM)>=REPLY_BYTES+2*1024*1024)
+-    replyMemory.reset(static_cast<uint8_t*>(heap_caps_malloc(REPLY_BYTES,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT)));
++  constexpr size_t REPLY_BYTES=orbify::BULK_REPLY_BYTES;
++  // Keep the original 2.5 MiB admission point. A 128 KiB window leaves an
++  // extra 384 KiB beside JSON/index growth; larger replies spill to SD.
++  const auto replyBytes=orbify::bulkReplyCapacity(OrbifyBulk::networkFetch(),heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
++  if(replyBytes)
++    replyMemory.reset(static_cast<uint8_t*>(heap_caps_malloc(replyBytes,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT)));
+ #endif
+   const auto profileNetworkAt=micros();
+ #ifdef BOOKSYNC_REFRESH_PROFILE

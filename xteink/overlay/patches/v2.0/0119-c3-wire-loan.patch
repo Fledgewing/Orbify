@@ -1,0 +1,149 @@
+--- a/src/network/BookOrbitCatalogClient.cpp
++++ b/src/network/BookOrbitCatalogClient.cpp
+@@ -70,18 +70,6 @@
+ #include "../../tailnet/sim/ConnectedLoad.h"
+ #endif
+ namespace {
+-// Classify a response body that failed to parse as JSON, for actionable logs.
+-const char* classifyBody(const char* body, size_t len) {
+-  size_t i = 0;
+-  while (i < len && (body[i] == ' ' || body[i] == '\t' || body[i] == '\r' || body[i] == '\n')) {
+-    i++;
+-  }
+-  if (i >= len) return "empty response";
+-  if (body[i] == '<') return "HTML response";
+-  if (body[i] != '{' && body[i] != '[') return "non-JSON response";
+-  return "malformed JSON";
+-}
+-
+ std::string urlEncode(const std::string& s) {
+   std::string out;
+   out.reserve(s.size() * 3);
+@@ -267,6 +255,13 @@
+ #ifdef SIMULATOR
+   std::unique_ptr<uint8_t,void(*)(void*)> tlsWorking(nullptr,heap_caps_free);
+
++#endif
++#if CROSSINK_TAILNET_ORBIFY_MIRROR && !CROSSINK_TAILNET_TLS_PSRAM
++  // One prepaid JSON arena is loaned only until transport/inflate completes.
++  std::unique_ptr<uint8_t,void(*)(void*)> wireMemory(nullptr,OrbifyRefreshAdmission::jsonFree);
++  if(OrbifyMirror::catalogTask()&&OrbifyRefreshAdmission::ready())
++    wireMemory.reset(static_cast<uint8_t*>(OrbifyRefreshAdmission::jsonAllocate(1900)));
++  orbify::SpillReply wireReply;FsFile wireFile;
+ #endif
+   HttpDownloader::DownloadOptions options;
+   options.bodyBuffer=OrbifyRefreshAdmission::ready()?OrbifyRefreshAdmission::body():bulkBody.get();options.bodyBufferSize=options.bodyBuffer?2048:0;
+@@ -372,6 +367,18 @@
+       replyFile.close();
+     } else
+ #endif
++#if CROSSINK_TAILNET_ORBIFY_MIRROR && !CROSSINK_TAILNET_TLS_PSRAM
++    wireReply.reset(wireMemory.get(),wireMemory?1900:0);
++    if(wireMemory){
++      err=transportFailed?HttpDownloader::HTTP_ERROR:HttpDownloader::streamUrl(url,[&](const uint8_t* bytes,size_t n){
++        return wireReply.append(bytes,n,[&](const uint8_t* part,size_t length){
++          if(!wireFile&&!Storage.openFileForWrite("BookOrbit",TMP_PATH,wireFile))return false;
++          return wireFile.write(part,length)==length;
++        });
++      },nullptr,"","",options);
++      wireFile.close();
++    }else
++#endif
+     err = transportFailed?HttpDownloader::HTTP_ERROR:
+         HttpDownloader::downloadToFile(url, TMP_PATH, nullptr, nullptr, "", "", options);
+     OrbifyRefreshNetwork::endRequest();
+@@ -451,6 +458,8 @@
+   if (
+ #if CROSSINK_TAILNET_ORBIFY_MIRROR && CROSSINK_TAILNET_TLS_PSRAM
+       !reply.inMemory() &&
++#elif CROSSINK_TAILNET_ORBIFY_MIRROR
++      !wireReply.inMemory() &&
+ #endif
+       !Storage.openFileForRead("BookOrbit", parsePath, file)) {
+     LOG_ERR("BookOrbit", "Failed to reopen catalog response");
+@@ -458,17 +467,14 @@
+     return false;
+   }
+
+-#if CROSSINK_TAILNET_FILTER_AFTER_TLS
+-  // Built only now: the request's TLS session is gone, so the filter's nodes never share
+-  // the heap with its handshake.
+-  JsonDocument filter(ORBIFY_CATALOG_JSON_ALLOCATOR);
+-  buildFilter(filter);
+-#endif
+   OrbifyCompression::Memory decodedMemory(nullptr,heap_caps_free);
+   const uint8_t* responseMemory=nullptr;
+ #if CROSSINK_TAILNET_ORBIFY_MIRROR && CROSSINK_TAILNET_TLS_PSRAM
+   if(reply.inMemory())responseMemory=replyMemory.get();
+   size_t responseSize=responseMemory?reply.size():file.fileSize();
++#elif CROSSINK_TAILNET_ORBIFY_MIRROR
++  if(wireReply.inMemory())responseMemory=wireMemory.get();
++  size_t responseSize=responseMemory?wireReply.size():file.fileSize();
+ #else
+   size_t responseSize=file.fileSize();
+ #endif
+@@ -486,6 +492,22 @@
+     }
+     responseMemory=decodedMemory.get();responseSize=jsonSize;
+   }
++#if CROSSINK_TAILNET_ORBIFY_MIRROR && !CROSSINK_TAILNET_TLS_PSRAM
++  if(responseMemory==wireMemory.get()&&wireMemory){
++    // Identity replies use SD before the loan returns to the JSON allocator.
++    file.close();FsFile plain;
++    if(!Storage.openFileForWrite("BookOrbit",TMP_PATH,plain)||plain.write(responseMemory,responseSize)!=responseSize||!plain.sync())return false;
++    plain.close();if(!Storage.openFileForRead("BookOrbit",TMP_PATH,file))return false;
++    responseMemory=nullptr;
++  }
++  wireMemory.reset();
++#endif
++#if CROSSINK_TAILNET_FILTER_AFTER_TLS
++  // Built only now: the request's TLS session is gone, so the filter's nodes never share
++  // the heap with its handshake.
++  JsonDocument filter(ORBIFY_CATALOG_JSON_ALLOCATOR);
++  buildFilter(filter);
++#endif
+   char smallReadBuffer[256];
+ #if !CROSSINK_TAILNET_TLS_PSRAM
+   orbify::HashingFile<FsFile> hashed(file);
+@@ -507,24 +529,10 @@
+ #endif
+
+   if (error || wrongShape) {
+-    // The server answered, but not with the catalog API's JSON. Log what it actually
+-    // sent (classification + preview) so a wrong server URL, a proxy serving the web
+-    // app, or a BookOrbit version without the catalog API is diagnosable from serial.
+     BookOrbitCatalogClient::lastFetchBadResponse = true;
+-    char preview[97];
+-    size_t previewLen = 0;
+-    if (file && file.seek(0)) {
+-      const int n = file.read(preview, sizeof(preview) - 1);
+-      previewLen = n > 0 ? static_cast<size_t>(n) : 0;
+-    }
+-    for (size_t i = 0; i < previewLen; i++) {
+-      const char c = preview[i];
+-      preview[i] = (c == '\r' || c == '\n' || c == '\t') ? ' ' : c;
+-    }
+-    preview[previewLen] = '\0';
+-    LOG_ERR("BookOrbit", "Catalog response is not the catalog API: %s (%s, http=%d, %u bytes, preview=\"%s\")",
+-            error ? error.c_str() : "not a JSON object", classifyBody(preview, previewLen),
+-            HttpDownloader::lastHttpStatus, (unsigned)responseSize, preview);
++    // A response body may contain account data or reflected request headers.
++    LOG_ERR("BookOrbit", "Invalid catalog JSON: %s (http=%d, bytes=%u)",
++            error ? error.c_str() : "not an object",HttpDownloader::lastHttpStatus,unsigned(responseSize));
+   }
+
+   file.close();
+@@ -983,6 +991,13 @@
+   // payload is small (tens of KB) and needs no resume machinery.
+   const std::string url =
+       BOOKORBIT_STORE.getBaseUrl() + "/plugin/catalog/books/" + std::to_string(bookId) + "/thumbnail";
++#if CROSSINK_TAILNET_ORBIFY_MIRROR && !CROSSINK_TAILNET_TLS_PSRAM
++  // One prepaid JSON arena is loaned only until transport/inflate completes.
++  std::unique_ptr<uint8_t,void(*)(void*)> wireMemory(nullptr,OrbifyRefreshAdmission::jsonFree);
++  if(OrbifyMirror::catalogTask()&&OrbifyRefreshAdmission::ready())
++    wireMemory.reset(static_cast<uint8_t*>(OrbifyRefreshAdmission::jsonAllocate(1900)));
++  orbify::SpillReply wireReply;FsFile wireFile;
++#endif
+   HttpDownloader::DownloadOptions options;
+   auto headers = authHeaders();
+   if (!ifNoneMatch.empty()) headers.emplace_back("If-None-Match", ifNoneMatch);

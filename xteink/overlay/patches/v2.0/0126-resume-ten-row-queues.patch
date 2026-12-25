@@ -1,0 +1,33 @@
+diff --git a/src/network/BookOrbitCatalogClient.cpp b/src/network/BookOrbitCatalogClient.cpp
+--- a/src/network/BookOrbitCatalogClient.cpp
++++ b/src/network/BookOrbitCatalogClient.cpp
+@@ -1066,7 +1066,7 @@
+   return result;
+ }
+ 
+-bool BookOrbitCatalogClient::fetchBooks(const BookOrbitBookQuery& query, const int page, BookOrbitBookPage& outPage, const bool allowNetwork,const bool allFormats) {
++bool BookOrbitCatalogClient::fetchBooks(const BookOrbitBookQuery& query, const int page, BookOrbitBookPage& outPage, const bool allowNetwork,const bool allFormats,const bool wideTransfer) {
+   outPage = BookOrbitBookPage{};
+   if (!BOOKORBIT_STORE.hasCredentials()) return false;
+ 
+@@ -1092,7 +1092,7 @@
+   const bool byDateAdded = sort == "recently_added";
+   const bool withLetters = page == 1 && (sort == "title" || sort == "author");
+   const bool compactRefresh=!CROSSINK_TAILNET_TLS_PSRAM&&OrbifyMirror::catalogTask();
+-  const int fetchSize=compactRefresh?int(orbify::catalog::FETCH_SIZE):PAGE_SIZE;
++  const int fetchSize=compactRefresh&&wideTransfer?int(orbify::catalog::FETCH_SIZE):PAGE_SIZE;
+   const std::string url = booksUrl(query, page, fetchSize, withLetters,allFormats);
+ 
+   const auto buildFilter = [&](JsonDocument& filter) {
+diff --git a/src/network/BookOrbitCatalogClient.h b/src/network/BookOrbitCatalogClient.h
+--- a/src/network/BookOrbitCatalogClient.h
++++ b/src/network/BookOrbitCatalogClient.h
+@@ -234,7 +234,7 @@
+    * @param query Sort and filter fields; empty fields are omitted
+    * @param page 1-based page number
+    */
+-  static bool fetchBooks(const BookOrbitBookQuery& query, int page, BookOrbitBookPage& outPage, bool allowNetwork = true,bool allFormats=false);
++  static bool fetchBooks(const BookOrbitBookQuery& query, int page, BookOrbitBookPage& outPage, bool allowNetwork = true,bool allFormats=false, bool wideTransfer = true);
+ 
+   /** The total of a books listing, read from a single-item page. -1 on failure. */
+   static int fetchBookTotal(const BookOrbitBookQuery& query);

@@ -54,6 +54,8 @@ void tailnet_logout(void);
 
 // Block until the tailnet is connected, while it is starting or reconnecting.
 // Returns false at once when it is off, failed or waiting for a login.
+// Shared with the resolver and the asynchronous startup Wi-Fi hold.
+#define TAILNET_START_WAIT_MS 20000u
 bool tailnet_wait_connected(uint32_t timeout_ms);
 // The same, logging "<what> waiting for Tailscale (up to N ms)" and the outcome.
 // Never waits on MicroLink's own tasks, lwIP's or the Tailscale worker.
@@ -65,6 +67,8 @@ bool tailnet_wait_connected_for(const char* what, uint32_t timeout_ms);
 // (with one-shot control, the C3 build: runs a control session for a fresh
 // map instead, and runs one more if the peer's tunnel does not come up).
 // Tried once per peer per WiFi session. Blocks up to about 2 x timeout_ms.
+// True only when both peer discovery and its WireGuard session are ready.
+// One shared timeout covers network/map/control/handshake stages; cancellation is polled.
 bool tailnet_ensure_peer(uint32_t ip, uint32_t timeout_ms);
 // Unlike ensure_peer, true proves the server tunnel is up. Worker-only bounded poll.
 bool tailnet_peer_ready(uint32_t ip, uint32_t timeout_ms);

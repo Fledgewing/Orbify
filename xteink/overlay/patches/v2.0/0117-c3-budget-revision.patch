@@ -1,0 +1,149 @@
+--- a/lib/hal/HalStorage.cpp
++++ b/lib/hal/HalStorage.cpp
+@@ -14,10 +14,23 @@
+
+ #include <cassert>
+ #include <cstdlib>
++#include <cstring>
+ #include <new>
+
+ #include "HalFileWriteAnchor.h"
+ #include "HalSpiBus.h"
++
++#if !CROSSINK_TAILNET_TLS_PSRAM
++#include "../../src/orbify/core/RevisionSnapshot.h"
++void orbifyCacheExternalUsageChanged() __attribute__((weak));
++namespace {
++using orbify::cache::externalBudgetPath;
++struct BudgetEpoch {
++  bool changed;explicit BudgetEpoch(bool value):changed(value){}
++  ~BudgetEpoch(){if(changed&&orbifyCacheExternalUsageChanged)orbifyCacheExternalUsageChanged();}
++};
++}
++#endif
+
+ #define SDCard SDCardManager::getInstance()
+
+@@ -299,6 +312,9 @@
+ }
+
+ bool HalStorage::writeFile(const char* path, const String& content) {
++#if !CROSSINK_TAILNET_TLS_PSRAM
++  BudgetEpoch external(externalBudgetPath(path));
++#endif
+   HAL_STORAGE_WRAPPED_CALL(writeFile, path, content);
+ }
+
+@@ -318,6 +334,9 @@
+         firstWriteAnchorPending(anchorFirstWrite),
+         growthCheckpointsEnabled(anchorFirstWrite) {}
+   FsFile file;
++#if !CROSSINK_TAILNET_TLS_PSRAM
++  bool externalBudgetFile=false;
++#endif
+   // Persist the first allocation before a bulk writer can extend the chain.
+   bool firstWriteAnchorPending = false;
+   // Bound later uncommitted chain growth for new files, without syncing each byte.
+@@ -368,6 +387,9 @@
+
+ HalFile HalStorage::open(const char* path, const oflag_t oflag) {
+   REFRESH_HAL_IO();REFRESH_HAL_COUNT(opens,1);
++#if !CROSSINK_TAILNET_TLS_PSRAM
++  BudgetEpoch external((oflag&(O_WRONLY|O_RDWR))&&externalBudgetPath(path));
++#endif
+   FsFile fsFile;
+   bool anchorFirstWrite = false;
+   {
+@@ -392,6 +414,9 @@
+     failed.allocationFailed_ = true;
+     return failed;
+   }
++#if !CROSSINK_TAILNET_TLS_PSRAM
++  impl->externalBudgetFile=external.changed;
++#endif
+   return HalFile(std::move(impl));
+ }
+
+@@ -399,8 +424,16 @@
+
+ bool HalStorage::exists(const char* path) { REFRESH_HAL_IO();REFRESH_HAL_COUNT(metadata,1); HAL_STORAGE_WRAPPED_CALL(exists, path); }
+
+-bool HalStorage::remove(const char* path) { REFRESH_HAL_IO();REFRESH_HAL_COUNT(metadata,1); HAL_STORAGE_WRAPPED_CALL(remove, path); }
++bool HalStorage::remove(const char* path) { REFRESH_HAL_IO();REFRESH_HAL_COUNT(metadata,1);
++#if !CROSSINK_TAILNET_TLS_PSRAM
++  BudgetEpoch external(externalBudgetPath(path));
++#endif
++  HAL_STORAGE_WRAPPED_CALL(remove, path); }
+ bool HalStorage::rename(const char* oldPath, const char* newPath) { REFRESH_HAL_IO();REFRESH_HAL_COUNT(metadata,1);
++#if !CROSSINK_TAILNET_TLS_PSRAM
++  BudgetEpoch external(externalBudgetPath(oldPath)||externalBudgetPath(newPath));
++#endif
++
+   HAL_STORAGE_WRAPPED_CALL(rename, oldPath, newPath);
+ }
+
+@@ -441,6 +474,9 @@
+
+ bool HalStorage::openFileForWrite(const char* moduleName, const char* path, HalFile& file) {
+   REFRESH_HAL_IO();REFRESH_HAL_COUNT(opens,1);
++#if !CROSSINK_TAILNET_TLS_PSRAM
++  BudgetEpoch external(externalBudgetPath(path));
++#endif
+   file.close();
+   FsFile fsFile;
+   bool ok = false;
+@@ -460,6 +496,9 @@
+     fsFile.close();
+     return false;
+   }
++#if !CROSSINK_TAILNET_TLS_PSRAM
++  impl->externalBudgetFile=external.changed;
++#endif
+   file = HalFile(std::move(impl));
+   return true;
+ }
+@@ -580,6 +619,9 @@
+   REFRESH_HAL_IO();REFRESH_HAL_COUNT(writes,1);
+   HalStorage::StorageLock lock;
+   assert(impl != nullptr);
++#if !CROSSINK_TAILNET_TLS_PSRAM
++  BudgetEpoch external(impl->externalBudgetFile);
++#endif
+   const bool alreadyFailed = impl->writeCheckpointFailed;
+   const size_t written =
+       hal_file_write_anchor::write(impl->file, impl->firstWriteAnchorPending, impl->growthCheckpointsEnabled,
+@@ -594,6 +636,9 @@
+   REFRESH_HAL_IO();REFRESH_HAL_COUNT(syncs,1);
+   HalStorage::StorageLock lock;
+   assert(impl != nullptr);
++#if !CROSSINK_TAILNET_TLS_PSRAM
++  BudgetEpoch external(impl->externalBudgetFile);
++#endif
+   if (impl->writeCheckpointFailed) return false;
+   const bool synced = impl->file.sync();
+   if (synced) {
+@@ -603,7 +648,13 @@
+   }
+   return synced;
+ }
+-bool HalFile::rename(const char* newPath) { HAL_FILE_WRAPPED_CALL(rename, newPath); }
++bool HalFile::rename(const char* newPath){
++  const bool renamed=[&]()->bool{HAL_FILE_WRAPPED_CALL(rename,newPath);}();
++#if !CROSSINK_TAILNET_TLS_PSRAM
++  if(renamed){BudgetEpoch external(impl->externalBudgetFile||externalBudgetPath(newPath));impl->externalBudgetFile=external.changed;}
++#endif
++  return renamed;
++}
+ bool HalFile::isDirectory() const { HAL_FILE_FORWARD_CALL(isDirectory, ); }  // already thread-safe, no need to wrap
+ void HalFile::rewindDirectory() {
+   HalStorage::StorageLock lock;
+@@ -617,6 +668,9 @@
+ bool HalFile::close() {
+   if (!impl) return true;
+   HalStorage::StorageLock lock;
++#if !CROSSINK_TAILNET_TLS_PSRAM
++  BudgetEpoch external(impl->externalBudgetFile);
++#endif
+   const bool writeOk = !impl->writeCheckpointFailed;
+   const bool fileClosed = impl->file.close();
+   const bool ok = writeOk && fileClosed;

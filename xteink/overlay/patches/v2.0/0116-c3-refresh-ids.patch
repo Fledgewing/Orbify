@@ -1,0 +1,28 @@
+--- a/src/network/BookOrbitCatalogClient.h
++++ b/src/network/BookOrbitCatalogClient.h
+@@ -101,6 +101,9 @@
+
+ /** Result of a paged book listing request. */
+ struct BookOrbitBookPage {
++#if !CROSSINK_TAILNET_TLS_PSRAM
++  std::vector<int64_t> refreshIds;
++#endif
+   std::vector<BookOrbitCatalogBook> books;
+   int page = 1;
+   int total = 0;
+--- a/src/network/BookOrbitCatalogClient.cpp
++++ b/src/network/BookOrbitCatalogClient.cpp
+@@ -1041,6 +1041,13 @@
+   outPage.page = doc["page"] | page;
+   outPage.total = doc["total"] | 0;
+   outPage.pageSize = doc["size"] | fetchSize;
++#if !CROSSINK_TAILNET_TLS_PSRAM
++  if(compactRefresh){
++    outPage.refreshIds.reserve(doc["items"].size());
++    for(JsonObjectConst row:doc["items"].as<JsonArrayConst>())if(row["id"].as<int64_t>()>0)outPage.refreshIds.push_back(row["id"].as<int64_t>());
++    return true;
++  }
++#endif
+
+   outPage.books.reserve(doc["items"].size());
+   for (JsonObjectConst item : doc["items"].as<JsonArrayConst>()) {

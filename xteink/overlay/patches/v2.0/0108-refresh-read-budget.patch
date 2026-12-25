@@ -1,0 +1,11 @@
+--- a/src/network/HttpDownloader.cpp
++++ b/src/network/HttpDownloader.cpp
+@@ -447,7 +447,7 @@
+                                                 : nullptr;
+     auto& http = retained ? *retained : localHttp;
+     http.setReuse(retained != nullptr);
+-    http.setTimeout(OrbifyRefreshNetwork::active()?5000:HTTP_TIMEOUT_MS);
++    http.setTimeout(OrbifyRefreshNetwork::active()?OrbifyRefreshNetwork::READ_IDLE_MS:HTTP_TIMEOUT_MS);
+     http.setBodyBuffer(sink.options->bodyBuffer,sink.options->bodyBufferSize);
+ #if CROSSINK_TAILNET_TLS_ARENA
+     // The full-record buffer goes through wolfSSL's allocator: with the arena reserved

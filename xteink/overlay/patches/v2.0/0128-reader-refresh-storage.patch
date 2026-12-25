@@ -1,0 +1,89 @@
+Subject: [PATCH] Keep reader entry and deferred intervals free of redundant SD syncs
+
+--- a/src/CrossPointState.cpp
++++ b/src/CrossPointState.cpp
+@@ -91,11 +91,19 @@
+   {
+     std::lock_guard<std::mutex> storeLock(storeMutex);
+     lastSavedCrcValid = false;
+-    // Try JSON first. A reload invalidates the remembered on-disk snapshot.
++    // Verify the current JSON before priming the remembered disk snapshot.
+     JsonDocument doc;
+     if (PersistableStoreBase::readDocFromFile(STATE_FILE_JSON, doc)) {
+       std::lock_guard<std::mutex> stateLock(_mutex);
+-      return fromJson(doc.as<JsonVariantConst>());
++      if (!fromJson(doc.as<JsonVariantConst>())) return false;
++      // Remember the loaded disk snapshot too. A reader reopening the same
++      // book must not sync identical state merely because this boot reloaded it.
++      // Hash the loaded document so normalization or changed fields still save.
++      StateCrcWriter checksum;
++      serializeJson(doc, checksum);
++      lastSavedCrc = checksum.crc;
++      lastSavedCrcValid = true;
++      return true;
+     }
+     if (hasStoreFile(STATE_FILE_JSON)) return false;
+   }
+--- a/src/sync/BookSyncFile.cpp
++++ b/src/sync/BookSyncFile.cpp
+@@ -75,8 +75,15 @@
+   return ok;
+ }
+ 
+-std::string BookSyncFile::documentId(const std::string& bookPath) {
++std::string BookSyncFile::documentId(const std::string& bookPath, const bool persistSyncState) {
+   const auto method = KOREADER_STORE.getMatchMethod();
++  // Page-interval accounting only needs the identity. Publishing sync_ids.bin
++  // and sync.bin here would turn a deferred stats interval into synchronous SD
++  // writes under the render lock. Position/sync callers keep publishing below.
++  if (!persistSyncState) {
++    return method == DocumentMatchMethod::FILENAME ? KOReaderDocumentId::calculateFromFilename(bookPath)
++                                                 : KOReaderDocumentId::calculate(bookPath);
++  }
+   const std::string cachePath = cachePathFor(bookPath);
+   BookSyncFile record;
+   const bool known = read(cachePath, record);
+--- a/src/sync/BookSyncFile.h
++++ b/src/sync/BookSyncFile.h
+@@ -29,7 +29,9 @@
+   // Document id for the configured matching method: binary matching samples the current file. Empty on
+   // failure. An unfinished EPUB is also recorded in sync_ids.bin, so the
+   // progress pull can find it; XTC and finished books are not.
+-  static std::string documentId(const std::string& bookPath);
++  // Passing false computes the same identity without writing cache/index state;
++  // short reader intervals must remain in memory until their checkpoint.
++  static std::string documentId(const std::string& bookPath, bool persistSyncState = true);
+   // Records that a catch-up run (`stamp`) has sent this book's stats or clippings.
+   static void stamp(const std::string& bookPath, bool stats, uint32_t stamp);
+   // True when this book already carries `stamp` for that catch-up.
+--- a/src/activities/reader/ReadingSessionJournal.cpp
++++ b/src/activities/reader/ReadingSessionJournal.cpp
+@@ -101,7 +101,7 @@
+     pending = {};  // An isolated fragment below the provider's ten-second minimum.
+   }
+   if (!pending.seconds) {
+-    const std::string document = BookSyncFile::documentId(bookPath);
++    const std::string document = BookSyncFile::documentId(bookPath, /*persistSyncState=*/false);
+     if (!hexId(document.c_str())) {
+       LOG_ERR("SessionStats", "Cannot identify session book");
+       return false;
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -3053,6 +3053,17 @@
+ #endif
+ 
+   const unsigned long loopDuration = millis() - loopStartTime;
++#ifdef SIMULATOR
++  // Lifetime maxima can hide a reader stall behind a slower boot. Record each
++  // slow reader dispatch for the foreground responsiveness regression.
++  static bool readerLoopMonitorActive = false;
++  const bool readerLoopActive = activityManager.isReaderActivity();
++  if (readerLoopActive && !readerLoopMonitorActive) LOG_DBG("LOOP", "Reader loop monitor armed");
++  readerLoopMonitorActive = readerLoopActive;
++  if (readerLoopActive && loopDuration > 50) {
++    LOG_DBG("LOOP", "Reader loop duration: %lu ms (activity: %lu ms)", loopDuration, activityDuration);
++  }
++#endif
+   if (loopDuration > maxLoopDuration) {
+     maxLoopDuration = loopDuration;
+     if (maxLoopDuration > 50) {
