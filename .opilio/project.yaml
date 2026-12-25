@@ -19,9 +19,10 @@ path_classes:
     - "xteink/test/eob_render.cpp"
     - "xteink/test/run-host-tests.sh"
 inputs:
+  # All check commands run inside the Dockerfile.check image (compose.test.yml).
   checks:
     tests:
       run: [sh, scripts/check.sh]
-      targeted: [sh, scripts/check.sh, --test, "{tests}"]
+      targeted: [scripts/check.sh, --test, "{tests}"]
     lint:
       run: [sh, scripts/check.sh, --lint]

@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Dispatch existing test files, with per-command elapsed time and no downloads."""
 from pathlib import Path
+import importlib.util
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -52,6 +54,30 @@ def package():
                 assert z.read('orbit.koplugin/' + member) == Path(source).read_bytes()
 
 
+def lua_selectors(directory):
+    # Suites define the local test harness. Resolve helpers from direct local
+    # dofile assignments; other loading forms must fail rather than silently pass.
+    paths = {path.name: path for path in sorted(directory.glob('test_*.lua'))}
+    sources = {name: path.read_text() for name, path in paths.items()}
+    suites = {name for name, path in paths.items()
+              if re.search(r'^local function test\(', sources[name], re.MULTILINE)}
+    helpers = {}
+    for owner in sorted(suites):
+        for helper in re.findall(r'^\s*local \w+ = dofile\(here \.\. "/(test_\w+\.lua)"\)',
+                                 sources[owner], re.MULTILINE):
+            helpers.setdefault(helper, []).append(owner)
+    selectors = {}
+    for name, path in paths.items():
+        if name in suites:
+            selectors[str(path)] = [str(path)]
+            continue
+        owners = helpers.get(name, ())
+        if not owners:
+            raise SystemExit(f'unmapped Lua test helper: {path}')
+        selectors[str(path)] = [str(paths[owner]) for owner in owners]
+    return selectors
+
+
 # Exact file selectors; unknown or excluded paths fail before any test runs.
 commands = {}
 for path in sorted(Path('tools/test').glob('test-*')):
@@ -60,8 +86,11 @@ for path in sorted(Path('tools/test').glob('test-*')):
 for path in ['shared/about/test_credits.py', 'tools/releases/test_android_feed.py',
              'tools/e2e/test_kit.py', 'tools/e2e/android/test_release.py']:
     commands[path] = ['python3', path]
-for path in ['android/koreader/test/test_logic.lua', 'android/koreader/test/test_flows.lua']:
-    commands[path] = ['luajit', path]
+lua_tests = lua_selectors(Path('android/koreader/test'))
+for suites in lua_tests.values():
+    for path in suites:
+        commands[path] = ['luajit', path]
+commands['scripts/test-checks.py'] = ['python3', '-I', 'scripts/test-checks.py']
 commands['android/koreader/test/plugin_compat.lua'] = [
     'luajit', 'android/koreader/test/plugin_compat.lua',
     'upstream/bookorbit/koreader-plugin/bookorbit.koplugin']
@@ -70,42 +99,51 @@ commands['android/koreader/test/koreader_compat.lua'] = [
 commands['tools/attest-check/test/check.test.mjs'] = ['node', '--test', 'tools/attest-check/test/check.test.mjs']
 commands['xteink/test/upstream_line_test.sh'] = ['bash', 'xteink/test/upstream_line_test.sh']
 commands['xteink/test/run-host-tests.sh'] = ['bash', 'xteink/test/run-host-tests.sh', 'upstream/crossink-v2.0']
-host_files = {str(p) for p in Path('xteink/test').glob('*_test.cpp')}
-host_files.add('xteink/test/lwip_lock_test.c')
-host_files.add('xteink/test/eob_render.cpp')
+spec = importlib.util.spec_from_file_location('host_test', ROOT / 'scripts/host-test.py')
+host_test = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(host_test)
+host_files = set(host_test.supported_tests(ROOT))
 
-if sys.argv[1:] == ['--lint']:
-    lint()
-elif sys.argv[1:]:
-    selected = []
-    for argument in sys.argv[1:]:
-        path = Path(argument)
-        try:
-            name = str(path.resolve().relative_to(ROOT))
-        except ValueError:
-            raise SystemExit(f'test outside checkout: {argument}')
-        if name not in commands and name not in host_files:
-            raise SystemExit(f'unsupported test file: {argument}')
-        selected.append(name)
-    for name in dict.fromkeys(selected):
-        if name == 'xteink/test/run-host-tests.sh':
-            require_simulator_headers()
-        run(['python3', 'scripts/host-test.py', name] if name in host_files else commands[name])
-else:
-    lint()
-    for name, command in commands.items():
-        # The unmodified host runner also executes this shell test.
-        if name == 'xteink/test/upstream_line_test.sh':
-            continue
-        env = dict(os.environ)
-        if name == 'xteink/test/run-host-tests.sh':
-            require_simulator_headers()
-        # Keep the kit's existing default: local stubs, no live-server tests.
-        if name == 'tools/e2e/test_kit.py':
-            env.pop('ORBIFY_E2E_LIVE', None)
-        run(command, env=env)
-    package()
-    run(['luajit', 'android/koreader/test/test_flows.lua'], env=dict(
-        os.environ, ORBIT_KOREADER_SOURCE=str(ROOT / 'upstream/koreader'),
-        ORBIT_TEST_ONLY='startup', ORBIT_REQUIRE_READER_FLOWS='1'))
-    run(['node', 'tools/attest-check/check.mjs', '--list'])
+
+def main(arguments):
+    if arguments == ['--lint']:
+        lint()
+    elif arguments:
+        selected = []
+        for argument in arguments:
+            path = Path(argument)
+            try:
+                name = str(path.resolve().relative_to(ROOT))
+            except ValueError:
+                raise SystemExit(f'test outside checkout: {argument}')
+            if name not in commands and name not in host_files and name not in lua_tests:
+                raise SystemExit(f'unsupported test file: {argument}')
+            selected.extend(lua_tests.get(name, [name]))
+        for name in dict.fromkeys(selected):
+            if name == 'xteink/test/run-host-tests.sh':
+                require_simulator_headers()
+            run(['python3', 'scripts/host-test.py', name] if name in host_files else commands[name])
+    else:
+        run(['python3', 'scripts/host-test.py', '--check-recipes'])
+        run(['python3', 'scripts/host-test.py', 'xteink/test/lwip_lock_test.c'])
+        lint()
+        for name, command in commands.items():
+            # The unmodified host runner also executes this shell test.
+            if name == 'xteink/test/upstream_line_test.sh':
+                continue
+            env = dict(os.environ)
+            if name == 'xteink/test/run-host-tests.sh':
+                require_simulator_headers()
+            # Keep the kit's existing default: local stubs, no live-server tests.
+            if name == 'tools/e2e/test_kit.py':
+                env.pop('ORBIFY_E2E_LIVE', None)
+            run(command, env=env)
+        package()
+        run(['luajit', 'android/koreader/test/test_flows.lua'], env=dict(
+            os.environ, ORBIT_KOREADER_SOURCE=str(ROOT / 'upstream/koreader'),
+            ORBIT_TEST_ONLY='startup', ORBIT_REQUIRE_READER_FLOWS='1'))
+        run(['node', 'tools/attest-check/check.mjs', '--list'])
+
+
+if __name__ == '__main__':
+    main(sys.argv[1:])
