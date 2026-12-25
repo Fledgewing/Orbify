@@ -1,0 +1,10 @@
+name: booksync-gate
+services:
+  gate:
+    build:
+      context: .
+      dockerfile: Dockerfile.check
+    pull_policy: build
+    network_mode: none
+    working_dir: /src
+    command: ["/bin/sh", "scripts/check.sh"]

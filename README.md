@@ -74,3 +74,33 @@ Before 0.12, install the firmware bridge released during 0.11 stabilization. It 
 the old 2.0.0.<run> tag so existing devices can install it, then understands BookSync
 versions. The feed retains legacy bridges for devices that have not migrated.
 The bridge must be validated on a real reader before the coordinator releases 0.12.
+
+## Developer gate
+
+Build and run the offline Linux checks with
+`docker compose -f compose.test.yml run --build --rm gate` on arm64 or amd64.
+The image contains the checkout, locked npm dependencies and pinned upstream source.
+It runs the Lua plugin suites and packaging checks, every `tools/test` script,
+shared credits, product copy and feature checks, workflow lint, attestation tests
+and pinned-source compatibility checks, local fault-proxy tests, Android release
+harness unit tests, and the C++ host suite with required FreeType/PNG rendering.
+Use `sh scripts/check.sh --test <paths>` for named test files, or
+`docker compose -f compose.test.yml run --rm gate sh scripts/check.sh --test tools/test/test-features.py`.
+Dependencies must already be installed when running directly; checks never download them.
+
+The build context can be a plain `git archive` with no `.git`. Git metadata is
+excluded entirely. Before installing dependencies, the image creates a disposable
+repository with one commit of the copied source and restores the MicroLink gitlink
+from `scripts/check-microlink.rev`. Keep that file equal to the submodule commit
+when updating MicroLink. Tracked-copy and current-tree checks use this snapshot;
+history tests create their own commits and tags. Pinned upstream checks use the
+repositories fetched at build time. The snapshot does not represent release history.
+Node 24, Ubuntu packages and host compilers use the native image architecture;
+actionlint 1.7.12 uses the published checksum for that architecture.
+
+GitHub Actions retains companion JVM tests, APK builds and Android lint (Android SDK
+34 and build tools are required), firmware and SDL simulator builds, live-server
+release scenarios, emulator tests, signing and publication. Device validation stays
+on devices. Simulator headers are fetched and patched at image build time so the
+host heap-budget test runs without building the SDL simulator. Live kit cases
+retain their existing opt-in condition; the gate runs the local stub-server cases with no external network.

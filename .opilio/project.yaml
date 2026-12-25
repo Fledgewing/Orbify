@@ -1,0 +1,27 @@
+opilio_project: 1
+repo_inputs:
+  single_test:
+    type: list
+    value: [sh, scripts/check.sh, --test, "{test_id}"]
+workflow: issue-to-merge
+path_classes:
+  unit:
+    - "android/koreader/test/test_*.lua"
+    - "android/koreader/test/*_compat.lua"
+    - "tools/test/test-*"
+    - "tools/attest-check/test/*.test.mjs"
+    - "tools/releases/test_*.py"
+    - "tools/e2e/**/test_*.py"
+    - "shared/about/test_*.py"
+    - "xteink/test/*_test.cpp"
+    - "xteink/test/*_test.c"
+    - "xteink/test/*_test.sh"
+    - "xteink/test/eob_render.cpp"
+    - "xteink/test/run-host-tests.sh"
+inputs:
+  checks:
+    tests:
+      run: [sh, scripts/check.sh]
+      targeted: [sh, scripts/check.sh, --test, "{tests}"]
+    lint:
+      run: [sh, scripts/check.sh, --lint]
