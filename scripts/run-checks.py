@@ -54,6 +54,17 @@ def package():
                 assert z.read('orbit.koplugin/' + member) == Path(source).read_bytes()
 
 
+FLOWS = 'android/koreader/test/test_flows.lua'
+
+
+def startup_flows():
+    # The plain suite runs the startup cases against a stub opening coroutine.
+    # This run uses KOReader's own, from the prepared checkout.
+    run(['luajit', FLOWS], env=dict(
+        os.environ, ORBIT_KOREADER_SOURCE=str(ROOT / 'upstream/koreader'),
+        ORBIT_TEST_ONLY='startup', ORBIT_REQUIRE_READER_FLOWS='1'))
+
+
 def lua_selectors(directory):
     # Suites define the local test harness. Resolve helpers from direct local
     # dofile assignments; other loading forms must fail rather than silently pass.
@@ -123,6 +134,8 @@ def main(arguments):
             if name == 'xteink/test/run-host-tests.sh':
                 require_simulator_headers()
             run(['python3', 'scripts/host-test.py', name] if name in host_files else commands[name])
+            if name == FLOWS:
+                startup_flows()
     else:
         run(['python3', 'scripts/host-test.py', '--check-recipes'])
         run(['python3', 'scripts/host-test.py', 'xteink/test/lwip_lock_test.c'])
@@ -139,9 +152,7 @@ def main(arguments):
                 env.pop('ORBIFY_E2E_LIVE', None)
             run(command, env=env)
         package()
-        run(['luajit', 'android/koreader/test/test_flows.lua'], env=dict(
-            os.environ, ORBIT_KOREADER_SOURCE=str(ROOT / 'upstream/koreader'),
-            ORBIT_TEST_ONLY='startup', ORBIT_REQUIRE_READER_FLOWS='1'))
+        startup_flows()
         run(['node', 'tools/attest-check/check.mjs', '--list'])
 
 

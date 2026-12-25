@@ -62,6 +62,22 @@ class LuaSelectors(unittest.TestCase):
                              [str(owner) for owner in owners])
 
 
+class FlowsSelector(unittest.TestCase):
+    def flows_runs(self, arguments):
+        with patch.object(checks, 'run') as run, patch.object(checks, 'lint'), \
+                patch.object(checks, 'package'), patch.object(checks, 'require_simulator_headers'):
+            checks.main(arguments)
+        return [(call.kwargs.get('env') or {}).get('ORBIT_TEST_ONLY') for call in run.call_args_list
+                if call.args[0] == ['luajit', checks.FLOWS]]
+
+    def test_targeted_flows_run_the_startup_cases_like_the_full_check(self):
+        self.assertEqual(self.flows_runs([checks.FLOWS]), [None, 'startup'])
+        self.assertEqual(self.flows_runs([]), [None, 'startup'])
+
+    def test_other_suites_do_not_run_the_startup_cases(self):
+        self.assertEqual(self.flows_runs(['android/koreader/test/test_logic.lua']), [])
+
+
 class HostRecipes(unittest.TestCase):
     def setUp(self):
         self.source = (ROOT / 'xteink/test/run-host-tests.sh').read_text()
