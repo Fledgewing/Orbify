@@ -145,6 +145,12 @@ jobs:
         working-directory: upstream
         run: pio run -e "${{ (matrix.profile == 'x3' && 'simulator-X3' || format('{0}-simulator', matrix.profile)) }}" </dev/null
 
+      - name: Sleep placeholder panel regression
+        if: matrix.profile != 'x3'
+        run: |
+          python3 orbify/xteink/test/e2e/sleep_placeholder.py --checkout upstream --profile "${{ matrix.profile }}" \
+            --out "$RUNNER_TEMP/e2e/sleep-placeholder" </dev/null
+
       - name: BookOrbit up and seeded
         run: python3 orbify/tools/e2e/kit.py up </dev/null
 

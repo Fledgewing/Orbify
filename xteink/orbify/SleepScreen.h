@@ -59,10 +59,12 @@ bool readScopes(void (*each)(const Scope&, void* ctx), void* ctx);
 
 // BookOrbit Pick is on.
 bool active();
-// The cover to draw at this sleep: its BMP path, or false (no ready cover: the caller draws CrossInk's
-// Cover screen, then the default one, F1). redraw: the sleep sync's second pass (the same cover, and
+// The cover to draw: a ready pick, then the last successful display on SD, else false
+// (the caller draws and refreshes the placeholder). redraw: the sleep sync's second pass (the same cover, and
 // the time may be known now, R6). Logs "ORB Sleep: <mode> -> <shown> (<why>)".
 bool pickCover(bool redraw, std::string& bmpPath);
+// Call only after a successful panel refresh; retains an independent fallback on SD.
+void coverShown(const std::string& bmpPath);
 // The chosen cover's file did not draw (F6): it leaves the batch, the next sync fetches it again.
 void coverFailed(const std::string& bmpPath);
 
