@@ -3,6 +3,8 @@ from pathlib import Path
 import json
 
 def patch(root):
+    from keyboard_package import patch as patch_keyboard
+    patch_keyboard(root)
     refresh_links(root)
     patch_packet_probes(root)
     patch_packet_vectors(root)
