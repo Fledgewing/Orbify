@@ -16,6 +16,16 @@ def replace_once(source, old, new):
 
 def patch(root):
     root = Path(root) / 'freeink-sdk/libs'
+    # FreeInkUI's umbrella header includes list(), including in keyboard-only
+    # translation units. Keep both conditional operands in the hit mask's type
+    # so GCC's -Wextra checks the same production headers as the firmware build.
+    path = root / 'ui/FreeInkUI/include/components/lists/list.h'
+    source = replace_once(path.read_text(),
+        'partial ? InputTouch : props.inputMask',
+        'partial ? static_cast<uint16_t>(InputTouch) : props.inputMask')
+    if path.read_text() != source:
+        path.write_text(source)
+
     path = root / 'hardware/InputManager/src/InputManager.cpp'
     source = path.read_text()
     source = replace_once(source,

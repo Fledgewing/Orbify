@@ -551,6 +551,8 @@ import sys
 sys.path.insert(0, os.path.join(env.subst("$PROJECT_DIR"),"tailnet"))
 import sdk_package
 sdk_package.patch(env.subst("$PROJECT_DIR"))
+import keyboard_package
+keyboard_package.patch(env.subst("$PROJECT_DIR"))
 if not has_psram:
     env.Append(CPPDEFINES=[("ARDUINOJSON_POOL_CAPACITY",32)])
 if not SIMULATOR:

@@ -261,10 +261,11 @@ diff --git a/lib/hal/HalDisplay.h b/lib/hal/HalDisplay.h
 diff --git a/src/simulator/SimulatorSmokeTest.cpp b/src/simulator/SimulatorSmokeTest.cpp
 --- a/src/simulator/SimulatorSmokeTest.cpp
 +++ b/src/simulator/SimulatorSmokeTest.cpp
-@@ -1754,6 +1754,44 @@
+@@ -1754,6 +1754,46 @@
  };
 
  struct ScreenCalibrationSmokeTest {
++#if CROSSINK_APP_CAP_TOUCH
 +  static void keyboardLatency() {
 +    RenderLock lock;
 +    KeyboardEntryActivity keyboard(renderer, mappedInputManager, "Password", "", 64, InputType::Password);
@@ -303,16 +304,19 @@ diff --git a/src/simulator/SimulatorSmokeTest.cpp b/src/simulator/SimulatorSmoke
 +    LOG_INF("SMOKE", "Keyboard latency: delayed tap q, real hold Q, incremental paints passed");
 +    std::_Exit(0);
 +  }
++#endif
    static bool coverFixture(const std::string& path, const int width, const int height,
                             const bool pixelPattern = false) {
      const int stride = ((width + 31) / 32) * 4;
-@@ -12731,7 +12769,10 @@
+@@ -12731,7 +12771,12 @@
 
  }  // namespace
 
 -void runSimulatorSmokeTestTick() { smokeTest.tick(); }
 +void runSimulatorSmokeTestTick() {
++#if CROSSINK_APP_CAP_TOUCH
 +  if (std::getenv("BOOKSYNC_SIM_KEYBOARD_LATENCY")) ScreenCalibrationSmokeTest::keyboardLatency();
++#endif
 +  smokeTest.tick();
 +}
 
