@@ -3645,7 +3645,7 @@ end)
 
 ---------------------------------------------------------------- local-first Home (ROADMAP 3)
 local lf = {}
-local function lfModules(drop)
+local function lfModules(drop, module_header)
     lf.evicted, lf.scheduled = {}, {}
     local BUI = {}
     function BUI.statusCluster(d) return { kind = "status" } end
@@ -3675,6 +3675,13 @@ local function lfModules(drop)
     Cat.__index = Cat
     local statusCluster = BUI.statusCluster
     function Cat:boardHeader(d) return { date_long = d.date_long, status = statusCluster(d) } end
+    if module_header then
+        local BoardUI = BUI
+        function Cat:boardHeader(d)
+            if lf.header_error then error("header failed") end
+            return { date_long = d.date_long, status = BoardUI.statusCluster({ clock = d.clock }) }
+        end
+    end
     function Cat:switchTo(_, items, context) lf.stock_switch = (lf.stock_switch or 0) + 1; self.current_context = context end
     function Cat:refreshOnDevice() end
     function Cat:updateItems() lf.full_paint = (lf.full_paint or 0) + 1 end
@@ -3705,6 +3712,26 @@ test("local-first: a plugin without a hook -> Home stays the plugin's", function
     local build = BD.build
     newUI(false)
     ok(not E.LF.installed and BD.build == build and not (rawget(Cat, "__orbit_stock") or {})["lf:boardRun"], "no local-first hooks installed")
+end)
+
+test("local-first: module-based board header keeps refresh scoped and restores it after errors", function()
+    local Cat, BD, LV, BUI = lfModules(nil, true)
+    E.LF.installed = nil
+    newUI(false)
+    ok(E.LF.installed, "module header installed")
+    local cat = setmetatable({}, Cat)
+    local d = BD.build(cat, { dashboard = {} }, os.time())
+    local h = cat:boardHeader(d)
+    ok(h.status.items and h.status.items[1].action.kind == "orbit-refresh", "board refresh retained")
+    ok(BUI.statusCluster({}).kind == "status", "other status clusters unchanged")
+    ok(cat:boardHeader(d, nil, "edit").status.kind == "status", "edit header unchanged")
+    lf.header_error = true
+    ok(not pcall(cat.boardHeader, cat, d), "stock error propagated")
+    lf.header_error = nil
+    ok(not E.LF.board_header and BUI.statusCluster({}).kind == "status", "header scope restored")
+    local lv = LV.header(500, { orbit_refresh = true })
+    ok(lv.status.items and lv.status.items[1].region.kind == "orbit-refresh", "list refresh retained")
+    E.LF.installed = nil
 end)
 
 test("local-first: Home paints this device's state; ⟳ refreshes; a refresh repaints changed tiles only", function()

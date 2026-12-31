@@ -370,8 +370,9 @@ function LF.install(why)
     for _, m in ipairs(Compat.missingOn(ListView, LF.LIST_VIEW)) do table.insert(missing, "ListView." .. m) end
     for _, m in ipairs(Compat.missingOn(BoardUI, LF.BOARD_UI)) do table.insert(missing, "BoardUI." .. m) end
     local board_status = type(Catalog.boardHeader) == "function" and select(2, upvalue(Catalog.boardHeader, "statusCluster"))
+    local board_ui = type(Catalog.boardHeader) == "function" and upvalue(Catalog.boardHeader, "BoardUI")
     local list_region = type(ListView.header) == "function" and upvalue(ListView.header, "region")
-    if not board_status then table.insert(missing, "boardHeader.statusCluster") end
+    if not board_status and board_ui ~= BoardUI then table.insert(missing, "boardHeader.statusCluster/BoardUI") end
     if type(list_region) ~= "function" then table.insert(missing, "ListView.header.region") end
     if #missing > 0 then
         if not compat_logged.local_first then
@@ -412,13 +413,18 @@ function LF.install(why)
         return okw and w or cluster
     end
     local stock_cluster = BoardUI.statusCluster
-    debug.setupvalue(Catalog.boardHeader, board_status, function(d)
+    if board_status then debug.setupvalue(Catalog.boardHeader, board_status, function(d)
         if type(d) == "table" and d.orbit_board then
             return withRefresh(stock_cluster, d, function(icon) return BoardUI.hit(LF.holdable(icon), { kind = "orbit-refresh" }) end)
         end
         return stock_cluster(d)
-    end)
+    end) end
     wrap(BoardUI, "statusCluster", function(stock) return function(d)
+        -- Newer connectors call through BoardUI with a fresh status-only table,
+        -- so the board marker must follow the header call, not its argument.
+        if LF.board_header then
+            return withRefresh(stock, d, function(icon) return BoardUI.hit(LF.holdable(icon), { kind = "orbit-refresh" }) end)
+        end
         if LF.list_header then
             return withRefresh(stock, d, function(icon)
                 return list_region(icon, { kind = "orbit-refresh" }, "header", "orbit-refresh")
@@ -441,10 +447,15 @@ function LF.install(why)
                 local c = {}
                 for k, v in pairs(d) do c[k] = v end
                 c.date_long = (d.date_long or "") .. " · " .. stamp
-                return stock(self, c, w, mode, page_name)
+                d = c
             end
         end
-        return stock(self, d, w, mode, page_name)
+        local previous = LF.board_header
+        LF.board_header = type(d) == "table" and d.orbit_board and mode ~= "edit"
+        local okh, r1, r2, r3 = pcall(stock, self, d, w, mode, page_name)
+        LF.board_header = previous
+        if not okh then error(r1, 0) end
+        return r1, r2, r3
     end end, "lf")
     wrap(Catalog, "listHeader", function(stock) return function(self, kind, context)
         local h = stock(self, kind, context)

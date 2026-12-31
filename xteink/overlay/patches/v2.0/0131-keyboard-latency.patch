@@ -1,0 +1,324 @@
+From: BookSync <noreply@users.noreply.github.com>
+Subject: [PATCH] Keep keyboard paints windowed and use the sampled touch clock
+
+diff --git a/src/activities/util/KeyboardEntryActivity.cpp b/src/activities/util/KeyboardEntryActivity.cpp
+--- a/src/activities/util/KeyboardEntryActivity.cpp
++++ b/src/activities/util/KeyboardEntryActivity.cpp
+@@ -137,6 +137,7 @@
+
+ void KeyboardEntryActivity::onEnter() {
+   Activity::onEnter();
++  painted = false;
+   inputLineHeight = renderer.getLineHeight(UI_12_FONT_ID);
+ #if CROSSINK_APP_CAP_TOUCH
+   pendingFeedback = 0;
+@@ -621,7 +622,7 @@
+
+     const fui::TouchHoldRouter::Result result =
+         touchRouter.update(interactions, tapCandidate, static_cast<int16_t>(tx), static_cast<int16_t>(ty), tapped,
+-                           static_cast<int16_t>(tapX), static_cast<int16_t>(tapY), inContact, millis());
++                           static_cast<int16_t>(tapX), static_cast<int16_t>(tapY), inContact, touchHeldMs, true);
+     if (result.activeChanged && interactions.activeIndex() >= 0) {
+       buttonSelectionVisible = false;
+       showTouchFeedback(interactions.publishedData()[interactions.activeIndex()].value);
+@@ -804,16 +805,23 @@
+ #if CROSSINK_APP_CAP_TOUCH
+   const uint32_t feedback = pendingFeedback.load();
+ #endif
+-  renderer.clearScreen();
++  const bool firstPaint = !painted;
++  const fui::Rect kbBounds = keyboardRect();
++  const int fieldTop = TouchHeaderBackButton::contentTop(renderer, mappedInput) +
++                       UITheme::getInstance().getMetrics().verticalSpacing * 5 +
++                       UITheme::getInstance().getMetrics().keyboardVerticalOffset;
++  // Preserve header, hints and unchanged keys. Erase the previous text/cursor,
++  // including wrapped lines, before drawing the new field.
++  if (firstPaint) renderer.clearScreen();
++  else renderer.fillRect(0, fieldTop, renderer.getScreenWidth(), kbBounds.y - fieldTop, false);
+
+   const auto pageWidth = renderer.getScreenWidth();
+   const auto& metrics = UITheme::getInstance().getMetrics();
+
+   const Rect header = TouchHeaderBackButton::headerRect(renderer, mappedInput);
+-  if (mappedInput.hasTouchHardware()) {
+-    TouchHeaderBackButton::draw(renderer, header, title.c_str(), false);
+-  } else {
+-    GUI.drawHeader(renderer, header, title.c_str());
++  if (firstPaint) {
++    if (mappedInput.hasTouchHardware()) TouchHeaderBackButton::draw(renderer, header, title.c_str(), false);
++    else GUI.drawHeader(renderer, header, title.c_str());
+   }
+
+   const int lineHeight = inputLineHeight;
+@@ -1125,7 +1133,33 @@
+     props.background = fui::Paint::none();
+     props.altHintRightPadding = 5;
+   }
+-  frame.target().fill(kbRect, props.background);
++  const int16_t nextFeedback =
++#if CROSSINK_APP_CAP_TOUCH
++      feedback && !cursorMode && !buttonSelectionVisible.load() ? static_cast<int16_t>(feedback & 0xFFFF) : 0;
++#else
++      0;
++#endif
++  const bool selectionVisible = buttonSelectionVisible.load();
++  const int selection = selectedLogicalIndex();
++  const bool wholeKeyboard = firstPaint || paintedLayout != &layout ||
++      paintedButtonSelection != selectionVisible || paintedCursorMode != cursorMode ||
++      (selectionVisible && paintedSelection != selection);
++  struct KeyPaint {
++    bool all;
++    int16_t oldKey, newKey;
++    int left, top, right, bottom;
++  } dirty{wholeKeyboard, paintedFeedback, nextFeedback, 0, fieldTop, pageWidth, kbRect.y};
++  props.paintContext = &dirty;
++  props.paintKey = [](int16_t value, fui::Rect rect, void* context) {
++    auto& d = *static_cast<KeyPaint*>(context);
++    if (!d.all && value != d.oldKey && value != d.newKey) return false;
++    d.left = std::min(d.left, int(rect.x));
++    d.top = std::min(d.top, int(rect.y));
++    d.right = std::max(d.right, int(rect.right()));
++    d.bottom = std::max(d.bottom, int(rect.bottom()));
++    return true;
++  };
++  if (wholeKeyboard) frame.target().fill(kbRect, props.background);
+   // The SDK fills the keys rect with this paint too. The outer fill already
+   // covers it and the surrounding panel, so avoid drawing that area twice.
+   props.background = fui::Paint::none();
+@@ -1147,11 +1181,19 @@
+
+   const auto labels = mappedInput.mapLabels(mappedInput.withBackArrow(tr(STR_BACK)), tr(STR_SELECT), tr(STR_DIR_LEFT),
+                                             tr(STR_DIR_RIGHT));
+-  GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+-
+-  GUI.drawSideButtonHints(renderer, ">", "<");
+-
+-  renderer.displayBuffer();
++  if (firstPaint) {
++    GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
++    GUI.drawSideButtonHints(renderer, ">", "<");
++  }
++  if (wholeKeyboard) dirty.bottom = kbRect.bottom();
++  if (firstPaint) renderer.displayBuffer(HalDisplay::FAST_REFRESH);
++  else renderer.displayWindow(dirty.left, dirty.top, dirty.right - dirty.left, dirty.bottom - dirty.top);
++  painted = true;
++  paintedLayout = &layout;
++  paintedFeedback = nextFeedback;
++  paintedButtonSelection = selectionVisible;
++  paintedCursorMode = cursorMode;
++  paintedSelection = selection;
+ #if CROSSINK_APP_CAP_TOUCH
+   // Only acknowledge the frame actually displayed. A newer press (including
+   // the same key again) must survive an older refresh completing.
+diff --git a/src/activities/util/KeyboardEntryActivity.h b/src/activities/util/KeyboardEntryActivity.h
+--- a/src/activities/util/KeyboardEntryActivity.h
++++ b/src/activities/util/KeyboardEntryActivity.h
+@@ -41,6 +41,13 @@
+ #ifdef SIMULATOR
+   friend struct ScreenCalibrationSmokeTest;
+ #endif
++  // Render-task-only cache; no additional framebuffer or per-device budget.
++  bool painted = false;
++  const freeink::ui::KeyboardLayout* paintedLayout = nullptr;
++  int16_t paintedFeedback = 0;
++  bool paintedButtonSelection = false;
++  bool paintedCursorMode = false;
++  int paintedSelection = -1;
+   std::string title;
+   std::string text;
+   size_t maxLength;
+diff --git a/src/MappedInputManager.cpp b/src/MappedInputManager.cpp
+--- a/src/MappedInputManager.cpp
++++ b/src/MappedInputManager.cpp
+@@ -126,6 +126,9 @@
+
+ void MappedInputManager::update() const {
+   gpio.update();
++#if defined(SIMULATOR) && CROSSINK_APP_CAP_TOUCH
++  if (simulatorTouch.pressed) simulatorTouch.sampledAt = millis();
++#endif
+   expireReleaseSuppressions();
+   for (const auto button : {HalGPIO::BTN_BACK, HalGPIO::BTN_CONFIRM, HalGPIO::BTN_LEFT, HalGPIO::BTN_RIGHT}) {
+     if (!gpio.isPressed(button) && !gpio.wasReleased(button)) suppressedFrontReleases &= ~(1u << button);
+@@ -380,6 +383,10 @@
+ void MappedInputManager::rememberTouchHeldTime() const {
+   touchHeldOverrideValid = true;
+   touchHeldOverrideMs = gpio.lastTouchHeldMs();
++#ifdef SIMULATOR
++  if (simulatorTouch.releasedThisFrame)
++    touchHeldOverrideMs = simulatorTouch.releasedAt - simulatorTouch.startedAt;
++#endif
+   touchHeldOverrideAt = millis();
+ }
+
+@@ -431,7 +438,7 @@
+   if (!touchInputEnabled()) return false;
+ #ifdef SIMULATOR
+   if (suppressSimulatedTouchContact) return false;
+-  if (simulatorTouch.pressed && !simulatorTouch.longPressFired && millis() - simulatorTouch.startedAt >= 500UL) {
++  if (simulatorTouch.pressed && !simulatorTouch.longPressFired && simulatorTouch.sampledAt - simulatorTouch.startedAt >= 500UL) {
+     simulatorTouch.longPressFired = true;
+     x = simulatorTouch.startX;
+     y = simulatorTouch.startY;
+@@ -470,7 +477,7 @@
+   if (simulatorTouch.pressed) {
+     x = simulatorTouch.startX;
+     y = simulatorTouch.startY;
+-    heldMs = millis() - simulatorTouch.startedAt;
++    heldMs = simulatorTouch.sampledAt - simulatorTouch.startedAt;
+     return true;
+   }
+ #endif
+@@ -1312,6 +1319,7 @@
+   simulatorTouch.currentX = x;
+   simulatorTouch.currentY = y;
+   simulatorTouch.startedAt = millis();
++  simulatorTouch.sampledAt = simulatorTouch.startedAt;
+ }
+
+ void MappedInputManager::simulatorInjectTouchMove(const int x, const int y) {
+@@ -1324,6 +1332,7 @@
+   if (!simulatorTouch.pressed) return;
+   simulatorTouch.currentX = x;
+   simulatorTouch.currentY = y;
++  simulatorTouch.releasedAt = millis();
+   simulatorTouch.pressed = false;
+   simulatorTouch.releasedThisFrame = true;
+ }
+diff --git a/src/MappedInputManager.h b/src/MappedInputManager.h
+--- a/src/MappedInputManager.h
++++ b/src/MappedInputManager.h
+@@ -330,6 +330,8 @@
+     int currentX = 0;
+     int currentY = 0;
+     unsigned long startedAt = 0;
++    unsigned long sampledAt = 0;
++    unsigned long releasedAt = 0;
+   };
+   mutable SimulatorTouch simulatorTouch;
+   mutable bool suppressSimulatedTouchContact = false;
+diff --git a/lib/GfxRenderer/GfxRenderer.cpp b/lib/GfxRenderer/GfxRenderer.cpp
+--- a/lib/GfxRenderer/GfxRenderer.cpp
++++ b/lib/GfxRenderer/GfxRenderer.cpp
+@@ -2646,6 +2646,17 @@
+   s_displaysSinceBoot.fetch_add(1);
+ }
+
++void GfxRenderer::displayWindow(int x, int y, int width, int height) const {
++  const auto rect = screenRectToAlignedMemRect(orientation, x, y, width, height, panelWidth, panelHeight);
++  if (!rect.valid) return;
++#ifdef SIMULATOR
++  display.displayWindow(rect.x, rect.y, rect.w, rect.h);
++#else
++  display.displayWindow(rect.x, rect.y, rect.w, rect.h, fadingFix);
++#endif
++  s_displaysSinceBoot.fetch_add(1);
++}
++
+ size_t GfxRenderer::readFramebufferRegion(uint16_t x, uint16_t y, uint16_t w, uint16_t h, uint8_t* dst,
+                                           size_t dstCapacity) const {
+   if (frameBuffer == nullptr || dst == nullptr || w == 0 || h == 0) return 0;
+diff --git a/lib/GfxRenderer/GfxRenderer.h b/lib/GfxRenderer/GfxRenderer.h
+--- a/lib/GfxRenderer/GfxRenderer.h
++++ b/lib/GfxRenderer/GfxRenderer.h
+@@ -265,7 +265,7 @@
+   bool displayGrayscaleBaseAsync(HalDisplay::RefreshMode fallback) const;
+   void copyGrayscalePlanes(const uint8_t* lsb, const uint8_t* msb) const;
+   // EXPERIMENTAL: Windowed update - display only a rectangular region
+-  // void displayWindow(int x, int y, int width, int height) const;
++  void displayWindow(int x, int y, int width, int height) const;
+   void invertScreen() const;
+   void invertRect(int x, int y, int width, int height) const;
+   void clearScreen(uint8_t color = 0xFF) const;
+diff --git a/lib/hal/HalDisplay.cpp b/lib/hal/HalDisplay.cpp
+--- a/lib/hal/HalDisplay.cpp
++++ b/lib/hal/HalDisplay.cpp
+@@ -118,6 +118,13 @@
+   }
+ }
+
++// Window refresh uses the SDK's FAST waveform and retained old-image plane.
++void HalDisplay::displayWindow(uint16_t x, uint16_t y, uint16_t w, uint16_t h, bool turnOffScreen) {
++  countRefresh(false);
++  HalSpiBus::Lock spiLock;
++  einkDisplay.displayWindow(x, y, w, h, turnOffScreen);
++}
++
+ void HalDisplay::displayBuffer(HalDisplay::RefreshMode mode, bool turnOffScreen) {
+   countRefresh(mode != RefreshMode::FAST_REFRESH);  // CrossInk-Tailnet patch 0025
+   HalSpiBus::Lock spiLock;
+diff --git a/lib/hal/HalDisplay.h b/lib/hal/HalDisplay.h
+--- a/lib/hal/HalDisplay.h
++++ b/lib/hal/HalDisplay.h
+@@ -55,6 +55,7 @@
+   void drawImageTransparent(const uint8_t* imageData, uint16_t x, uint16_t y, uint16_t w, uint16_t h,
+                             bool fromProgmem = false) const;
+
++  void displayWindow(uint16_t x, uint16_t y, uint16_t w, uint16_t h, bool turnOffScreen = false);
+   void displayBuffer(RefreshMode mode = RefreshMode::FAST_REFRESH, bool turnOffScreen = false);
+   // Persistently invert panel output while leaving framebuffer drawing in its
+   // normal logical colors.
+diff --git a/src/simulator/SimulatorSmokeTest.cpp b/src/simulator/SimulatorSmokeTest.cpp
+--- a/src/simulator/SimulatorSmokeTest.cpp
++++ b/src/simulator/SimulatorSmokeTest.cpp
+@@ -1754,6 +1754,46 @@
+ };
+
+ struct ScreenCalibrationSmokeTest {
++#if CROSSINK_APP_CAP_TOUCH
++  static void keyboardLatency() {
++    RenderLock lock;
++    KeyboardEntryActivity keyboard(renderer, mappedInputManager, "Password", "", 64, InputType::Password);
++    keyboard.onEnter();
++    keyboard.render(std::move(lock));
++    freeink::ui::Rect key;
++    for (size_t i = 0; i < keyboard.interactions.publishedCount(); ++i) {
++      const auto& hit = keyboard.interactions.publishedData()[i];
++      if (hit.value == 'q') key = hit.rect;
++    }
++    if (key.empty()) std::_Exit(2);
++    const int x = key.x + key.width / 2, y = key.y + key.height / 2;
++    mappedInputManager.simulatorInjectTouchDown(x, y);
++    keyboard.loop();
++    keyboard.render(std::move(lock));
++    // Delayed dispatch of the same input snapshot must not turn a tap into Q.
++    delay(660);
++    keyboard.loop();
++    mappedInputManager.simulatorInjectTouchRelease(x, y);
++    keyboard.loop();
++    keyboard.render(std::move(lock));
++    if (keyboard.text != "q") std::_Exit(3);
++    mappedInputManager.simulatorClearInputFrame();
++    // A real hold has fresh contact samples spanning the hold threshold.
++    mappedInputManager.simulatorInjectTouchDown(x, y);
++    keyboard.loop();
++    delay(400);
++    mappedInputManager.update();
++    keyboard.loop();
++    mappedInputManager.simulatorInjectTouchRelease(x, y);
++    keyboard.loop();
++    keyboard.render(std::move(lock));
++    if (keyboard.text != "qQ") std::_Exit(4);
++    mappedInputManager.simulatorClearInputFrame();
++    keyboard.onExit();
++    LOG_INF("SMOKE", "Keyboard latency: delayed tap q, real hold Q, incremental paints passed");
++    std::_Exit(0);
++  }
++#endif
+   static bool coverFixture(const std::string& path, const int width, const int height,
+                            const bool pixelPattern = false) {
+     const int stride = ((width + 31) / 32) * 4;
+@@ -12731,7 +12771,12 @@
+
+ }  // namespace
+
+-void runSimulatorSmokeTestTick() { smokeTest.tick(); }
++void runSimulatorSmokeTestTick() {
++#if CROSSINK_APP_CAP_TOUCH
++  if (std::getenv("BOOKSYNC_SIM_KEYBOARD_LATENCY")) ScreenCalibrationSmokeTest::keyboardLatency();
++#endif
++  smokeTest.tick();
++}
+
+ bool simulatorInterceptNetworkRestart(const uint32_t target, const uint32_t payload) {
+   if (!capturedNetworkRestart.armed) return false;
