@@ -1,0 +1,25 @@
+--- a/src/network/BookOrbitCatalogClient.cpp
++++ b/src/network/BookOrbitCatalogClient.cpp
+@@ -1010,9 +1010,12 @@
+   const bool bySeries = sort == "series";
+   const bool byDateAdded = sort == "recently_added";
+   const bool withLetters = page == 1 && (sort == "title" || sort == "author");
+-  const std::string url = booksUrl(query, page, PAGE_SIZE, withLetters);
++  const bool compactRefresh=!CROSSINK_TAILNET_TLS_PSRAM&&OrbifyMirror::catalogTask();
++  const int fetchSize=compactRefresh?int(orbify::catalog::FETCH_SIZE):PAGE_SIZE;
++  const std::string url = booksUrl(query, page, fetchSize, withLetters);
+
+   const auto buildFilter = [&](JsonDocument& filter) {
++    if(compactRefresh){bookOrbitSetFilter(filter,R"({"page":true,"total":true,"size":true,"items":[{"id":true}]})");return;}
+     bookOrbitSetFilter(filter,
+                        R"({"page":true,"total":true,"size":true,"items":[{"id":true,"title":true,"authors":true}]})");
+     // Only what the sort's list sections need: a series name per row costs heap.
+@@ -1028,7 +1031,7 @@
+
+   outPage.page = doc["page"] | page;
+   outPage.total = doc["total"] | 0;
+-  outPage.pageSize = doc["size"] | PAGE_SIZE;
++  outPage.pageSize = doc["size"] | fetchSize;
+
+   outPage.books.reserve(doc["items"].size());
+   for (JsonObjectConst item : doc["items"].as<JsonArrayConst>()) {

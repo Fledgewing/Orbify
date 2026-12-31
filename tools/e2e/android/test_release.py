@@ -9,12 +9,46 @@ import tempfile
 from pathlib import Path
 import xml.etree.ElementTree as ET
 from unittest.mock import patch, Mock
-from release import assert_clean, assert_no_pauses, Release, SCENARIOS
-from run import Emulator, PACKAGE
+from release import assert_clean, assert_no_pauses, Release, SCENARIOS, stop_companion
+from run import Emulator, PACKAGE, setup
 from snapshot import is_avd, wait_stopped
 from patch_emulator import patch as patch_emulator, NEEDLE, REPLACEMENT, HELPER
 
 class ReleaseTest(unittest.TestCase):
+    def test_release_setup_starts_reader_only_after_all_plugins_are_staged(self):
+        import inspect
+        source=inspect.getsource(setup)
+        self.assertIn('if not release:\n        device.shell("am","start","-n","org.koreader.launcher/.MainActivity")',source)
+
+    def test_setup_publishes_status_before_staging_plugin(self):
+        import inspect
+        source=inspect.getsource(setup)
+        directory=source.index('device.shell("mkdir","-p","/sdcard/koreader/plugins","/sdcard/koreader/settings")')
+        launch=source.index('PACKAGE+"/.LauncherActivity"')
+        ready=source.index('device.wait_companion_file(30)')
+        stage=source.index('device.push(work/"orbit.koplugin"')
+        self.assertLess(directory,launch);self.assertLess(launch,ready);self.assertLess(ready,stage)
+
+    def test_first_status_publication_waits_without_loading_plugin(self):
+        device=object.__new__(Emulator)
+        missing=subprocess.CalledProcessError(1,'test status file')
+        device.shell=Mock(side_effect=[missing,''])
+        with patch('run.time.monotonic',side_effect=[100,101]),patch('run.time.sleep'):
+            device.wait_companion_file(30)
+        self.assertEqual(2,device.shell.call_count)
+        device.shell.assert_called_with('test','-s','/sdcard/koreader/settings/orbit-companion.json')
+        device.shell=Mock(side_effect=missing)
+        with patch('run.time.monotonic',side_effect=[100,131]),self.assertRaises(TimeoutError):
+            device.wait_companion_file(30)
+
+    def test_driver_probe_uses_callers_remaining_deadline(self):
+        device=object.__new__(Emulator)
+        device.command=Mock(side_effect=[RuntimeError('plugin not loaded'),'ready'])
+        with patch('run.time.monotonic',side_effect=[100,100,101]),patch('run.time.sleep'):
+            device.wait_driver(45)
+        self.assertEqual([call.kwargs['timeout'] for call in device.command.call_args_list],[45,44])
+        self.assertTrue(all(call.args==('return true',) for call in device.command.call_args_list))
+
     def test_pinned_action_wait_checks_services_before_unlocking(self):
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory);(root/'lib').mkdir()
@@ -210,5 +244,23 @@ class ReleaseTest(unittest.TestCase):
             with self.assertRaises(ValueError):Emulator('emulator-5554')
             self.assertEqual(1,adb.call_count)
             self.assertEqual(['adb','-s','emulator-5554','shell','getprop','ro.kernel.qemu'],adb.call_args.args[0])
+
+class Shell:
+    def __init__(self, after): self.after=after;self.calls=[];self.before=True
+    def shell(self,*args):
+        self.calls.append(args)
+        if args==('am','force-stop',PACKAGE): self.before=False;return ''
+        assert args==('pidof',PACKAGE)
+        if self.before:return '111'
+        if self.after is None:raise subprocess.CalledProcessError(1,'fake-pidof')
+        return self.after
+
+class ProcessDeath(unittest.TestCase):
+    def test_dead_and_absent(self):stop_companion(Shell(None))
+    def test_replacement_is_not_survival(self):stop_companion(Shell('222'))
+    def test_original_process_must_die(self):
+        for after in ('111','111 222'):
+            with self.assertRaisesRegex(AssertionError,'companion survived'):
+                stop_companion(Shell(after))
 
 if __name__=='__main__':unittest.main()

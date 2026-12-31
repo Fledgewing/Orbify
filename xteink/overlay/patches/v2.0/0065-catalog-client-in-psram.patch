@@ -1,0 +1,55 @@
+--- a/src/network/BookOrbitCatalogClient.cpp
++++ b/src/network/BookOrbitCatalogClient.cpp
+@@ -1,4 +1,5 @@
+ #include <esp_heap_caps.h>
++#include "TailnetPacketMemory.h"
+ #include "BookOrbitCatalogClient.h"
+ #include <mutex>
+ #include "orbify/Wifi.h"
+@@ -117,7 +118,27 @@
+ // Non-null while a BookOrbitCatalogClient::Session is alive: catalog requests then share its
+ // keep-alive connection. A server that closed it costs a new handshake on the next request
+ // (SecureHttpClient retries a dead kept socket once, on a fresh connection).
+-std::unique_ptr<freeink::SecureHttpClient> s_catalogConnection;
++struct CatalogConnectionDeleter {
++  void operator()(freeink::SecureHttpClient* client) const {
++#if CROSSINK_TAILNET_TLS_PSRAM
++    if(client){client->~SecureHttpClient();tailnet_packet_free(client);}
++#else
++    delete client;
++#endif
++  }
++};
++using CatalogConnection=std::unique_ptr<freeink::SecureHttpClient,CatalogConnectionDeleter>;
++CatalogConnection s_catalogConnection;
++CatalogConnection makeCatalogConnection() {
++#if CROSSINK_TAILNET_TLS_PSRAM
++  // CPU-owned control object, paired with its placement destructor and caps free.
++  void* memory=tailnet_packet_malloc(sizeof(freeink::SecureHttpClient));
++  return CatalogConnection(memory?new(memory) freeink::SecureHttpClient():nullptr);
++#else
++  return CatalogConnection(makeUniqueNoThrow<freeink::SecureHttpClient>().release());
++#endif
++}
++
+ std::atomic<unsigned> s_catalogUsers{0};
+ #endif
+ #if defined(FREEINK_NET_WOLFSSL) || defined(SIMULATOR)
+@@ -467,7 +488,7 @@
+       && !OrbifyMirror::catalogTask()
+ #endif
+   ) return;
+-  s_catalogConnection = makeUniqueNoThrow<freeink::SecureHttpClient>();
++  s_catalogConnection = makeCatalogConnection();
+   if (!s_catalogConnection) {
+     LOG_ERR("BookOrbit", "Catalog session allocation failed; requests will open their own connections");
+     return;
+@@ -529,7 +550,7 @@
+   CatalogGuard lock(catalogNetworkMutex);
+   if (s_bootSession) return;
+   if (!s_catalogConnection) {
+-    s_catalogConnection = makeUniqueNoThrow<freeink::SecureHttpClient>();
++    s_catalogConnection = makeCatalogConnection();
+     if (!s_catalogConnection) {
+       LOG_ERR("BookOrbit", "Catalog boot connection allocation failed; requests open their own");
+       return;

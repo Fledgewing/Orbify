@@ -1,0 +1,111 @@
+Subject: [PATCH] Preserve unreadable saved profiles across unrelated Wi-Fi saves
+
+--- a/src/WifiCredentialStore.h
++++ b/src/WifiCredentialStore.h
+@@ -27,6 +27,8 @@
+ class WifiCredentialStore : public PersistableStore<WifiCredentialStore> {
+  private:
+   std::vector<WifiCredential> credentials;
++  // Keep unreadable ciphertext on ordinary saves; never offer it to the radio.
++  std::vector<WifiCredential> unreadableCredentials;
+   std::string lastConnectedSsid;
+   mutable std::mutex credentialMutex;
+   mutable std::once_flag loadOnce;
+--- a/src/WifiCredentialStore.cpp
++++ b/src/WifiCredentialStore.cpp
+@@ -28,6 +28,11 @@
+   doc["lastConnectedSsid"] = lastConnectedSsid;
+ 
+   JsonArray arr = doc["credentials"].to<JsonArray>();
++  for (const auto& cred : unreadableCredentials) {
++    JsonObject obj = arr.add<JsonObject>();
++    obj["ssid"] = cred.ssid;
++    obj["password_obf"] = cred.password;
++  }
+   for (const auto& cred : credentials) {
+     JsonObject obj = arr.add<JsonObject>();
+     obj["ssid"] = cred.ssid;
+@@ -42,12 +47,13 @@
+   // Tolerate a missing/invalid 'credentials' key (treat as empty list); only
+   // a JSON parse error is fatal. A null JsonArray iterates zero times.
+   credentials.clear();
++  unreadableCredentials.clear();
+   JsonArrayConst arr = doc["credentials"].as<JsonArrayConst>();
+   credentials.reserve(std::min(arr.size(), MAX_NETWORKS));
+   bool needsResave = false;
+ 
+   for (JsonObjectConst obj : arr) {
+-    if (credentials.size() >= MAX_NETWORKS) break;
++    if (credentials.size()+unreadableCredentials.size() >= MAX_NETWORKS) break;
+     WifiCredential cred;
+     cred.ssid = obj["ssid"] | "";
+     if (cred.ssid.empty()) {
+@@ -77,7 +83,9 @@
+       if (!cred.password.empty()) needsResave = true;
+     }
+     if (status == obfuscation::DecodeStatus::INVALID && cred.password.empty()) {
+-      LOG_ERR("WCS", "Skipping WiFi credential with unreadable password: %s", cred.ssid.c_str());
++      cred.password = obj["password_obf"] | "";
++      unreadableCredentials.push_back(std::move(cred));
++      LOG_ERR("WCS", "Unreadable saved WiFi profile retained; other saved profiles remain usable");
+       continue;
+     }
+     credentials.push_back(std::move(cred));
+@@ -96,6 +104,7 @@
+   {
+     std::lock_guard<std::mutex> lock(credentialMutex);
+     credentials.clear();
++    unreadableCredentials.clear();
+     lastConnectedSsid.clear();
+   }
+ 
+@@ -154,6 +163,7 @@
+   serialization::readPod(file, count);
+ 
+   credentials.clear();
++  unreadableCredentials.clear();
+   credentials.reserve(std::min<size_t>(count, MAX_NETWORKS));
+   for (uint8_t i = 0; i < count && i < MAX_NETWORKS; i++) {
+     WifiCredential cred;
+@@ -175,12 +185,15 @@
+ 
+   {
+     std::lock_guard<std::mutex> lock(credentialMutex);
++    const auto unreadable = find_if(unreadableCredentials.begin(), unreadableCredentials.end(),
++                                   [&ssid](const WifiCredential& cred) { return cred.ssid == ssid; });
++    if (unreadable != unreadableCredentials.end()) unreadableCredentials.erase(unreadable);
+     const auto cred = find_if(credentials.begin(), credentials.end(),
+                               [&ssid](const WifiCredential& cred) { return cred.ssid == ssid; });
+     if (cred != credentials.end()) {
+       cred->password = password;
+     } else {
+-      if (credentials.size() >= MAX_NETWORKS) {
++      if (credentials.size()+unreadableCredentials.size() >= MAX_NETWORKS) {
+         LOG_DBG("WCS", "Cannot add more networks, limit of %zu reached", MAX_NETWORKS);
+         return false;
+       }
+@@ -196,10 +209,14 @@
+ 
+   {
+     std::lock_guard<std::mutex> lock(credentialMutex);
++    const auto unreadable = find_if(unreadableCredentials.begin(), unreadableCredentials.end(),
++                                   [&ssid](const WifiCredential& cred) { return cred.ssid == ssid; });
++    const bool hadUnreadable = unreadable != unreadableCredentials.end();
++    if (hadUnreadable) unreadableCredentials.erase(unreadable);
+     const auto cred = find_if(credentials.begin(), credentials.end(),
+                               [&ssid](const WifiCredential& cred) { return cred.ssid == ssid; });
+-    if (cred == credentials.end()) return false;
+-    credentials.erase(cred);
++    if (cred == credentials.end() && !hadUnreadable) return false;
++    if (cred != credentials.end()) credentials.erase(cred);
+     if (ssid == lastConnectedSsid) lastConnectedSsid.clear();
+   }
+   return saveToFile();
+@@ -273,6 +290,7 @@
+   {
+     std::lock_guard<std::mutex> lock(credentialMutex);
+     credentials.clear();
++    unreadableCredentials.clear();
+     lastConnectedSsid.clear();
+   }
+   saveToFile();

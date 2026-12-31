@@ -140,6 +140,30 @@ def patch_storage(src_dir):
     return changed
 
 
+
+def patch_reader_storage(src_dir):
+    """Model a slow durability boundary without delaying reads or page drawing."""
+    changed = []
+    anchor = "  return fsync(impl->fd) == 0;"
+    def transform(text):
+        if text.count(anchor) != 1:
+            return text
+        text = text.replace('#include "HalStorage.h"\n',
+                            '#include "HalStorage.h"\n#include <chrono>\n#include <thread>\n', 1)
+        fault = '''  // BookSync: deterministic coverage for reader-path durability stalls.
+  const char* slow = std::getenv("ORBIFY_SIM_READER_SYNC_DELAY_MS");
+  if (slow && (impl->path.find("/.crosspoint/state.json.tmp") != std::string::npos ||
+               impl->path.find("/.crosspoint/sync_ids.bin.tmp") != std::string::npos)) {
+    const auto ms = std::strtoul(slow, nullptr, 10);
+    if (ms && ms <= 1000) std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+  }
+'''
+        return text.replace(anchor, fault + anchor, 1)
+    _edit(Path(src_dir) / "HalStorage.cpp", "ORBIFY_SIM_READER_SYNC_DELAY_MS", transform,
+          changed, "reader durability latency fixture")
+    return changed
+
+
 def patch_loading_capture(src_dir):
     """Capture the real Loading frame on SDL's main thread before blocking HTTP."""
     changed = []
@@ -156,6 +180,54 @@ extern "C" void orbify_sim_capture_loading() {
           lambda text: text + hook if "void HalDisplay::presentIfNeeded()" in text and
                                      "bool saveRendererBmp(" in text else text,
           changed, "Loading-frame capture")
+    return changed
+
+
+def patch_sleep_capture(src_dir):
+    """Snapshot submitted panel pixels, not unflushed drawing memory, at power boundaries."""
+    changed = []
+    hook = r'''
+// BookSync sleep panel capture: never submits an unflushed framebuffer.
+extern "C" void orbify_sim_capture_panel(const char* key) {
+  if (const char* path = std::getenv(key)) {
+    if (FILE* file = std::fopen(path, "wb")) {
+      std::fwrite(pixelBuf, 1, sizeof(pixelBuf), file);
+      std::fclose(file);
+    }
+  }
+}
+'''
+    _edit(Path(src_dir) / "HalDisplay.cpp", "orbify_sim_capture_panel",
+          lambda t: t + hook if "void HalDisplay::presentIfNeeded()" in t else t,
+          changed, "sleep panel capture")
+    _edit(Path(src_dir) / "HalGPIO.cpp", "ORBIFY_SIM_SLEEP_PANEL",
+          lambda t: t.replace('void HalGPIO::startDeepSleep() {',
+              'extern "C" void orbify_sim_capture_panel(const char*);\n'
+              'void HalGPIO::startDeepSleep() {\n'
+              '  orbify_sim_capture_panel("ORBIFY_SIM_SLEEP_PANEL");\n'
+              '  if (std::getenv("ORBIFY_SIM_EXIT_ON_SLEEP")) { std::fflush(nullptr); std::_Exit(0); }'),
+          changed, "final panel before deep sleep")
+    _edit(Path(src_dir) / "SimulatorLifecycle.cpp", "ORBIFY_SIM_RESTART_PANEL",
+          lambda t: ('extern "C" void orbify_sim_capture_panel(const char*);\n' + t).replace(
+              '[[noreturn]] void reboot() {',
+              '[[noreturn]] void reboot() {\n'
+              '  orbify_sim_capture_panel("ORBIFY_SIM_RESTART_PANEL");'),
+          changed, "panel before sleep-sync restart")
+    # Capture before the scripted Power press, after the Home paint settles.
+    _edit(Path(src_dir) / "HalGPIO.cpp", "ORBIFY_SIM_BEFORE_SLEEP_PANEL",
+          lambda t: t.replace('  const unsigned long now = orbify_sim_input::now(millis());',
+              '  const unsigned long now = orbify_sim_input::now(millis());\n'
+              '  static bool captured = false;\n'
+              '  if (!captured && now >= 2000) {\n'
+              '    captured = true;\n'
+              '    orbify_sim_capture_panel("ORBIFY_SIM_BEFORE_SLEEP_PANEL");\n'
+              '    unsetenv("ORBIFY_SIM_BEFORE_SLEEP_PANEL");\n'
+              '  }'), changed, "pre-sleep panel")
+    # The capture declaration must precede synthetic event processing too.
+    p = Path(src_dir) / "HalGPIO.cpp"
+    t = p.read_text()
+    declaration = 'extern "C" void orbify_sim_capture_panel(const char*);\n'
+    if not t.startswith(declaration): p.write_text(declaration + t)
     return changed
 
 
@@ -225,6 +297,8 @@ inline void *heap_caps_realloc(void *pointer, const size_t bytes, const uint32_t
 SCRIPTED_HEAP = """\
 // BookSync: the scripted heap (xteink/tailnet/sim/sim_package.py).
 namespace orbify_sim_heap {
+// HTTP fixture phase: same fragmentation cap applies before/after the repair.
+inline std::atomic<size_t> networkBlock{0}, networkMinimum{SIZE_MAX}, catalogStackCredit{0}, phaseFree{0}, phaseUsed{0};
 struct Step {
   unsigned long atMs;
   size_t free;
@@ -237,7 +311,13 @@ inline std::vector<Step> parse() {
   const char *spec = std::getenv("ORBIFY_SIM_HEAP");
   if(!spec) {
     const char* profile=std::getenv("ORBIFY_SIM_PROFILE_BUDGET");
-    if(profile) spec=std::strcmp(profile,"x3")==0?"w0:53248/48128":"w0:21504/10240";
+    if(profile) {
+      // Build 967 measured a running tailnet beside a catalog worker, not an
+      // ordinary Wi-Fi-only Home/sleep sync. Keep that stricter context explicit.
+      spec=std::strcmp(profile,"x3")==0?"w0:53248/48128":
+          (std::getenv("ORBIFY_SIM_CONNECTED_LOAD") || std::getenv("ORBIFY_SIM_TAILSCALE"))?
+          "w0:16936/7156":"w0:21504/10240";
+    }
   }
   while (spec && *spec) {
     char *end = nullptr;
@@ -284,8 +364,18 @@ inline size_t cap(const simulator_heap::Pool &pool, const bool largest, const si
   }
   const size_t used=pool.total-pool.free;
   const size_t extra=used>usedAtStep?used-usedAtStep:0;
-  const size_t available=current->free>extra?current->free-extra:0;
-  return std::min(modeled,largest?std::min(current->largest,available):available);
+  // Separate the measured input from savings in the real firmware stack size.
+  // Explicit fault schedules already specify the exact available heap.
+  const size_t capacity=current->free+(std::getenv("ORBIFY_SIM_HEAP")?0:catalogStackCredit.load());
+  const size_t phase=phaseFree.load(),phaseExtra=used>phaseUsed.load()?used-phaseUsed.load():0;
+  const size_t available=phase?(phase>phaseExtra?phase-phaseExtra:0):(capacity>extra?capacity-extra:0);
+  const size_t fragmented = networkBlock.load();
+  if(fragmented && !largest) {
+    size_t lowest=networkMinimum.load();
+    while(available<lowest && !networkMinimum.compare_exchange_weak(lowest,available)){}
+  }
+  const size_t block = fragmented ? std::min(current->largest,fragmented) : current->largest;
+  return std::min(modeled,largest?std::min(block,available):available);
 }
 }  // namespace orbify_sim_heap
 
@@ -355,7 +445,8 @@ inline void start(){
 '''
 def patch_budget(src_dir):
     root=Path(src_dir);changed=[]
-    (root/"orbify_sim_alloc.h").write_text(ALLOCATOR_GUARD)
+    guard=root/"orbify_sim_alloc.h"
+    if not guard.exists() or guard.read_text()!=ALLOCATOR_GUARD:guard.write_text(ALLOCATOR_GUARD)
     wifi=root/"WiFi.h"
     _edit(wifi,"orbify_sim_alloc::start",lambda t:t.replace('#include "orbify_sim_wifi.h"', '#include "orbify_sim_wifi.h"\n#include "orbify_sim_alloc.h"').replace('    orbify_sim_wifi::began();','    orbify_sim_wifi::began();\n    orbify_sim_alloc::start();').replace('    currentStatus = WL_DISCONNECTED;\n    return true;','    if(wifioff) orbify_sim_wifi::enabled.store(false);\n    currentStatus = WL_DISCONNECTED;\n    return true;',1).replace('    currentMode = mode;','    currentMode = mode;\n    if(mode==WIFI_OFF)orbify_sim_wifi::enabled.store(false);'),changed,"profile radio lifetime")
     display=root/"HalDisplay.cpp"
@@ -377,17 +468,36 @@ def patch_budget(src_dir):
         return t
     _edit(heap,"BookSync enforced allocation budget",admission,changed,"enforced profile allocations")
     text=heap.read_text()
+    if "BookSync network phase minimum" not in text:
+        anchor="    pool.minimumFree = std::min(pool.minimumFree, pool.free);"
+        if text.count(anchor)!=1:raise RuntimeError("simulator allocation minimum anchor changed")
+        text=text.replace(anchor,anchor+"\n    if(!poolIsPsram)orbify_sim_heap::cap(pool,false,pool.free); // BookSync network phase minimum")
     for marker in ["inline void initialize() {", "inline void *allocate(const size_t bytes", "inline void *allocateDefaultMalloc(", "inline void release(void *pointer)"]:
         at=text.index(marker);brace=text.index("{",at)+1
         if "orbify_sim_alloc::Scope modelScope;" not in text[brace:brace+90]:
             text=text[:brace]+"\n  orbify_sim_alloc::Scope modelScope;"+text[brace:]
-    heap.write_text(text)
+    if heap.read_text()!=text:heap.write_text(text)
     return changed
+
+def refresh_scripted_heap(heap):
+    """Replace our complete block once; unchanged package headers keep their mtime."""
+    text=heap.read_text()
+    marker="namespace orbify_sim_heap {\n"
+    start=text.index(marker)
+    prefix="// BookSync: the scripted heap (xteink/tailnet/sim/sim_package.py).\n"
+    # Older local caches duplicated this prefix on every build.
+    while text[:start].endswith(prefix):start-=len(prefix)
+    end=text.index("}  // namespace orbify_sim_heap",start)+len("}  // namespace orbify_sim_heap")
+    updated=text[:start]+SCRIPTED_HEAP.rstrip()+text[end:]
+    if updated==text:return False
+    heap.write_text(updated)
+    return True
+
 
 def patch(src_dir):
     """Patch the package sources in src_dir (.pio/libdeps/<env>/simulator/src). Returns what changed."""
     heap = Path(src_dir) / "esp_heap_caps.h"
-    changed = patch_input(src_dir) + patch_flash(src_dir) + patch_storage(src_dir) + patch_loading_capture(src_dir) + patch_lifecycle(src_dir)
+    changed = patch_input(src_dir) + patch_flash(src_dir) + patch_storage(src_dir) + patch_reader_storage(src_dir) + patch_loading_capture(src_dir) + patch_lifecycle(src_dir) + patch_sleep_capture(src_dir)
     clock = Path(src_dir) / WIFI_CLOCK_HEADER
     if not clock.exists() or clock.read_text() != WIFI_CLOCK:
         clock.write_text(WIFI_CLOCK)
@@ -413,11 +523,19 @@ def patch(src_dir):
 
     # This is our owned block; update old local package caches as well as cold builds.
     text=heap.read_text()
-    marker="namespace orbify_sim_heap {\nstruct Step"
+    marker="namespace orbify_sim_heap {\n"
     if marker in text:
-        start=text.index(marker);end=text.index("}  // namespace orbify_sim_heap",start)+len("}  // namespace orbify_sim_heap")
-        heap.write_text(text[:start]+SCRIPTED_HEAP.rstrip()+text[end:])
+        if refresh_scripted_heap(heap):changed.append("scripted heap model update")
     else:
         _edit(heap, "orbify_sim_heap", scripted, changed, "scripted heap (ORBIFY_SIM_HEAP)")
+    secure=Path(src_dir)/"SecureClient.cpp"
+    if secure.exists():
+        text=secure.read_text()
+        if "BookSync post-TLS heap fixture" not in text:
+            anchor="      _connected = true;"
+            if text.count(anchor)!=1:raise RuntimeError("simulator TLS completion anchor changed")
+            text='// BookSync post-TLS heap fixture: host TLS does not allocate device buffers.\nextern "C" void orbify_sim_post_tls_heap();\n'+text
+            text=text.replace(anchor,anchor+'\n      orbify_sim_post_tls_heap();')
+            secure.write_text(text);changed.append("post-TLS heap fixture")
     changed += patch_budget(src_dir)
     return changed

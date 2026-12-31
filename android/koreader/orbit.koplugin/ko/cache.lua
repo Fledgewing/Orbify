@@ -1011,12 +1011,13 @@ function OC.install(why)
             -- The first paint shows which books are on the reader (Resume, never Download first).
             if LF and LF.primeOnDevice then pcall(LF.primeOnDevice, self) end
             if not OC.on() then return stock(self, ...) end
+            local cache_only = OC.cache_only
             OC.cache_only = true
             local prefer = self.prefer_cached_dashboard
             self.prefer_cached_dashboard = nil -- offline too: this cache, not the saved body
             local okf, items, context = pcall(self.dashboardRootFetch, self, { invisible = true })
             self.prefer_cached_dashboard = prefer
-            OC.cache_only = nil
+            OC.cache_only = cache_only
             OC.pending = {}
             if okf and type(context) == "table" and type(context.dashboard) == "table" and not context.unavailable then
                 context.stale, context.orbit_first = true, true

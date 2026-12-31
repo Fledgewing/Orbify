@@ -13,6 +13,7 @@
 #include <mutex>
 
 #include "Settings.h"
+#include <Tailnet.h>
 #include "HeapFloor.h"
 #include "network/BookOrbitCatalogClient.h"
 #include "core/WifiPolicy.h"
@@ -25,6 +26,9 @@ orbify::wifi::Holds holds;
 orbify::wifi::Policy policy;
 bool switchingOff = false, heapEmergency = false;
 bool managedRadio = false, currentBrowsing = false;
+bool tailnetAttempted = false, tailnetHeld = false;
+unsigned long tailnetBegan = 0;
+std::atomic<bool> tailnetResetPending{false}, tailnetSettlePending{false};
 std::atomic<bool> switching{false}, networkBusy{false};
 void offTask(void*) {
   {
@@ -58,7 +62,7 @@ void restoreTask(void*) {
   vTaskDelete(nullptr);
 }
 const char* name(Owner owner) {
-  constexpr const char* names[] = {"catalog", "refresh", "sleep sync", "offline miss", "background sync"};
+  constexpr const char* names[] = {"catalog", "refresh", "sleep sync", "offline miss", "background sync", "tailnet"};
   return names[static_cast<unsigned>(owner)];
 }
 }  // namespace
@@ -84,6 +88,48 @@ void release(Owner owner) {
     policy.wifiOff();
     managedRadio = false;
   }
+}
+void tailnetStarting() {
+  // Called before MicroLink is live: an in-progress radio shutdown cannot be
+  // waiting for this worker yet. Take ownership before catalog admission.
+  std::lock_guard<std::recursive_mutex> lock(mutex);
+  if (tailnetResetPending.exchange(false)) {
+    tailnetSettled();
+    tailnetAttempted = false;
+  }
+  if (tailnetAttempted) return;
+  tailnetAttempted = tailnetHeld = true;
+  tailnetBegan = millis();
+  acquire(Owner::Tailnet);
+}
+void tailnetSettled() {
+  // offTask holds mutex while waiting for MicroLink to stop. The worker must
+  // still reach stopMl; a later tick can finish any skipped bookkeeping.
+  std::unique_lock<std::recursive_mutex> lock(mutex, std::try_to_lock);
+  if (!lock.owns_lock()) { tailnetSettlePending.store(true); return; }
+  tailnetSettlePending.store(false);
+  if (!tailnetHeld) return;
+  tailnetHeld = false;
+  release(Owner::Tailnet);
+}
+void tailnetTick() {
+  std::unique_lock<std::recursive_mutex> lock(mutex, std::try_to_lock);
+  if (!lock.owns_lock()) return;
+  if (tailnetSettlePending.exchange(false)) tailnetSettled();
+  if (tailnetResetPending.exchange(false)) {
+    tailnetSettled();
+    tailnetAttempted = false;
+  }
+  if (tailnetHeld && millis() - tailnetBegan >= TAILNET_START_WAIT_MS) tailnetSettled();
+}
+void tailnetWifiDown() {
+  tailnetResetPending.store(true);
+  tailnetTick();
+}
+void cancelTailnetWait() {
+  std::lock_guard<std::recursive_mutex> lock(mutex);
+  tailnetAttempted = true;
+  tailnetSettled();
 }
 #ifdef SIMULATOR
 void simulatorIdleOffProbe() {
@@ -114,6 +160,9 @@ void tick(bool reading, bool browsing, bool busy) {
     policy.idleSeconds = idle;
     policy.activity = millis() / 1000;
   }
+  // Reuse the resolver's startup deadline, even if MicroLink never reports failure.
+  // Do not renew on admission retries or on repeated STARTING notifications.
+  tailnetTick();
   currentBrowsing = browsing;
   const bool on = WiFi.getMode() != WIFI_OFF;
   const bool restore = policy.book(reading, on);

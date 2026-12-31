@@ -1,0 +1,424 @@
+--- a/src/activities/network/BookOrbitHomeRefreshActivity.cpp
++++ b/src/activities/network/BookOrbitHomeRefreshActivity.cpp
+@@ -1,4 +1,5 @@
+ #include "BookOrbitHomeRefreshActivity.h"
++#include "orbify/HomeRefresh.h"
+ 
+ #include <Arduino.h>
+ #include <GfxRenderer.h>
+@@ -48,8 +49,9 @@
+   // This boot's onEnter() can run inside setup(): the scan waits for the first loop().
+ #if CROSSINK_TAILNET_ORBIFY_MIRROR
+   const bool showStatus = OrbifyMirror::takeStatusView();
+-  userFullRefresh = statusOnly || OrbifyMirror::requested() || showStatus;
++  userFullRefresh = statusOnly || OrbifyMirror::requested() || OrbifyMirror::busy() || showStatus;
+   if(userFullRefresh)OrbifyMirror::statusViewOpened();
++  if(!statusOnly && !showStatus && OrbifyMirror::requested())OrbifyMirror::resumeRequested();
+   if (userFullRefresh && !statusOnly && !showStatus && !OrbifyMirror::snapshot().active) mirrorPopupUntil = millis() + orbify::mirror::START_POPUP_MS;
+ #endif
+   scanPending = true;
+@@ -68,13 +70,16 @@
+     return;
+   }
+ #endif
+-#if CROSSINK_TAILNET_ORBIFY_MIRROR
+-  if (!OrbifyMirror::requested())
+-#endif
+-  {
+-    const BookOrbitDeviceScan::Progress progress{this, &BookOrbitHomeRefreshActivity::onScanProgress};
+-    BookOrbitDeviceScan::prepare(nullptr, &progress);
+-  }
++  const auto id=OrbifyHomeRefresh::start({},true);
++  const bool changed=id || !preparing || networkFailed;
++  if(!id){OrbifyHomeRefresh::cancel();if(!ownerWaitAt)ownerWaitAt=millis();}
++  else ownerWaitAt=0;
++  {RenderLock lock(*this);preparing=true;homeJob=id;networkFailed=false;state=State::Scanning;
++    networkStatus=id?"Checking books on this reader":"Waiting for the previous refresh to stop";}
++  if(changed)requestUpdate();
++}
++
++void BookOrbitHomeRefreshActivity::connectWifi() {
+   // Shown again if the Wi-Fi screen hands back before the refresh starts.
+   state = State::Connecting;
+   startActivityForResult(std::make_unique<WifiSelectionActivity>(renderer, mappedInput),
+@@ -141,102 +146,28 @@
+   }
+ }
+ 
++void BookOrbitHomeRefreshActivity::onExit() {
++  if(homeJob)OrbifyHomeRefresh::cancel(homeJob);
++  Activity::onExit();
++}
+ void BookOrbitHomeRefreshActivity::runRefresh() {
+   sdFontSystem.releaseForNetwork(renderer);
+ #if CROSSINK_TAILNET_ORBIFY_MIRROR
+-  // BookSync (patch 0035): a Full refresh asked for from settings or the sync tile's hold (or the
+-  // catalog's ⟳ hold that a reset cut short) saves the catalog for offline here. Patch 0041: one
+-  // start popup, then the walk runs from loop() with its % in the corner; a press goes back to Home.
+-  // Automatic ones (7 days, a new library version) wait for the sleep sync instead.
+-  // A normal tap can repair a stopped catalog too. Queue it durably before
+-  // this foreground refresh has a chance to restart back into Home.
+-  if (OrbifyMirror::recoveryPending()) OrbifyMirror::requestIncremental();
+-  if (OrbifyMirror::requested()) {
+-    // The global refresh worker owns its connection.
+-    mirrorWalk.begin();
+-    LOG_INF("BookOrbit", "Home refresh: Full refresh popup closed");
+-    {
+-      RenderLock lock(*this);
+-      mirrorPercent = mirrorWalk.percent();
+-      mirrorPopupUntil = 0;  // the initial frame already showed the one start popup
+-      state = State::Mirroring;
+-    }
+-    requestUpdate();
+-    return;
+-  }
+-#endif
+-  showStep(State::Refreshing);
+-
+-  // The snapshot's age and the reading days depend on the date. WifiSelectionActivity has
+-  // just set the system clock on a board without a clock chip; a board with one only asks
+-  // NTP once, so its system clock is set here.
+-  if (halClock.isAvailable()) halClock.syncSystemTimeFromNTP();
+-  WallClock::checkpoint();
+-
+-  const auto sizes = BookOrbitHomeLayout::coverSizes(renderer);
+-  const bool refreshed = [&] {
+-#if CROSSINK_TAILNET_ORBIFY_CACHE
+-    OrbifyCache::ScopedMode refresh(orbify::cache::Mode::Refresh);
+-    BookOrbitCatalogClient::Session homeSession;
+-    std::vector<BookOrbitCatalogSection> root;
+-    onRefreshProgress(this,0,BookOrbitHomeSnapshot::SHELVES+3,0,0);
+-    BookOrbitCatalogClient::fetchRootSections(root);
+-    return BookOrbitHomeStore::refresh(nullptr, sizes,
+-      [](void* ctx,size_t done,size_t total,size_t books,size_t covers) {
+-        BookOrbitHomeRefreshActivity::onRefreshProgress(ctx,done+1,total+1,books,covers);
+-      }, this);
+-#else
+-    return BookOrbitHomeStore::refresh(nullptr, sizes, &BookOrbitHomeRefreshActivity::onRefreshProgress, this);
+-#endif
+-  }();
+-  if (refreshed) {
+-    BookOrbitCatalogClient::Session scanSession;  // every scanned book shares one TLS connection
+-    const BookOrbitDeviceScan::Progress progress{this, &BookOrbitHomeRefreshActivity::onScanProgress};
+-    setScanSummary(BookOrbitDeviceScan::run(nullptr, &progress));
+-#if CROSSINK_TAILNET_ORBIFY_COPY_REFRESH
+-    // BookSync (patch 0034): find copies the server rewrote. Patch 0037 (the user's ruling of
+-    // 2026-11-23): and replace them here too, no book being on screen, on one catalog connection;
+-    // what does not fit in two minutes carries over to the next sync.
+-    {
+-      BookOrbitCatalogClient::Session session;
+-      OrbifyCopyRefresh::detect(nullptr);
+-#if CROSSINK_TAILNET_ORBIFY_MIRROR
+-      const char* where = OrbifyMirror::requested() ? "Full refresh" : "Home";
+-#else
+-      const char* where = "Home";
+-#endif
+-      OrbifyCopyRefresh::run(nullptr, 120000UL, where);
+-    }
+-#endif
+-  }
+-
+-#if CROSSINK_TAILNET_ORBIFY_MIRROR
+-  if (userFullRefresh && !refreshed) {
+-    mirrorFinished = true;
+-    mirrorFailures = 1;
+-    mirrorPopupUntil = 0;
+-    mirrorDoneUntil = millis() + orbify::mirror::DONE_MS;
+-    state = State::Mirroring;
+-    requestUpdate();
+-    return;
+-  }
+-#endif
+-  finishRefresh(refreshed);
++  if(OrbifyMirror::recoveryPending())OrbifyMirror::requestIncremental();
++  if(OrbifyMirror::requested()) {
++    userFullRefresh=true;mirrorWalk.begin();
++    {RenderLock lock(*this);state=State::Mirroring;mirrorPopupUntil=0;}
++    requestUpdate();return;
++  }
++#endif
++  const auto id=OrbifyHomeRefresh::start(BookOrbitHomeLayout::coverSizes(renderer));
++  if(!id){retryPending=true;return;}
++  {RenderLock lock(*this);homeJob=id;preparing=false;networkFailed=false;networkStatus="Refreshing";state=State::Refreshing;}
++  requestUpdate();
+ }
+ 
+ void BookOrbitHomeRefreshActivity::finishRefresh(const bool refreshed) {
+   const auto sizes = BookOrbitHomeLayout::coverSizes(renderer);
+-#if CROSSINK_TAILNET_ORBIFY_SLEEP
+-  if (WiFi.status() == WL_CONNECTED) {
+-    if(state!=State::Mirroring)showStep(State::Refreshing);
+-    const size_t baseLists=refreshLists,baseTotal=refreshTotal,baseBooks=refreshBooks,baseCovers=refreshCovers;
+-    const OrbifySleep::RefreshProgress progress{[&](size_t done,size_t total,size_t books,size_t covers) {
+-      onRefreshProgress(this,baseLists+done,baseTotal+total,std::max(baseBooks,books),baseCovers+covers);
+-    }};
+-    OrbifySleep::topUp(APP_STATE.openEpubPath, nullptr, state == State::Mirroring ? 1500 : 40000, &progress, OrbifySleep::Connection::Own);
+-  }
+-#endif
+-  SavedWifiConnect::disconnect();
+ #if CROSSINK_TAILNET_ORBIFY_SLEEP
+   OrbifySleep::decodeCovers(renderer, nullptr);
+ #endif
+@@ -301,7 +232,7 @@
+   if (!terminal && (confirm || firstTap)) { OrbifyMirror::cancel(); requestUpdate(); return; }
+   if ((terminal && (confirm || firstTap)) || mappedInput.wasPressed(MappedInputManager::Button::Right) ||
+       (!terminal && mappedInput.wasTapInRect(safe.x+buttonWidth, actionY, buttonWidth, 64))) {
+-    OrbifyMirror::freshRequest(); requestUpdate(); return;
++    if(snapshot.retryable)OrbifyMirror::resumeRequested();else OrbifyMirror::freshRequest(); requestUpdate(); return;
+   }
+   static std::string shownStatus;
+   const auto status = OrbifyMirror::statusLine();
+@@ -316,7 +247,7 @@
+     mirrorWalk.end();
+     mirrorSession.reset();
+     if (statusOnly) activityManager.popActivity();
+-    else finishRefresh(true);
++    else activityManager.goHome();
+     return;
+   }
+   if (done) return;
+@@ -376,7 +307,39 @@
+     runRefresh();
+     return;
+   }
+-  if (state == State::Failed && millis() - failedAt >= FAILURE_MESSAGE_MS) silentRestart();
++  if(homeJob || preparing) {
++    const auto safe=UITheme::getInstance().getScreenSafeArea(renderer,true,false);
++    const int y=safe.y+safe.height-64;
++    const bool back=mappedInput.wasPressed(MappedInputManager::Button::Back)||mappedInput.wasTapInRect(safe.x+safe.width/2,y,safe.width/2,64);
++    const bool action=mappedInput.wasPressed(MappedInputManager::Button::Confirm)||mappedInput.wasTapInRect(safe.x,y,safe.width/2,64);
++    if(back){LOG_INF("ORB","Home refresh Back handled; cancellation queued");OrbifyHomeRefresh::cancel(homeJob);activityManager.goHome();return;}
++    if(action){LOG_INF("ORB","Home refresh action handled: %s",networkFailed?"Retry":"Cancel");OrbifyHomeRefresh::cancel(homeJob);if(networkFailed)retryPending=true;else{RenderLock lock(*this);networkFailed=true;networkStatus="Cancelled";}requestUpdate();}
++    if(preparing && !homeJob && !networkFailed){
++      if(ownerWaitAt && millis()-ownerWaitAt>=10000){
++        {RenderLock lock(*this);networkFailed=true;networkStatus="The previous refresh is still stopping. Please try again";}
++        LOG_ERR("ORB","Home refresh owner wait timed out after 10000 ms");requestUpdate();return;
++      }
++      connect();return;
++    }
++    const auto job=OrbifyHomeRefresh::snapshot(homeJob);
++    if(retryPending && !job.busy){retryPending=false;if(preparing){ownerWaitAt=0;connect();}else runRefresh();return;}
++    if(job.cancelled){RenderLock lock(*this);networkFailed=true;networkStatus="Cancelled";}
++    const bool failed=!job.ok && (job.done || job.result.find("Can't reach") == 0 || job.result.find("Sign in") == 0);
++    if(failed && !job.cancelled){RenderLock lock(*this);networkFailed=true;if(networkStatus!=job.result){networkStatus=job.result;LOG_INF("ORB","Refresh status: %s",networkStatus.c_str());requestUpdate();}}
++    if(millis()-refreshPaintedAt>=1000 && (refreshLists!=job.lists || refreshTotal!=job.total || refreshBooks!=job.books || refreshCovers!=job.covers)){
++      RenderLock lock(*this);refreshLists=job.lists;refreshTotal=job.total;refreshBooks=job.books;refreshCovers=job.covers;
++      refreshPaintedAt=millis();requestUpdate();
++    }
++    if(job.scanTotal && (scanStep!=job.scanStep || scanDone!=job.scanDone || scanTotal!=job.scanTotal)) {
++      {RenderLock lock(*this);scanStep=job.scanStep;scanDone=job.scanDone;scanTotal=job.scanTotal;}
++      requestUpdate();
++    }
++    if(job.done && !job.busy && job.ok && !job.cancelled){
++      {RenderLock lock(*this);homeJob=0;networkStatus.clear();}
++      if(preparing){preparing=false;connectWifi();return;}
++      setScanSummary(job.summary);finishRefresh(true);return;
++    }
++  }
+   if (state == State::ScanSummary && millis() - summaryAt >= SUMMARY_MESSAGE_MS) silentRestart();
+ }
+ 
+@@ -446,6 +409,7 @@
+       break;
+   }
+ 
++  if((homeJob || preparing) && !networkStatus.empty()){status=networkStatus.c_str();LOG_INF("ORB","Refresh status: %s",status);}
+   if (state == State::Mirroring) LOG_INF("ORB","Refresh status: %s",status);
+ 
+   // The book sync's layout: title band, then the step around the middle of the screen,
+@@ -490,18 +454,19 @@
+   }
+ #if CROSSINK_TAILNET_ORBIFY_MIRROR
+   if (state == State::Mirroring) {
+-    const bool terminal=OrbifyMirror::snapshot().terminalControls();
++    const auto controlState=OrbifyMirror::snapshot();
++    const bool terminal=controlState.terminalControls();
+     UITheme::drawCenteredWrappedText(renderer, text, UI_10_FONT_ID, y,
+-        terminal ? "Confirm: Start over · Back" : "Confirm: Cancel · Right: Start over · Back", 3);
++        terminal ? (controlState.retryable?"Confirm: Retry · Back":"Confirm: Start over · Back") : "Confirm: Cancel · Right: Start over · Back", 3);
+     const int actionY = screen.y + screen.height - 64;
+     const int columns=terminal?2:3;
+     for (int i=0; i<columns; ++i) {
+       const Rect button{screen.x+i*screen.width/columns, actionY, screen.width/columns, 64};
+       renderer.drawRect(button.x+2,button.y+2,button.width-4,button.height-4);
+-      const char* label=terminal?(i==0?"Start over":"Back"):(i==0?"Cancel":i==1?"Start over":"Back");
++      const char* label=terminal?(i==0?(controlState.retryable?"Retry":"Start over"):"Back"):(i==0?"Cancel":i==1?(controlState.retryable?"Retry":"Start over"):"Back");
+       UITheme::drawCenteredText(renderer,button,UI_10_FONT_ID,actionY+20,label);
+     }
+-    LOG_INF("ORB","Refresh controls: %s",terminal?"Start over | Back":"Cancel | Start over | Back");
++    LOG_INF("ORB","Refresh controls: %s",terminal?(controlState.retryable?"Retry | Back":"Start over | Back"):"Cancel | Start over | Back");
+     if (!OrbifyMirror::snapshot().finished) {
+     char badge[40];
+     const auto snap=OrbifyMirror::snapshot();
+@@ -526,5 +491,10 @@
+     }
+   }
+ #endif
++  if(homeJob || preparing) {
++    const int actionY=screen.y+screen.height-64;
++    for(int i=0;i<2;++i){const Rect button{screen.x+i*screen.width/2,actionY,screen.width/2,64};renderer.drawRect(button.x+2,button.y+2,button.width-4,button.height-4);UITheme::drawCenteredText(renderer,button,UI_10_FONT_ID,actionY+20,i?"Back":networkFailed?"Retry":"Cancel");}
++    LOG_INF("ORB","Refresh controls: %s",networkFailed?"Retry | Back":"Cancel | Back");
++  }
+   renderer.displayBuffer();  // FAST_REFRESH: also used for the once-per-second progress counts
+ }
+--- a/src/activities/network/BookOrbitHomeRefreshActivity.h
++++ b/src/activities/network/BookOrbitHomeRefreshActivity.h
+@@ -27,6 +27,7 @@
+       : Activity("BookOrbitHomeRefresh", renderer, mappedInput), statusOnly(statusOnly) {}
+ 
+   void onEnter() override;
++  void onExit() override;
+   void loop() override;
+   void render(RenderLock&&) override;
+   bool preventAutoSleep() override {
+@@ -41,6 +42,11 @@
+ 
+   // Runs the scan's offline half, then joins Wi-Fi.
+   void connect();
++  void connectWifi();
++  unsigned long ownerWaitAt=0;
++  uint32_t homeJob=0;
++  bool preparing=false, retryPending=false, networkFailed=false;
++  std::string networkStatus;
+   // Puts the step's message on screen before the blocking work it announces.
+   void showStep(State step);
+   void runRefresh();
+--- a/src/network/BookOrbitCatalogClient.cpp
++++ b/src/network/BookOrbitCatalogClient.cpp
+@@ -1,6 +1,7 @@
+ #include <esp_heap_caps.h>
+ #include "TailnetPacketMemory.h"
+ #include "BookOrbitCatalogClient.h"
++#include "orbify/RefreshNetwork.h"
+ #include <mutex>
+ #include "orbify/Wifi.h"
+ 
+@@ -213,6 +214,7 @@
+ // -fno-exceptions), so stream the body to a temp file on SD instead and parse it from
+ // there with a filter that keeps only the handful of fields we actually read.
+ bool fetchJson(const std::string& url, const FilterBuilder& buildFilter, JsonDocument& outDoc, const bool allowNetwork = true) {
++  if(OrbifyRefreshNetwork::stopped())return false;
+   constexpr char TMP_PATH[] = "/.crosspoint/bookorbit_catalog.json";
+   CatalogRequestLock networkLock(catalogNetworkMutex, std::defer_lock);
+   BookOrbitCatalogClient::lastFetchBadResponse = false;
+@@ -271,7 +273,7 @@
+   HttpDownloader::DownloadOptions options;
+   options.bodyBuffer=bulkBody.get();options.bodyBufferSize=bulkBody?2048:0;
+ #if CROSSINK_TAILNET_ORBIFY_MIRROR
+-  options.shouldCancel = [] { return !catalogHeapReady(true) || OrbifyMirror::cancelCatalogRequest(); };
++  options.shouldCancel = [] { return OrbifyRefreshNetwork::stopped() || !catalogHeapReady(true) || OrbifyMirror::cancelCatalogRequest(); };
+   // A missing tailnet must release this request before any retry allocates again.
+   if (OrbifyMirror::catalogTask() && tailnet_enabled() && tailnet_status() != TAILNET_CONNECTED)
+     options.maxAttempts = 1;
+@@ -280,6 +282,7 @@
+   // while parsing a modern certificate chain, which is what makes catalog fetches fail with
+   // MBEDTLS_ERR_X509_FATAL_ERROR against servers on Let's Encrypt's four-certificate path.
+   options.transport = HttpDownloader::Transport::WOLFSSL;
++  if(OrbifyRefreshNetwork::active())options.maxAttempts=1;
+   // Credentials: sent only to the request's own origin, never across a redirect.
+   const auto headers = authHeaders();
+   options.headers = &headers;
+@@ -339,17 +342,25 @@
+   // A request that made no TCP connect ran on the kept connection.
+   const uint32_t connectsBefore = tailnet_connect_count();
+ #endif
+-  for (int attempt = 0; attempt < 2; attempt++) {
++  for (int attempt = 0; attempt < (OrbifyRefreshNetwork::active()?1:2); attempt++) {
+ #if CROSSINK_TAILNET_ORBIFY_MIRROR
+     // A memory/cancel abort is not a failed connection to retry immediately.
+     if(OrbifyMirror::catalogTask() && (OrbifyHeap::bulkMemoryBlocked() ||
+         OrbifyMirror::cancelCatalogRequest() || (attempt && !catalogHeapReady())))return false;
+     OrbifyMirror::countCatalogRequest();
+ #endif
+-    err = HttpDownloader::downloadToFile(url, TMP_PATH, nullptr, nullptr, "", "", options);
++    OrbifyRefreshNetwork::beginRequest();
++    err = OrbifyRefreshNetwork::simulateFailure()?HttpDownloader::HTTP_ERROR:
++        HttpDownloader::downloadToFile(url, TMP_PATH, nullptr, nullptr, "", "", options);
++    OrbifyRefreshNetwork::endRequest();
++    if(err!=HttpDownloader::OK && HttpDownloader::lastHttpStatus==0 && !OrbifyRefreshNetwork::stopped())
++      OrbifyRefreshNetwork::fail(OrbifyRefreshNetwork::Failure::Connect);
++    if(err!=HttpDownloader::OK && HttpDownloader::lastHttpStatus && HttpDownloader::lastHttpStatus!=401)
++      OrbifyRefreshNetwork::fail(OrbifyRefreshNetwork::Failure::Response);
+     if (err == HttpDownloader::OK) break;
+     // Authentication rejection is final; retrying can lock out a valid account.
+     if (HttpDownloader::lastHttpStatus == 401) {
++      OrbifyRefreshNetwork::fail(OrbifyRefreshNetwork::Failure::Auth);
+ #if CROSSINK_TAILNET_ORBIFY_MIRROR
+       if (OrbifyMirror::catalogTask()) OrbifyMirror::catalogAuthFailed();
+ #endif
+--- a/src/network/HttpDownloader.cpp
++++ b/src/network/HttpDownloader.cpp
+@@ -1,4 +1,5 @@
+ #include "HttpDownloader.h"
++#include "orbify/RefreshNetwork.h"
+ 
+ #include <Arduino.h>
+ #include <Logging.h>
+@@ -195,6 +196,7 @@
+ }
+ 
+ bool isCancelRequested(bool* cancelFlag, const HttpDownloader::CancelCallback& shouldCancel) {
++  if(OrbifyRefreshNetwork::stopped())return true;
+   if (cancelFlag && *cancelFlag) return true;
+   if (shouldCancel && shouldCancel()) {
+     if (cancelFlag) *cancelFlag = true;
+@@ -455,7 +457,7 @@
+                                                 : nullptr;
+     auto& http = retained ? *retained : localHttp;
+     http.setReuse(retained != nullptr);
+-    http.setTimeout(HTTP_TIMEOUT_MS);
++    http.setTimeout(OrbifyRefreshNetwork::active()?5000:HTTP_TIMEOUT_MS);
+     http.setBodyBuffer(sink.options->bodyBuffer,sink.options->bodyBufferSize);
+ #if CROSSINK_TAILNET_TLS_ARENA
+     // The full-record buffer goes through wolfSSL's allocator: with the arena reserved
+@@ -1152,7 +1154,7 @@
+       spaceChecked = false;
+ #endif
+     }
+-    if (!budget.again(before, sink.downloaded) || budget.attempts >= (options.maxAttempts ? options.maxAttempts : 1))
++    if (!budget.again(before, sink.downloaded) || budget.attempts >= (OrbifyRefreshNetwork::active()?1:(options.maxAttempts ? options.maxAttempts : 1)))
+       break;
+     sink.resumeOffset = sink.downloaded;
+     LOG_INF("HTTP", "Retrying download at byte %zu (attempt %u)", sink.resumeOffset, budget.attempts + 1);
+--- a/src/BookOrbitHomeStore.cpp
++++ b/src/BookOrbitHomeStore.cpp
+@@ -384,6 +384,7 @@
+   size_t listsDone=1;
+   if (progress) progress(context,listsDone,BookOrbitHomeSnapshot::SHELVES+2,next->continueCount,0);
+   for (BookOrbitHomeShelf& shelf : next->shelves) {
++    if(shouldStop && shouldStop()){file.close();Storage.remove(TMP_PATH);return false;}
+     const BookOrbitHomeShelf* kept = hadPrevious ? findShelf(*previous, shelf.source) : nullptr;
+     // The server draws Discover anew on every request. Keeping a day's draw stops each
+     // sync from costing a new set of covers. A failed listing leaves its shelf as it was.
+@@ -404,6 +405,7 @@
+   if (next->continueTotal < 0 && hadPrevious) next->continueTotal = previous->continueTotal;
+   previous.reset();
+ 
++  if(shouldStop && shouldStop()){file.close();Storage.remove(TMP_PATH);return false;}
+   ok = file.seekSet(HEADER_SIZE) &&
+        file.write(reinterpret_cast<const uint8_t*>(next.get()), sizeof(*next)) == sizeof(*next);
+   file.close();
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -1,4 +1,5 @@
+ #include "orbify/RefreshRunner.h"
++#include "orbify/HomeRefresh.h"
+ #include "orbify/Wifi.h"
+ #include <Arduino.h>
+ #include <BoardConfig.h>
+@@ -532,6 +533,7 @@
+   if (deepSleepInProgress) return false;
+   // Drain the worker before taking the render lock or flushing the SD card.
+   // A requested network boot must not leave an unfinished crash attempt.
++  if(!OrbifyHomeRefresh::quiesce(10000))return false;
+   OrbifyMirror::beforeRestart();
+   BatteryStats::onRestart();  // CrossInk-Tailnet patch 0025 (before the flush below)
+   // Tailnet overlay: the framebuffer may be parked while Tailscale runs; draw only once it is back.
+@@ -1506,6 +1508,7 @@
+ #endif
+ 
+ void enterDeepSleep(bool fromTimeout) {
++  if(!OrbifyHomeRefresh::quiesce(10000))return;
+   OrbifyMirror::stopForSleep();
+ #if CROSSINK_TAILNET_SETTINGS_PIN
+   SettingsPin::relock();  // never unlocked past sleep

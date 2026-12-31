@@ -1,0 +1,95 @@
+--- a/src/network/BookOrbitCatalogClient.cpp
++++ b/src/network/BookOrbitCatalogClient.cpp
+@@ -1,3 +1,4 @@
++#include "orbify/CatalogCompression.h"
+ #include "orbify/RefreshProfile.h"
+ #include "orbify/core/BulkProjection.h"
+ #include "orbify/core/SpillReply.h"
+@@ -101,7 +102,7 @@
+   const bool cfAccess=BOOKORBIT_STORE.sendsCfAccessToken();
+   headers.reserve(cfAccess?6:4);
+   headers.emplace_back("Accept", "application/json");
+-  // We cannot decompress responses; keep proxies from picking gzip for us.
++  // Normal browsing uses identity; the Full refresh adapter negotiates gzip.
+   headers.emplace_back("Accept-Encoding", "identity");
+   headers.emplace_back("x-auth-user", BOOKORBIT_STORE.getUsername());
+   headers.emplace_back("x-auth-key", BOOKORBIT_STORE.getMd5Password());
+@@ -282,6 +283,7 @@
+   if(OrbifyRefreshNetwork::active())options.maxAttempts=1;
+   // Credentials: sent only to the request's own origin, never across a redirect.
+   auto headers = authHeaders();
++  if(OrbifyMirror::catalogTask())for(auto& header:headers)if(header.first=="Accept-Encoding")header.second="gzip";
+   options.headers = &headers;
+ #if !CROSSINK_TAILNET_ORBIFY_CACHE
+   options.wolfSslClient = catalogConnection();
+@@ -462,27 +464,33 @@
+   JsonDocument filter(ORBIFY_CATALOG_JSON_ALLOCATOR);
+   buildFilter(filter);
+ #endif
++  OrbifyCompression::Memory decodedMemory(nullptr,heap_caps_free);
++  const uint8_t* responseMemory=nullptr;
++#if CROSSINK_TAILNET_ORBIFY_MIRROR && CROSSINK_TAILNET_TLS_PSRAM
++  if(reply.inMemory())responseMemory=replyMemory.get();
++  size_t responseSize=responseMemory?reply.size():file.fileSize();
++#else
++  size_t responseSize=file.fileSize();
++#endif
++  if(OrbifyMirror::catalogTask()&&parsePath==TMP_PATH){REFRESH_COUNT(received,responseSize);}
++  uint8_t magic[2]{};
++  if(responseSize>=2){
++    if(responseMemory)std::memcpy(magic,responseMemory,2);
++    else if(file.read(magic,2)!=2||!file.seekSet(0))return false;
++  }
++  if(magic[0]==31&&magic[1]==139){
++    size_t jsonSize=0;
++    if(!OrbifyCompression::decode(file,responseMemory,responseSize,decodedMemory,jsonSize,TMP_PATH)){
++      BookOrbitCatalogClient::lastFetchBadResponse=true;
++      LOG_ERR("ORB","Catalog gzip response failed validation");return false;
++    }
++    responseMemory=decodedMemory.get();responseSize=jsonSize;
++  }
+   char smallReadBuffer[256];
+   orbify::BufferedReader<FsFile> reader(file,
+-#if CROSSINK_TAILNET_ORBIFY_MIRROR && CROSSINK_TAILNET_TLS_PSRAM
+-      reply.inMemory()?reinterpret_cast<char*>(replyMemory.get()):
+-#endif
+-      options.bodyBuffer ? reinterpret_cast<char*>(options.bodyBuffer) : smallReadBuffer,
+-#if CROSSINK_TAILNET_ORBIFY_MIRROR && CROSSINK_TAILNET_TLS_PSRAM
+-      reply.inMemory()?reply.size():
+-#endif
+-      options.bodyBuffer ? options.bodyBufferSize : sizeof(smallReadBuffer)
+-#if CROSSINK_TAILNET_ORBIFY_MIRROR && CROSSINK_TAILNET_TLS_PSRAM
+-      ,reply.inMemory()
+-#endif
+-      );
+-  if(OrbifyMirror::catalogTask()){
+-#if CROSSINK_TAILNET_ORBIFY_MIRROR && CROSSINK_TAILNET_TLS_PSRAM
+-    REFRESH_COUNT(received,reply.inMemory()?reply.size():file.fileSize());
+-#else
+-    REFRESH_COUNT(received,file.fileSize());
+-#endif
+-  }
++      responseMemory?reinterpret_cast<char*>(const_cast<uint8_t*>(responseMemory)):
++          options.bodyBuffer?reinterpret_cast<char*>(options.bodyBuffer):smallReadBuffer,
++      responseMemory?responseSize:options.bodyBuffer?options.bodyBufferSize:sizeof(smallReadBuffer),responseMemory!=nullptr);
+   const DeserializationError error = deserializeJson(outDoc, reader, DeserializationOption::Filter(filter));
+
+   // ArduinoJson's lenient mode parses an HTML page as a bare string and returns Ok,
+@@ -500,7 +508,7 @@
+     BookOrbitCatalogClient::lastFetchBadResponse = true;
+     char preview[97];
+     size_t previewLen = 0;
+-    if (file.seek(0)) {
++    if (file && file.seek(0)) {
+       const int n = file.read(preview, sizeof(preview) - 1);
+       previewLen = n > 0 ? static_cast<size_t>(n) : 0;
+     }
+@@ -511,7 +519,7 @@
+     preview[previewLen] = '\0';
+     LOG_ERR("BookOrbit", "Catalog response is not the catalog API: %s (%s, http=%d, %u bytes, preview=\"%s\")",
+             error ? error.c_str() : "not a JSON object", classifyBody(preview, previewLen),
+-            HttpDownloader::lastHttpStatus, (unsigned)file.fileSize(), preview);
++            HttpDownloader::lastHttpStatus, (unsigned)responseSize, preview);
+   }
+
+   file.close();

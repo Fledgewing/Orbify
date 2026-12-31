@@ -38,6 +38,11 @@ struct FacetQuery {
   std::string sort, order, readStatus, shelf, query, author, seriesId, series, collectionId, smartScopeId,
       libraryId;
 };
+inline bool canonicalDetails(const FacetQuery& f){
+  return f.sort=="recently_added"&&f.order.empty()&&f.readStatus.empty()&&f.query.empty()&&
+      f.author.empty()&&f.series.empty()&&f.seriesId.empty()&&f.collectionId.empty()&&
+      f.smartScopeId.empty()&&f.libraryId.empty()&&f.shelf.empty();
+}
 // The finite browse controls exposed by CrossInk's book list (not arbitrary search).
 // Visit one identity at a time: no vector of scopes or whole lists on the reader.
 template <class Visit>
@@ -77,7 +82,7 @@ bool decodeQuery(const std::string& text, FacetQuery& out);
 // The request a book list makes, after the server's base URL: BookOrbitCatalogClient's
 // booksUrl() builds its URL with this on the X4s, so the host test checks the requests the mirror
 // and the browser really send.
-std::string booksPath(const FacetQuery& query, int page, int size, bool withLetters);
+std::string booksPath(const FacetQuery& query, int page, int size, bool withLetters,bool allFormats=false);
 
 // --- the plan ----------------------------------------------------------------------------------------
 

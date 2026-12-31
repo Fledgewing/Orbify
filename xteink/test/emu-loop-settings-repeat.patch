@@ -1,0 +1,11 @@
+--- a/tools/emu-loop
++++ b/tools/emu-loop
+@@ -741,7 +741,7 @@
+     for i, row in enumerate(rows):
+         if not row.get('ok'):
+             continue
+-        if row.get('step') == 'mark' and row.get('name') == 'bookorbit-auth-exit' and i+1 < len(rows):
++        if row.get('step') == 'mark' and re.fullmatch(r'bookorbit-auth-exit(?:-[2-5])?', row.get('name', '')) and i+1 < len(rows):
+             action = rows[i+1]
+             explicit += action.get('step') == 'touch' and action.get('text') == 'touch:33,57' and action.get('ok', False)
+         if (row.get('step') == 'timeout' and row.get('text') == 'timeout:180' and i

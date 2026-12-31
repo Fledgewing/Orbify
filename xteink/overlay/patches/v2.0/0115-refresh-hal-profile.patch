@@ -1,0 +1,84 @@
+--- a/lib/hal/HalStorage.cpp
++++ b/lib/hal/HalStorage.cpp
+@@ -1,5 +1,6 @@
+ #define HAL_STORAGE_IMPL
+ #include "HalStorage.h"
++#include "../../src/orbify/RefreshProfile.h"
+
+ #include <Arduino.h>
+ #include <FS.h>  // need to be included before SdFat.h for compatibility with FS.h's File class
+@@ -366,6 +367,7 @@
+ }
+
+ HalFile HalStorage::open(const char* path, const oflag_t oflag) {
++  REFRESH_HAL_IO();REFRESH_HAL_COUNT(opens,1);
+   FsFile fsFile;
+   bool anchorFirstWrite = false;
+   {
+@@ -393,18 +395,19 @@
+   return HalFile(std::move(impl));
+ }
+
+-bool HalStorage::mkdir(const char* path, const bool pFlag) { HAL_STORAGE_WRAPPED_CALL(mkdir, path, pFlag); }
+-
+-bool HalStorage::exists(const char* path) { HAL_STORAGE_WRAPPED_CALL(exists, path); }
+-
+-bool HalStorage::remove(const char* path) { HAL_STORAGE_WRAPPED_CALL(remove, path); }
+-bool HalStorage::rename(const char* oldPath, const char* newPath) {
++bool HalStorage::mkdir(const char* path, const bool pFlag) { REFRESH_HAL_IO();REFRESH_HAL_COUNT(metadata,1); HAL_STORAGE_WRAPPED_CALL(mkdir, path, pFlag); }
++
++bool HalStorage::exists(const char* path) { REFRESH_HAL_IO();REFRESH_HAL_COUNT(metadata,1); HAL_STORAGE_WRAPPED_CALL(exists, path); }
++
++bool HalStorage::remove(const char* path) { REFRESH_HAL_IO();REFRESH_HAL_COUNT(metadata,1); HAL_STORAGE_WRAPPED_CALL(remove, path); }
++bool HalStorage::rename(const char* oldPath, const char* newPath) { REFRESH_HAL_IO();REFRESH_HAL_COUNT(metadata,1);
+   HAL_STORAGE_WRAPPED_CALL(rename, oldPath, newPath);
+ }
+
+-bool HalStorage::rmdir(const char* path) { HAL_STORAGE_WRAPPED_CALL(rmdir, path); }
++bool HalStorage::rmdir(const char* path) { REFRESH_HAL_IO();REFRESH_HAL_COUNT(metadata,1); HAL_STORAGE_WRAPPED_CALL(rmdir, path); }
+
+ bool HalStorage::openFileForRead(const char* moduleName, const char* path, HalFile& file) {
++  REFRESH_HAL_IO();REFRESH_HAL_COUNT(opens,1);
+   file.close();
+   FsFile fsFile;
+   bool ok = false;
+@@ -437,6 +440,7 @@
+ }
+
+ bool HalStorage::openFileForWrite(const char* moduleName, const char* path, HalFile& file) {
++  REFRESH_HAL_IO();REFRESH_HAL_COUNT(opens,1);
+   file.close();
+   FsFile fsFile;
+   bool ok = false;
+@@ -564,9 +568,16 @@
+   impl->file.fsetpos(&saved);
+   return true;
+ }
+-int HalFile::read(void* buf, size_t count) { HAL_FILE_WRAPPED_CALL(read, buf, count); }
+-int HalFile::read() { HAL_FILE_WRAPPED_CALL(read, ); }
++int HalFile::read(void* buf,size_t count){
++  REFRESH_HAL_IO();const int got=[&]()->int{HAL_FILE_WRAPPED_CALL(read,buf,count);}();
++  REFRESH_HAL_COUNT(reads,1);if(got>0)REFRESH_HAL_COUNT(readBytes,got);return got;
++}
++int HalFile::read(){
++  REFRESH_HAL_IO();const int got=[&]()->int{HAL_FILE_WRAPPED_CALL(read, );}();
++  REFRESH_HAL_COUNT(reads,1);if(got>=0)REFRESH_HAL_COUNT(readBytes,1);return got;
++}
+ size_t HalFile::write(const void* buf, size_t count) {
++  REFRESH_HAL_IO();REFRESH_HAL_COUNT(writes,1);
+   HalStorage::StorageLock lock;
+   assert(impl != nullptr);
+   const bool alreadyFailed = impl->writeCheckpointFailed;
+@@ -576,10 +587,11 @@
+   if (!alreadyFailed && impl->writeCheckpointFailed) {
+     LOG_ERR("SD", "Could not checkpoint initial file allocation");
+   }
+-  return written;
++  REFRESH_HAL_COUNT(writeBytes,written);return written;
+ }
+ size_t HalFile::write(const uint8_t b) { return write(static_cast<const void*>(&b), 1); }
+ bool HalFile::sync() {
++  REFRESH_HAL_IO();REFRESH_HAL_COUNT(syncs,1);
+   HalStorage::StorageLock lock;
+   assert(impl != nullptr);
+   if (impl->writeCheckpointFailed) return false;

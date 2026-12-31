@@ -49,6 +49,9 @@ constexpr char STORE_PATH[] = "/.crosspoint/orbify_sleep/state.bin";
 constexpr char STORE_BAK[] = "/.crosspoint/orbify_sleep/state.bak";
 constexpr char STORE_TMP[] = "/.crosspoint/orbify_sleep/state.tmp";
 constexpr char REPLY_PATH[] = "/.crosspoint/orbify_sleep/reply.json";
+constexpr char LAST_COVER[] = "/.crosspoint/orbify_sleep/last.bmp";
+constexpr char LAST_COVER_TMP[] = "/.crosspoint/orbify_sleep/last.tmp";
+constexpr char LAST_COVER_BAK[] = "/.crosspoint/orbify_sleep/last.bak";
 constexpr char BAG_PATH[] = "/.crosspoint/orbify_sleep/bag.bin";
 
 // Batch entry flags (core Entry::flags).
@@ -343,6 +346,21 @@ bool pickCover(const bool redraw, std::string& bmpPath) {
   saveStore(st);
   const char* why = s.hours == EVERY_SLEEP ? "every sleep" : (epoch ? "by the hours" : "no clock: kept");
   if (d.show != Show::Pool) {
+    // Keep the last successful display independently of batch/source churn.
+    if (!Storage.exists(LAST_COVER) && Storage.exists(LAST_COVER_BAK))
+      Storage.rename(LAST_COVER_BAK, LAST_COVER);
+    if (Storage.exists(LAST_COVER)) {
+      bmpPath = LAST_COVER;
+      LOG_INF(TAG, "Sleep: BookOrbit Pick -> last shown cover%s", redraw ? " (redraw)" : "");
+      return true;
+    }
+    // Upgrade from a store written before successful displays were retained separately.
+    char previous[64];
+    coverPath(st.state.shown, "bmp", previous, sizeof(previous));
+    if (st.state.shown && Storage.exists(previous)) {
+      bmpPath = previous;
+      return true;
+    }
     LOG_INF(TAG, "Sleep: BookOrbit Pick -> placeholder (no eligible decoded covers; %u of %u ready%s)", static_cast<unsigned>(n),
             static_cast<unsigned>(st.batch.count), redraw ? ", redraw" : "");
     return false;
@@ -356,6 +374,31 @@ bool pickCover(const bool redraw, std::string& bmpPath) {
   return true;
 }
 
+void coverShown(const std::string& bmpPath) {
+  if (bmpPath == LAST_COVER) return;
+  HalFile in, out;
+  if (!Storage.openFileForRead(TAG, bmpPath.c_str(), in)) return;
+  bool ok = Storage.openFileForWrite(TAG, LAST_COVER_TMP, out);
+  size_t remaining = in.size();
+  uint8_t buffer[512];
+  while (ok && remaining) {
+    const int n = in.read(buffer, std::min(remaining, sizeof(buffer)));
+    ok = n > 0 && out.write(buffer, n) == static_cast<size_t>(n);
+    if (ok) remaining -= n;
+  }
+  in.close();
+  if (out) { out.sync(); out.close(); }
+  if (!ok) { Storage.remove(LAST_COVER_TMP); return; }
+  // Recover the previous good image if a reset interrupts replacement.
+  if (Storage.exists(LAST_COVER_BAK)) Storage.remove(LAST_COVER_BAK);
+  if (Storage.exists(LAST_COVER) && !Storage.rename(LAST_COVER, LAST_COVER_BAK)) return;
+  if (!Storage.rename(LAST_COVER_TMP, LAST_COVER)) {
+    Storage.rename(LAST_COVER_BAK, LAST_COVER);
+    return;
+  }
+  Storage.remove(LAST_COVER_BAK);
+}
+
 void drawPlaceholder(const GfxRenderer& r, const bool redraw) {
   r.clearScreen();
   r.drawCenteredText(UI_12_FONT_ID, r.getScreenHeight() / 2, "BookOrbit Pick: covers not ready");
@@ -364,6 +407,11 @@ void drawPlaceholder(const GfxRenderer& r, const bool redraw) {
 }
 
 void coverFailed(const std::string& bmpPath) {
+  if (bmpPath == LAST_COVER) {
+    Storage.remove(LAST_COVER);
+    Storage.remove(LAST_COVER_BAK);
+    return;
+  }
   const char* name = std::strrchr(bmpPath.c_str(), '/');
   const uint32_t id = name ? static_cast<uint32_t>(std::strtoul(name + 1, nullptr, 10)) : 0;
   if (!id) return;

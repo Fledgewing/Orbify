@@ -1,0 +1,224 @@
+Subject: [PATCH] BookSync: keep short refresh separate from Full refresh
+
+--- a/src/SilentRestart.h
++++ b/src/SilentRestart.h
+@@ -73,6 +73,8 @@
+ // BOOKORBIT_HOME_REFRESH payload: the same for the Home tile's sync, whose device scan
+ // would otherwise rebuild a Library index that still matches the card.
+ constexpr uint32_t BOOKORBIT_HOME_REFRESH_PAYLOAD_LIBRARY_CURRENT = 1u << 0;
++// Explicit short activation survives the clean network reboot and overrides retained Full state.
++constexpr uint32_t BOOKORBIT_HOME_REFRESH_PAYLOAD_QUICK = 1u << 1;
+
+ constexpr bool isNetworkBootTargetValue(const uint32_t value) {
+   switch (static_cast<NetworkBootTarget>(value)) {
+--- a/src/activities/browser/bookorbit/BookOrbitCatalogBrowserActivity.cpp
++++ b/src/activities/browser/bookorbit/BookOrbitCatalogBrowserActivity.cpp
+@@ -303,21 +303,26 @@
+ #if CROSSINK_TAILNET_ORBIFY_MIRROR
+ // BookSync (patch 0035): the ⟳ at the header's right on every view; tap = Refresh, hold = Full
+ // refresh (docs/design/write-through-cache.md, "Refresh and Full refresh").
+-template <typename Screen>
+-void addRefreshControl(Screen& screen, const GfxRenderer& renderer) {
++Rect catalogRefreshControlRect(const GfxRenderer& renderer) {
+   int bounds[4]{};
+   renderer.getOrientedViewableTRBL(&bounds[0], &bounds[1], &bounds[2], &bounds[3]);
+   const Rect header = TouchHeaderBackButton::compactHeaderRect(renderer);
+   const int right = renderer.getScreenWidth() - bounds[1] - TouchHeaderBackButton::controlRightInset();
+-  const auto y = static_cast<int16_t>(header.y + header.height - HEADER_CONTROL_SIZE);
++  return Rect{right - HEADER_CONTROL_SIZE, header.y + header.height - HEADER_CONTROL_SIZE,
++          HEADER_CONTROL_SIZE, HEADER_CONTROL_SIZE};
++}
++
++template <typename Screen>
++void addRefreshControl(Screen& screen, const GfxRenderer& renderer) {
++  const auto rect = catalogRefreshControlRect(renderer);
+   fui::ButtonProps control;
+   control.action = ACTION_CONTROL;
+   control.inputMask = static_cast<uint16_t>(fui::InputTouch | fui::InputLongPress);
+   control.styles = fui::plainStyles();
+   control.icon = fui::bitmapFromIcon(icon_refresh_cw_32);
+   control.value = HEADER_CONTROL_REFRESH;
+-  screen.button(control, fui::Rect{static_cast<int16_t>(right - HEADER_CONTROL_SIZE), y, HEADER_CONTROL_SIZE,
+-                                   HEADER_CONTROL_SIZE});
++  screen.button(control, fui::Rect{static_cast<int16_t>(rect.x), static_cast<int16_t>(rect.y),
++                                  static_cast<int16_t>(rect.width), static_cast<int16_t>(rect.height)});
+ }
+
+ uint32_t nowEpoch() {
+@@ -2211,6 +2216,27 @@
+
+   if (state == BrowserState::BROWSING) {
+ #if CROSSINK_TAILNET_ORBIFY_MIRROR
++    // Refresh uses the same one-second hold as Home and physical Confirm.
++    // Keep this contact out of the SDK's 500 ms long-press classifier.
++    if (mappedInput.hasTouchHardware()) {
++      int x = 0, y = 0;
++      unsigned long heldMs = 0;
++      const auto rect = catalogRefreshControlRect(renderer);
++      const auto inside = [&](int tx, int ty) {
++        return tx >= rect.x && tx < rect.x + rect.width && ty >= rect.y && ty < rect.y + rect.height;
++      };
++      if (mappedInput.isScreenTouchTapCandidate(x, y, heldMs) && inside(x, y)) {
++        if (heldMs >= LONG_PRESS_MS) {
++          mappedInput.suppressCurrentTouchContact();
++          refreshView(true);
++        }
++        return;
++      }
++      if (mappedInput.wasScreenTapped(x, y, heldMs) && inside(x, y)) {
++        refreshView(heldMs >= LONG_PRESS_MS);
++        return;
++      }
++    }
+     if (refreshTapped != 0) {
+       const bool full = refreshTapped == 2;
+       refreshTapped = 0;
+--- a/src/activities/home/HomeActivity.cpp
++++ b/src/activities/home/HomeActivity.cpp
+@@ -1180,7 +1180,8 @@
+   // a hold. The restart's popup names which ("Refreshing…", "Full refresh").
+   const auto startFullRefresh = [this] {
+     LOG_INF("ORB", "Home: Full refresh asked for from the sync tile");
+-    if (!OrbifyMirror::recoveryPending() && (OrbifyMirror::requested() || OrbifyMirror::snapshot().active || OrbifyMirror::saved())) {
++    if (OrbifyMirror::busy() || OrbifyMirror::requested()) {
++      if (!OrbifyMirror::busy()) OrbifyMirror::resumeRequested();
+       auto status = makeUniqueNoThrow<BookOrbitHomeRefreshActivity>(renderer, mappedInput, true);
+       if (status) activityManager.pushActivity(std::move(status));
+       return;
+@@ -1325,8 +1326,8 @@
+     }
+     case BookOrbitHomeUi::Action::Refresh:
+       LOG_INF("ORB", "Home: refresh asked for from the sync tile");
+-      setSilentRestartMessage(tr(STR_ORBIFY_REFRESHING));  // patch 0038: the restart's popup
+-      silentRestartToNetwork(NetworkBootTarget::BOOKORBIT_HOME_REFRESH);
++      setSilentRestartMessage(tr(STR_ORBIFY_REFRESHING));
++      silentRestartToNetwork(NetworkBootTarget::BOOKORBIT_HOME_REFRESH, BOOKORBIT_HOME_REFRESH_PAYLOAD_QUICK);
+       break;
+     case BookOrbitHomeUi::Action::None:
+       break;
+--- a/src/activities/network/BookOrbitHomeRefreshActivity.cpp
++++ b/src/activities/network/BookOrbitHomeRefreshActivity.cpp
+@@ -1,6 +1,7 @@
+ #include "orbify/RefreshAdmission.h"
+ #include "BookOrbitHomeRefreshActivity.h"
+ #include "orbify/HomeRefresh.h"
++#include "activities/util/ConfirmationActivity.h"
+
+ #include <Arduino.h>
+ #include <GfxRenderer.h>
+@@ -54,13 +55,11 @@
+   // This boot's onEnter() can run inside setup(): the scan waits for the first loop().
+ #if CROSSINK_TAILNET_ORBIFY_MIRROR
+   const bool showStatus = OrbifyMirror::takeStatusView();
+-  // An explicit repair must reserve before normal Refresh opens networking/TLS.
+-  if (!statusOnly && !showStatus && OrbifyMirror::recoveryPending())
+-    OrbifyMirror::requestIncremental();
+-  userFullRefresh = statusOnly || OrbifyMirror::requested() || OrbifyMirror::busy() || showStatus;
+-  if(userFullRefresh)OrbifyMirror::statusViewOpened();
+-  const bool userStart=!statusOnly && OrbifyMirror::takeStartIntent();
+-  if(!statusOnly && (!showStatus || userStart) && OrbifyMirror::requested())OrbifyMirror::resumeRequested();
++  const bool userStart = OrbifyMirror::takeStartIntent();
++  userFullRefresh = !normalOnly && (statusOnly || OrbifyMirror::requested() || OrbifyMirror::busy() || showStatus || userStart);
++  if (userFullRefresh) OrbifyMirror::statusViewOpened();
++  offerFullRefresh = !userFullRefresh && !OrbifyMirror::normalRefreshProblem().empty();
++  if(userFullRefresh && !statusOnly && (!showStatus || userStart) && OrbifyMirror::requested())OrbifyMirror::resumeRequested();
+   if (userFullRefresh && !statusOnly && !showStatus && !OrbifyMirror::snapshot().active) mirrorPopupUntil = millis() + orbify::mirror::START_POPUP_MS;
+ #endif
+   scanPending = true;
+@@ -161,14 +160,6 @@
+ }
+ void BookOrbitHomeRefreshActivity::runRefresh() {
+   sdFontSystem.releaseForNetwork(renderer);
+-#if CROSSINK_TAILNET_ORBIFY_MIRROR
+-  if(OrbifyMirror::recoveryPending())OrbifyMirror::requestIncremental();
+-  if(OrbifyMirror::requested()) {
+-    userFullRefresh=true;mirrorWalk.begin();
+-    {RenderLock lock(*this);state=State::Mirroring;mirrorPopupUntil=0;}
+-    requestUpdate();return;
+-  }
+-#endif
+   const auto id=OrbifyHomeRefresh::start(BookOrbitHomeLayout::coverSizes(renderer));
+   if(!id){retryPending=true;return;}
+   {RenderLock lock(*this);homeJob=id;preparing=false;networkFailed=false;networkStatus="Refreshing";state=State::Refreshing;}
+@@ -262,6 +253,26 @@
+
+ void BookOrbitHomeRefreshActivity::loop() {
+ #if CROSSINK_TAILNET_ORBIFY_MIRROR
++  if (offerFullRefresh) {
++    offerFullRefresh = false;
++    scanPending = false;
++    auto choice = std::make_unique<ConfirmationActivity>(renderer, mappedInput, "Full refresh needed",
++        OrbifyMirror::normalRefreshProblem());
++    choice->setOptionLabels(std::string("Back"), std::string("Full refresh"));
++    startActivityForResult(std::move(choice), [this](const ActivityResult& result) {
++      if (result.isCancelled) { activityManager.goHome(); return; }
++      OrbifyMirror::request();
++      OrbifyMirror::takeStatusView();
++      OrbifyMirror::takeStartIntent();
++      userFullRefresh = true;
++      OrbifyMirror::statusViewOpened();
++      OrbifyMirror::resumeRequested();
++      connect();
++    });
++    return;
++  }
++#endif
++#if CROSSINK_TAILNET_ORBIFY_MIRROR
+   if (state == State::Mirroring) {
+     if(!OrbifyRefreshAdmission::presented()&&OrbifyRefreshAdmission::active()){
+       // connect()/Start over already requested this frame. Acquiring the
+--- a/src/activities/network/BookOrbitHomeRefreshActivity.h
++++ b/src/activities/network/BookOrbitHomeRefreshActivity.h
+@@ -24,8 +24,8 @@
+  */
+ class BookOrbitHomeRefreshActivity final : public Activity {
+  public:
+-  BookOrbitHomeRefreshActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, bool statusOnly = false)
+-      : Activity("BookOrbitHomeRefresh", renderer, mappedInput), statusOnly(statusOnly) {}
++  BookOrbitHomeRefreshActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, bool statusOnly = false, bool normalOnly = false)
++      : Activity("BookOrbitHomeRefresh", renderer, mappedInput), statusOnly(statusOnly), normalOnly(normalOnly) {}
+
+   void onEnter() override;
+   void onExit() override;
+@@ -80,6 +80,8 @@
+ #endif
+
+   bool statusOnly = false;
++  bool normalOnly = false;
++  bool offerFullRefresh = false;
+   State state = State::Connecting;
+   bool scanPending = false;
+   bool refreshPending = false;
+--- a/src/activities/settings/BookOrbitSettingsActivity.cpp
++++ b/src/activities/settings/BookOrbitSettingsActivity.cpp
+@@ -385,7 +385,8 @@
+   // Full refresh: the Home's own sync boot runs it, with its progress on screen.
+   if (static_cast<int>(selectedIndex) == FULL_REFRESH_ROW) {
+     if (!BOOKORBIT_STORE.hasCredentials()) return;
+-    if (!OrbifyMirror::recoveryPending() && (OrbifyMirror::requested() || OrbifyMirror::snapshot().active || OrbifyMirror::saved())) {
++    if (OrbifyMirror::busy() || OrbifyMirror::requested()) {
++      if (!OrbifyMirror::busy()) OrbifyMirror::resumeRequested();
+       auto status = makeUniqueNoThrow<BookOrbitHomeRefreshActivity>(renderer, mappedInput, true);
+       if (status) activityManager.pushActivity(std::move(status));
+       return;
+@@ -466,7 +467,7 @@
+ void BookOrbitSettingsActivity::leaveHome() {
+   if (UITheme::hasBookOrbitHome() && BOOKORBIT_STORE.hasCredentials() && !BookOrbitHomeStore::shelvesFollowSettings()) {
+     LOG_INF("BookOrbit", "Home shelves changed: syncing the Home");
+-    silentRestartToNetwork(NetworkBootTarget::BOOKORBIT_HOME_REFRESH);
++    silentRestartToNetwork(NetworkBootTarget::BOOKORBIT_HOME_REFRESH, BOOKORBIT_HOME_REFRESH_PAYLOAD_QUICK);
+     return;
+   }
+   // Wi-Fi has been up in this boot: only a restart gives its heap back whole.
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -2475,7 +2475,8 @@
+         if ((snapshotPayload & BOOKORBIT_HOME_REFRESH_PAYLOAD_LIBRARY_CURRENT) != 0) {
+           library::restoreLibraryIndexAfterSleep();
+         }
+-        auto refresh = makeUniqueNoThrow<BookOrbitHomeRefreshActivity>(renderer, mappedInputManager);
++        auto refresh = makeUniqueNoThrow<BookOrbitHomeRefreshActivity>(renderer, mappedInputManager, false,
++            (snapshotPayload & BOOKORBIT_HOME_REFRESH_PAYLOAD_QUICK) != 0);
+         if (refresh) {
+           activityManager.replaceActivity(std::move(refresh));
+           launched = true;

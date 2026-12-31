@@ -1,0 +1,14 @@
+Subject: [PATCH] Admit explicit catalog repair before normal refresh networking
+
+--- a/src/activities/network/BookOrbitHomeRefreshActivity.cpp
++++ b/src/activities/network/BookOrbitHomeRefreshActivity.cpp
+@@ -54,6 +54,9 @@
+   // This boot's onEnter() can run inside setup(): the scan waits for the first loop().
+ #if CROSSINK_TAILNET_ORBIFY_MIRROR
+   const bool showStatus = OrbifyMirror::takeStatusView();
++  // An explicit repair must reserve before normal Refresh opens networking/TLS.
++  if (!statusOnly && !showStatus && OrbifyMirror::recoveryPending())
++    OrbifyMirror::requestIncremental();
+   userFullRefresh = statusOnly || OrbifyMirror::requested() || OrbifyMirror::busy() || showStatus;
+   if(userFullRefresh)OrbifyMirror::statusViewOpened();
+   const bool userStart=!statusOnly && OrbifyMirror::takeStartIntent();

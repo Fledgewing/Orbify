@@ -1,3 +1,4 @@
+#include "../../orbify/core/PrivateLog.h"
 // Log of MicroLink and shim messages for the Tailscale screen, kept across restarts.
 //
 // The prebuilt framework has CONFIG_LOG_MAXIMUM_LEVEL=ERROR, and
@@ -74,6 +75,7 @@ void checkRing() {
 void store(const char* fmt, va_list args) {
   char line[WIDTH + 24];
   vsnprintf(line, sizeof(line), fmt, args);
+  orbify::logging::redact(line,sizeof(line));
 
   // Drop ANSI colour codes and the trailing newline; skip blank lines.
   char clean[WIDTH];
@@ -109,7 +111,7 @@ void __wrap_esp_log(esp_log_config_t config, const char* tag, const char* format
     va_copy(copy, args);
     store(format, copy);
     va_end(copy);
-    vprintf(format, args);
+    char safe[256];vsnprintf(safe,sizeof(safe),format,args);orbify::logging::redact(safe,sizeof(safe));fputs(safe,stdout);
   } else {
     esp_log_va(config, tag, format, args);
   }
@@ -128,7 +130,7 @@ extern "C" void tailnet_log_emit(const char* format, ...) {
   va_copy(copy, args);
   store(format, copy);
   va_end(copy);
-  vprintf(format, args);
+  char safe[256];vsnprintf(safe,sizeof(safe),format,args);orbify::logging::redact(safe,sizeof(safe));fputs(safe,stdout);
   va_end(args);
 }
 
@@ -143,6 +145,7 @@ extern "C" bool tailnet_log_line(int newest_index, char* buf, size_t len) {
     const int slot = (s_ring.head - 1 - newest_index + LINES) % LINES;
     strncpy(buf, s_ring.lines[slot], len - 1);
     buf[len - 1] = '\0';
+    orbify::logging::redact(buf,len);
     ok = true;
   }
   portEXIT_CRITICAL(&s_lock);

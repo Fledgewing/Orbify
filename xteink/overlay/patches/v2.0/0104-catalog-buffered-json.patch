@@ -1,0 +1,36 @@
+--- a/src/network/BookOrbitCatalogClient.cpp
++++ b/src/network/BookOrbitCatalogClient.cpp
+@@ -1,3 +1,4 @@
++#include "orbify/core/BufferedReader.h"
+ #include "orbify/RefreshAdmission.h"
+ #include "orbify/core/PrivateLog.h"
+ #include <esp_heap_caps.h>
+@@ -108,15 +109,7 @@
+   return headers;
+ }
+ 
+-// Minimal ArduinoJson input adapter over FsFile, which lacks Stream's readBytes().
+-struct FileJsonReader {
+-  FsFile& file;
+-  int read() { return file.read(); }
+-  size_t readBytes(char* buffer, size_t length) {
+-    const int n = file.read(buffer, length);
+-    return n > 0 ? static_cast<size_t>(n) : 0;
+-  }
+-};
++// Buffered input reuses Full refresh's external transfer reserve.
+ 
+ #if CROSSINK_TAILNET_CATALOG_KEEPALIVE && (defined(FREEINK_NET_WOLFSSL) || defined(FREEINK_NET_EXTERNAL_TLS))
+ // Non-null while a BookOrbitCatalogClient::Session is alive: catalog requests then share its
+@@ -433,7 +426,10 @@
+   JsonDocument filter(ORBIFY_CATALOG_JSON_ALLOCATOR);
+   buildFilter(filter);
+ #endif
+-  FileJsonReader reader{file};
++  char smallReadBuffer[256];
++  orbify::BufferedReader<FsFile> reader(file,
++      options.bodyBuffer ? reinterpret_cast<char*>(options.bodyBuffer) : smallReadBuffer,
++      options.bodyBuffer ? options.bodyBufferSize : sizeof(smallReadBuffer));
+   const DeserializationError error = deserializeJson(outDoc, reader, DeserializationOption::Filter(filter));
+ 
+   // ArduinoJson's lenient mode parses an HTML page as a bare string and returns Ok,
