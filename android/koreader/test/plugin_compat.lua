@@ -118,8 +118,12 @@ end
 has(api, '"subprocess_no_result"', "runInSubprocess reports a child without a result")
 local board = src[dir .. "/bookorbit_catalog_board.lua"] or ""
 local list_view = src[dir .. "/bookorbit_list_view.lua"] or ""
--- Upvalues local-first swaps or calls: the header's status cluster and the list view's region.
-has(board, "local statusCluster = BoardUI.statusCluster", "boardHeader's statusCluster upvalue")
+-- Local-first supports the original captured function and the newer module call.
+if not board:find("local statusCluster = BoardUI.statusCluster", 1, true) then
+    has(board, "local BoardUI = require(\"bookorbit_board_ui\")", "boardHeader's BoardUI upvalue")
+    local header = board:match("function CatalogBoard:boardHeader%(.-\nend\n") or ""
+    has(header, "BoardUI.statusCluster(", "boardHeader calls BoardUI.statusCluster")
+end
 has(list_view, "local function region(", "ListView region upvalue")
 -- Snapshot and detail fields they read.
 for _, f in ipairs({ "percentage =", "seriesMembers", "relatedSections", "readStatus" }) do
