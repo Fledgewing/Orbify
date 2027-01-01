@@ -44,6 +44,9 @@ void BookOrbitCatalogBrowserActivity::searchBookOrbit(const std::string& text) {
   BookOrbitBookQuery bookQuery;
   bookQuery.sort = "title";
   bookQuery.query = query;
+  // Wi-Fi may have been brought up by a sync while this view stayed offline.
+  // The existing session opener is idempotent when a live session is already open.
+  BookOrbitCatalogClient::openBootSession();
   showLoadingBeforeFetch();
   serverSearch = true;
   const bool ok = loadBooks(bookQuery, query, 1, false);

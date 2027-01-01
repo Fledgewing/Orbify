@@ -51,6 +51,7 @@ BookOrbitBookPage page(bool server,int number=1){BookOrbitBookPage p;p.total=ser
 int connects=0,requests=0,cacheReads=0;bool connectOK=true,fetchOK=true;
 namespace BookOrbitCatalogClient {
 constexpr int PAGE_SIZE=2;bool lastFetchBadResponse=false;
+int sessionOpens=0;void openBootSession(){++sessionOpens;}
 bool fetchBooks(const BookOrbitBookQuery&,int,BookOrbitBookPage& out){++requests;assert(WiFi.up);assert(OrbifyCache::mode==orbify::cache::Mode::Refresh);out=page(true);return fetchOK;}
 }
 namespace BookOrbitCatalogListCache {
@@ -85,7 +86,7 @@ struct BookOrbitCatalogBrowserActivity {
 int main(){
  using Browser=BookOrbitCatalogBrowserActivity;
  Browser local;local.performSearch("saved");
- assert(local.state==Browser::BrowserState::BROWSING&&connects==0&&requests==0);
+ assert(local.state==Browser::BrowserState::BROWSING&&connects==0&&requests==0&&BookOrbitCatalogClient::sessionOpens==0);
  assert(local.entries.size()==2&&local.entries[0].bookId==3);
  assert(local.entries.back().type==Browser::EntryType::SERVER_SEARCH);
  assert(local.entries.back().label=="Search BookOrbit");
@@ -94,7 +95,7 @@ int main(){
  assert(local.entries.back().label=="Couldn't connect to BookOrbit");
  assert(local.state==Browser::BrowserState::BROWSING&&local.offlineSession);
  connectOK=true;local.searchBookOrbit(local.listQuery.query);
- assert(connects==2&&requests==1&&local.entries.size()==1&&local.entries[0].bookId==9&&!local.offlineSession);
+ assert(connects==2&&requests==1&&local.entries.size()==1&&local.entries[0].bookId==9&&!local.offlineSession&&BookOrbitCatalogClient::sessionOpens==1);
  // The action participates only in UI paging; the backend page size stays fixed.
  savedTotal=5;WiFi.up=false;Browser paged;connects=requests=0;
  paged.performSearch("saved");assert(paged.listTotal==8&&paged.listPageSize==3&&paged.entries.size()==3);
@@ -120,6 +121,11 @@ int main(){
  connects=requests=cacheReads=0;OrbifyBulk::saved=true;
  Browser live;live.offlineSession=false;live.performSearch("saved");
  assert(connects==0&&requests==1&&cacheReads==0&&live.entries[0].bookId==9);
+ // Wi-Fi can be on from another sync while this browser still shows saved data.
+ connects=requests=0;BookOrbitCatalogClient::sessionOpens=0;
+ Browser radioOn;radioOn.performSearch("saved");assert(requests==0&&BookOrbitCatalogClient::sessionOpens==0);
+ radioOn.searchBookOrbit(radioOn.listQuery.query);
+ assert(connects==0&&requests==1&&BookOrbitCatalogClient::sessionOpens==1&&radioOn.entries[0].bookId==9);
  // No mirror, failed connection: one plain error and no HTTP request.
  connects=requests=0;WiFi.up=false;OrbifyBulk::saved=false;connectOK=false;
  Browser failed;failed.performSearch("remote");
