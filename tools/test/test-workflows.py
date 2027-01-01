@@ -250,6 +250,45 @@ with tempfile.TemporaryDirectory() as temp:
             assert outputs['publish'] == 'false', outputs
         if event == 'workflow_dispatch' and promote and not test_build:
             assert outputs['publish'] == 'true', outputs
+# Exercise both stable-publish guards with the real version CLI and a fixture manifest.
+publish_step = xteink_jobs['publish'].split('      - name: Publish the release\n', 1)[1].split('\n      - name:', 1)[0]
+publish_script = textwrap.dedent(publish_step.split('        run: |\n', 1)[1])
+with tempfile.TemporaryDirectory() as temp:
+    temp = pathlib.Path(temp)
+    (temp / 'tools').mkdir()
+    (temp / 'shared').mkdir()
+    version_cli = temp / 'tools/booksync-version.py'
+    version_cli.write_text((root / 'tools/booksync-version.py').read_text())
+    fixture_lock = temp / 'upstreams.lock'
+    fixture_lock.write_text('crossink-v2.0 ignored v2.0.0+bookorbit.1 ' + 'a' * 40 + '\n')
+    called = temp / 'gh-called'
+    trap = temp / 'gh'
+    trap.write_text('#!/bin/sh\ntouch "$GH_CALLED"\n')
+    trap.chmod(0o755)
+    for version in ['0.11.4', '0.11.3-rc.17', '0.11.4-preview.1', '0.11.4-0.test.123',
+                    '0.12.0', '0.12.0-rc.1']:
+        (temp / 'shared/version.json').write_text(json.dumps({'version': version}))
+        for stage in ['resolve', 'publish']:
+            output = temp / 'output'
+            output.write_text('')
+            called.unlink(missing_ok=True)
+            script = (resolve_script.replace('tools/upstreams.lock', str(fixture_lock))
+                      .replace('tools/booksync-version.py', str(version_cli)) if stage == 'resolve'
+                      else publish_script.replace('orbify/tools/booksync-version.py', str(version_cli)))
+            env = dict(os.environ, PATH=str(temp) + os.pathsep + os.environ['PATH'],
+                       GH_CALLED=str(called), GITHUB_EVENT_NAME='workflow_dispatch',
+                       PROMOTE_STABLE='true', TEST_BUILD='false', FORCE='',
+                       GITHUB_RUN_NUMBER='900', RUN_BASE='100', GITHUB_REF_NAME='v' + version,
+                       GITHUB_REPOSITORY='example/booksync', GITHUB_OUTPUT=str(output),
+                       PRERELEASE='false', TAG='xteink-v2.0.0.1000+bookorbit.1', SHA='a' * 40)
+            result = subprocess.run(['bash', '-c', script], cwd=root, env=env,
+                                    capture_output=True, text=True)
+            stable = '-' not in version
+            assert (result.returncode == 0) == stable, (stage, version, result.stdout, result.stderr)
+            assert called.exists() == stable, (stage, version, 'rejected before any gh call')
+            if not stable:
+                assert output.read_text() == '', (stage, version, 'no publish outputs on rejection')
+
 feed_job = xteink_jobs['feed']
 assert "needs: [resolve, publish]" in feed_job
 assert "--previous \"$RUNNER_TEMP/previous.json\"" in feed_job

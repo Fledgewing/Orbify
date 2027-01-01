@@ -157,6 +157,8 @@ jobs:
           [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::tools/upstreams.lock has no crossink-v2.0 commit"; exit 1; }
           # Refuses 1.x; final upstream tags also default to preview.
           channel="$(xteink/scripts/upstream-line.sh channel "$tag" "$GITHUB_EVENT_NAME" "${PROMOTE_STABLE:-false}")"
+          # Stable devices filter by BookSync identity, even on the legacy tag line.
+          if [ "$channel" = stable ]; then python3 tools/booksync-version.py check-stable; fi
           [ "$channel" != stable ] || FORCE=true
           # 2.0.0+bookorbit.1-rc3 -> 2.0.0.<run>+bookorbit.1-rc3
           base="${tag#v}"
@@ -550,6 +552,7 @@ jobs:
         run: |
           set -euo pipefail
           flags=(--latest=false)
+          if [ "$PRERELEASE" = false ]; then python3 orbify/tools/booksync-version.py check-stable; fi
           [ "$PRERELEASE" = true ] && flags+=(--prerelease)
           files=(firmware/*.bin firmware/*.elf.gz firmware/THIRD_PARTY_LICENSES.md firmware/licenses.zip
             firmware/source-*.tar.gz firmware/SHA256SUMS firmware/FIRMWARE-INPUTS.json)

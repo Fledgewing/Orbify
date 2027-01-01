@@ -37,6 +37,10 @@ def firmware(value, upstream, run, test=False):
         raise ValueError("Invalid CrossInk base")
     return match[0] + "." + str(100 + int(run)) + base[match.end():]
 
+def check_stable(value):
+    if not re.fullmatch(r"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)", value):
+        raise ValueError("Stable firmware requires a stable BookSync version without a pre-release suffix")
+
 def check_release(value):
     # Legacy Android releases keep accepting tag-driven versions through 0.11.
     base = re.match(r"(\d+)\.(\d+)\.(\d+)", value)
@@ -47,7 +51,7 @@ def check_release(value):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("command", choices=["version", "unified", "channel", "firmware", "check"])
+    p.add_argument("command", choices=["version", "unified", "channel", "firmware", "check", "check-stable"])
     p.add_argument("args", nargs="*")
     args = p.parse_args()
     value = version()
@@ -61,6 +65,8 @@ def main():
         print(firmware(value, *args.args))
     elif args.command == "check":
         check_release(*args.args)
+    elif args.command == "check-stable":
+        check_stable(value)
 
 if __name__ == "__main__":
     main()
