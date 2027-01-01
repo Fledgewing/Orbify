@@ -1,88 +1,88 @@
 [
   {
-    "tag_name": "xteink-v2.0.0.1204+bookorbit.1",
-    "name": "xteink-v2.0.0.1204+bookorbit.1",
+    "tag_name": "xteink-v2.0.0.1208+bookorbit.1",
+    "name": "xteink-v2.0.0.1208+bookorbit.1",
     "draft": false,
     "prerelease": false,
-    "created_at": "2026-12-31T07:35:26Z",
+    "created_at": "2027-01-01T09:53:29Z",
     "assets": [
       {
         "name": "FIRMWARE-INPUTS.json",
-        "size": 2582,
-        "digest": "sha256:df8c00d7fdf849e21a3e9cc2999a2c1c21210d7c8911f5abfd0b274ce502ae1c",
-        "browser_download_url": "https://github.com/Fledgewing/Orbify/releases/download/xteink-v2.0.0.1204%2Bbookorbit.1/FIRMWARE-INPUTS.json"
+        "size": 2564,
+        "digest": "sha256:07007746072d9b1092d01fbaa303eb57232469b8c6b69b45af377f393ac1554c",
+        "browser_download_url": "https://github.com/Fledgewing/Orbify/releases/download/xteink-v2.0.0.1208%2Bbookorbit.1/FIRMWARE-INPUTS.json"
       },
       {
-        "name": "firmware-x3-x4-v2.0.0.1204-bookorbit.1.bin",
-        "size": 6512832,
-        "digest": "sha256:1b68cb6be6903880a43636362a12eb9c92cc213ea95163019fe33e3e3612399e",
-        "browser_download_url": "https://github.com/Fledgewing/Orbify/releases/download/xteink-v2.0.0.1204%2Bbookorbit.1/firmware-x3-x4-v2.0.0.1204-bookorbit.1.bin",
-        "orbify_signature": "00000001751f66a45eedad3f3e838bd493a66310013fedcf9df7ab78cafc498f4a8c686140fabb12c24d508ab1454935d667662e90da3a6c1a6a0a5c46567c37ba0f8f84b1211ac06cfbfd49ee0529fcd86446dcebc155901ee3624c8701a66dcf72f6076a38d0a854a8d603c3c267848a2ee7ba616be71a92c05d6dd7881b2ae7069194ef81ddb31e96ae21abdc55c0ea4f57d8c333c56760a297e0494e15a0e1e54e09"
+        "name": "firmware-x3-x4-v2.0.0.1208-bookorbit.1.bin",
+        "size": 6512816,
+        "digest": "sha256:9de1e6e7c90e2b408bfee6cd90a1f202320d37e71e884e0188d92d47f0ac19c0",
+        "browser_download_url": "https://github.com/Fledgewing/Orbify/releases/download/xteink-v2.0.0.1208%2Bbookorbit.1/firmware-x3-x4-v2.0.0.1208-bookorbit.1.bin",
+        "orbify_signature": "00000001751f66a45eedad3f3e838bd493a66310013fedcf9df7ab78cafc498f4a8c686140fabb12c24d508ab1454935d667662e90da3a6c1a6a0a5c46567c37ba0f8f84b1211ac06cfbfd49ee0529fcd86446dcebc155901ee3624c8701a66dcf72f607e95d9f6c27589f29e81beb3c01b4a0a6d3646b24039eeab010ea5632bcf4e1d37c3be0793320924b6a78f98fd0db513d3f480304ebfe391ac86cced688defb0e"
       },
       {
-        "name": "firmware-x3-x4-v2.0.0.1204-bookorbit.1.elf.gz",
-        "size": 57624722,
-        "digest": "sha256:cf38def89d6703a84801c523a5a7776d1d54a2b20f442aa9ea2e59cbb98e75bb",
-        "browser_download_url": "https://github.com/Fledgewing/Orbify/releases/download/xteink-v2.0.0.1204%2Bbookorbit.1/firmware-x3-x4-v2.0.0.1204-bookorbit.1.elf.gz"
+        "name": "firmware-x3-x4-v2.0.0.1208-bookorbit.1.elf.gz",
+        "size": 57624782,
+        "digest": "sha256:65dfbcf6e64256f1f9a59f884d332d2bc84aa103bbd91f81354d13441d6da63b",
+        "browser_download_url": "https://github.com/Fledgewing/Orbify/releases/download/xteink-v2.0.0.1208%2Bbookorbit.1/firmware-x3-x4-v2.0.0.1208-bookorbit.1.elf.gz"
       },
       {
-        "name": "firmware-x4-classic-v2.0.0.1204-bookorbit.1.bin",
-        "size": 6344928,
-        "digest": "sha256:9436accceabd05a372a99e8e644721f191895b4f28ef967478c7c4f570806a8a",
-        "browser_download_url": "https://github.com/Fledgewing/Orbify/releases/download/xteink-v2.0.0.1204%2Bbookorbit.1/firmware-x4-classic-v2.0.0.1204-bookorbit.1.bin",
-        "orbify_signature": "00000001751f66a45eedad3f3e838bd493a66310013fedcf9df7ab78cafc498f4a8c686140fabb12c24d508ab1454935d667662e90da3a6c1a6a0a5c46567c37ba0f8f84b1211ac06cfbfd49ee0529fcd86446dcebc155901ee3624c8701a66dcf72f6073916df6c57ac04bd7645ca47ab1ba57c24cac86b1d3bd17a6208a9b3467ac8c757b5758c22fdb807fac47111e8d82f83e1e64407b8fae7fd7a58d49a710d8c07"
+        "name": "firmware-x4-classic-v2.0.0.1208-bookorbit.1.bin",
+        "size": 6344912,
+        "digest": "sha256:e17e4644ad876f7b93d826e26d9d0e41400e253743b079eabac798e53b1b9af1",
+        "browser_download_url": "https://github.com/Fledgewing/Orbify/releases/download/xteink-v2.0.0.1208%2Bbookorbit.1/firmware-x4-classic-v2.0.0.1208-bookorbit.1.bin",
+        "orbify_signature": "00000001751f66a45eedad3f3e838bd493a66310013fedcf9df7ab78cafc498f4a8c686140fabb12c24d508ab1454935d667662e90da3a6c1a6a0a5c46567c37ba0f8f84b1211ac06cfbfd49ee0529fcd86446dcebc155901ee3624c8701a66dcf72f6077cf23022ef68f7fb46adfe15663b5500ddbb81205583b5efa1315a7e7a95c3c55dba9ba31ba1f49dfcc08d8c08224adde0333b6c1e3a3460848161fc907f200c"
       },
       {
-        "name": "firmware-x4-classic-v2.0.0.1204-bookorbit.1.elf.gz",
-        "size": 68456814,
-        "digest": "sha256:cc81453f6cd1be135f47d3e43ba323f67c38e33a6cde5b53d0793f66efa241f0",
-        "browser_download_url": "https://github.com/Fledgewing/Orbify/releases/download/xteink-v2.0.0.1204%2Bbookorbit.1/firmware-x4-classic-v2.0.0.1204-bookorbit.1.elf.gz"
+        "name": "firmware-x4-classic-v2.0.0.1208-bookorbit.1.elf.gz",
+        "size": 68457163,
+        "digest": "sha256:078727df642f69bfc86b1e1c3c0f8091985d447bde60d7e0f4e797c6a85fdac3",
+        "browser_download_url": "https://github.com/Fledgewing/Orbify/releases/download/xteink-v2.0.0.1208%2Bbookorbit.1/firmware-x4-classic-v2.0.0.1208-bookorbit.1.elf.gz"
       },
       {
-        "name": "firmware-x4-pro-v2.0.0.1204-bookorbit.1.bin",
-        "size": 6497952,
-        "digest": "sha256:0d4afd942369aa76a11a540f1ee42c14a2372859bc820acf8075d3af09be7edc",
-        "browser_download_url": "https://github.com/Fledgewing/Orbify/releases/download/xteink-v2.0.0.1204%2Bbookorbit.1/firmware-x4-pro-v2.0.0.1204-bookorbit.1.bin",
-        "orbify_signature": "00000001751f66a45eedad3f3e838bd493a66310013fedcf9df7ab78cafc498f4a8c686140fabb12c24d508ab1454935d667662e90da3a6c1a6a0a5c46567c37ba0f8f84b1211ac06cfbfd49ee0529fcd86446dcebc155901ee3624c8701a66dcf72f607837acba6df52dd8d592770e234fd35e2b3a0388d9dbb25e4c0f62b594bd35292529ccec6400291125f5b24214dacad7e64eb11f7eee29a38b89083b836f53e07"
+        "name": "firmware-x4-pro-v2.0.0.1208-bookorbit.1.bin",
+        "size": 6497936,
+        "digest": "sha256:710b11af79c51b3c4e51d21fa7512480877d26dccc04701bf2d6097a0d8a5468",
+        "browser_download_url": "https://github.com/Fledgewing/Orbify/releases/download/xteink-v2.0.0.1208%2Bbookorbit.1/firmware-x4-pro-v2.0.0.1208-bookorbit.1.bin",
+        "orbify_signature": "00000001751f66a45eedad3f3e838bd493a66310013fedcf9df7ab78cafc498f4a8c686140fabb12c24d508ab1454935d667662e90da3a6c1a6a0a5c46567c37ba0f8f84b1211ac06cfbfd49ee0529fcd86446dcebc155901ee3624c8701a66dcf72f60759ac073eec14cca62db108999f77f72fc58ff466a4085f663c6c0737b0c9c1c02ffb040e2c25b25f4033462455c47f4828a1f254c0f3247eae560dd07963bf03"
       },
       {
-        "name": "firmware-x4-pro-v2.0.0.1204-bookorbit.1.elf.gz",
-        "size": 69823788,
-        "digest": "sha256:97880e3bf9f53c88f7e4d3c11bba75ada02251b51da0ee6753b577488550c159",
-        "browser_download_url": "https://github.com/Fledgewing/Orbify/releases/download/xteink-v2.0.0.1204%2Bbookorbit.1/firmware-x4-pro-v2.0.0.1204-bookorbit.1.elf.gz"
+        "name": "firmware-x4-pro-v2.0.0.1208-bookorbit.1.elf.gz",
+        "size": 69824017,
+        "digest": "sha256:c1a635c7c93feaa6662fb0f3b6452d5454132e004e7536730c07cefa80300a5c",
+        "browser_download_url": "https://github.com/Fledgewing/Orbify/releases/download/xteink-v2.0.0.1208%2Bbookorbit.1/firmware-x4-pro-v2.0.0.1208-bookorbit.1.elf.gz"
       },
       {
         "name": "licenses.zip",
         "size": 144085,
-        "digest": "sha256:cf686305886bbe475db7a8e160a70af724ead74ca13c9bd405493a0863cf087c",
-        "browser_download_url": "https://github.com/Fledgewing/Orbify/releases/download/xteink-v2.0.0.1204%2Bbookorbit.1/licenses.zip"
+        "digest": "sha256:f296c2f73307278694f2cc36c436b21d8a11f5c9d2b6e178f058bdc05d5756a4",
+        "browser_download_url": "https://github.com/Fledgewing/Orbify/releases/download/xteink-v2.0.0.1208%2Bbookorbit.1/licenses.zip"
       },
       {
         "name": "SHA256SUMS",
         "size": 1034,
-        "digest": "sha256:fbeba168e83321b23f5fab5571a90835799c9fef048eab5cf4a541ad1fd5da86",
-        "browser_download_url": "https://github.com/Fledgewing/Orbify/releases/download/xteink-v2.0.0.1204%2Bbookorbit.1/SHA256SUMS"
+        "digest": "sha256:38e2f5cf0180f6336a66f9f02d0d07e77433360390a57c8d495c277e9e6b1841",
+        "browser_download_url": "https://github.com/Fledgewing/Orbify/releases/download/xteink-v2.0.0.1208%2Bbookorbit.1/SHA256SUMS"
       },
       {
         "name": "SIGNATURES",
         "size": 738,
-        "digest": "sha256:3f162301cacea47df63240850a7c12e8d46e1bc6ae0d53f9f521e1c54fb7dace",
-        "browser_download_url": "https://github.com/Fledgewing/Orbify/releases/download/xteink-v2.0.0.1204%2Bbookorbit.1/SIGNATURES"
+        "digest": "sha256:b89841d4f71269a1c48221fdcfde2afa438e8914a026c6dacb38a9656d2b573a",
+        "browser_download_url": "https://github.com/Fledgewing/Orbify/releases/download/xteink-v2.0.0.1208%2Bbookorbit.1/SIGNATURES"
       },
       {
-        "name": "source-2.0.0.1204-bookorbit.1.tar.gz",
-        "size": 105955737,
-        "digest": "sha256:5aedc715a85de8b86a5de6884aff8b44c44ebe561143902c2bf5c9b7e394f70e",
-        "browser_download_url": "https://github.com/Fledgewing/Orbify/releases/download/xteink-v2.0.0.1204%2Bbookorbit.1/source-2.0.0.1204-bookorbit.1.tar.gz"
+        "name": "source-2.0.0.1208-bookorbit.1.tar.gz",
+        "size": 105968088,
+        "digest": "sha256:01f0b2f3efdf2338676f91933e6e0f677f4c7e3dab18aa3200edf0374c4ce293",
+        "browser_download_url": "https://github.com/Fledgewing/Orbify/releases/download/xteink-v2.0.0.1208%2Bbookorbit.1/source-2.0.0.1208-bookorbit.1.tar.gz"
       },
       {
         "name": "THIRD_PARTY_LICENSES.md",
         "size": 17070,
         "digest": "sha256:e767ab3999ff72a79e4d2ee84f894e84a4a209541baf5398a0122a709d56ae9f",
-        "browser_download_url": "https://github.com/Fledgewing/Orbify/releases/download/xteink-v2.0.0.1204%2Bbookorbit.1/THIRD_PARTY_LICENSES.md"
+        "browser_download_url": "https://github.com/Fledgewing/Orbify/releases/download/xteink-v2.0.0.1208%2Bbookorbit.1/THIRD_PARTY_LICENSES.md"
       }
     ],
-    "booksync_version": "0.11.3-rc.17"
+    "booksync_version": "0.11.4"
   },
   {
     "tag_name": "xteink-v2.0.0.1142+bookorbit.1",
