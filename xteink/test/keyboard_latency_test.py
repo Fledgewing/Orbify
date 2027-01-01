@@ -67,9 +67,12 @@ int main() {
   assert(input.lastTouchHeldMs() == 0 && "unobserved release gap counted as held");
   // Real holds need successive down samples spanning the threshold.
   contact(input,start+800,true); tick();
-  contact(input,start+1000,true); assert(!tick().event);
-  contact(input,start+1200,true);
-  auto hold=tick(); assert(hold.event && hold.event.longPress);
+  bool held = false;
+  for (unsigned at=start+804; at<=start+1200; at+=4) {
+    contact(input,at,true);
+    if (auto event=tick().event) { assert(event.longPress); held=true; }
+  }
+  assert(held);
   contact(input,start+1220,false);
   assert(!router.update(hits,false,0,0,true,100,100,false,0).event);
   // A dropped/no-ready controller report is not evidence of a continuing hold.
@@ -81,14 +84,28 @@ int main() {
   // GT911 stationary holds stop issuing data-ready frames; successful status
   // polling still confirms the latched contact and must permit a real hold.
   fakeNow=start+2120; input.update();
-  auto stationary=tick();assert(stationary.event && stationary.event.longPress);
-  contact(input,start+2140,false);
+  assert(!tick().event && "a late status read counted an unobserved gap as contact");
+  assert(!input.wasTouchLongPress(x,y));
+  bool stationary = false;
+  for (unsigned at=start+2124; at<=start+2520; at+=4) {
+    fakeNow=at; input.update();
+    if (auto event=tick().event) { assert(event.longPress); stationary=true; }
+  }
+  assert(stationary);
+  contact(input,start+2540,false);
   router.update(hits,false,0,0,true,100,100,false,0);
   // First dispatch may itself be late: an observed real hold must not start
   // another 350ms timer at dispatch time.
-  contact(input,start+2300,true);
-  contact(input,start+2700,true);
+  contact(input,start+2600,true);
+  for (unsigned at=start+2604; at<=start+3000; at+=4) contact(input,at,true);
   auto lateHold=tick();assert(lateHold.event && lateHold.event.longPress);
+  contact(input,start+3020,false);
+  router.update(hits,false,0,0,true,100,100,false,0);
+  // A fresh down report after a polling gap also proves contact only now.
+  contact(input,start+3100,true); tick();
+  contact(input,start+3760,true);
+  assert(!tick().event);
+  assert(touchHeldMs == 8 && !input.wasTouchLongPress(x,y));
 }
 '''
     host = input_lib / 'test/host'

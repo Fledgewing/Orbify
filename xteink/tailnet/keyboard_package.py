@@ -46,7 +46,47 @@ def patch(root):
     // BookSync: GT911 reports edges/changes, not repeated stationary frames.
     // A successful status read with no queued edge confirms its latched state.
     // Failed reads above must never advance this observation timestamp.
-    if (touchPressed) touchUpPoint.timestamp = now;''')
+    if (touchPressed) {
+      // A status read confirms contact now, not throughout an unpolled gap.
+      // Keep the duration conservative if the main task missed its cadence.
+      const auto gap = now - touchUpPoint.timestamp;
+      if (gap > TOUCH_SAMPLE_DELAY_MS) touchDownPoint.timestamp += gap - TOUCH_SAMPLE_DELAY_MS;
+      touchUpPoint.timestamp = now;
+    }''')
+    source = replace_once(source,
+        '      touchUpPoint = touchPoint;\n      const int dx = static_cast<int>(touchUpPoint.x)',
+        '''      if (touchPressed) {
+        const auto gap = now - touchUpPoint.timestamp;
+        if (gap > TOUCH_SAMPLE_DELAY_MS) touchDownPoint.timestamp += gap - TOUCH_SAMPLE_DELAY_MS;
+      }
+      touchUpPoint = touchPoint;
+      const int dx = static_cast<int>(touchUpPoint.x)''')
+    if path.read_text() != source:
+        path.write_text(source)
+
+    # X4 Pro's portrait width maps to the native gate axis. A full-width
+    # logical dirty box still scans every gate. Reuse the driver's existing
+    # B/W snapshot to send only changed bytes, with no additional allocation.
+    path = root / 'display/FreeInkDisplay/src/driver/Uc8279X4Driver.cpp'
+    source = replace_once(path.read_text(),
+        '  _winActive = true;\n  _winX = x;',
+        '''  if (_grayBaseValid && _grayBase) {
+    uint16_t left = x + w, right = x, top = y + h, bottom = y;
+    for (uint16_t row = y; row < y + h; ++row) {
+      for (uint16_t col = x / 8; col < (x + w) / 8; ++col) {
+        const size_t offset = static_cast<size_t>(row) * _wb + col;
+        if (fb[offset] == _grayBase[offset]) continue;
+        left = std::min<uint16_t>(left, col * 8);
+        right = std::max<uint16_t>(right, col * 8 + 8);
+        top = std::min(top, row);
+        bottom = std::max<uint16_t>(bottom, row + 1);
+      }
+    }
+    if (right <= left || bottom <= top) return;  // unchanged feedback frame
+    x = left; y = top; w = right - left; h = bottom - top;
+  }
+  _winActive = true;
+  _winX = x;''')
     if path.read_text() != source:
         path.write_text(source)
 

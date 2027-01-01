@@ -18,6 +18,7 @@ fi
 PYTHONPATH="$repo/xteink/tailnet" python3 -c 'import keyboard_package, sys; keyboard_package.patch(sys.argv[1])' "$up"
 python3 "$here/keyboard_latency_test.py" "$up" --case timing
 python3 "$here/keyboard_latency_test.py" "$up" --case paint
+python3 "$here/keyboard_device_test.py" "$up"
 python3 "$here/device_1108_test.py" "$up"
 python3 "$here/clock_boot_test.py" "$up"
 python3 "$here/reader_refresh_storage_test.py" "$up"
