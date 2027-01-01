@@ -32,7 +32,7 @@
       "platforms": {
         "android": {
           "status": "supported",
-          "note": "Cached catalog adapter; Firmware build-1108 scrollbar, clock-source and transient-success repairs do not change Android behavior.",
+          "note": "Cached catalog adapter; Firmware build-1108 scrollbar, clock-source and transient-success repairs do not change Android behavior. The 0.11 saved-library search repair is firmware-only; Android keeps its existing cached catalog adapter.",
           "reason": null,
           "evidence": [
             {
@@ -44,36 +44,48 @@
         },
         "x4_pro": {
           "status": "supported",
-          "note": "Catalog cache and facet queries; List indicators use whole-list totals from the API and saved catalog; unknown totals retain a continuation indication.",
+          "note": "Catalog cache and facet queries; 0.11 repair searches saved titles and all authors without Wi-Fi, with a Search BookOrbit action that connects on demand and retains local results on failure. Saved ranks preserve order and filters; ASCII case-insensitive matching, literal UTF-8 otherwise.",
           "reason": null,
           "evidence": [
             {
-              "path": "xteink/orbify/CatalogRefresh.inc",
-              "line": 31
+              "path": "xteink/orbify/CatalogSearch.inc",
+              "line": 3
+            },
+            {
+              "path": "xteink/orbify/core/BulkCatalog.cpp",
+              "line": 958
             }
           ],
           "version": "xteink-v2.0.0.373+bookorbit.1-rc3"
         },
         "x4": {
           "status": "supported",
-          "note": "Catalog cache and facet queries; List indicators use whole-list totals from the API and saved catalog; unknown totals retain a continuation indication.",
+          "note": "Catalog cache and facet queries; 0.11 repair searches saved titles and all authors without Wi-Fi, with a Search BookOrbit action that connects on demand and retains local results on failure. Saved ranks preserve order and filters; ASCII case-insensitive matching, literal UTF-8 otherwise.",
           "reason": null,
           "evidence": [
             {
-              "path": "xteink/orbify/CatalogRefresh.inc",
-              "line": 31
+              "path": "xteink/orbify/CatalogSearch.inc",
+              "line": 3
+            },
+            {
+              "path": "xteink/orbify/core/BulkCatalog.cpp",
+              "line": 958
             }
           ],
           "version": "xteink-v2.0.0.373+bookorbit.1-rc3"
         },
         "x3": {
-          "status": "partial",
-          "note": "Online catalog; no BookSync offline cache; List indicators use whole-list totals from the API and saved catalog; unknown totals retain a continuation indication.",
-          "reason": "hardware: cache uses PSRAM; X3 flash cuts",
+          "status": "supported",
+          "note": "Catalog cache and facet queries; 0.11 repair searches saved titles and all authors without Wi-Fi, with a Search BookOrbit action that connects on demand and retains local results on failure. Saved ranks preserve order and filters; ASCII case-insensitive matching, literal UTF-8 otherwise.",
+          "reason": null,
           "evidence": [
             {
-              "path": "xteink/tailnet/tailnet_build.py",
-              "line": 292
+              "path": "xteink/orbify/CatalogSearch.inc",
+              "line": 3
+            },
+            {
+              "path": "xteink/orbify/SmallCatalogStore.cpp",
+              "line": 385
             }
           ],
           "version": "xteink-v2.0.0.373+bookorbit.1-rc3"

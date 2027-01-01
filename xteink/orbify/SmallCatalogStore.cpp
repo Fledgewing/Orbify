@@ -9,6 +9,7 @@
 #include "Mirror.h"
 #include "RefreshProfile.h"
 #include "core/SmallCatalogQuery.h"
+#include "core/OfflineSearch.h"
 #include "core/EdgeBuckets.h"
 #include "core/SmallCatalogWork.h"
 #include <esp_heap_caps.h>
@@ -391,7 +392,7 @@ bool read(const std::string& url,JsonVariantConst filter,JsonDocument& out){
   HalFile rank=Storage.open(object(head.generation,"r",rankId).c_str());if(!rank)return queryFailure(4);
   char buffer[512];RankReader<HalFile> input(rank,buffer,sizeof(buffer),head.owner,head.rows,rankId);if(!input.good())return queryFailure(5);
   JsonDocument buckets;const auto bucketName=object(head.generation,"b",rankId);
-  if(req.buckets&&(req.sort=="title"||req.sort=="author")){
+  if(req.fields["q"].empty()&&req.buckets&&(req.sort=="title"||req.sort=="author")){
     HalFile saved=Storage.open(bucketName.c_str());record::Header header;
     if(saved){if(!record::load(saved,head.owner,uint32_t(rankId^(rankId>>32)),header,true))return queryFailure(6);
     record::Slice<HalFile> slice{saved,header.offset(),header.length()};char small[256];orbify::BufferedReader<decltype(slice)> reader(slice,small,sizeof(small));
@@ -407,7 +408,7 @@ bool read(const std::string& url,JsonVariantConst filter,JsonDocument& out){
     if(selected[ordinal/8]&(1u<<(ordinal%8))){
       if(req.buckets&&!buckets.isNull()){std::string letter="#";for(JsonObjectConst bucket:buckets.as<JsonArrayConst>())if((bucket["index"]|size_t(0))<=position)letter=bucket["key"]|"#";
         if(letter!=last){auto entry=outputBuckets.add<JsonObject>();entry["key"]=letter;entry["index"]=found;last=letter;}}
-      if(found>=req.offset&&found-req.offset<req.size){
+      if(!req.fields["q"].empty()||(found>=req.offset&&found-req.offset<req.size)){
         Location entry;if(!readLocation(loc,ordinal,entry)||!data.seekSet(entry.reply.offset))return queryFailure(11);
         record::Slice<HalFile> slice{data,entry.reply.offset,entry.reply.length};orbify::HashingFile<decltype(slice)> hashing(slice);char bytes[256];orbify::BufferedReader<decltype(hashing)> reader(hashing,bytes,sizeof(bytes));
         row.clear();if(orbify::readJsonStream(row,reader)||row.overflowed()||hashing.hash!=entry.reply.rowHash)return queryFailure(12);
@@ -415,9 +416,12 @@ bool read(const std::string& url,JsonVariantConst filter,JsonDocument& out){
         if(saved){if(!record::load(saved,head.owner,uint32_t(entry.id^(entry.id>>32)),h,true))return queryFailure(13);
           record::Slice<HalFile> slice{saved,h.offset(),h.length()};char chunk[256];orbify::BufferedReader<decltype(slice)> reader(slice,chunk,sizeof(chunk));JsonDocument fields;
           if(orbify::readJsonStream(fields,reader))return queryFailure(14);for(JsonPairConst field:fields.as<JsonObjectConst>())row[field.key()].set(field.value());}
+        if(!req.fields["q"].empty()&&!orbify::search::matches(row.as<JsonVariantConst>(),req.fields["q"])) {++position;continue;}
         if(req.series&&!seriesName.empty())row["seriesName"]=seriesName;
+        if(found>=req.offset&&found-req.offset<req.size){
         auto item=items.add<JsonObject>();const auto wanted=filter["items"][0];
         for(JsonPairConst field:row.as<JsonObjectConst>())if(wanted==true||wanted[field.key()]==true)item[field.key()].set(field.value());
+        }
       }++found;
     }++position;
   }

@@ -26,7 +26,6 @@ inline bool request(const std::string& url,Request& result){
   }
   auto& q=result.fields;
   for(const auto& pair:q)if(pair.first!="page"&&pair.first!="size"&&pair.first!="offset"&&pair.first!="sort"&&pair.first!="order"&&pair.first!="buckets"&&pair.first!="format"&&pair.first!="readStatus"&&pair.first!="author"&&pair.first!="series"&&pair.first!="seriesId"&&pair.first!="libraryId"&&pair.first!="collectionId"&&pair.first!="smartScopeId"&&pair.first!="q")return false;
-  if(!q["q"].empty())return false;
   result.sort=q["sort"].empty()?"recently_added":q["sort"];
   if(result.sort!="recently_added"&&result.sort!="recently_read"&&result.sort!="recently_updated"&&result.sort!="title"&&result.sort!="author"&&result.sort!="series"&&result.sort!="published")return false;
   mirror::FacetQuery query;query.sort=result.sort;query.order=q["order"];result.order=order(query);if(result.order!="asc"&&result.order!="desc")return false;
