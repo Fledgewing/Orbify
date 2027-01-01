@@ -5,7 +5,7 @@ index 8cad825..dea82e2 100644
 --- a/src/activities/browser/bookorbit/BookOrbitCatalogBrowserActivity.cpp
 +++ b/src/activities/browser/bookorbit/BookOrbitCatalogBrowserActivity.cpp
 @@ -69,6 +69,7 @@ extern "C" void orbify_sim_capture_loading();
- 
+
  #include "components/CompactHeader.h"
  #include "orbify/CacheStore.h"
 +#include "orbify/BulkCatalog.h"
@@ -42,7 +42,7 @@ index 8cad825..dea82e2 100644
 @@ -1079,6 +1095,20 @@ bool BookOrbitCatalogBrowserActivity::loadBooks(const BookOrbitBookQuery& query,
      BookOrbitCatalogListCache::saveBooksPage(query, page, result);
    }
- 
+
 +#if CROSSINK_TAILNET_ORBIFY_MIRROR
 +  if (localSearch) {
 +    // One action per UI page keeps it accessible on button-only readers too.
@@ -76,7 +76,7 @@ index 8cad825..dea82e2 100644
      entry.onDevice = bookOnDevice(book.id, book.title, book.author, path);
 @@ -1399,14 +1436,6 @@ void BookOrbitCatalogBrowserActivity::restoreBookListAfterDownload() {
  }
- 
+
  void BookOrbitCatalogBrowserActivity::launchSearch() {
 -#if CROSSINK_TAILNET_ORBIFY_MIRROR
 -  if (offlineSession) {
@@ -92,7 +92,7 @@ index 8cad825..dea82e2 100644
 @@ -1422,17 +1451,8 @@ void BookOrbitCatalogBrowserActivity::launchSearch() {
    });
  }
- 
+
 -void BookOrbitCatalogBrowserActivity::performSearch(const std::string& query) {
 -  if (query.empty()) {
 -    state = BrowserState::BROWSING;
@@ -106,7 +106,7 @@ index 8cad825..dea82e2 100644
 -}
 +// BookSync search routing is compiled by the host regression test too.
 +#include "orbify/CatalogSearch.inc"
- 
+
  void BookOrbitCatalogBrowserActivity::openBookListing(const BookOrbitBookQuery& query, const std::string& title,
                                                        const bool fromFacet) {
 @@ -1566,7 +1586,14 @@ std::string BookOrbitCatalogBrowserActivity::headerTitle() const {
@@ -144,7 +144,7 @@ index 8cad825..dea82e2 100644
 +  BookOrbitCatalogClient::openBootSession();
    return true;
  }
- 
+
 diff --git a/src/activities/browser/bookorbit/BookOrbitCatalogBrowserActivity.h b/src/activities/browser/bookorbit/BookOrbitCatalogBrowserActivity.h
 index cf9e5b9..2a35a46 100644
 --- a/src/activities/browser/bookorbit/BookOrbitCatalogBrowserActivity.h
@@ -157,7 +157,7 @@ index cf9e5b9..2a35a46 100644
 +  enum class EntryType { SECTION, FACET_SECTION, FACET, LOCAL_SECTION, LOCAL_BOOK, SEARCH, SERVER_SEARCH, BOOK };
    // Which listing the BROWSING state currently shows; drives Back navigation.
    enum class NavLevel { Root, FacetList, Books };
- 
+
 @@ -185,6 +185,7 @@ class BookOrbitCatalogBrowserActivity final : public Activity {
    int refreshTapped = 0;
    // Opened without Wi-Fi from the saved mirror; every read comes from the cache.
@@ -181,7 +181,7 @@ index 1d08f48..e4c15d9 100644
 --- a/src/activities/browser/bookorbit/BookOrbitCatalogListCache.cpp
 +++ b/src/activities/browser/bookorbit/BookOrbitCatalogListCache.cpp
 @@ -269,7 +269,7 @@ void saveFacetPage(const std::string& sectionId, const int page, const BookOrbit
- 
+
  bool loadBooksPage(const BookOrbitBookQuery& query, const int page, BookOrbitBookPage& outPage) {
  #if CROSSINK_TAILNET_ORBIFY_MIRROR
 -  if(OrbifyBulk::active() && query.query.empty()) return BookOrbitCatalogClient::fetchBooks(query,page,outPage, /*allowNetwork=*/false);
@@ -190,7 +190,7 @@ index 1d08f48..e4c15d9 100644
    std::string text;
    if (!readJsonStringFile(cachePathForKey(booksCacheKey(query, page)), text)) {
 @@ -306,7 +306,7 @@ bool loadBooksPage(const BookOrbitBookQuery& query, const int page, BookOrbitBoo
- 
+
  void saveBooksPage(const BookOrbitBookQuery& query, const int page, const BookOrbitBookPage& pageData) {
  #if CROSSINK_TAILNET_ORBIFY_MIRROR
 -  if(OrbifyBulk::active() && query.query.empty()) return;
