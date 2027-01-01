@@ -74,7 +74,13 @@ int main() {
         const auto& b=write.bytes;
         int first=(b[4]<<8)|b[5], last=(b[6]<<8)|b[7];
         assert(last-first+1<480 && "keyboard still scans every X4 Pro gate row");
-        assert(first>=120 && last<600);
+        // Assert exact coverage too: a tiny window that clips the glyph/key
+        // must not satisfy the latency regression.
+        assert(first==(phase==1 ? 350 : 540));
+        assert(last==(phase==1 ? 364 : 574));
+        int left=(b[0]<<8)|b[1], right=(b[2]<<8)|b[3];
+        assert(left==(phase==1 ? 104 : 560));
+        assert(right==(phase==1 ? 135 : 615));
         window=true;
       }
       if(write.command==0x12) refresh=true;
