@@ -112,6 +112,24 @@ int main(int argc, char** argv) {
     }
   }
 
+  // Legacy stable promotion: GitHub's stable flag cannot override an RC identity.
+  for (const char* device : {"firmware-x4-pro", "firmware-x4-classic", "firmware-x3-x4"}) {
+    for (const char* version : {"0.11.3-rc.17", "0.11.4"}) {
+      const std::string body = std::string("[{\"tag_name\":\"xteink-v2.0.0.1204+bookorbit.1\",") +
+          "\"booksync_version\":\"" + version + "\",\"prerelease\":false,\"assets\":[{\"name\":\"" + device +
+          "-v2.0.0.1204-bookorbit.1.bin\",\"browser_download_url\":\"https://example.invalid/fw.bin\"}]}]";
+      const auto selected = pick("xteink-v", Channel::Stable, device, 1, true, &body).newest;
+      const bool stable = std::strcmp(version, "0.11.4") == 0;
+      CHECK(selected.tagFound == stable);
+      CHECK(selected.firmwareFound == stable);
+      if (stable) {
+        CHECK(std::string(selected.booksyncVersion) == "0.11.4");
+        CHECK(ota_release_pick::compare(selected.booksyncVersion, "0.11.3-rc.17",
+                                       selected.tagName, "2.0.0.1166+bookorbit.1") > 0);
+      }
+    }
+  }
+
   // The newest allowed version wins, irrespective of channel label or feed order.
   struct ChannelCase {
     Channel channel;

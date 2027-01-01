@@ -24,6 +24,13 @@ V = module("version", "tools/booksync-version.py")
 F = module("feed", "tools/xteink-feed.py")
 
 class Versions(unittest.TestCase):
+    def test_stable_firmware_identity(self):
+        for value in ("0.11.4", "0.12.0", "1.0.0"):
+            V.check_stable(value)
+        for value in ("0.11.3-rc.17", "0.11.4-preview.1", "0.11.4-0.test.123", "0.11.4-beta.1", "bad"):
+            with self.subTest(version=value), self.assertRaisesRegex(ValueError, "Stable firmware"):
+                V.check_stable(value)
+
     def test_products(self):
         version = V.version()
         with tempfile.TemporaryDirectory() as directory:
