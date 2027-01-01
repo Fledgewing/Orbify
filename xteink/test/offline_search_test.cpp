@@ -35,6 +35,11 @@ int main(){
   CHECK(orbify::search::contains("Mixed CASE","case"));
   CHECK(!orbify::search::contains("one","longer"));
   CHECK(orbify::search::contains("Caf\xc3\xa9","f\xc3\xa9"));
+  CHECK(orbify::search::serverReplyRequired("/plugin/catalog/books?sort=title&q=term",true));
+  CHECK(orbify::search::serverReplyRequired("/plugin/catalog/books?q=term&size=20",true));
+  CHECK(!orbify::search::serverReplyRequired("/plugin/catalog/books?q=term",false));
+  CHECK(!orbify::search::serverReplyRequired("/plugin/catalog/books?q=&size=20",true));
+  CHECK(!orbify::search::serverReplyRequired("/plugin/catalog/books?sort=title",true));
   Disk disk;disk.files["bulk/active"]="a";
   constexpr int count=10020;
   std::string rank;

@@ -1,10 +1,18 @@
 Subject: [PATCH] BookSync: search saved rows and connect for server search
 
 diff --git a/src/activities/browser/bookorbit/BookOrbitCatalogBrowserActivity.cpp b/src/activities/browser/bookorbit/BookOrbitCatalogBrowserActivity.cpp
-index 8cad825..f21196e 100644
+index 8cad825..dea82e2 100644
 --- a/src/activities/browser/bookorbit/BookOrbitCatalogBrowserActivity.cpp
 +++ b/src/activities/browser/bookorbit/BookOrbitCatalogBrowserActivity.cpp
-@@ -1060,11 +1060,26 @@ bool BookOrbitCatalogBrowserActivity::loadBooks(const BookOrbitBookQuery& query,
+@@ -69,6 +69,7 @@ extern "C" void orbify_sim_capture_loading();
+ 
+ #include "components/CompactHeader.h"
+ #include "orbify/CacheStore.h"
++#include "orbify/BulkCatalog.h"
+ #include "BookOrbitSyncClient.h"
+ #include "orbify/Mirror.h"
+ #include "orbify/SleepScreen.h"
+@@ -1060,11 +1061,26 @@ bool BookOrbitCatalogBrowserActivity::loadBooks(const BookOrbitBookQuery& query,
                                                  const bool allowNetwork) {
    CatalogOpenTimer timing{"books"};
    BookOrbitBookPage result;
@@ -31,7 +39,7 @@ index 8cad825..f21196e 100644
      state = BrowserState::ERROR;
      errorMessage =
  #if CROSSINK_TAILNET_ORBIFY_MIRROR
-@@ -1079,6 +1094,20 @@ bool BookOrbitCatalogBrowserActivity::loadBooks(const BookOrbitBookQuery& query,
+@@ -1079,6 +1095,20 @@ bool BookOrbitCatalogBrowserActivity::loadBooks(const BookOrbitBookQuery& query,
      BookOrbitCatalogListCache::saveBooksPage(query, page, result);
    }
  
@@ -52,7 +60,7 @@ index 8cad825..f21196e 100644
    // Commit the navigation context only on success (see loadFacetEntries).
    RenderLock lock(*this);
    navLevel = NavLevel::Books;
-@@ -1105,6 +1134,13 @@ bool BookOrbitCatalogBrowserActivity::loadBooks(const BookOrbitBookQuery& query,
+@@ -1105,6 +1135,13 @@ bool BookOrbitCatalogBrowserActivity::loadBooks(const BookOrbitBookQuery& query,
      auto& book = result.books[i];
      Entry& entry = entries[first + i];
      entry.type = EntryType::BOOK;
@@ -66,7 +74,7 @@ index 8cad825..f21196e 100644
      entry.bookId = book.id;
      std::string path;
      entry.onDevice = bookOnDevice(book.id, book.title, book.author, path);
-@@ -1399,14 +1435,6 @@ void BookOrbitCatalogBrowserActivity::restoreBookListAfterDownload() {
+@@ -1399,14 +1436,6 @@ void BookOrbitCatalogBrowserActivity::restoreBookListAfterDownload() {
  }
  
  void BookOrbitCatalogBrowserActivity::launchSearch() {
@@ -81,7 +89,7 @@ index 8cad825..f21196e 100644
    consumeConfirm = true;
    state = BrowserState::SEARCH_INPUT;
    requestUpdate();
-@@ -1422,17 +1450,8 @@ void BookOrbitCatalogBrowserActivity::launchSearch() {
+@@ -1422,17 +1451,8 @@ void BookOrbitCatalogBrowserActivity::launchSearch() {
    });
  }
  
@@ -101,7 +109,23 @@ index 8cad825..f21196e 100644
  
  void BookOrbitCatalogBrowserActivity::openBookListing(const BookOrbitBookQuery& query, const std::string& title,
                                                        const bool fromFacet) {
-@@ -2031,6 +2050,11 @@ void BookOrbitCatalogBrowserActivity::activateSelected() {
+@@ -1566,7 +1586,14 @@ std::string BookOrbitCatalogBrowserActivity::headerTitle() const {
+   }
+   // The listing's own total: a facet badge counts every format, and no badge knows the
+   // filter. Only once it is on screen; a download boot draws this header before it loads.
+-  if (state == BrowserState::BROWSING && listTotal >= 0) title += " (" + std::to_string(listTotal) + ")";
++  int booksTotal = listTotal;
++#if CROSSINK_TAILNET_ORBIFY_MIRROR
++  if (offlineSession && !listQuery.query.empty() && booksTotal >= 0) {
++    const int size = std::max(1, listPageSize);
++    booksTotal -= std::max(1, (booksTotal + size - 1) / size); // UI action rows are not books
++  }
++#endif
++  if (state == BrowserState::BROWSING && booksTotal >= 0) title += " (" + std::to_string(booksTotal) + ")";
+   if (state == BrowserState::BROWSING && listTotal < 0 && hasMorePages()) title += " · …";
+   return title;
+ }
+@@ -2031,6 +2058,11 @@ void BookOrbitCatalogBrowserActivity::activateSelected() {
        openBookListing(query, titleWithoutBadge(entry), /*fromFacet=*/true);
        break;
      }
@@ -113,7 +137,7 @@ index 8cad825..f21196e 100644
      case EntryType::SEARCH:
        launchSearch();
        break;
-@@ -2786,6 +2810,7 @@ bool BookOrbitCatalogBrowserActivity::connectForMiss() {
+@@ -2786,6 +2818,7 @@ bool BookOrbitCatalogBrowserActivity::connectForMiss() {
    }
    offlineSession = false;
    sdFontSystem.releaseForNetwork(renderer);
@@ -174,3 +198,25 @@ index 1d08f48..e4c15d9 100644
  #endif
    std::string json;
    json.reserve(160 + pageData.books.size() * 80);
+diff --git a/src/network/BookOrbitCatalogClient.cpp b/src/network/BookOrbitCatalogClient.cpp
+index d6a7964..cd9b1ab 100644
+--- a/src/network/BookOrbitCatalogClient.cpp
++++ b/src/network/BookOrbitCatalogClient.cpp
+@@ -42,6 +42,7 @@
+ #if CROSSINK_TAILNET_ORBIFY_CACHE
+ #include "orbify/CacheStore.h"
+ #include "orbify/BulkCatalog.h"
++#include "orbify/core/OfflineSearch.h"
+ #endif
+ #endif
+ #if CROSSINK_TAILNET_ORBIFY_MIRROR
+@@ -448,7 +449,8 @@ bool fetchJson(const std::string& url, const FilterBuilder& buildFilter, JsonDoc
+     }
+     LOG_ERR("BookOrbit", "Catalog request failed (err=%d, http=%d): %s", static_cast<int>(err), status, orbify::logging::endpoint(url));
+ #if CROSSINK_TAILNET_ORBIFY_CACHE
+-    if (cached.hasEntry && !OrbifyMirror::catalogTask()) {
++    if (cached.hasEntry && !OrbifyMirror::catalogTask() &&
++        !orbify::search::serverReplyRequired(url, OrbifyCache::currentMode() == orbify::cache::Mode::Refresh)) {
+       LOG_INF("BookOrbit", "Showing the saved reply");
+ #if !CROSSINK_TAILNET_TLS_PSRAM
+       if(!cacheRead.owns_lock())cacheRead.lock();

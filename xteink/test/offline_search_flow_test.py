@@ -13,6 +13,8 @@ launch=source[source.index('void BookOrbitCatalogBrowserActivity::launchSearch()
 assert 'STR_ORBIFY_SEARCH_NEEDS_CONNECTION' not in launch
 connect=source[source.index('bool BookOrbitCatalogBrowserActivity::connectForMiss()'):source.index('void BookOrbitCatalogBrowserActivity::markViewLoaded')]
 assert 'OrbifyWifi::connect("miss"' in connect and 'BookOrbitCatalogClient::openBootSession()' in connect
+client=(up/'src/network/BookOrbitCatalogClient.cpp').read_text()
+assert '!orbify::search::serverReplyRequired(url, OrbifyCache::currentMode() == orbify::cache::Mode::Refresh)' in client
 assert 'EntryType::SERVER_SEARCH:' in source and 'searchBookOrbit(listQuery.query);' in source
 program=r'''
 #include <algorithm>

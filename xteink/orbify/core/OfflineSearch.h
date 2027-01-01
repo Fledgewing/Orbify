@@ -14,6 +14,16 @@ inline bool contains(std::string_view text, std::string_view query) {
   }
   return false;
 }
+// An explicit live search cannot silently replace a failed server response
+// with an older exact-query reply. Ordinary browsing retains its fallback.
+inline bool serverReplyRequired(std::string_view url, bool refreshing) {
+  if(!refreshing)return false;
+  for(const auto marker:{std::string_view("?q="),std::string_view("&q=")}) {
+    const auto at=url.find(marker);
+    if(at!=std::string_view::npos&&at+marker.size()<url.size()&&url[at+marker.size()]!='&')return true;
+  }
+  return false;
+}
 inline bool matches(JsonVariantConst row, std::string_view query) {
   if(contains(row["title"] | "",query))return true;
   for(JsonVariantConst author:row["authors"].as<JsonArrayConst>())
