@@ -11,6 +11,7 @@ void BookOrbitCatalogBrowserActivity::performSearch(const std::string& query) {
     return;
   }
 #endif
+  showBusyBeforeFetch("Searching...");
   BookOrbitBookQuery bookQuery;
   bookQuery.sort = "title";
   bookQuery.query = query;
@@ -37,6 +38,7 @@ void BookOrbitCatalogBrowserActivity::searchBookOrbit(const std::string& text) {
     } else state = BrowserState::ERROR;
     requestUpdate();
   };
+  showBusyBeforeFetch("Connecting...");
   if (WiFi.status() != WL_CONNECTED) {
     cacheFirst = true; // a new explicit action may retry a previous failed connection
     if (!connectForMiss()) { failed(); return; }
@@ -47,7 +49,7 @@ void BookOrbitCatalogBrowserActivity::searchBookOrbit(const std::string& text) {
   // Wi-Fi may have been brought up by a sync while this view stayed offline.
   // The existing session opener is idempotent when a live session is already open.
   BookOrbitCatalogClient::openBootSession();
-  showLoadingBeforeFetch();
+  showBusyBeforeFetch("Searching BookOrbit...");
   serverSearch = true;
   const bool ok = loadBooks(bookQuery, query, 1, false);
   serverSearch = false;

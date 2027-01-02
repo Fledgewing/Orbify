@@ -1,0 +1,235 @@
+Subject: [PATCH] BookSync: paint transfer/search state and coalesce SD checkpoints
+
+--- a/src/activities/browser/bookorbit/BookOrbitCatalogBrowserActivity.cpp
++++ b/src/activities/browser/bookorbit/BookOrbitCatalogBrowserActivity.cpp
+@@ -743,18 +743,20 @@
+   ~CatalogOpenTimer() { LOG_INF("BookOrbit", "Screen open: %s elapsedMs=%lu", screen, millis()-began); }
+ };
+ }
++void BookOrbitCatalogBrowserActivity::showBusyBeforeFetch(const char* message) {
++  {
++    RenderLock lock(*this);
++    state = BrowserState::LOADING;
++    statusMessage = message;
++  }
++  if (requestUpdateAndWait() != RequestUpdateResult::Rendered) requestUpdate(true);
++#ifdef SIMULATOR
++  orbify_sim_capture_loading();
++#endif
++}
++
+ void BookOrbitCatalogBrowserActivity::showLoadingBeforeFetch() {
+-  state = BrowserState::LOADING;
+-  statusMessage = "Loading…";
+-  if (requestUpdateAndWait() != RequestUpdateResult::Rendered) {
+-    LOG_ERR("BookOrbit", "Loading screen could not be rendered before catalog fetch");
+-    requestUpdate(true);
+-  }
+-#ifdef SIMULATOR
+-  // SDL presents on the main thread. Flush the same Loading frame the real
+-  // panel already received before this thread enters a blocking HTTP request.
+-  orbify_sim_capture_loading();
+-#endif
++  showBusyBeforeFetch("Loading…");
+ }
+ 
+ bool BookOrbitCatalogBrowserActivity::loadRoot(const bool allowNetwork) {
+@@ -1598,16 +1600,7 @@
+   return title;
+ }
+ 
+-void BookOrbitCatalogBrowserActivity::showDownloadScreen(const std::string& title) {
+-  state = BrowserState::DOWNLOADING;
+-  // Truncate once, up front: render() used to re-truncate this unchanging title on
+-  // every progress repaint, an avoidable heap allocation racing the TLS session's
+-  // own tight budget mid-download (see HttpDownloader heap notes).
+-  statusMessage = renderer.truncatedText(UI_10_FONT_ID, title.c_str(), renderer.getScreenWidth() - 40);
+-  downloadProgress = downloadTotal = 0;
+-  goHomeAfterCancel = false;
+-  requestUpdate(true);
+-}
++#include "orbify/CatalogDownload.inc"
+ 
+ void BookOrbitCatalogBrowserActivity::downloadBook(const int64_t bookId, const std::string& title,
+                                                    const std::string& replacePath, const bool openExisting) {
+@@ -1699,6 +1692,7 @@
+   }
+ #endif
+   if (restartForDownload(bookId, epubFile.id, title, finalPath)) return;
++  showDownloadScreen(title); // connectForMiss() may have replaced the initial download state
+   transferBook(bookId, epubFile.id, finalPath);
+ }
+ 
+@@ -1811,7 +1805,11 @@
+       goHomeAfterCancel = true;
+       cancelRequested = true;
+     }
+-    if (mappedInput.isPressed(MappedInputManager::Button::Back) ||
++    const auto cancelRect = catalogDownloadCancelRect(renderer);
++    if (TouchHeaderBackButton::wasTapped(mappedInput, TouchHeaderBackButton::compactHeaderRect(renderer)) ||
++        (mappedInput.hasTouchHardware() && mappedInput.wasTapInRect(cancelRect.x, cancelRect.y,
++                                                                 cancelRect.width, cancelRect.height)) ||
++        mappedInput.isPressed(MappedInputManager::Button::Back) ||
+         mappedInput.wasPressed(MappedInputManager::Button::Back) ||
+         mappedInput.wasReleased(MappedInputManager::Button::Back)) {
+       cancelRequested = true;
+@@ -1858,10 +1856,6 @@
+ 
+   constexpr int MAX_DOWNLOAD_ATTEMPTS = 3;
+   HttpDownloader::DownloadError result = HttpDownloader::HTTP_ERROR;
+-  int lastRenderedPercent = -1;
+-  unsigned long lastProgressUpdateMs = 0;
+-  unsigned long now = 0;
+-  int percent = 0;
+ #if CROSSINK_TAILNET_DOWNLOAD_PROGRESS
+   // The lowest heap the download reached (sampled at every body chunk; the TLS handshake's
+   // own low is in the "TLS handshake + headers" probe line): the margin's evidence.
+@@ -1878,7 +1872,7 @@
+     downloadOptions.resumePartial = attempt > 0;
+     result = BookOrbitCatalogClient::downloadFile(
+         fileId, std::string(), finalPath,
+-        [this, &lastRenderedPercent, &lastProgressUpdateMs, &percent, &now
++        [this
+ #if CROSSINK_TAILNET_DOWNLOAD_PROGRESS
+          ,
+          &lowestFree, &lowestLargest
+@@ -1890,21 +1884,7 @@
+           const uint32_t largestNow = ESP.getMaxAllocHeap();
+           if (largestNow < lowestLargest) lowestLargest = largestNow;
+ #endif
+-          downloadProgress = downloaded;
+-          downloadTotal = total;
+-          percent = total > 0 ? static_cast<int>(static_cast<uint64_t>(downloaded) * 100 / total) : 0;
+-          now = millis();
+-          // Throttle e-ink refreshes to meaningful progress steps: partial
+-          // refreshes still wear the panel, and a raw byte-count callback fires
+-          // far more often than the screen needs to redraw.
+-          if (percent >= 100 || lastRenderedPercent < 0 ||
+-              (percent >= lastRenderedPercent + DOWNLOAD_PROGRESS_STEP_PERCENT &&
+-               now > DOWNLOAD_PROGRESS_MIN_UPDATE_MS) ||
+-              now - lastProgressUpdateMs > DOWNLOAD_PROGRESS_MAX_UPDATE_MS) {
+-            lastRenderedPercent = percent;
+-            lastProgressUpdateMs = now;
+-            requestUpdate(true);
+-          }
++          onDownloadProgress(downloaded, total);
+         },
+         &cancelRequested, downloadOptions);
+     // A full card will not have more room on the next attempt.
+@@ -2714,7 +2694,7 @@
+     #if CROSSINK_TAILNET_ORBIFY_MIRROR
+     drawMirrorPopup();
+ #endif
+-    renderer.displayBuffer();
++    renderer.displayWindow(0, 0, pageWidth, pageHeight);
+     return;
+   }
+ 
+@@ -2737,15 +2717,7 @@
+   }
+ 
+   if (state == BrowserState::DOWNLOADING) {
+-    renderer.drawCenteredText(UI_10_FONT_ID, pageHeight / 2 - 40, tr(STR_DOWNLOADING));
+-    renderer.drawCenteredText(UI_10_FONT_ID, pageHeight / 2 - 10, statusMessage.c_str());
+-    if (downloadTotal > 0) {
+-      GUI.drawProgressBar(renderer, Rect{50, pageHeight / 2 + 20, pageWidth - 100, 20}, downloadProgress,
+-                          downloadTotal);
+-    }
+-    const auto labels = mappedInput.mapLabels(tr(STR_CANCEL), "", "", "");
+-    GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+-    renderer.displayBuffer();
++    renderDownload(pageWidth, pageHeight);
+     return;
+   }
+ 
+--- a/src/activities/browser/bookorbit/BookOrbitCatalogBrowserActivity.h
++++ b/src/activities/browser/bookorbit/BookOrbitCatalogBrowserActivity.h
+@@ -221,6 +221,11 @@
+ #endif
+   std::string errorMessage;
+   std::string statusMessage;
++  int downloadLastPercent = -1;
++  unsigned long downloadLastUpdateMs = 0;
++  bool downloadFramePainted = false;
++  void onDownloadProgress(size_t downloaded, size_t total);
++  void renderDownload(int pageWidth, int pageHeight);
+   size_t downloadProgress = 0;
+   size_t downloadTotal = 0;
+   bool goHomeAfterCancel = false;
+@@ -355,6 +360,7 @@
+   void checkAndConnectWifi();
+   void launchWifiSelection();
+   void onWifiSelectionComplete(bool connected);
++  void showBusyBeforeFetch(const char* message);
+   void showLoadingBeforeFetch();
+   // The views the catalog opens on (root, then an entry link's author or section).
+   void openEntryViews();
+--- a/src/network/HttpDownloader.cpp
++++ b/src/network/HttpDownloader.cpp
+@@ -1,5 +1,6 @@
+ #include "orbify/core/PrivateLog.h"
+ #include "HttpDownloader.h"
++#include "orbify/core/ChunkedDownloadWriter.h"
+ #include "orbify/RefreshNetwork.h"
+ 
+ #include <Arduino.h>
+@@ -213,15 +214,12 @@
+   void setTotal(const size_t total) { total_ = total; }
+ 
+   void notify(size_t downloaded, bool force) {
+-    // Known gap: with no Content-Length (chunked or close-delimited bodies)
+-    // total_ stays 0 and callers never hear about progress, so the OPDS
+-    // download screen sits at 0% until the transfer ends. Cancel still works
+-    // through shouldCancel. If a server ever does this for books, report
+-    // bytes on a timer with total 0 and draw an indeterminate bar.
+-    if (!progress_ || !*progress_ || total_ == 0) return;
++    // Unknown-length bodies still report received bytes; the UI omits percent.
++    if (!progress_ || !*progress_) return;
+ 
+     const uint32_t now = millis();
+-    if (force || downloaded == total_ || downloaded - lastProgressBytes_ >= PROGRESS_UPDATE_BYTES ||
++    if (force || (downloaded > 0 && lastProgressBytes_ == 0) || (total_ && downloaded == total_) ||
++        downloaded - lastProgressBytes_ >= PROGRESS_UPDATE_BYTES ||
+         now - lastProgressMs_ >= PROGRESS_UPDATE_MS) {
+       lastProgressBytes_ = downloaded;
+       lastProgressMs_ = now;
+@@ -1100,8 +1098,22 @@
+     return false;
+   };
+   DownloadRateLog rateLog;
++  // PSRAM only: never take TLS/internal heap from C3 or fall back to it on S3.
++  HeapByteBuffer writeBuffer;
++#if CROSSINK_TAILNET_TLS_PSRAM
++  writeBuffer = makePsramByteBufferNoThrow(orbify::ChunkedDownloadWriter::CAPACITY);
++#elif defined(SIMULATOR)
++  writeBuffer = makeHeapByteBufferNoThrow(orbify::ChunkedDownloadWriter::CAPACITY);
++#endif
++  orbify::ChunkedDownloadWriter writer(writeBuffer.get(), orbify::ChunkedDownloadWriter::CAPACITY);
++  size_t checkpointOffset = sink.resumeOffset;
++  const auto checkpoint = [&](const uint8_t* data, size_t len) {
++    const bool ok = rateLog.write(writeFile, data, len, checkpointOffset, sink.total);
++    if (ok) checkpointOffset += len;
++    return ok;
++  };
+   sink.write = [&](const uint8_t* data, size_t len) {
+-    return rateLog.write(writeFile, data, len, sink.downloaded, sink.total);
++    return writer.append(data, len, checkpoint);
+   };
+ 
+   DownloadError result = HTTP_ERROR;
+@@ -1113,10 +1125,15 @@
+     }
+     const size_t before = sink.resumeOffset;
+     sink.downloaded = before;
++    checkpointOffset = before;
++    writer.reset(before);
+     sink.rangeIgnored = sink.retryable = sink.invalidResponse = false;
+     sink.responseEnd = 0;
+     result = runGet(url, username, password, options.authorizationOrigin, sink, bufferSize, options.transport);
+     if (sink.destinationError != OK) result = sink.destinationError;
++    // Flush even a truncated response before deciding its next Range offset.
++    // No accepted RAM-only bytes may escape into a retry or publication.
++    if (!writer.finish(checkpoint)) { checkpointFailed = true; result = FILE_ERROR; }
+     if (fileOpen) {
+       const bool synced = file.sync();
+       const bool closed = file.close();
