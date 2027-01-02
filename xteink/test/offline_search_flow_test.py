@@ -9,6 +9,11 @@ source=(up/'src/activities/browser/bookorbit/BookOrbitCatalogBrowserActivity.cpp
 start=source.index('bool BookOrbitCatalogBrowserActivity::loadBooks(')
 end=source.index('\nconst BookOrbitCatalogBrowserActivity::Entry*',start)
 loader=source[start:end]
+busy=source[source.index('void BookOrbitCatalogBrowserActivity::showBusyBeforeFetch('):source.index('void BookOrbitCatalogBrowserActivity::showLoadingBeforeFetch()')]
+busy_paint=source[source.index('  if (state == BrowserState::LOADING && busyStatusOnly)'):source.index('  if (state == BrowserState::DOWNLOADING && downloadFramePainted)')]
+blocking=source[source.index('  // WIFI_SELECTION:'):source.index('  if (state == BrowserState::ERROR)',source.index('  // WIFI_SELECTION:'))]
+assert 'renderer.displayWindow(0, 0, pageWidth, pageHeight)' in blocking
+assert 'renderer.displayBuffer()' not in blocking
 launch=source[source.index('void BookOrbitCatalogBrowserActivity::launchSearch()'):source.index('#include "orbify/CatalogSearch.inc"')]
 assert 'STR_ORBIFY_SEARCH_NEEDS_CONNECTION' not in launch
 connect=source[source.index('bool BookOrbitCatalogBrowserActivity::connectForMiss()'):source.index('void BookOrbitCatalogBrowserActivity::markViewLoaded')]
@@ -26,6 +31,7 @@ program=r'''
 #include <vector>
 #define CROSSINK_TAILNET_ORBIFY_MIRROR 1
 #define LOG_INF(...) ((void)0)
+#define UI_10_FONT_ID 1
 #define STR_NO_ENTRIES 1
 #define STR_BOOKORBIT_CATALOG_BAD_RESPONSE 2
 #define STR_BOOKORBIT_CATALOG_ERROR 3
@@ -48,15 +54,16 @@ BookOrbitBookPage page(bool server,int number=1){BookOrbitBookPage p;p.total=ser
  const int start=(number-1)*p.pageSize;for(int n=start;n<std::min(p.total,start+p.pageSize);++n)
  p.books.push_back({server?9:n+3,server?"Server match":"Saved title","Saved author","",0});
  p.hasNext=start+p.pageSize<p.total;return p;}
+std::vector<std::string> paints;
 int connects=0,requests=0,cacheReads=0;bool connectOK=true,fetchOK=true;
 namespace BookOrbitCatalogClient {
 constexpr int PAGE_SIZE=2;bool lastFetchBadResponse=false;
 int sessionOpens=0;void openBootSession(){++sessionOpens;}
-bool fetchBooks(const BookOrbitBookQuery&,int,BookOrbitBookPage& out){++requests;assert(WiFi.up);assert(OrbifyCache::mode==orbify::cache::Mode::Refresh);out=page(true);return fetchOK;}
+bool fetchBooks(const BookOrbitBookQuery&,int,BookOrbitBookPage& out){++requests;assert(!paints.empty()&&paints.back()=="Searching BookOrbit...");assert(WiFi.up);assert(OrbifyCache::mode==orbify::cache::Mode::Refresh);out=page(true);return fetchOK;}
 }
 namespace BookOrbitCatalogListCache {
 bool localReadable=true;
-bool loadBooksPage(const BookOrbitBookQuery&,int number,BookOrbitBookPage& out){++cacheReads;if(!OrbifyBulk::saved||!localReadable)return false;out=page(false,number);return true;}
+bool loadBooksPage(const BookOrbitBookQuery&,int number,BookOrbitBookPage& out){++cacheReads;assert(!paints.empty()&&paints.back()=="Searching...");if(!OrbifyBulk::saved||!localReadable)return false;out=page(false,number);return true;}
 void saveBooksPage(const BookOrbitBookQuery&,int,const BookOrbitBookPage&){}
 }
 bool formatLocalDateText(char*,size_t,int){return false;}
@@ -65,12 +72,20 @@ struct BookOrbitCatalogBrowserActivity {
  struct Entry{EntryType type=EntryType::BOOK;int64_t bookId=0;bool onDevice=false;std::string label;
   void setTitle(std::string_view s){label=s;}void setTexts(std::string_view s,std::string_view,std::string_view,std::string_view,std::string_view){label=s;}};
  struct RenderLock{explicit RenderLock(BookOrbitCatalogBrowserActivity&){}void unlock(){}};
- bool offlineSession=true,serverSearch=false,cacheFirst=true,listFreedForDownload=false,booksFromFacet=false,listIsLocal=false,listHasNext=false;
+ bool busyStatusOnly=false,offlineSession=true,serverSearch=false,cacheFirst=true,listFreedForDownload=false,booksFromFacet=false,listIsLocal=false,listHasNext=false;
  int listPage=1,listTotal=0,listPageSize=0,topIndex=0,visibleRows=3;
  NavLevel navLevel=NavLevel::Root;BrowserState state=BrowserState::BROWSING;
- std::vector<Entry> entries;BookOrbitBookQuery listQuery;std::string listTitle,errorMessage;
- void requestUpdate(){}void showLoadingBeforeFetch(){state=BrowserState::LOADING;}
- bool connectForMiss(){if(WiFi.up)return false;++connects;if(!connectOK)return false;WiFi.up=true;offlineSession=false;return true;}
+ std::vector<Entry> entries;BookOrbitBookQuery listQuery;std::string listTitle,errorMessage,statusMessage;
+ enum class RequestUpdateResult{Rendered};
+ void requestUpdate(bool = false){}
+ struct Renderer{int windows=0;int getScreenWidth(){return 480;}int getScreenHeight(){return 800;}
+  void fillRect(int,int,int,int,bool){}void drawCenteredText(int,int,const char*){}
+  void displayWindow(int,int,int,int h){assert(h==64);++windows;}}renderer;
+ void paintBusy();
+ RequestUpdateResult requestUpdateAndWait(){assert(state==BrowserState::LOADING);int before=renderer.windows;paintBusy();assert(renderer.windows==before+1);paints.push_back(statusMessage);return RequestUpdateResult::Rendered;}
+ void showBusyBeforeFetch(const char*);
+ void showLoadingBeforeFetch(){showBusyBeforeFetch("Loading…");}
+ bool connectForMiss(){if(WiFi.up)return false;++connects;assert(!paints.empty()&&paints.back()=="Connecting...");if(!connectOK)return false;WiFi.up=true;offlineSession=false;return true;}
  void startListing(size_t){entries.clear();}
  void dropPagesBefore(int,int){}void dropPagesAfter(int,int){}
  size_t placePageRows(PageLoad load,size_t n,uint16_t){if(load==PageLoad::Open)entries.clear();size_t at=entries.size();entries.resize(at+n);return at;}
@@ -82,11 +97,12 @@ struct BookOrbitCatalogBrowserActivity {
  }
  void performSearch(const std::string&);void searchBookOrbit(const std::string&);
 };
-''' + loader + '\n#include "CatalogSearch.inc"\n' + r'''
+''' + 'void BookOrbitCatalogBrowserActivity::paintBusy(){\n' + busy_paint + '}\n' + busy + loader + '\n#include "CatalogSearch.inc"\n' + r'''
 int main(){
  using Browser=BookOrbitCatalogBrowserActivity;
  Browser local;local.performSearch("saved");
  assert(local.state==Browser::BrowserState::BROWSING&&connects==0&&requests==0&&BookOrbitCatalogClient::sessionOpens==0);
+ assert(paints.size()==1&&paints[0]=="Searching...");
  assert(local.entries.size()==2&&local.entries[0].bookId==3);
  assert(local.entries.back().type==Browser::EntryType::SERVER_SEARCH);
  assert(local.entries.back().label=="Search BookOrbit");
