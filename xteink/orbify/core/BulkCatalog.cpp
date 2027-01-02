@@ -975,17 +975,23 @@ bool Catalog::reply(const std::string& requested,JsonDocument& out) {
       if(!fs.readRange(path,chunk,at,length))return false;
       for(size_t n=0;n<length/sizeof(int64_t);++n){
         const auto id=chunk[n];if(id<=0)continue;
+        // A complete mirror has rich records: never load the manifest index.
+        // Check the search text and the browser's ordinary EPUB predicate
+        // from this row before touching optional scope membership indexes.
+        JsonDocument row(arena);if(!load(record(id),row))return false;
+        if(!search::matches(row.as<JsonVariantConst>(),q["q"]))continue;
+        if(!q["format"].empty()) {
+          bool format=false;
+          for(JsonVariantConst value:row["formats"].as<JsonArrayConst>())if(text(value)==q["format"]){format=true;break;}
+          if(!format)continue;
+        }
         bool match=true,ok=true;
-        for(const char* field:{"author","seriesId","series","collectionId","smartScopeId","libraryId","format","readStatus"}) {
+        for(const char* field:{"author","seriesId","series","collectionId","smartScopeId","libraryId","readStatus"}) {
           if(q[field].empty())continue;
           const auto key=(std::strcmp(field,"readStatus")==0?"status":field)+std::string(":")+q[field];
           if(!member(keyPath("members",key),id,ok)){match=false;break;}
         }
         if(!ok)return false;if(!match)continue;
-        // A complete mirror has a rich record for every ranked book. Do not
-        // fall back to manifestBook(), which loads the whole manifest index.
-        JsonDocument row(arena);if(!load(record(id),row))return false;
-        if(!search::matches(row.as<JsonVariantConst>(),q["q"]))continue;
         if(found>=offset&&found-offset<size)items.add(row.as<JsonVariantConst>());
         ++found;
       }
