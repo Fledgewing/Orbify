@@ -1,5 +1,7 @@
 # Roadmap
 
+- Search the saved 0.11 library by title and author without Wi-Fi, and connect through the existing catalog flow when server search is needed (X4 Pro, X4, X3; Android existing search unchanged; building, maintainer-requested repair 2027-01-01).
+
 - Refresh a 10,020-book catalog within 15 guest minutes on X4 Pro and 30 on X3, approaching measured network/SD limits; retain exact offline views and safe publication (0.11 repair building; X4 shares the Pro path; Android companion unchanged; 0.12 port planned; maintainer-requested 2026-12-05).
 
 - Make the 0.11 10k-book firmware Full refresh show step progress, batch catalog writes and recover idle connections/transient memory pressure (X4 Pro/X4; shared transport on X3; Android unchanged; building, device-test repair requested 2026-12-04).

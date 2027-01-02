@@ -10,6 +10,7 @@
 #include "CatalogWindow.h"
 #include "BulkRefresh.h"
 #include "CatalogCache.h"
+#include "OfflineSearch.h"
 #include <cctype>
 #include <cstddef>
 #include <cstring>
@@ -909,7 +910,7 @@ bool Catalog::recognizes(const std::string& requested) {
       (q["filter"].empty()||q["filter"]=="reading"||q["filter"]=="finished");
   }
   const auto sort=q["sort"].empty()?"recently_added":q["sort"];
-  return path=="/books"&&q["q"].empty()&&(q["order"].empty()||q["order"]=="asc"||q["order"]=="desc")&&
+  return path=="/books"&&(q["order"].empty()||q["order"]=="asc"||q["order"]=="desc")&&
     (sort=="title"||sort=="author"||sort=="series"||sort=="published"||sort=="recently_read"||sort=="recently_added"||sort=="recently_updated");
 }
 bool Catalog::reply(const std::string& requested,JsonDocument& out) {
@@ -948,7 +949,56 @@ bool Catalog::reply(const std::string& requested,JsonDocument& out) {
     for(size_t i=offset;i<window.end(positions.size());++i){JsonDocument row(arena);if(!load(sectionRowPath(section.c_str(),positions[i]),row))return false;items.add(row.as<JsonVariantConst>());}
     return !out.overflowed();
   }
-  if(path!="/books"||!q["q"].empty())return false;
+  if(path!="/books")return false;
+  if(!q["q"].empty()) {
+    // Stream the existing numeric rank in fixed chunks, then decode one saved
+    // rich row. Neither the rank, manifest index nor match set enters RAM.
+    const auto sort=q["sort"].empty()?"title":q["sort"];
+    const auto order=q["order"].empty()?direction(sort):q["order"];
+    const auto path=root()+"ranks/"+sort+":"+order;
+    const size_t bytes=fs.size(path);
+    if(!fs.exists(path)||bytes%sizeof(int64_t))return false;
+    auto member=[&](const std::string& path,int64_t id,bool& ok) {
+      if(!fs.exists(path))return false;
+      const size_t bytes=fs.size(path);if(bytes%sizeof(int64_t)){ok=false;return false;}
+      size_t lo=0,hi=bytes/sizeof(int64_t);
+      while(lo<hi){size_t mid=lo+(hi-lo)/2;int64_t value;
+        if(!fs.readRange(path,&value,mid*sizeof(value),sizeof(value))){ok=false;return false;}
+        if(value<id)lo=mid+1;else if(value>id)hi=mid;else return true;
+      }return false;
+    };
+    out.clear();out["page"]=page;out["size"]=size;
+    auto items=out["items"].to<JsonArray>();size_t found=0;
+    int64_t chunk[64];
+    for(size_t at=0;at<bytes;at+=sizeof(chunk)) {
+      const auto length=std::min(sizeof(chunk),bytes-at);
+      if(!fs.readRange(path,chunk,at,length))return false;
+      for(size_t n=0;n<length/sizeof(int64_t);++n){
+        const auto id=chunk[n];if(id<=0)continue;
+        // A complete mirror has rich records: never load the manifest index.
+        // Check the search text and the browser's ordinary EPUB predicate
+        // from this row before touching optional scope membership indexes.
+        JsonDocument row(arena);if(!load(record(id),row))return false;
+        if(!search::matches(row.as<JsonVariantConst>(),q["q"]))continue;
+        if(!q["format"].empty()) {
+          bool format=false;
+          for(JsonVariantConst value:row["formats"].as<JsonArrayConst>())if(text(value)==q["format"]){format=true;break;}
+          if(!format)continue;
+        }
+        bool match=true,ok=true;
+        for(const char* field:{"author","seriesId","series","collectionId","smartScopeId","libraryId","readStatus"}) {
+          if(q[field].empty())continue;
+          const auto key=(std::strcmp(field,"readStatus")==0?"status":field)+std::string(":")+q[field];
+          if(!member(keyPath("members",key),id,ok)){match=false;break;}
+        }
+        if(!ok)return false;if(!match)continue;
+        if(found>=offset&&found-offset<size)items.add(row.as<JsonVariantConst>());
+        ++found;
+      }
+    }
+    out["total"]=found;out["hasNext"]=offset<found&&size<found-offset;
+    return !out.overflowed();
+  }
   const auto sort=q["sort"].empty()?"recently_added":q["sort"];
   const auto order=q["order"].empty()?direction(sort):q["order"];
   Ids rank{IndexAllocator<int64_t>(arena)};

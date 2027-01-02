@@ -18,7 +18,8 @@ int main(){
   assert(req.fields["author"]=="One Two"&&req.order=="asc"&&req.offset==10&&req.buckets);
   assert(request("/plugin/catalog/books?series=series%3A7&sort=series&order=desc",req));assert(req.fields["seriesId"]=="7"&&req.series);
   assert(request("/plugin/catalog/books?smartScopeId=3&format=epub&author=Ignored",req)&&req.smart);
-  for(const char* input:{"?page=0","?size=0","?page=184467440737095516160","?size=201","?sort=unknown","?order=bad","?q=search","?author=%00","?author=%zz","?unknown=true","/9"})assert(!request(std::string("/plugin/catalog/books")+input,req));
+  for(const char* input:{"?page=0","?size=0","?page=184467440737095516160","?size=201","?sort=unknown","?order=bad","?author=%00","?author=%zz","?unknown=true","/9"})assert(!request(std::string("/plugin/catalog/books")+input,req));
+  assert(request("/plugin/catalog/books?q=Mixed%20Author&size=10",req)&&req.fields["q"]=="Mixed Author");
   mirror::FacetQuery query;query.sort="title";bool every=false;mirror::FacetQuery decoded;
   assert(decodeSource(source(query),decoded,every)&&every&&decoded.sort=="title");
   assert(sourcePath(query,1,true).find("format=")==std::string::npos);

@@ -27,6 +27,9 @@ def ordered(q):
    match=n%2==int(smart)%2 # SmartScope ignores ordinary predicates, including EPUB.
   else:
    match=(not q.get('format') or q['format'] in row['formats']) and (not q.get('author') or q['author'] in row['authors']) and (not q.get('readStatus') or q['readStatus']==status(row)) and (scope is None or int(scope) in membership(row)) and (not q.get('libraryId') or n%2==int(q['libraryId'])%2) and (not q.get('collectionId') or n%3==int(q['collectionId'])%3)
+  if q.get('q'):
+   needle=q['q'].lower()
+   match=match and any(needle in value.lower() for value in [row['title'],*row['authors']])
   if match:chosen.append(dict(row,seriesName='Series '+str(scope)) if scope is not None and not smart else row)
  sort=q.get('sort','recently_added');direction=q.get('order','desc' if sort.startswith('recently_') else 'asc')
  def key(row):
@@ -82,6 +85,14 @@ def main(program):
   for offset in (10,99,200,201,400):
    q=dict(sort='title',order='asc',format='epub',size=10,page=1,offset=offset);rows=ordered(q)
    queries.append(dict(query='/plugin/catalog/books?'+urlencode(q),total=len(rows),items=[{k:row[k] for k in ('id','title','authors','seriesName','addedAt')} for row in rows[offset:offset+10]]))
+  # Search uses the same production saved rows, including secondary authors,
+  # mixed case, empty matches, offsets and combined membership filters.
+  for term in ('alpha','eXtRa 2','name 11','missing title'):
+   for offset in (0,10,200):
+    for scope in ({},dict(author='Name 1')):
+     q=dict(scope,sort='title',format='epub',size=10,page=1,offset=offset,q=term)
+     rows=ordered(q)
+     queries.append(dict(query='/plugin/catalog/books?'+urlencode(q),total=len(rows),items=[{k:row[k] for k in ('id','title','authors','seriesName','addedAt')} for row in rows[offset:offset+10]]))
   checks=Path(directory)/'checks.jsonl';checks.write_text(''.join(json.dumps(q,separators=(',',':'))+'\n' for q in queries))
   env=dict(os.environ,SDL_VIDEODRIVER='dummy',SDL_RENDER_DRIVER='software',CROSSPOINT_SIM_SILENT_REBOOT_MAGIC=str(SILENT_REBOOT_MAGIC),CROSSPOINT_SIM_SILENT_REBOOT_TARGET='36',CROSSPOINT_SIM_SILENT_REBOOT_PAYLOAD='0',ORBIFY_SIM_PROFILE_BUDGET='x3',CROSSINK_SIMULATOR_DEFAULT_PSRAM_THRESHOLD='4096',CROSSINK_SIMULATOR_PSRAM_TOTAL='0',ORBIFY_SIM_C3_PARKED='1',ORBIFY_SIM_QUIT_BULK_DONE='1',ORBIFY_SIM_SMALL_VERIFY=str(checks),CROSSPOINT_SIM_INPUT_SCRIPT='18000:QUIT')
   began=time.monotonic();proc=subprocess.run([str(program.resolve())],cwd=directory,env=env,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=25);elapsed=time.monotonic()-began;output=proc.stdout.decode(errors='replace')

@@ -38,6 +38,7 @@ python3 "$here/tailnet_unreachable_test.py"
 python3 "$here/refresh_admission_test.py" "$up"
 python3 "$here/refresh_serial_test.py" "$up"
 python3 "$here/refresh_intent_test.py" "$up"
+python3 "$here/offline_search_flow_test.py" "$up"
 python3 "$here/transfer_reserve_test.py"
 python3 "$here/storage_inventory_test.py"
 python3 "$here/storage_preflight_test.py"
@@ -190,6 +191,7 @@ if [ -z "$ajson" ]; then
   for d in "$up"/.pio/libdeps/*/ArduinoJson/src; do [ -f "$d/ArduinoJson.h" ] && ajson="$d" && break; done
 fi
 [ -n "$ajson" ] || { echo "ArduinoJson not found: run 'pio pkg install -e <env>' in $up, or set ARDUINOJSON_DIR" >&2; exit 1; }
+python3 "$here/small_offline_search_test.py" "$ajson"
 # The actual patched cover allocator: dirty heap bytes must become zeroed PNG
 # rows, and the X4's small image buffers must preserve the internal PHY reserve.
 "${CXX:-c++}" -std=c++20 -DARDUINO_ARCH_ESP32=1 -I"$up/test/memory_policy/stubs" -I"$up/lib/Memory" \
@@ -294,6 +296,7 @@ orbify_test cache "$core/CatalogCache.cpp" "$core/LocalFirst.cpp"
 orbify_test copy_check "$core/CopyCheck.cpp"
 orbify_test copy_queue "$core/CopyQueue.cpp" "$core/CopyCheck.cpp"
 orbify_test mirror "$core/Mirror.cpp"
+orbify_test offline_search "$core/BulkCatalog.cpp" "$core/CatalogCache.cpp"
 orbify_test sleep_sync_deadline
 bash "$here/test-saved-wifi.sh" "$up"
 bash "$here/test-tailnet-wifi.sh" "$up"
