@@ -44,8 +44,8 @@ no upstream repository changes or pin updates are needed.
 
 `CatalogDownload.inc` paints Connecting before bytes, then Downloading, percent,
 received/total MB and the progress bar. Its initial frame replaces the old list;
-subsequent paints use a 140-pixel status/progress window instead of the full-panel
-path. The existing physical Back and Home polling remains in the transfer's
+subsequent paints clear and update only a 140-pixel status/progress window instead
+of the full-panel path, preserving the header and controller shadow outside it. The existing physical Back and Home polling remains in the transfer's
 cancellation callback; touch Back and a visible touch Cancel join that same poll.
 The paint interval uses elapsed time since the last paint, fixing the old comparison
 against boot uptime. No networking runs inside a render lock.

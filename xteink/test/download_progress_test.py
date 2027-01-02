@@ -7,6 +7,7 @@ root=Path(__file__).resolve().parents[2]
 up=Path(sys.argv[1])
 source=(up/'src/activities/browser/bookorbit/BookOrbitCatalogBrowserActivity.cpp').read_text()
 http=(up/'src/network/HttpDownloader.cpp').read_text()
+frame=source[source.index('void BookOrbitCatalogBrowserActivity::render(RenderLock&&)'):source.index('  const bool listOptionsShown',source.index('void BookOrbitCatalogBrowserActivity::render(RenderLock&&)'))]+'  renderDownload(pageWidth, pageHeight);\n}\n'
 notifier=http[http.index('class ProgressNotifier {'):http.index('// Throughput of one file download')]
 poll=source[source.index('  bool cancelRequested = false;',source.index('void BookOrbitCatalogBrowserActivity::transferBook')):source.index('  // A replacement a reset interrupted:')]
 # Integration guards supplement execution of the shipped methods below.
@@ -32,11 +33,12 @@ constexpr int UI_10_FONT_ID=1,STR_DOWNLOADING=2,STR_CONNECTING=3,STR_CANCEL=4;
 const char* tr(int id){return id==STR_DOWNLOADING?"Downloading":id==STR_CONNECTING?"Connecting...":"Cancel";}
 struct Rect{int x,y,width,height;};
 struct GfxRenderer {
- std::vector<std::string> text;std::vector<Rect> windows;int full=0;
+ std::vector<std::string> text;std::vector<Rect> windows,fills;int full=0,clears=0;
  int getScreenWidth()const{return 480;}int getScreenHeight()const{return 800;}
  std::string truncatedText(int,const char* s,int){return s;}
  void drawCenteredText(int,int,const char* s){text.emplace_back(s);}
  void drawRect(int,int,int,int){}
+ void clearScreen(){++clears;}void fillRect(int x,int y,int w,int h,bool){fills.push_back({x,y,w,h});}
  void displayWindow(int x,int y,int w,int h){windows.push_back({x,y,w,h});}
  void displayBuffer(){++full;}
 };
@@ -59,12 +61,14 @@ struct BookOrbitCatalogBrowserActivity {
  size_t downloadProgress=0,downloadTotal=0;int downloadLastPercent=-1;unsigned long downloadLastUpdateMs=0;
  bool downloadFramePainted=false,goHomeAfterCancel=false;int paints=0;
  struct RenderLock {RenderLock(BookOrbitCatalogBrowserActivity&) {}};
- void requestUpdateAndWait(){renderDownload(480,800);++paints;}
- void requestUpdate(bool){renderDownload(480,800);++paints;}
+ void requestUpdateAndWait(){render(RenderLock(*this));++paints;}
+ void requestUpdate(bool){render(RenderLock(*this));++paints;}
+ void render(RenderLock&&);
  void showDownloadScreen(const std::string&);void onDownloadProgress(size_t,size_t);void renderDownload(int,int);
  bool pollInput();
 };
 #include "CatalogDownload.inc"
+''' + frame + r'''
 bool BookOrbitCatalogBrowserActivity::pollInput(){
 ''' + poll + r'''
  return pollCancel();
@@ -84,6 +88,7 @@ int main(){
  assert(browser.renderer.text[0]=="Downloading");
  assert(browser.renderer.text[2]=="0%  0.0 / 1.0 MB");
  assert(browser.renderer.windows.back().height==140&&browser.renderer.full==0);
+ assert(browser.renderer.clears==1&&browser.renderer.fills.back().height==140);
  clockMs=1001;progress.notify(524288,false);
  assert(browser.renderer.text.back()=="50%  0.5 / 1.0 MB");
  // Less than the paint interval: the bytes advance without another waveform.

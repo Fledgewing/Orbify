@@ -54,12 +54,14 @@ void BookOrbitCatalogBrowserActivity::renderDownload(int pageWidth, int pageHeig
     } else snprintf(text, sizeof(text), "%u.%u MB", unsigned(done / 10), unsigned(done % 10));
     renderer.drawCenteredText(UI_10_FONT_ID, pageHeight / 2 + 50, text);
   }
-  const auto labels = mappedInput.mapLabels(tr(STR_CANCEL), "", "", "");
-  GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
-  if (mappedInput.hasTouchHardware()) {
-    const auto cancel = catalogDownloadCancelRect(renderer);
-    renderer.drawRect(cancel.x, cancel.y, cancel.width, cancel.height);
-    renderer.drawCenteredText(UI_10_FONT_ID, cancel.y + 16, tr(STR_CANCEL));
+  if (!downloadFramePainted) {
+    const auto labels = mappedInput.mapLabels(tr(STR_CANCEL), "", "", "");
+    GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+    if (mappedInput.hasTouchHardware()) {
+      const auto cancel = catalogDownloadCancelRect(renderer);
+      renderer.drawRect(cancel.x, cancel.y, cancel.width, cancel.height);
+      renderer.drawCenteredText(UI_10_FONT_ID, cancel.y + 16, tr(STR_CANCEL));
+    }
   }
   // First frame replaces the old list; subsequent updates touch only the status
   // and progress region. displayBuffer(FAST_REFRESH) uses full-panel DRF on Pro.

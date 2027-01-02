@@ -32,12 +32,12 @@ Subject: [PATCH] BookSync: paint transfer/search state and coalesce SD checkpoin
 -#endif
 +  showBusyBeforeFetch("Loading…");
  }
- 
+
  bool BookOrbitCatalogBrowserActivity::loadRoot(const bool allowNetwork) {
 @@ -1598,16 +1600,7 @@
    return title;
  }
- 
+
 -void BookOrbitCatalogBrowserActivity::showDownloadScreen(const std::string& title) {
 -  state = BrowserState::DOWNLOADING;
 -  // Truncate once, up front: render() used to re-truncate this unchanging title on
@@ -49,7 +49,7 @@ Subject: [PATCH] BookSync: paint transfer/search state and coalesce SD checkpoin
 -  requestUpdate(true);
 -}
 +#include "orbify/CatalogDownload.inc"
- 
+
  void BookOrbitCatalogBrowserActivity::downloadBook(const int64_t bookId, const std::string& title,
                                                     const std::string& replacePath, const bool openExisting) {
 @@ -1699,6 +1692,7 @@
@@ -59,7 +59,7 @@ Subject: [PATCH] BookSync: paint transfer/search state and coalesce SD checkpoin
 +  showDownloadScreen(title); // connectForMiss() may have replaced the initial download state
    transferBook(bookId, epubFile.id, finalPath);
  }
- 
+
 @@ -1811,7 +1805,11 @@
        goHomeAfterCancel = true;
        cancelRequested = true;
@@ -74,7 +74,7 @@ Subject: [PATCH] BookSync: paint transfer/search state and coalesce SD checkpoin
          mappedInput.wasReleased(MappedInputManager::Button::Back)) {
        cancelRequested = true;
 @@ -1858,10 +1856,6 @@
- 
+
    constexpr int MAX_DOWNLOAD_ATTEMPTS = 3;
    HttpDownloader::DownloadError result = HttpDownloader::HTTP_ERROR;
 -  int lastRenderedPercent = -1;
@@ -116,7 +116,21 @@ Subject: [PATCH] BookSync: paint transfer/search state and coalesce SD checkpoin
          },
          &cancelRequested, downloadOptions);
      // A full card will not have more room on the next attempt.
-@@ -2714,7 +2694,7 @@
+@@ -2624,6 +2604,13 @@
+ }
+
+ void BookOrbitCatalogBrowserActivity::render(RenderLock&&) {
++  if (state == BrowserState::DOWNLOADING && downloadFramePainted) {
++    // Preserve pixels outside the physical update window, including the clock.
++    // The driver resynchronizes its OLD plane from the complete framebuffer.
++    renderer.fillRect(0, renderer.getScreenHeight() / 2 - 60, renderer.getScreenWidth(), 140, false);
++    renderDownload(renderer.getScreenWidth(), renderer.getScreenHeight());
++    return;
++  }
+   renderer.clearScreen();
+
+   const auto pageWidth = renderer.getScreenWidth();
+@@ -2714,7 +2701,7 @@
      #if CROSSINK_TAILNET_ORBIFY_MIRROR
      drawMirrorPopup();
  #endif
@@ -124,10 +138,10 @@ Subject: [PATCH] BookSync: paint transfer/search state and coalesce SD checkpoin
 +    renderer.displayWindow(0, 0, pageWidth, pageHeight);
      return;
    }
- 
-@@ -2737,15 +2717,7 @@
+
+@@ -2737,15 +2724,7 @@
    }
- 
+
    if (state == BrowserState::DOWNLOADING) {
 -    renderer.drawCenteredText(UI_10_FONT_ID, pageHeight / 2 - 40, tr(STR_DOWNLOADING));
 -    renderer.drawCenteredText(UI_10_FONT_ID, pageHeight / 2 - 10, statusMessage.c_str());
@@ -141,7 +155,7 @@ Subject: [PATCH] BookSync: paint transfer/search state and coalesce SD checkpoin
 +    renderDownload(pageWidth, pageHeight);
      return;
    }
- 
+
 --- a/src/activities/browser/bookorbit/BookOrbitCatalogBrowserActivity.h
 +++ b/src/activities/browser/bookorbit/BookOrbitCatalogBrowserActivity.h
 @@ -221,6 +221,11 @@
@@ -171,11 +185,11 @@ Subject: [PATCH] BookSync: paint transfer/search state and coalesce SD checkpoin
  #include "HttpDownloader.h"
 +#include "orbify/core/ChunkedDownloadWriter.h"
  #include "orbify/RefreshNetwork.h"
- 
+
  #include <Arduino.h>
 @@ -213,15 +214,12 @@
    void setTotal(const size_t total) { total_ = total; }
- 
+
    void notify(size_t downloaded, bool force) {
 -    // Known gap: with no Content-Length (chunked or close-delimited bodies)
 -    // total_ stays 0 and callers never hear about progress, so the OPDS
@@ -185,7 +199,7 @@ Subject: [PATCH] BookSync: paint transfer/search state and coalesce SD checkpoin
 -    if (!progress_ || !*progress_ || total_ == 0) return;
 +    // Unknown-length bodies still report received bytes; the UI omits percent.
 +    if (!progress_ || !*progress_) return;
- 
+
      const uint32_t now = millis();
 -    if (force || downloaded == total_ || downloaded - lastProgressBytes_ >= PROGRESS_UPDATE_BYTES ||
 +    if (force || (downloaded > 0 && lastProgressBytes_ == 0) || (total_ && downloaded == total_) ||
@@ -215,7 +229,7 @@ Subject: [PATCH] BookSync: paint transfer/search state and coalesce SD checkpoin
 -    return rateLog.write(writeFile, data, len, sink.downloaded, sink.total);
 +    return writer.append(data, len, checkpoint);
    };
- 
+
    DownloadError result = HTTP_ERROR;
 @@ -1113,10 +1125,15 @@
      }
