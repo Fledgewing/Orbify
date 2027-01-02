@@ -10,6 +10,7 @@ start=source.index('bool BookOrbitCatalogBrowserActivity::loadBooks(')
 end=source.index('\nconst BookOrbitCatalogBrowserActivity::Entry*',start)
 loader=source[start:end]
 busy=source[source.index('void BookOrbitCatalogBrowserActivity::showBusyBeforeFetch('):source.index('void BookOrbitCatalogBrowserActivity::showLoadingBeforeFetch()')]
+busy_paint=source[source.index('  if (state == BrowserState::LOADING && busyStatusOnly)'):source.index('  if (state == BrowserState::DOWNLOADING && downloadFramePainted)')]
 blocking=source[source.index('  // WIFI_SELECTION:'):source.index('  if (state == BrowserState::ERROR)',source.index('  // WIFI_SELECTION:'))]
 assert 'renderer.displayWindow(0, 0, pageWidth, pageHeight)' in blocking
 assert 'renderer.displayBuffer()' not in blocking
@@ -30,6 +31,7 @@ program=r'''
 #include <vector>
 #define CROSSINK_TAILNET_ORBIFY_MIRROR 1
 #define LOG_INF(...) ((void)0)
+#define UI_10_FONT_ID 1
 #define STR_NO_ENTRIES 1
 #define STR_BOOKORBIT_CATALOG_BAD_RESPONSE 2
 #define STR_BOOKORBIT_CATALOG_ERROR 3
@@ -70,13 +72,17 @@ struct BookOrbitCatalogBrowserActivity {
  struct Entry{EntryType type=EntryType::BOOK;int64_t bookId=0;bool onDevice=false;std::string label;
   void setTitle(std::string_view s){label=s;}void setTexts(std::string_view s,std::string_view,std::string_view,std::string_view,std::string_view){label=s;}};
  struct RenderLock{explicit RenderLock(BookOrbitCatalogBrowserActivity&){}void unlock(){}};
- bool offlineSession=true,serverSearch=false,cacheFirst=true,listFreedForDownload=false,booksFromFacet=false,listIsLocal=false,listHasNext=false;
+ bool busyStatusOnly=false,offlineSession=true,serverSearch=false,cacheFirst=true,listFreedForDownload=false,booksFromFacet=false,listIsLocal=false,listHasNext=false;
  int listPage=1,listTotal=0,listPageSize=0,topIndex=0,visibleRows=3;
  NavLevel navLevel=NavLevel::Root;BrowserState state=BrowserState::BROWSING;
  std::vector<Entry> entries;BookOrbitBookQuery listQuery;std::string listTitle,errorMessage,statusMessage;
  enum class RequestUpdateResult{Rendered};
  void requestUpdate(bool = false){}
- RequestUpdateResult requestUpdateAndWait(){assert(state==BrowserState::LOADING);paints.push_back(statusMessage);return RequestUpdateResult::Rendered;}
+ struct Renderer{int windows=0;int getScreenWidth(){return 480;}int getScreenHeight(){return 800;}
+  void fillRect(int,int,int,int,bool){}void drawCenteredText(int,int,const char*){}
+  void displayWindow(int,int,int,int h){assert(h==64);++windows;}}renderer;
+ void paintBusy();
+ RequestUpdateResult requestUpdateAndWait(){assert(state==BrowserState::LOADING);int before=renderer.windows;paintBusy();assert(renderer.windows==before+1);paints.push_back(statusMessage);return RequestUpdateResult::Rendered;}
  void showBusyBeforeFetch(const char*);
  void showLoadingBeforeFetch(){showBusyBeforeFetch("Loading…");}
  bool connectForMiss(){if(WiFi.up)return false;++connects;assert(!paints.empty()&&paints.back()=="Connecting...");if(!connectOK)return false;WiFi.up=true;offlineSession=false;return true;}
@@ -91,7 +97,7 @@ struct BookOrbitCatalogBrowserActivity {
  }
  void performSearch(const std::string&);void searchBookOrbit(const std::string&);
 };
-''' + busy + loader + '\n#include "CatalogSearch.inc"\n' + r'''
+''' + 'void BookOrbitCatalogBrowserActivity::paintBusy(){\n' + busy_paint + '}\n' + busy + loader + '\n#include "CatalogSearch.inc"\n' + r'''
 int main(){
  using Browser=BookOrbitCatalogBrowserActivity;
  Browser local;local.performSearch("saved");

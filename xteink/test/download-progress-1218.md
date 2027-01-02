@@ -21,7 +21,8 @@ for this repair. Timeouts, response limits and download size limits are unchange
   `loadBooks()` synchronously without a status paint. The server path connected
   before requesting the generic loading frame. Both now wait for a status paint
   before their blocking work (`xteink/orbify/CatalogSearch.inc:14`, `:41`, `:52`).
-  The loading renderer uses `displayWindow` for the fast partial path. Results
+  Search status paints clear and update only a 64-pixel band through
+  `displayWindow`, preserving the framebuffer outside it. Results
   replace the status; failed online searches retain their saved result list.
 - **SD share and throughput.** At the locked CrossInk commit
   `0695f2e1456e2cfcaa7218027f1b3b71050a8f7b`,

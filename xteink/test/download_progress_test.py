@@ -59,7 +59,7 @@ struct BookOrbitCatalogBrowserActivity {
  enum class BrowserState{LOADING,DOWNLOADING};BrowserState state=BrowserState::LOADING;
  GfxRenderer renderer;MappedInputManager mappedInput;std::string statusMessage;
  size_t downloadProgress=0,downloadTotal=0;int downloadLastPercent=-1;unsigned long downloadLastUpdateMs=0;
- bool downloadFramePainted=false,goHomeAfterCancel=false;int paints=0;
+ bool downloadFramePainted=false,goHomeAfterCancel=false,busyStatusOnly=false;int paints=0;
  struct RenderLock {RenderLock(BookOrbitCatalogBrowserActivity&) {}};
  void requestUpdateAndWait(){render(RenderLock(*this));++paints;}
  void requestUpdate(bool){render(RenderLock(*this));++paints;}
